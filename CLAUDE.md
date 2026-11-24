@@ -42,6 +42,8 @@ not auto-discovered, so a new one gets a line here.
 - **docs/gh-watch.md**: GitHub watches. Before the PR poller, `askGithub`, watches, or a new way to wait on GitHub.
 - **docs/custodian.md**: the custodian. Before despawn, reap's merged check, a pane's tracked state, or anything that
   reads a live session's screen.
+- **docs/custodian-replies.md**: proposal, parked: a session answering a custodian nudge. Before a nudge's reply or
+  wrapper; build nothing from it.
 - **docs/agents.md** and **docs/codex.md**: agents other than Claude Code, and Codex as a first-class account. Both
   before any Codex work, a second agent, or making the launch path agent-neutral.
 - **docs/orchestrator.md**: tracker projects as task graphs. Before amending deps, finding tasks by ref or batch,
