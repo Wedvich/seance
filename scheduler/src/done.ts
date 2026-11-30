@@ -124,6 +124,16 @@ function settlesOnReport(task: Task): boolean {
 }
 
 /**
+ * Whether a believed merge settles `task` `done` by `merged`: always under `until: "merged"`, and under
+ * `until: "reported"` once its session has ended (`awaiting-merge`). The report it waited for can no
+ * longer come, and nothing else would settle it but `mark-done` or `merge_expired`, which fails landed
+ * work and its `after: "done"` dependents with it.
+ */
+function mergeSettles(task: Task): boolean {
+  return !settlesOnReport(task) || task.state === "awaiting-merge";
+}
+
+/**
  * Whether the session's own report settles `task`: always under `until: "reported"`; under
  * `until: "merged"` only while it holds no PR and no successor — a session whose work went to
  * another task, say, which would otherwise hold its slot until it exits. One holding a PR waits on
@@ -143,8 +153,8 @@ function mergedOpen(task: Task): Task {
  * A placed or `awaiting-merge` task with `entry` applied: its fields recorded,
  * and a believed merge making it `done` (`doneBy: "merged"`) — a session still
  * running included, since what it was for has landed. Under `until: "reported"`
- * a merge is only recorded (`Task.merged`), and the session's report
- * (`entry.reported`) settles it `done` by `reported`; under `until: "merged"`
+ * a merge is only recorded (`Task.merged`) while its session runs (`mergeSettles`), and the
+ * session's report (`entry.reported`) settles it `done` by `reported`; under `until: "merged"`
  * a report settles only a placed task `reportSettles` passes. Unchanged (the
  * same object) when `entry` says nothing new.
  */
@@ -160,6 +170,7 @@ export function progressed(task: Task, entry: Progress | undefined): Task {
   }
   const settleable = PLACED.includes(next.state) || next.state === "awaiting-merge";
   if (seen.reported === true && settleable) return advance(next, "done", { doneBy: "reported" });
+  if (merged && mergeSettles(next)) return advance(next, "done", { doneBy: "merged" });
   return merged ? mergedOpen(next) : next;
 }
 
@@ -174,9 +185,9 @@ export function progressed(task: Task, entry: Progress | undefined): Task {
  * dependents too. The exit counts only there: what
  * a merge or a PR shows landed stands however the session ended. Under
  * `until: "reported"` the session's report comes first (`done` by `reported`),
- * and a merge is recorded and falls through to the PR check instead of
- * settling; a PR-less exit still settles as above, since a lying report can do
- * no more than exiting can. Under `until: "merged"` a report settles a task
+ * then a merge — seen now or recorded while it ran — settles it `done` by
+ * `merged`, since no report can follow an ended session; a PR-less exit still
+ * settles as above, since a lying report can do no more than exiting can. Under `until: "merged"` a report settles a task
  * `reportSettles` passes `done` by `reported`, before its exit is read.
  */
 export function ended(task: Task, entry: Progress | undefined, fields: TaskFields = {}): Task {
@@ -184,29 +195,30 @@ export function ended(task: Task, entry: Progress | undefined, fields: TaskField
   const seen = entry === undefined ? undefined : trusted(view, entry);
   const known = seen === undefined ? view : absorb(view, seen);
   if (settlesOnReport(known) && seen?.reported === true) return advance(known, "done", { doneBy: "reported" });
-  const merged = seen?.merged === true && hasWork(known);
-  if (merged && !settlesOnReport(known)) return advance(known, "done", { doneBy: "merged" });
-  const open = merged ? mergedOpen(known) : known;
+  // Under `until: "reported"` too, and a merge recorded while it ran counts: with its session gone, no report
+  // can follow, and an `awaiting-merge` task already merged would wait on nothing.
+  const merged = (seen?.merged === true && hasWork(known)) || known.merged === true;
+  if (merged) return advance(known, "done", { doneBy: "merged" });
   // A pass whose close landed (`Task.successor`): whatever else the end would have made of the task, its
   // work lives on in the successor, which holds the PR. A merge and the session's own report won above.
-  if (open.successor !== undefined) return advance(open, "superseded");
-  if (open.prUrl !== undefined) return advance(open, "awaiting-merge");
-  if (seen?.reported === true) return advance(open, "done", { doneBy: "reported" });
+  if (known.successor !== undefined) return advance(known, "superseded");
+  if (known.prUrl !== undefined) return advance(known, "awaiting-merge");
+  if (seen?.reported === true) return advance(known, "done", { doneBy: "reported" });
   const exit = seen?.exit;
   if (exit !== undefined && exit !== 0) {
     const missing = settlesOnReport(known) ? "did not report done" : "reported no pull request";
     const message = `its session exited with status ${exit} and ${missing}`;
     // `exit` too, so readers word it without parsing the message (an older one keeps only the message).
     const oom = exit === SIGKILL_STATUS && seen?.oomKill !== undefined ? { oomKill: seen.oomKill } : {};
-    return advance(open, "failed", { failure: { code: "session_failed", message, exit, ...oom } });
+    return advance(known, "failed", { failure: { code: "session_failed", message, exit, ...oom } });
   }
   if (exit === undefined && seen?.vanished === true) {
     const missing = settlesOnReport(known) ? "did not report done" : "reported no pull request";
-    return advance(open, "failed", {
+    return advance(known, "failed", {
       failure: { code: "session_closed", message: `its window was closed before its session ended and it ${missing}` },
     });
   }
-  return advance(open, "done", { doneBy: "session" });
+  return advance(known, "done", { doneBy: "session" });
 }
 
 /**
@@ -237,7 +249,7 @@ export function branchChange(task: Task, state: BranchState, from: string): Task
  * marked `leftRunning` as `markDone` marks a `lost` one. A `stacked` merge (into
  * another PR's branch) is recorded and settles nothing: the work is not on the
  * default branch, and a dependent would be released on nothing. Under `until: "reported"` a merge is only recorded
- * (`Task.merged`), as `progressed` does. `closed` is recorded and moves
+ * (`Task.merged`) while its session runs, as `progressed` does. `closed` is recorded and moves
  * nothing but the primary. Null when it changes nothing: the task finished with a merged
  * reading, waiting or reserved (no session to have opened a PR yet), the URL read not one of its
  * PRs, or an unchanged reading still inside `PR_STATUS_REFRESH_MS`.
@@ -277,8 +289,8 @@ export function prChange(task: Task, prUrl: string, status: PrStatus): Task | nu
     return { ...task, ...relisted, pr: prChipFields(pr) };
   }
   const landed = status.state === "merged" && status.stacked !== true;
-  const settles = landed && !settlesOnReport(task);
-  const marks = landed && settlesOnReport(task) && task.merged !== true;
+  const settles = landed && mergeSettles(task);
+  const marks = landed && !mergeSettles(task) && task.merged !== true;
   // Every field, not three: a new head with the same state must be written, or the alert's dedupe stalls.
   const same = samePrReading(task.pr, status);
   const fresh = task.pr !== undefined && status.at >= task.pr.at && status.at - task.pr.at < PR_STATUS_REFRESH_MS;
@@ -287,7 +299,7 @@ export function prChange(task: Task, prUrl: string, status: PrStatus): Task | nu
   if (same && (fresh || status.state === "merged") && !settles && !marks && !relists) return null;
   const recorded: Task = { ...task, ...relisted, pr };
   if (!landed) return recorded;
-  if (settlesOnReport(task)) return mergedOpen(recorded);
+  if (!mergeSettles(task)) return mergedOpen(recorded);
   // The session is left alive, as for a `branch-state` settle; a placed task says so, as a lost one does.
   const placed = PLACED.includes(task.state);
   // Its own reading is the fresh one `advance` would drop: kept.

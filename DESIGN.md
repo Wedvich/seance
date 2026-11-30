@@ -4702,8 +4702,13 @@ it through the store: an app's `store-put` create, read by the leader on `store-
   status, M3 review R3; Daemon, "Exit status"). **`until: "reported"`** (#21, 2026-10-23): a merge settles nothing there. It is
   recorded on the task (`merged: true`, which still releases `after: "merged"` dependents) and the
   task stays open, with its slot, until the session's `done` report (`doneBy: "reported"`),
-  `mark-done`, or its exit settles it; an `ended` session with a believed merge falls through to
-  the PR check, so a merged PR leaves it `awaiting-merge`, and a PR-less clean exit still
+  `mark-done`, or its exit settles it. Once its session has ended the report can no longer come, so a
+  merge settles it `done` by `merged` as under `until: "merged"`: an `ended` session with a believed or
+  recorded merge (and no report), and a merge seen on an `awaiting-merge` one (forge reading or
+  `branch-state`). _Amended (2026-11-30, after two tasks whose sessions exited with their PRs open sat
+  `awaiting-merge` with `merged: true`, waiting on a report nothing could send, and would have failed
+  `merge_expired` with their `after: "done"` dependents): the merge settles what no session is left to
+  settle, as the hand-off refusal already reasoned._ A PR-less clean exit still
   settles `done` by `session` and a nonzero one `failed`, `session_failed` — a lying report can do
   no more than exiting can. The report counts only from the machine the task was placed or
   reserved on, and under `until: "merged"` it settles only a task holding no PR and no successor
@@ -4723,7 +4728,8 @@ it through the store: an app's `store-put` create, read by the leader on `store-
   `lost`) marks it `leftRunning`, as `mark-done` does a `lost` one, and leaves its session alone,
   as a `branch-state` settle does: the slot is freed while the session may still run, so the
   exclave can be over-committed until it exits, and the card says the session may still be running.
-  Under `until: "reported"` it only records `merged: true`, as above. Such a task takes no successor: a
+  Under `until: "reported"` it only records `merged: true` while the session runs, and settles an
+  `awaiting-merge` one, as above. Such a task takes no successor: a
   session still working after its merge (a follow-up PR, a dev check, evals) that calls `pass_to_successor` is
   refused `finished`, before its push when its tool can see that (MCP server, `pass_to_successor`).
   _Decided (2026-11-16, after a session passed a task its first PR had settled and was never told it

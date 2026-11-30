@@ -821,9 +821,21 @@ describe("until: reported", () => {
     expect(progressed(waiting, { reported: true })).toBe(waiting);
   });
 
-  test("ended: a merge with a PR is awaiting-merge with merged recorded; under merged it is done", () => {
-    expect(ended(running("reported", { prUrl: PR }), merged)).toMatchObject({ state: "awaiting-merge", merged: true });
+  test("ended: a merge settles it done by merged under either until, one recorded while it ran included", () => {
+    // No report can follow an ended session, so a merged `awaiting-merge` task would wait on nothing.
+    expect(ended(running("reported", { prUrl: PR }), merged)).toMatchObject({ state: "done", doneBy: "merged" });
     expect(ended(running("merged", { prUrl: PR }), merged)).toMatchObject({ state: "done", doneBy: "merged" });
+    const recorded = running("reported", { prUrl: PR, merged: true, branch: "b", pushed: true });
+    expect(ended(recorded, { exit: 0 })).toMatchObject({ state: "done", doneBy: "merged" });
+    expect(ended(recorded, undefined)).toMatchObject({ state: "done", doneBy: "merged" });
+    // The report still comes first; an unmerged PR still waits.
+    expect(ended(recorded, { reported: true })).toMatchObject({ state: "done", doneBy: "reported" });
+    expect(ended(running("reported", { prUrl: PR }), { exit: 0 })?.state).toBe("awaiting-merge");
+  });
+
+  test("progressed: a merge settles an awaiting-merge reported task, whose session can no longer report", () => {
+    const awaiting = running("reported", { state: "awaiting-merge", prUrl: PR });
+    expect(progressed(awaiting, merged)).toMatchObject({ state: "done", doneBy: "merged" });
   });
 
   test("ended: the report wins, a PR-less clean exit still settles by session, a failed one still fails", () => {
@@ -1020,6 +1032,32 @@ describe("PR status", () => {
     expect(scheduler.task("t")?.doneBy).toBeUndefined();
     await pass(scheduler);
     expect(fleet.spawns.map((s) => s.request.taskId)).toEqual(["dep"]);
+  });
+
+  test("(7a) under until: reported a merge settles an awaiting-merge task done, and its after-done dependent starts", async () => {
+    const { fleet, scheduler, put } = setup();
+    await put("t", { state: "awaiting-merge", assignment: ON_A, prUrl: PR, spec: spec({ until: "reported" }) });
+    await put("dep", { state: "queued", spec: spec({ deps: [{ task: "t", after: "done" }] }) });
+    await scheduler.load();
+    await scheduler.onPrStatus("t", PR, reading("merged"));
+    expect(scheduler.task("t")).toMatchObject({ state: "done", doneBy: "merged", pr: { state: "merged" } });
+    expect(scheduler.task("t")?.leftRunning).toBeUndefined();
+    await pass(scheduler);
+    expect(fleet.spawns.map((s) => s.request.taskId)).toEqual(["dep"]);
+  });
+
+  test("(7a') one already stuck with its merge recorded and an unchanged merged reading is settled on the next read", async () => {
+    const { scheduler, put } = setup();
+    await put("t", {
+      state: "awaiting-merge",
+      prUrl: PR,
+      merged: true,
+      pr: reading("merged", NOW),
+      spec: spec({ until: "reported" }),
+    });
+    await scheduler.load();
+    await scheduler.onPrStatus("t", PR, reading("merged", NOW));
+    expect(scheduler.task("t")).toMatchObject({ state: "done", doneBy: "merged" });
   });
 
   test("(7b) a second identical merged reading a minute later on that task writes nothing", async () => {
