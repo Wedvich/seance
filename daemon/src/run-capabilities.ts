@@ -22,6 +22,7 @@ import { brokerRelay, createBroker } from "./broker.ts";
 import { REAP_DEFAULTS, type Config, type ResolvedPsk } from "./config.ts";
 import type { AuthHealth } from "./auth-health.ts";
 import { loadAgent } from "./custodian-agent.ts";
+import { closedName } from "./custodian-closed.ts";
 import { createPrReader } from "./custodian-pr.ts";
 import {
   CUSTODIAN_SOCKET_NAME,
@@ -788,7 +789,7 @@ const custodianSeat: DaemonCapability = (ctx) => {
           untouchable,
           awaitsWake,
           heldOpen,
-          sessionTags: (pane) => conversationsOf.get(ctx)?.tagsFor(pane),
+          nameClosed: (pane, info) => closedName(info, conversationsOf.get(ctx)?.tagsFor(pane)),
           tasks: ctx.endedTasks,
           readPr: createPrReader({ now: ctx.now }),
           worktree: createWorktreeRule({ tasks: ctx.endedTasks, repos: ctx.repos, listPanes }),

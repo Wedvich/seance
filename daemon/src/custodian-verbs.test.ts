@@ -6,6 +6,7 @@ import type { CustodianAudit } from "./audit.ts";
 import { DespawnFailure } from "./backend.ts";
 import { CUSTODIAN_DEFAULTS } from "./config.ts";
 import { MESSAGE_PUSH_MAX, type CustodianClosedSession, type CustodianEvent, type SessionTag } from "@seance/shared";
+import { closedName } from "./custodian-closed.ts";
 import type { CloseRefusal, CustodianReply, CustodianReplyCode, KeptWhy, PrView } from "./custodian-frame.ts";
 import { createCustodianFlags, type CustodianFlags } from "./custodian-flags.ts";
 import {
@@ -325,6 +326,7 @@ function rig(over: Partial<CustodianVerbDeps> = {}, notesName = "notes.md"): Rig
       state.keys.push(args.join(" "));
       return Promise.resolve(state.keysOk);
     },
+    nameClosed: (_pane, pane) => closedName(pane, undefined),
     readRefusals: () => Promise.resolve({ refusals: [] }),
     notesPath: join(dir, notesName),
     seat: {
@@ -692,11 +694,11 @@ describe("close", () => {
     const at = NOW - 1_000;
     const owner: SessionTag = { value: "Billing fix", scope: "conversation", at };
     const self: SessionTag = { value: "billing", scope: "process", at };
-    const label = rig({ sessionTags: () => ({ "owner.label": owner, "self.name": self }) });
+    const label = rig({ nameClosed: (_pane, pane) => closedName(pane, { "owner.label": owner, "self.name": self }) });
     label.state.panes = [info({ taskId: null })];
     expect(await label.verbs.handle(close(), process.pid)).toMatchObject({ ok: true, outcome: "exited" });
     expect(label.closed).toEqual([{ name: "Billing fix", source: "owner" }]);
-    const named = rig({ sessionTags: () => ({ "self.name": self }) });
+    const named = rig({ nameClosed: (_pane, pane) => closedName(pane, { "self.name": self }) });
     expect(await named.verbs.handle(close(), process.pid)).toMatchObject({ ok: true });
     expect(named.closed).toEqual([{ taskId: "t-1", name: "billing", source: "self" }]);
   });
