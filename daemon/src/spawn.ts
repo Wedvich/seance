@@ -292,16 +292,16 @@ function attachmentsBlock(attachments: SessionAttachments | undefined): string {
 /**
  * The opening message, or undefined for none. A resume always gets one, even with no prompt: the preamble tells the
  * model what happened, and an initial message is what keeps claude off its blocking stale-resume dialog. So do
- * fetched files: the seed is the only place their paths are listed. The level rides every seed, a resume's too: a
- * continuation may come back after a compaction or days later, and the note is what restates it. A seedless spawn
- * still has `SEANCE_AUTONOMY`.
+ * fetched files: the seed is the only place their paths are listed. The level rides every seed, a resume's whole:
+ * a continuation may run at another level than its conversation's system prompt holds (`autonomyNote`). A seedless
+ * spawn still has `SEANCE_AUTONOMY`, and a Claude one its system prompt.
  */
 function seedText(prepared: Prepared, request: SpawnRequest, attachments?: SessionAttachments): string | undefined {
   const resume = prepared.resume !== undefined;
   const prompt = request.prompt === undefined || request.prompt === "" ? undefined : request.prompt;
   const listed = attachmentsBlock(attachments);
   if (prompt === undefined && !resume && listed === "") return undefined;
-  const header = `${prepared.preamble}\n${autonomyNote(autonomyOf(request), agentOf(request))}`;
+  const header = `${prepared.preamble}\n${autonomyNote(autonomyOf(request), agentOf(request), resume)}`;
   return resume
     ? `${header}${prompt === undefined ? "" : `\nFrom the user: ${prompt}\n`}`
     : `${header}${prompt === undefined ? "" : `\nTask: ${prompt}\n`}${listed}`;

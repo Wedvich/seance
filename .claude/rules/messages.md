@@ -29,8 +29,8 @@ throughout.
   restart.
 - A message addressed by task id is delivered only to a live pane carrying a task this machine's launch
   ledger holds, and a sender counts as tasked only when the ledger holds its pane's task.
-- Text is never in argv: `--append-system-prompt` carries only the constant `STANDING_INSTRUCTION`, on
-  tasked spawns.
+- Text is never in argv: `--append-system-prompt` carries only constants, the autonomy level's rules
+  (`autonomySystemPrompt`) and, on tasked spawns, `STANDING_INSTRUCTION`.
 - The mod delivers only by `$.prompt.submit` or `$.session.append`, never `asUser`, `$.prompt.fill` or
   tmux keys.
 - A sending task may send 20 messages a minute and 200 an hour.

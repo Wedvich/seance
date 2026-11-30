@@ -1,7 +1,8 @@
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { autonomyOf, DEFAULT_EFFORT, DEFAULT_MODEL, STANDING_INSTRUCTION } from "@seance/shared";
+import { type AutonomyLevel, autonomyOf, DEFAULT_EFFORT, DEFAULT_MODEL, STANDING_INSTRUCTION } from "@seance/shared";
+import { autonomySystemPrompt } from "../autonomy.ts";
 import { exclaveConfigFile, exclaveSettingsFile } from "../exclaves.ts";
 import { classifyPane, paneInfo, type PaneInfo } from "../sessions.ts";
 import { shq } from "../shq.ts";
@@ -110,9 +111,7 @@ function claudeCommand(
   return (
     `exec ${caffeinate}${claude} -n ${shq(spec.name)} --remote-control ${addDirs}` +
     `--model ${shq(request.model ?? DEFAULT_MODEL)} --effort ${shq(request.effort ?? DEFAULT_EFFORT)}` +
-    // A constant, never wire text (docs/messaging.md, the standing instruction's second layer); only a task's
-    // session is addressable, so an untracked spawn's command line stays byte-identical.
-    `${request.taskId === undefined ? "" : ` --append-system-prompt ${shq(STANDING_INSTRUCTION)}`}` +
+    ` --append-system-prompt ${shq(systemPrompt(level, request.taskId !== undefined))}` +
     // literal value, so nothing wire-supplied reaches the command line — no shq() needed
     `${level === "steer" ? " --permission-mode plan" : ""}` +
     `${level === "steer" && allowBypass ? " --allow-dangerously-skip-permissions" : ""}` +
@@ -121,6 +120,16 @@ function claudeCommand(
     // in, which may be the clone's, and `--continue` looks only in the cwd's (DESIGN.md, "Continuing a session").
     `${session === undefined ? "" : ` ${session.resume ? "--resume" : "--session-id"} ${shq(session.id)}`}`
   );
+}
+
+/**
+ * What every spawn appends to claude's system prompt: constants only, never wire text, since argv is in every local
+ * process list. The level's rules first (DESIGN.md, "Autonomy level"), so they outlive a compaction; then, for a
+ * task's session alone, the only one addressable, the standing instruction (docs/messaging.md, its second layer).
+ */
+export function systemPrompt(level: AutonomyLevel, tasked: boolean): string {
+  const rules = autonomySystemPrompt(level);
+  return tasked ? `${rules}\n\n${STANDING_INSTRUCTION}` : rules;
 }
 
 /**

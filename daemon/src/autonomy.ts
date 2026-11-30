@@ -1,7 +1,7 @@
 import type { AgentKind, AutonomyLevel } from "@seance/shared";
 
 /**
- * What a level means, told to the session in its seed. Generic on purpose: séance knows no
+ * What a level means: in a Claude session's system prompt (`autonomySystemPrompt`), a Codex session's seed. Generic on purpose: séance knows no
  * workspace, so the workspace's own guardrails reach the session through its CLAUDE.md files,
  * which the last clause defers to. Every real choice goes through AskUserQuestion because that
  * is what session-events reports as needs-input, and what Remote Control shows with its options.
@@ -50,8 +50,27 @@ export const CODEX_AUTONOMY_PREAMBLE: Readonly<Record<AutonomyLevel, string>> = 
   "AGENTS.md or CLAUDE.md",
 );
 
-/** The seed's closing note on the level; `SEANCE_AUTONOMY` holds the same level past a compaction. */
-export function autonomyNote(level: AutonomyLevel, agent: AgentKind = "claude"): string {
-  const preamble = agent === "codex" ? CODEX_AUTONOMY_PREAMBLE : AUTONOMY_PREAMBLE;
-  return `\n${preamble[level]} SEANCE_AUTONOMY in your environment holds this level.\n`;
+const HELD = "SEANCE_AUTONOMY in your environment holds this level.";
+
+/**
+ * What a Claude spawn appends to its system prompt (`--append-system-prompt`): the level's rules, kept through every
+ * compaction, which a seed's are not. A constant per level, never wire text. Claude Code snapshots the system prompt
+ * at a conversation's first request and a `--resume` reuses that snapshot until the next compaction, so a
+ * continuation's text here may not reach the model at once: `autonomyNote` restates the level in its seed (DESIGN.md,
+ * "Autonomy level").
+ */
+export function autonomySystemPrompt(level: AutonomyLevel): string {
+  return `${AUTONOMY_PREAMBLE[level]} ${HELD}`;
+}
+
+/**
+ * The seed's note on the level. Claude's names the level and leaves its rules to the system prompt, but a resume
+ * states them whole: a continuation may run at another level than its snapshot holds (a `steer` task continues at
+ * `checkpoint`), and a conversation started before the level moved there holds none. Codex has no system prompt of
+ * ours to carry them, so its seed always states them.
+ */
+export function autonomyNote(level: AutonomyLevel, agent: AgentKind, resumed: boolean): string {
+  if (agent === "codex") return `\n${CODEX_AUTONOMY_PREAMBLE[level]} ${HELD}\n`;
+  if (resumed) return `\n${AUTONOMY_PREAMBLE[level]} This replaces any level your system prompt names. ${HELD}\n`;
+  return `\nAutonomy: ${level}. Your system prompt says what this level means. ${HELD}\n`;
 }
