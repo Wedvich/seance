@@ -125,6 +125,9 @@ act, no text in logs, a new act is a threat-model change) hold throughout.
   pane id when untasked) and bound to the session's pid, written before the act, dropped when the
   session ends, kept across a restart, never set by a frame and never sent to the leader.
 - `done` takes a summary of at most `SUMMARY_MAX` that goes only into `rounds.jsonl`.
+- A `close`'s session name (`closedName`) is kept only in the seat's memory and that round's `rounds.jsonl` line
+  (at most `CUSTODIAN_CLOSED_MAX`), and leaves the daemon only as `sessions`' `custodianClosed` to `from: "app"` on
+  the relay leg (`sessionsReader`): never a scheduler-sealed reply, the local socket, `cu`, a log or an audit line.
 - Each round's `seance` is its own `<tmp>/bin/seance`, first on its `PATH`.
 - Nothing a pane, the notes or the summary held is logged or audited: the `custodian` origin's lines are
   `op=close`, `op=worktree`, `op=flag`, `op=nudge` and `op=interrupt` with ids, outcomes and reasons.

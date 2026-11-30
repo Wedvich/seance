@@ -1,13 +1,14 @@
 import { mkdir, readFile } from "node:fs/promises";
 import { dirname } from "node:path";
-import { isRecord } from "@seance/shared";
+import { isRecord, parseCustodianClosed, type CustodianClosedSession } from "@seance/shared";
 import type { CustodianVerb } from "./custodian-frame.ts";
 import { writeDurable } from "./durable-write.ts";
 
 /**
  * The round log (docs/custodian.md C40, C42; DESIGN.md, "The custodian frame kind"): one JSON line per round in
- * `stateDir()/custodian/rounds.jsonl`, 0600, the last `ROUNDS_KEPT`. It holds counts and, for a `healthy` round, the
- * summary the round wrote with `done` — the only place that text goes, never a log or an audit line.
+ * `stateDir()/custodian/rounds.jsonl`, 0600, the last `ROUNDS_KEPT`. It holds counts, the names of the sessions the
+ * round closed (for the owner's app only) and, for a `healthy` round, the summary the round wrote with `done` — the
+ * only places that text goes, never a log or an audit line.
  */
 
 export const ROUNDS_KEPT = 20;
@@ -43,6 +44,8 @@ export interface RoundEntry {
   readonly reason: RoundReason;
   readonly counts: RoundCounts;
   readonly summary?: string;
+  /** The sessions its `close` closed, by name, at most `CUSTODIAN_CLOSED_MAX`; absent for none and on older lines. */
+  readonly closed?: readonly CustodianClosedSession[];
 }
 
 export function emptyCounts(): RoundCounts {
@@ -148,6 +151,8 @@ export function parseRoundEntry(line: string): RoundEntry | null {
   ) {
     return null;
   }
+  // Display only: names it cannot read are dropped, never the line, which carries the counts the status shows.
+  const closed = parseCustodianClosed({ end, sessions: raw["closed"] })?.sessions ?? [];
   return {
     start,
     end,
@@ -156,6 +161,7 @@ export function parseRoundEntry(line: string): RoundEntry | null {
     reason: knownReason,
     counts,
     ...(summary === undefined ? {} : { summary }),
+    ...(closed.length === 0 ? {} : { closed }),
   };
 }
 

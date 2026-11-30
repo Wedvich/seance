@@ -1347,6 +1347,9 @@ export interface MachineInfo {
  * `attachments` beside `agent` (`agent_unsupported` on every candidate), so it holds such a record readable and places
  * it nowhere, and an older daemon refuses the spawn `launch_error`. A client writes a Codex task carrying files only to
  * a verified leader advertising it. One build does both halves.
+ * `custodianClosed`: as a daemon, names its custodian's last round's closed sessions on an app's `sessions`
+ * (`SessionsResponse.custodianClosed`). Advertised beside `custodian`. A client without it on a machine offers no names
+ * for the Machines card's closed count, since an older daemon's reply never carries them.
  */
 export const CAPABILITIES = {
   metrics: "metrics",
@@ -1388,6 +1391,7 @@ export const CAPABILITIES = {
   codexPass: "codexPass",
   codexCheckpoint: "codexCheckpoint",
   codexAttachments: "codexAttachments",
+  custodianClosed: "custodianClosed",
 } as const;
 
 export type Capability = (typeof CAPABILITIES)[keyof typeof CAPABILITIES];
@@ -1641,6 +1645,28 @@ export interface CustodianStatus {
    * `true`, only beside those two states.
    */
   readonly p?: true;
+}
+
+/** `CustodianClosedRound.sessions` at most: the names a hover shows, not the count (`CustodianStatus.n`). */
+export const CUSTODIAN_CLOSED_MAX = 20;
+
+/** One session the custodian's last round closed, named as the daemon could name it just before the close. */
+export interface CustodianClosedSession {
+  /** Its task: a reader holding the task names it by the task, as its live row did. */
+  readonly taskId?: string;
+  /** `owner.label`, else `self.name`, else the window (`displayName` with no task), through `displayLine`. */
+  readonly name: string;
+  readonly source: "owner" | "self" | "window";
+}
+
+/**
+ * `SessionsResponse.custodianClosed` (DESIGN.md, "The custodian's status and the Machines row"): the sessions the
+ * seat's last logged round closed, oldest first. `end` is that round's end in unix ms, so `CustodianStatus.e` (its
+ * seconds) tells a reader whether the list is the round the card shows.
+ */
+export interface CustodianClosedRound {
+  readonly end: number;
+  readonly sessions: readonly CustodianClosedSession[];
 }
 
 /**
@@ -2629,6 +2655,12 @@ export interface SessionsResponse {
    * its record holds, and with none waits for a later read.
    */
   readonly progressTrimmed?: number;
+  /**
+   * The custodian's last round's closed sessions by name. Sent only to an app on the relay leg, never on a
+   * scheduler-sealed reply or the local socket; display-only, read only through `parseCustodianClosed`. Absent with no
+   * seat, no logged round, and from older daemons.
+   */
+  readonly custodianClosed?: CustodianClosedRound;
 }
 
 /** `SessionsResponse.progress` entries at most: the launch ledger's own bound. */

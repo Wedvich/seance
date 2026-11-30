@@ -31,6 +31,7 @@ import {
   failureReasonText,
   METRICS_STEPS,
   parseAvailabilityResponse,
+  parseCustodianClosed,
   parseCustodianResponse,
   parseSessionTagResponse,
   CAPABILITIES,
@@ -759,6 +760,20 @@ export class Store {
     if (due.length > 0) void this.#fetchSessions(due.map((machine) => machine.deviceId));
   }
 
+  /**
+   * The custodian counts' tip found no names for the round it shows: the machine's sessions are read for them (the
+   * reply carries `custodianClosed`), at most once per `SESSIONS_READ_SPACING_MS` per machine with the Queue screen's
+   * reads, since a pointer resting on the counts asks on every enter.
+   */
+  readClosedNames(deviceId: string): void {
+    const { relay } = this.#state;
+    const machine = relay.machines.find((m) => m.deviceId === deviceId);
+    if (relay.status !== "open" || machine?.connected !== true) return;
+    if (Date.now() - (this.#sessReadAt.get(deviceId) ?? 0) < SESSIONS_READ_SPACING_MS) return;
+    this.#sessReadAt.set(deviceId, Date.now());
+    void this.#fetchSessions([deviceId]);
+  }
+
   /** The close sheet and the Machines screen read a machine's sessions and the queue afresh. */
   readDrain(deviceId: string): void {
     if (!deriveDrainAvailability(this.#state.relay)) return;
@@ -775,7 +790,14 @@ export class Store {
           // not a throw: unchecked, `sessions` lands in state as undefined.
           if ("ok" in reply) throw new Error(reply.code);
           this.#patch({
-            sessions: { ...this.#state.sessions, [deviceId]: { sessions: reply.sessions, at: reply.at } },
+            sessions: {
+              ...this.#state.sessions,
+              [deviceId]: {
+                sessions: reply.sessions,
+                at: reply.at,
+                closed: parseCustodianClosed(reply.custodianClosed),
+              },
+            },
           });
         } catch {
           // "unknown" rather than zero: an unanswered machine is not an idle one.

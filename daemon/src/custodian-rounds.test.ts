@@ -57,6 +57,22 @@ describe("parseRoundEntry", () => {
     }
   });
 
+  test("closed names round-trip; a line without them has none, and a name it cannot read is dropped alone", () => {
+    const named = entry(3, { closed: [{ taskId: "t-1", name: "Billing fix", source: "owner" }] });
+    expect(parseRoundEntry(JSON.stringify(named))).toEqual(named);
+    expect(parseRoundEntry(JSON.stringify(entry(4)))?.closed).toBeUndefined();
+    const odd = {
+      ...entry(5),
+      closed: [
+        { name: "", source: "window" },
+        { name: "w", source: "nope" },
+        { name: "ok", source: "window" },
+      ],
+    };
+    expect(parseRoundEntry(JSON.stringify(odd))?.closed).toEqual([{ name: "ok", source: "window" }]);
+    expect(parseRoundEntry(JSON.stringify({ ...entry(6), closed: "junk" }))).toEqual(entry(6));
+  });
+
   test("a line from before capture and pr existed parses with their tallies at zero", () => {
     const { capture: _capture, pr: _pr, ...older } = entry(1).counts;
     const parsed = parseRoundEntry(JSON.stringify({ ...entry(1), counts: older }));

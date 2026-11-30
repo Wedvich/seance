@@ -1401,6 +1401,7 @@ describe("the custodian row", () => {
       paused: false,
       ended: null,
       counts: null,
+      closed: null,
       link: null,
       warn: false,
     });
@@ -1421,6 +1422,7 @@ describe("the custodian row", () => {
       paused: false,
       ended: ["last round ended ", { text: "10m ago", at: (S - 600) * 1000 }],
       counts: "closed 3 · nudged 1 · flagged 2",
+      closed: null,
       link: null,
       warn: false,
     });
@@ -1432,6 +1434,52 @@ describe("the custodian row", () => {
     expect(rowOf(seated({ s: "idle", e: S - 60, n: [4, 0, 0] }))?.counts).toBe("closed 4");
     expect(rowOf(seated({ s: "idle", e: S - 60, n: [0, 2, 0] }))?.counts).toBe("closed 0 · nudged 2");
     expect(rowOf(seated({ s: "idle", e: S - 60, n: [0, 0, 1] }))?.counts).toBe("closed 0 · flagged 1");
+  });
+
+  test("the closed sessions are named for the counts' tip, only beside the round the counts are", () => {
+    const end = (S - 600) * 1000 + 250;
+    const round = {
+      end,
+      sessions: [
+        { taskId: "t-1", name: "fix-billing", source: "window" as const },
+        { name: "Scratch", source: "owner" as const },
+      ],
+    };
+    const task: Task = {
+      id: "t-1",
+      spec: { repo: "github.com/m/seance", mode: "worktree", prompt: "x", title: "Fix the billing page" },
+      state: "done",
+      createdAt: 1,
+    };
+    const named = [CAPABILITIES.custodian, CAPABILITIES.custodianClosed];
+    const closedWith = (
+      cu: MachineStatus["cu"],
+      read: DrainInputs["sessions"][string],
+      tasks: Task[] | null = [task],
+      capabilities: string[] = named,
+    ) =>
+      deriveMachines([seated(cu, capabilities)], NOW, NO_LEADER, {}, [], undefined, true, {
+        passes: false,
+        tasks,
+        sessions: { "dev-1": read },
+      }).cards[0]?.custodian?.closed;
+    const cu = { s: "idle", e: S - 600, n: [3, 0, 0] } satisfies MachineStatus["cu"];
+    const read = { sessions: [], closed: round };
+    // The task's title wins over the window the daemon kept; one past the list is counted, not named.
+    expect(closedWith(cu, read)).toEqual({ names: "Fix the billing page\nScratch\nand 1 more" });
+    // The queue no longer holds the task: the daemon's name stands.
+    expect(closedWith(cu, read, null)).toEqual({ names: "fix-billing\nScratch\nand 1 more" });
+    // A read of an earlier round, or none: a tip that asks for a read.
+    expect(closedWith({ ...cu, e: S - 60 }, read)).toEqual({ names: null });
+    expect(closedWith(cu, { sessions: [], closed: null })).toEqual({ names: null });
+    expect(closedWith(cu, "unknown")).toEqual({ names: null });
+    // The round it shows kept no names: said so, never read again for them.
+    expect(closedWith(cu, { sessions: [], closed: { end, sessions: [] } })).toEqual({
+      names: "Names not kept for this round",
+    });
+    // No tip where nothing closed, or on a daemon that never names them.
+    expect(closedWith({ ...cu, n: [0, 1, 0] }, read)).toBeNull();
+    expect(closedWith(cu, read, [task], [CAPABILITIES.custodian])).toBeNull();
   });
 
   test("failing is the warn colour; paused and idle are not", () => {

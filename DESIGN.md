@@ -15666,6 +15666,23 @@ push (below); custodian 7 the `custodian` app op and the card's menu (C45, C47).
   and the Accounts cards say the same. A connected card lists an exclave, by id, only while its login is lapsed or
   expiring or a probe fails, the one place those warnings show. `ExclaveRow` keeps `account` and `sessions` for the
   view-model tests; nothing renders them.
+- **The closed sessions' names (built 2026-11-30).** The counts' `closed N` part names what the last round closed, in a
+  tip on hover, focus or tap (a phone has no hover). `close` computes the session's `displayName` (owner label,
+  `self.name`, window name; never the task's title, which the PWA has) before the despawn, and on a close that acted the
+  seat keeps `{taskId?, name, source}` for the round, at most `CUSTODIAN_CLOSED_MAX` (20), written into that round's
+  `rounds.jsonl` line as `closed` (a bad value drops the names, never the line). The daemon sends the last ended round's
+  names as `SessionsResponse.custodianClosed` (`{end, sessions}`) **only to `from: "app"` on the relay leg**: never in
+  a scheduler-sealed reply (the scheduler's `sessions` reaches MCP's `get_sessions`) nor on the local socket, and never
+  in `cu`, a push, a log or an audit line. The PWA parses it with `parseCustodianClosed` (printable text, capped),
+  shows it only when `end` falls in `cu.e`'s second, names a task still in the queue by the PWA's own `displayName` and
+  the rest by the kept name, and adds `and N more` past the kept ones. A round with no kept names (ended before the
+  daemon was updated) reads `Names not kept for this round`. The Machines screen reads `sessions` only on demand: a
+  hover or tap that finds no matching round shows `Reading names…` and asks for one read of that machine, spaced as the
+  Work screen's reads, and the tip updates in place. Offered only for a machine advertising
+  `CAPABILITIES.custodianClosed` (an older daemon sends no names, so its counts carry no tip). **Threat model:** names
+  are display-only, shown only to the PSK holder, who can already list every session and its tags; nothing new reaches
+  a session, the scheduler or a log. **Rejected:** names in `cu` (every status push would carry up to 20 names for a
+  tip seldom opened, and `cu` goes to the scheduler too).
 - **The live link.** The round runs with `--setting-sources project`, so the session-events mod never runs in it, its pane
   is skipped by every pane reader, and C24 keeps session ids off the custodian frame: no session event can carry the id
   (the one "The remote session id" above describes). The daemon reads it instead (`roundRemoteId`): from

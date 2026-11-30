@@ -42,6 +42,11 @@ export function showTip(anchor: Element, text: string): void {
   pending = setTimeout(() => open(anchor, text), SHOW_DELAY_MS);
 }
 
+/** Whether `anchor` holds the tip, shown or pending: a tip whose text changes while it does is shown again. */
+export function tipHeldBy(anchor: Element): boolean {
+  return owner === anchor;
+}
+
 /** Hides the tip if `anchor` owns it; a stale leave from an earlier anchor is ignored. */
 export function hideTip(anchor: Element): void {
   if (owner !== anchor) return;

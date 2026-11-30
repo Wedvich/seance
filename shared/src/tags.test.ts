@@ -10,6 +10,7 @@ import {
   joinTags,
   linearRefTags,
   ownerTagsOf,
+  parseCustodianClosed,
   parseSessionTagRequest,
   parseSessionTagResponse,
   parseTags,
@@ -28,7 +29,7 @@ import {
   withOwnerTags,
   writeTags,
 } from "./tags.ts";
-import { TASK_REQUEST_LIMITS } from "./types.ts";
+import { CUSTODIAN_CLOSED_MAX, TASK_REQUEST_LIMITS } from "./types.ts";
 
 const UUID = "0b3f5e0a-1c2d-4e5f-8a9b-0c1d2e3f4a5b";
 
@@ -409,5 +410,37 @@ describe("session-tag", () => {
     });
     expect(parseSessionTagResponse({ ok: false, code: "whatever", message: "m" })).toBeNull();
     expect(parseSessionTagResponse({ ok: true })).toBeNull();
+  });
+});
+
+describe("parseCustodianClosed", () => {
+  test("keeps what it can read, drops the rest by entry, caps the list, and cleans each name", () => {
+    expect(
+      parseCustodianClosed({
+        end: 1_000,
+        sessions: [
+          { taskId: "t-1", name: "fix\u0007 billing ", source: "window" },
+          { name: "Scratch", source: "owner" },
+          { name: "x", source: "task" },
+          { name: " \u0000 ", source: "self" },
+          { taskId: "bad id!", name: "x", source: "self" },
+          "junk",
+        ],
+      }),
+    ).toEqual({
+      end: 1_000,
+      sessions: [
+        { taskId: "t-1", name: "fix billing", source: "window" },
+        { name: "Scratch", source: "owner" },
+      ],
+    });
+    const many = Array.from({ length: CUSTODIAN_CLOSED_MAX + 5 }, (_, i) => ({ name: `s${i}`, source: "window" }));
+    expect(parseCustodianClosed({ end: 1, sessions: many })?.sessions).toHaveLength(CUSTODIAN_CLOSED_MAX);
+  });
+
+  test("anything but a round is null", () => {
+    for (const raw of [undefined, null, "x", { end: 1 }, { end: -1, sessions: [] }, { end: 1.5, sessions: [] }]) {
+      expect(parseCustodianClosed(raw)).toBeNull();
+    }
   });
 });
