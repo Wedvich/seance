@@ -6916,9 +6916,13 @@ of this section built.
   in `run.ts` on purpose: `schedulerGuard` and the ledger and version-floor memos, module-level
   so a config reload's second `startDaemon` shares them.
 - **tmux**: spawns a window into the **`main` session group**
-  (`tmux new-window -t main:`) — terminals auto-attach to that group via
-  zshrc, so daemon-spawned windows appear in every attached terminal
-  instantly. Cold boot with no session: create it detached
+  (`tmux new-window -d -t main:`) — terminals auto-attach to that group via
+  zshrc, so daemon-spawned windows appear in every attached terminal's status
+  line instantly. Not selected (`-d`, added 2026-11-30; the window is still in the
+  session, only not made current, unlike `new-session -d`): a spawn lands whenever the
+  scheduler or a phone says so, and taking the focus of a terminal the owner is
+  typing in moved their keystrokes into another window; the owner's own
+  `prefix c` still selects its window. Cold boot with no session: create it detached
   (`tmux new-session -d -s main`); the next terminal attaches to it
   seamlessly. If only a grouped sibling (e.g. `main-1`) survives, target any
   session whose `session_group` is `main`. Configurable as `tmuxSession`,

@@ -24,7 +24,7 @@ import { markClosed, tmuxHarvestPanes } from "../src/exit-status.ts";
 import { EndedTasks } from "../src/session-events.ts";
 import { listClaudeSessions, paneInfo } from "../src/sessions.ts";
 import { sessionName, spawnSession, type SpawnOptions } from "../src/spawn.ts";
-import { CLOSED_OPTION_PREFIX, FIELD_SEP, tmux, tmuxOk } from "../src/tmux.ts";
+import { CLOSED_OPTION_PREFIX, FIELD_SEP, resolveTargetSession, tmux, tmuxOk } from "../src/tmux.ts";
 import {
   addWorktree,
   makeClaudeStub,
@@ -459,6 +459,22 @@ describe("spawnSession (real tmux, real git, stub claude)", () => {
       const windows = await tmuxOk(["list-windows", "-t", "main", "-F", "#{window_name}"]);
       expect(windows).toContain("Tagged Run");
       expect(windows).not.toContain("(thad)");
+    } finally {
+      await killWindow(outcome.window);
+    }
+  });
+
+  test("a spawned window opens detached: the session's current window stays current", async () => {
+    // Run alone, this is the file's first spawn: boot the session the owner is typing in before it.
+    const target = await resolveTargetSession("main");
+    const current = async (): Promise<string> =>
+      (await tmuxOk(["display-message", "-p", "-t", `${target}:`, "#{window_id}"])).trim();
+    const before = await current();
+    const outcome = await spawnSession({ repo: "myrepo", mode: "here", title: "Background Run" }, repos, WAIT);
+    try {
+      const windows = await tmuxOk(["list-windows", "-t", target, "-F", "#{window_name}"]);
+      expect(windows).toContain("Background Run");
+      expect(await current()).toBe(before);
     } finally {
       await killWindow(outcome.window);
     }

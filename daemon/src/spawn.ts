@@ -969,9 +969,12 @@ async function launchWindow(
   let session: string | undefined;
   try {
     try {
+      // `-d`: opened but not selected (still in the session and its status line). A spawn lands while the owner
+      // may be typing in another window, and must not take its focus.
       windowId = (
         await tmuxOk([
           "new-window",
+          "-d",
           "-P",
           "-F",
           "#{window_id}",
