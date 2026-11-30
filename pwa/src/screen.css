@@ -2508,8 +2508,8 @@
  * One table per card: gauges and exclaves share a label column and a trailing
  * numeric column, so CPU / Memory / default / personal stack in one line and
  * every percent and session count ends on the same edge. The label width is
- * sized for "Memory" and "7d Fable"; an exclave id longer than that truncates
- * rather than pushing its row out of line.
+ * sized for "Memory" and "7d Fable"; a label longer than that truncates
+ * rather than pushing its row out of line. Sign-in rows sit outside it (`.sign-in`).
  */
 .fleet-card {
   --fleet-label: 4.25rem;
@@ -2676,10 +2676,32 @@
   color: var(--fg);
 }
 
-/* A login that needs attention takes its own line under the row's account and count, so the columns above keep their widths. */
-.exclave-auth {
-  grid-column: 2 / -1;
+/*
+ * A machine card's sign-in needing attention: no table, since only a name and its note show, so the name
+ * (an account, often an email) takes the width it needs and the note wraps under it on a narrow card.
+ */
+.sign-in {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 12px;
+  row-gap: 2px;
+  font-family: var(--mono);
+  font-variant-ligatures: none;
+  font-size: 0.75rem;
+}
+
+.sign-in-name {
+  min-width: 0;
+  max-width: 100%;
+  color: var(--fg);
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.exclave-auth {
+  min-width: 0;
 }
 
 .exclave-auth-err {

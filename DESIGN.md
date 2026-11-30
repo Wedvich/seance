@@ -11769,8 +11769,11 @@ as the default.
   - **No reading yet** is one text for every kind ("It shows once its machine has reported"), since a Claude
     account's reading comes from a session and a login's from its machine's probe.
   - **The Machines card's sign-in rows** (`SignInRow`): an exclave and a login are one row type, the login's after
-    the exclaves', its id the agent's name, told apart by `agent` (the logo before the id), drawn only while
-    connected and only when something needs attention. A login's note is `loginHealth` in words —
+    the exclaves', its id the agent's name, told apart by `agent` (the logo before the name), drawn only while
+    connected and only when something needs attention. A row is named for its account as the account cards title
+    it (alias, else email), the exclave id or agent name only where no account id is known, and laid out as a
+    wrapping line, not the gauges' label column: only a name and its note show, and the name is what identifies
+    the row (owner, 2026-11-30). An expiring login's time is a hoverable `Moment` ("login expires in 2d"). A login's note is `loginHealth` in words —
     `expired: run seance codex login` (err), `run seance codex login` (signed out, warn; `signed in to codex, not to
     Séance's home: run seance codex login` with `ownerHome`, Daemon, "Codex login"), `account not identified`
     (warn), `included usage blocked` (err), nothing for ok or unknown. Decided: no outdated-binary note, though the

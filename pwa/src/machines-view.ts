@@ -97,10 +97,12 @@ export interface SignInRow {
   readonly id: string;
   readonly agent: AgentMark;
   readonly account: string;
+  /** What the row is called: the account as its card names it, else (no account id) the exclave id or the login's agent. */
+  readonly name: string;
   /** Running sessions from the latest status; null when it doesn't say. */
   readonly sessions: number | null;
   /** A login that needs attention: lapsed (err) or expiring within `AUTH_EXPIRING_MS` (warn). Null for ok and for unknown: unread says nothing. */
-  readonly auth: { readonly text: string; readonly level: "err" | "warn" } | null;
+  readonly auth: { readonly text: Timed; readonly level: "err" | "warn" } | null;
   /** The traits whose probe reads failing here (`exclaveTraitHealth`); unchecked says nothing, as unread auth does. */
   readonly probes: { readonly text: string; readonly level: "err" } | null;
 }
@@ -602,11 +604,11 @@ export function until(at: number, now: number): Moment {
  */
 function authNote(machine: Machine, index: number, now: number): SignInRow["auth"] {
   const auth = exclaveAuth(machine, index, now);
-  if (auth.state === "expired") return { text: "needs /login", level: "err" };
+  if (auth.state === "expired") return { text: ["needs /login"], level: "err" };
   if (auth.state !== "expiring") return null;
   const left = auth.expiresAt - now;
   const text = left >= DAY ? `${Math.floor(left / DAY)}d` : `${Math.max(1, Math.floor(left / HOUR))}h`;
-  return { text: `login expires in ${text}`, level: "warn" };
+  return { text: timed`login expires ${{ text: `in ${text}`, at: auth.expiresAt }}`, level: "warn" };
 }
 
 /** The exclave's failing probes, by trait: "atlas probe failing", "atlas, az probes failing". */
@@ -640,6 +642,16 @@ function accountLabel(
   return login.authOk ? "signed in" : "not signed in";
 }
 
+/** A sign-in row's name: its account as the account cards title it, the row's own id where no account is known. */
+function rowName(
+  login: Pick<ExclaveInfo | AgentLogin, "accountId" | "authOk">,
+  id: string,
+  aliases: AccountAliases,
+  known: readonly KnownAccount[],
+): string {
+  return login.accountId === null ? id : accountLabel(login, aliases, known);
+}
+
 /** The agent's own sign-in verb: a login is signed in on its machine's shell, never from the PWA. */
 /** An agent's logo key and its name, the name being the logo's text for a screen reader and a hover. */
 export interface AgentMark {
@@ -660,20 +672,21 @@ const LOGIN_VERBS: Readonly<Record<AgentLoginKind, string>> = { codex: "seance c
 function loginNote(machine: Machine, login: AgentLogin, index: number, now: number): SignInRow["auth"] {
   switch (loginHealth(machine, index, now)) {
     case "expired":
-      return { text: `expired: run ${LOGIN_VERBS[login.agent]}`, level: "err" };
+      return { text: [`expired: run ${LOGIN_VERBS[login.agent]}`], level: "err" };
     case "signed_out":
       // `ownerHome`: a plain `codex login` signed in the owner's own home, which Séance never reads.
       return {
-        text:
+        text: [
           login.ownerHome === true
             ? `signed in to ${login.agent}, not to Séance's home: run ${LOGIN_VERBS[login.agent]}`
             : `run ${LOGIN_VERBS[login.agent]}`,
+        ],
         level: "warn",
       };
     case "unidentified":
-      return { text: "account not identified", level: "warn" };
+      return { text: ["account not identified"], level: "warn" };
     case "blocked":
-      return { text: "included usage blocked", level: "err" };
+      return { text: ["included usage blocked"], level: "err" };
     case "ok":
     case "unknown":
       return null;
@@ -692,6 +705,7 @@ function loginRow(
     id: AGENT_NAMES[login.agent],
     agent: agentMark(login.agent),
     account: accountLabel(login, aliases, known),
+    name: rowName(login, AGENT_NAMES[login.agent], aliases, known),
     sessions: null,
     auth: loginNote(machine, login, index, now),
     probes: null,
@@ -811,6 +825,7 @@ function machineCard(
         id: exclave.id,
         agent: agentMark(null),
         account: accountLabel(exclave, aliases, known),
+        name: rowName(exclave, exclave.id, aliases, known),
         sessions: status?.sess?.[index] ?? null,
         auth: authNote(machine, index, now),
         probes: probeNote(machine, exclave, index, now),
