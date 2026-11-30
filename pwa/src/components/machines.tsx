@@ -397,13 +397,15 @@ function MachineCardView(props: {
       {card.connected && attention.length > 0 && (
         <ul className="exclaves">
           {attention.map((row) => (
-            <li key={`${row.agent.kind}:${row.id}`} className="exclave">
-              <span className="exclave-id">
+            <li key={`${row.agent.kind}:${row.id}`} className="sign-in">
+              <span className="sign-in-name">
                 <AgentLogo kind={row.agent.kind} name={row.agent.name} size={12} className="exclave-logo" />
-                {row.id}
+                {row.name}
               </span>
               {row.auth !== null && (
-                <span className={`exclave-auth exclave-auth-${row.auth.level}`}>{row.auth.text}</span>
+                <span className={`exclave-auth exclave-auth-${row.auth.level}`}>
+                  <TimedText line={row.auth.text} />
+                </span>
               )}
               {row.probes !== null && (
                 <span className={`exclave-auth exclave-auth-${row.probes.level}`}>{row.probes.text}</span>

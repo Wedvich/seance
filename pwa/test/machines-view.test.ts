@@ -414,7 +414,10 @@ describe("deriveMachines", () => {
         exclaves: [exclave("default", ACCOUNT), exclave("work", "org-2:acct-bbbbbbbb-2222"), exclave("soon", ACCOUNT)],
         status: { at: S - 10, scan: 1, ...auth },
       });
-    const rows = (m: Machine) => deriveMachines([m], NOW, NO_LEADER).cards[0]?.signIns.map((row) => row.auth);
+    const rows = (m: Machine) =>
+      deriveMachines([m], NOW, NO_LEADER).cards[0]?.signIns.map((row) =>
+        row.auth === null ? null : { text: plain(row.auth.text), level: row.auth.level },
+      );
     const at = (ms: number): number => Math.round((NOW + ms) / 1000);
     const HOUR = 3_600_000;
 
@@ -432,6 +435,9 @@ describe("deriveMachines", () => {
       expect(rows(withAuth({ ae: [[1, at(10 * 60_000)]] }))?.[1]?.text).toBe("login expires in 1h");
       expect(rows(withAuth({ ae: [[1, at(-5_000)]] }))?.[1]).toEqual({ text: "needs /login", level: "err" });
       expect(rows(withAuth({ ae: [[1, at(AUTH_EXPIRING_MS)]] }))?.[1]?.text).toBe("login expires in 3d");
+      // The time keeps its instant, for the hover's timestamp.
+      const expiring = deriveMachines([withAuth({ ae: [[1, at(5 * HOUR)]] })], NOW, NO_LEADER).cards[0]?.signIns[1];
+      expect(expiring?.auth?.text).toEqual(["login expires ", { text: "in 5h", at: at(5 * HOUR) * 1000 }]);
     });
 
     test("unread, no capability, an asleep machine and a stale status say nothing, never a false ok or a false lapse", () => {
@@ -606,6 +612,8 @@ describe("deriveMachines", () => {
       ["work", "acct acct-bbb"],
     ]);
     expect(cards[0]?.signIns.map((row) => row.account)).toEqual(["personal", "client"]);
+    // The row is named as the account cards title it, not by its exclave.
+    expect(cards[0]?.signIns.map((row) => row.name)).toEqual(["personal", "client"]);
     expect(accountDisplayName(knownAccounts([named]), ACCOUNT, aliases)).toBe("personal");
     expect(
       accountDisplayName(knownAccounts([named]), "org-3:unseen-account", { "org-3:unseen-account": "ghost" }),
@@ -1016,6 +1024,7 @@ describe("an agent login", () => {
         id: "Codex",
         agent: { kind: "codex", name: "Codex" },
         account: "me@example.com",
+        name: "me@example.com",
         sessions: null,
         auth: null,
         probes: null,
@@ -1028,20 +1037,21 @@ describe("an agent login", () => {
     });
 
     test("expired, signed out, unidentified and blocked each say so, with the verb that fixes a sign-in", () => {
-      expect(rowOf({ lx: [0] })?.auth).toEqual({ text: "expired: run seance codex login", level: "err" });
+      expect(rowOf({ lx: [0] })?.auth).toEqual({ text: ["expired: run seance codex login"], level: "err" });
       expect(rowOf({}, login({ accountId: null, authOk: false }))).toMatchObject({
         account: "not signed in",
-        auth: { text: "run seance codex login", level: "warn" },
+        name: "Codex",
+        auth: { text: ["run seance codex login"], level: "warn" },
       });
       expect(rowOf({}, login({ accountId: null, authOk: false, ownerHome: true }))?.auth).toEqual({
-        text: "signed in to codex, not to Séance's home: run seance codex login",
+        text: ["signed in to codex, not to Séance's home: run seance codex login"],
         level: "warn",
       });
       expect(rowOf({}, login({ accountId: null }))).toMatchObject({
         account: "signed in",
-        auth: { text: "account not identified", level: "warn" },
+        auth: { text: ["account not identified"], level: "warn" },
       });
-      expect(rowOf({ lb: [0] })?.auth).toEqual({ text: "included usage blocked", level: "err" });
+      expect(rowOf({ lb: [0] })?.auth).toEqual({ text: ["included usage blocked"], level: "err" });
     });
 
     test("an asleep machine's login says nothing, as its exclaves do", () => {
