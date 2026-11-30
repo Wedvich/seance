@@ -543,10 +543,10 @@ describe("a task settled by its session's own report", () => {
     expect(queuedBody(reported)).toBe("Its session reported it done.");
   });
 
-  test("a merge that settled nothing says it waits for the report", () => {
+  test("a merge an older leader left unsettled says the session ended unreported", () => {
     const merged = task({ state: "awaiting-merge", merged: true, assignment: at });
     expect(taskHeadline(merged, machines, NOW)).toBe(
-      "Merged on Mac · default — waiting for its session to report it done.",
+      "Merged on Mac · default — its session ended without reporting done.",
     );
     expect(queuedBody(merged)).toContain("mark it done if the work is finished");
     // The ordinary awaiting-merge words are untouched.

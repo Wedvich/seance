@@ -395,8 +395,9 @@ function headlineOf(
         ? `Lost${place} — its machine stopped answering.`
         : timed`Lost${place} — its machine went away ${seen(task.absentSince, now)}.`;
     case "awaiting-merge":
-      // Under `until: "reported"` the merge settles nothing: only the session's own report does.
-      if (task.merged === true) return `Merged${place} — waiting for its session to report it done.`;
+      // A leader since 2026-11-30 settles this `done` by `merged`; an older one leaves it waiting on a report its
+      // ended session can no longer send, which only mark-done ends.
+      if (task.merged === true) return `Merged${place} — its session ended without reporting done.`;
       return `Its session ended${place} — waiting for the PR to merge.`;
     case "done":
       // `leftRunning` is "marked by hand" only for `manual`: the leader settles a merged PR whose session it never stopped.
