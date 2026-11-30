@@ -41,6 +41,7 @@ import {
   type DrainStuck,
   type SessionEntry,
   type ArchiveTableStatus,
+  type CustodianClosedRound,
   type CustodianState,
   type ArchivistEntry,
   type ExclaveInfo,
@@ -291,6 +292,12 @@ export interface CustodianRow {
   readonly ended: Timed | null;
   /** "closed 3 · nudged 1", or "nothing closed"; null with no counts. */
   readonly counts: string | null;
+  /**
+   * The counts' tip: null unless the round closed any on a machine advertising `custodianClosed`. `names` is one per
+   * line, null until the machine's last `sessions` read carried the round the counts are (`custodianClosed.end` in
+   * the second of `cu.e`): the tip then asks for a read.
+   */
+  readonly closed: { readonly names: string | null } | null;
   /** The running round's claude.ai page; null unless it is running and its id passes `isRemoteSessionId` here too. */
   readonly link: string | null;
   /** `failing`: the warn colour. */
@@ -300,10 +307,41 @@ export interface CustodianRow {
 /** An origin constant, never from a status: the id spliced after it passed `isRemoteSessionId` (`session_` and base62 only). */
 const CLAUDE_CODE_URL = "https://claude.ai/code/";
 
-export function custodianRow(machine: Machine, status: MachineStatus | undefined, now: number): CustodianRow | null {
+/**
+ * The names a round's closed sessions go by: a task's as its Work row named it (`owner.label`, else its title) when the
+ * queue holds it, else the name the daemon kept from just before the close.
+ */
+function closedNames(round: CustodianClosedRound, closedCount: number, tasks: readonly Task[] | null): string {
+  const names = round.sessions.map((session) => {
+    const task = session.taskId === undefined ? undefined : tasks?.find((t) => t.id === session.taskId);
+    if (task === undefined) return session.name;
+    return displayName(joinSessionTags(undefined, taskTagEntries(task.spec, task.createdAt)), task.spec, session.name)
+      .text;
+  });
+  const more = closedCount - names.length;
+  return [...names, ...(more > 0 ? [`and ${more} more`] : [])].join("\n");
+}
+
+/** What names the closed sessions: the machine's last `sessions` read's round and the queue's tasks. */
+interface ClosedInputs {
+  readonly round: CustodianClosedRound | null;
+  readonly tasks: readonly Task[] | null;
+}
+
+const NO_CLOSED: ClosedInputs = { round: null, tasks: null };
+
+export function custodianRow(
+  machine: Machine,
+  status: MachineStatus | undefined,
+  now: number,
+  of: ClosedInputs = NO_CLOSED,
+): CustodianRow | null {
   if (machine.capabilities?.includes(CAPABILITIES.custodian) !== true) return null;
+  const { round } = of;
   const cu = custodianOf(status);
-  if (cu === null) return { state: null, paused: false, ended: null, counts: null, link: null, warn: false };
+  if (cu === null) {
+    return { state: null, paused: false, ended: null, counts: null, closed: null, link: null, warn: false };
+  }
   const [closed, nudged, flagged] = cu.n ?? [];
   const parts =
     closed === undefined
@@ -314,6 +352,18 @@ export function custodianRow(machine: Machine, status: MachineStatus | undefined
     paused: cu.s === "paused" || cu.p === true,
     ended: cu.e === undefined ? timed`no round yet` : timed`last round ended ${seen(cu.e * 1000, now)}`,
     counts: parts.length === 0 ? null : parts.join(" · ") === "closed 0" ? "nothing closed" : parts.join(" · "),
+    closed:
+      closed === undefined || closed === 0 || machine.capabilities?.includes(CAPABILITIES.custodianClosed) !== true
+        ? null
+        : {
+            names:
+              round === null || Math.floor(round.end / 1000) !== cu.e
+                ? null
+                : // Closes it kept no name for: a round a restarted daemon adopted, or one logged before names were.
+                  round.sessions.length === 0
+                  ? "Names not kept for this round"
+                  : closedNames(round, closed, of.tasks),
+          },
     link: cu.s === "running" && isRemoteSessionId(cu.rc) ? `${CLAUDE_CODE_URL}${cu.rc}` : null,
     warn: cu.s === "failing",
   };
@@ -364,7 +414,12 @@ export interface DrainInputs {
   /** The queue read's tasks; null while unread. */
   readonly tasks: readonly Task[] | null;
   /** Per machine, its `sessions` read; "unknown" when it did not answer. */
-  readonly sessions: Readonly<Record<string, { readonly sessions: readonly SessionEntry[] } | "unknown">>;
+  readonly sessions: Readonly<
+    Record<
+      string,
+      { readonly sessions: readonly SessionEntry[]; readonly closed?: CustodianClosedRound | null } | "unknown"
+    >
+  >;
   /** The queue read's `idle`: tasks released for sitting at their prompt, lagging the turn's end by 10 minutes. */
   readonly idle?: readonly string[];
 }
@@ -826,10 +881,15 @@ function machineCard(
     drainActions: drainActions(machine, canClose && canDrain, now),
     drain: drainRow(machine, drains),
     // Asleep, the seat reports nothing a reader can act on: the row would only ever say `no report yet`.
-    custodian: machine.connected ? custodianRow(machine, status, now) : null,
+    custodian: machine.connected ? custodianRow(machine, status, now, closedOf(drains, machine.deviceId)) : null,
     custodianControls: machine.connected && machine.capabilities?.includes(CAPABILITIES.custodian) === true,
     sessions: sessionsOfCard(machine, drains, relayOpen, now),
   };
+}
+
+function closedOf(inputs: DrainInputs, deviceId: string): ClosedInputs {
+  const read = inputs.sessions[deviceId];
+  return { round: read === undefined || read === "unknown" ? null : (read.closed ?? null), tasks: inputs.tasks };
 }
 
 function sessionsOfCard(

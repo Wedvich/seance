@@ -1,9 +1,12 @@
 import type { CustodianAudit } from "./audit.ts";
 import {
+  CUSTODIAN_CLOSED_MAX,
   isRemoteSessionId,
   quotaPressure,
   quotaWindows,
   windowAppliesTo,
+  type CustodianClosedRound,
+  type CustodianClosedSession,
   type CustodianStatus,
   type QuotaReading,
 } from "@seance/shared";
@@ -359,6 +362,10 @@ export interface CustodianSeat {
   readonly countWorktree: (kind: "removed" | "kept") => void;
   /** A flag for the round: one the `flag` verb took as new, or the daemon's own after a close kept a worktree. */
   readonly countFlagged: () => void;
+  /** A session the round's `close` closed, by name: kept with the counts, the first `CUSTODIAN_CLOSED_MAX` only. */
+  readonly noteClosed: (session: CustodianClosedSession) => void;
+  /** The last logged round's closed sessions, null with no logged round: what the app's `sessions` reply carries. */
+  readonly lastClosed: () => CustodianClosedRound | null;
   /** The round's `done` was accepted: its verbs are refused `round_done`. */
   readonly isDone: () => boolean;
   /**
@@ -378,6 +385,8 @@ export function createCustodianSeat(d: SeatDeps): CustodianSeat {
   let timer: ReturnType<typeof setInterval> | null = null;
   let busy = false;
   let counts = emptyCounts();
+  let closed: readonly CustodianClosedSession[] = [];
+  const closedOf = (): Pick<RoundEntry, "closed"> => (closed.length === 0 ? {} : { closed });
   // False for a round this process adopted: its verbs before the restart are not in `counts`, so a verbless early end
   // proves nothing about its start.
   let countsKnown = true;
@@ -500,6 +509,7 @@ export function createCustodianSeat(d: SeatDeps): CustodianSeat {
         outcome: reason === "done" ? "healthy" : "failed",
         reason,
         counts: reason === "done" ? countedVerb(counts, "done", true) : counts,
+        ...closedOf(),
       })
       .catch((err: unknown) => d.warn(`custodian: writing the round log failed: ${String(err)}`));
     if (reason === "done") healthy();
@@ -578,6 +588,7 @@ export function createCustodianSeat(d: SeatDeps): CustodianSeat {
     });
     let launched: { readonly pane: string; readonly tmpDir: string };
     counts = emptyCounts();
+    closed = [];
     countsKnown = true;
     try {
       launched = await d.launch(exclave, async (tmpDir) => {
@@ -814,6 +825,11 @@ export function createCustodianSeat(d: SeatDeps): CustodianSeat {
     countFlagged: (): void => {
       counts = { ...counts, flagged: counts.flagged + 1 };
     },
+    noteClosed: (session): void => {
+      if (closed.length < CUSTODIAN_CLOSED_MAX) closed = [...closed, session];
+    },
+    lastClosed: (): CustodianClosedRound | null =>
+      lastRound === undefined ? null : { end: lastRound.end, sessions: lastRound.closed ?? [] },
     isDone: (): boolean => d.record().round?.done === true,
     done: (summary) =>
       serially(async () => {
@@ -834,6 +850,7 @@ export function createCustodianSeat(d: SeatDeps): CustodianSeat {
             reason: "done",
             counts: countedVerb(counts, "done", true),
             summary,
+            ...closedOf(),
           })
           .catch((err: unknown) => d.warn(`custodian: writing the round log failed: ${String(err)}`));
         healthy();

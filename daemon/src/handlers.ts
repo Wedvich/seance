@@ -10,6 +10,7 @@ import type {
   MetricsSeries,
   PassCloseResponse,
   AvailabilityResponse,
+  CustodianClosedRound,
   CustodianRequest,
   CustodianResponse,
   DeliverMessageResponse,
@@ -141,6 +142,8 @@ export interface HandlerContext {
    * op answers `unsupported`. Audits through the given trail; throws when a control file cannot be written.
    */
   readonly custodian?: CustodianControl;
+  /** The custodian's last round's closed sessions by name (`SessionsResponse.custodianClosed`); absent or null, none. */
+  readonly custodianClosed?: () => CustodianClosedRound | null;
 }
 
 export interface CustodianControl {
@@ -1033,14 +1036,28 @@ async function auditRequest(ctx: HandlerContext, origin: SpawnOrigin, op: string
  * dying after was listed alive. Harvested first instead, a pane dying between
  * the two reads would be in neither — the leader would settle it `done`.
  */
-async function listSessions(ctx: HandlerContext, scheduler: boolean): Promise<SessionsResponse> {
+/** Who a `sessions` reply is for: only an app sealed on the relay leg is the owner's app (or a PSK holder's). */
+function sessionsReader(from: string | undefined, origin: SpawnOrigin): "scheduler" | "app" | "local" {
+  if (from === SCHEDULER_ID) return "scheduler";
+  return origin === "relay" && from === APP_ID ? "app" : "local";
+}
+
+async function listSessions(ctx: HandlerContext, reader: "scheduler" | "app" | "local"): Promise<SessionsResponse> {
+  const scheduler = reader === "scheduler";
   if (scheduler) await ctx.tasks?.settled();
   const sessions = await ctx.backend.sessions(ctx.getRepos());
   await ctx.tasks?.harvestExits?.();
   const at = Date.now();
   // Tags and `live` never on a scheduler-sealed reply: the leader has no use for them, and they would reach no one
-  // else through it.
-  if (!scheduler) return { sessions: await withTags(ctx.conversations, sessions), at };
+  // else through it. The custodian's closed names only to an app on the relay leg: the local socket serves sessions.
+  if (!scheduler) {
+    const closed = reader === "app" ? (ctx.custodianClosed?.() ?? null) : null;
+    return {
+      sessions: await withTags(ctx.conversations, sessions),
+      at,
+      ...(closed === null ? {} : { custodianClosed: closed }),
+    };
+  }
   if (ctx.tasks === undefined) return { sessions, at };
   const { ended, ledgerSince, interrupted } = ctx.tasks.report(new Set(sessions.flatMap((s) => s.taskId ?? [])));
   const base: SessionsResponse = {
@@ -1142,7 +1159,7 @@ export function createLocalOps(ctx: HandlerContext, origin: SpawnOrigin): LocalO
   };
   return {
     // Every caller of these is the scheduler: `termFleet` in `leader-adapters.ts` is the only one.
-    sessions: () => run("sessions", crypto.randomUUID(), () => listSessions(ctx, true)),
+    sessions: () => run("sessions", crypto.randomUUID(), () => listSessions(ctx, "scheduler")),
     spawn: (payload) => {
       const taskId = isRecord(payload) && isTaskId(payload["taskId"]) ? payload["taskId"] : crypto.randomUUID();
       // The reply is a return value here: handed over once the handler is done.
@@ -1208,7 +1225,7 @@ export function createHandler(
     const answer = async (): Promise<{ readonly payload: unknown } | null> => {
       switch (plain.op) {
         case "sessions":
-          return { payload: await listSessions(ctx, from === SCHEDULER_ID) };
+          return { payload: await listSessions(ctx, sessionsReader(from, origin)) };
         case "spawn":
           return { payload: await handleSpawn(ctx, audit, plain.payload, from === SCHEDULER_ID, replied) };
         case "despawn":

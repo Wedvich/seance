@@ -31,6 +31,7 @@ import { RelayDot } from "./relay-dot.tsx";
 import { Seg } from "./seg.tsx";
 import { Sheet } from "./sheet.tsx";
 import { TimedText } from "./timed.tsx";
+import { hideTip, showTip, tipHeldBy } from "../tooltip.ts";
 
 const TARGET_LABELS: Record<HistoryTarget["kind"], string> = { machine: "Load and disk", account: "Quota" };
 
@@ -100,6 +101,8 @@ export function MachinesScreen(props: {
   onReadDrain: (deviceId: string) => void;
   /** Opens the Work screen on a session's row (`sessionRowId`), where Close is: a drain row's "Not a task" line. */
   onOpenSession: (row: string) => void;
+  /** The custodian counts' tip has no names for the round it shows: reads the machine's sessions for them. */
+  onReadClosedNames: (deviceId: string) => void;
   onShowHistory: (target: HistoryTarget, range?: HistoryRange) => void;
   onHideHistory: () => void;
   onOpenRename: (accountId: string) => void;
@@ -126,6 +129,7 @@ export function MachinesScreen(props: {
     drainSheet,
     onReadDrain,
     onOpenSession,
+    onReadClosedNames,
     onShowHistory,
     onHideHistory,
     onOpenRename,
@@ -178,6 +182,7 @@ export function MachinesScreen(props: {
               setClosing({ deviceId: card.deviceId, act });
             }}
             onOpenSession={onOpenSession}
+            onReadClosedNames={() => onReadClosedNames(card.deviceId)}
           />
         ))}
         {archivist !== null && <ArchivistCardView card={archivist} />}
@@ -238,6 +243,7 @@ function MachineCardView(props: {
   /** Drain or Drain now on a closed machine: asks for confirmation first. */
   onDrain: (act: DrainAction) => void;
   onOpenSession: (row: string) => void;
+  onReadClosedNames: () => void;
 }): JSX.Element {
   const {
     card,
@@ -251,6 +257,7 @@ function MachineCardView(props: {
     onToggleOpen,
     onDrain,
     onOpenSession,
+    onReadClosedNames,
   } = props;
   // The asked state shows while the request is out and until the status agrees, so neither the switch nor the badge bounces back.
   const here = availability[card.deviceId] ?? null;
@@ -386,7 +393,9 @@ function MachineCardView(props: {
         </p>
       )}
       {custodianState.roundRequested && <p className="fleet-note">Round requested</p>}
-      {card.custodian !== null && <CustodianLine row={card.custodian} paused={custodianState.paused} />}
+      {card.custodian !== null && (
+        <CustodianLine row={card.custodian} paused={custodianState.paused} onReadClosedNames={onReadClosedNames} />
+      )}
       {card.note !== null && <p className="fleet-note">{card.note}</p>}
       {card.updateNote !== null && (
         <p className="fleet-note fleet-warn">
@@ -1035,12 +1044,64 @@ function custodianWord(state: CustodianRow["state"], paused: boolean): string {
   return state === "idle" ? CUSTODIAN_STATE_WORDS.paused : `${CUSTODIAN_STATE_WORDS[state]}, paused`;
 }
 
+const READING_NAMES = "Reading names…";
+
+/**
+ * The counts, naming the round's closed sessions in a tip: on hover with a mouse, and on a tap or focus, since a phone
+ * has no hover. With no names for the round yet it asks for a read and shows them once they land, if still held.
+ */
+function ClosedCounts(props: { counts: string; names: string | null; onRead: () => void }): JSX.Element {
+  const { counts, names, onRead } = props;
+  const node = useRef<HTMLSpanElement>(null);
+  const text = names ?? READING_NAMES;
+  useEffect(() => {
+    if (node.current !== null && tipHeldBy(node.current)) showTip(node.current, text);
+  }, [text]);
+  // A card that leaves while its tip is up gets no pointerleave to take it down.
+  useEffect(
+    () => () => {
+      if (node.current !== null) hideTip(node.current);
+    },
+    [],
+  );
+  const show = (anchor: Element): void => {
+    if (names === null) onRead();
+    showTip(anchor, text);
+  };
+  return (
+    <span
+      ref={node}
+      className="has-tip"
+      tabIndex={0}
+      onPointerEnter={(event) => {
+        if (event.pointerType === "mouse") show(event.currentTarget);
+      }}
+      onPointerLeave={(event) => {
+        if (event.pointerType === "mouse") hideTip(event.currentTarget);
+      }}
+      onClick={(event) => show(event.currentTarget)}
+      onFocus={(event) => show(event.currentTarget)}
+      onBlur={(event) => hideTip(event.currentTarget)}
+    >
+      {counts}
+    </span>
+  );
+}
+
 /**
  * Each part is one unbreakable span, so a narrow card wraps between parts, never inside one. The ` · ` leads each
  * later part inside its span (it wraps with its part), and a text space between the spans keeps `textContent` and
  * screen readers from running the words together; flex layout ignores that whitespace.
  */
-function CustodianLine({ row, paused }: { readonly row: CustodianRow; readonly paused: boolean }): JSX.Element {
+function CustodianLine({
+  row,
+  paused,
+  onReadClosedNames,
+}: {
+  readonly row: CustodianRow;
+  readonly paused: boolean;
+  readonly onReadClosedNames: () => void;
+}): JSX.Element {
   return (
     <p className={`fleet-note custodian-row${row.warn ? " fleet-warn" : ""}`}>
       <span>Custodian · {custodianWord(row.state, paused)}</span>
@@ -1055,7 +1116,14 @@ function CustodianLine({ row, paused }: { readonly row: CustodianRow; readonly p
       {row.counts !== null && (
         <>
           {" "}
-          <span>· {row.counts}</span>
+          <span>
+            ·{" "}
+            {row.closed === null ? (
+              row.counts
+            ) : (
+              <ClosedCounts counts={row.counts} names={row.closed.names} onRead={onReadClosedNames} />
+            )}
+          </span>
         </>
       )}
       {row.link !== null && (

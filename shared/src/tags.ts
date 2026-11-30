@@ -1,6 +1,9 @@
-import { httpsUrl, isRecord, isRemoteSessionId } from "./parse.ts";
+import { httpsUrl, isRecord, isRemoteSessionId, isTaskId } from "./parse.ts";
 import {
+  CUSTODIAN_CLOSED_MAX,
   SESSION_TAG_ERROR_CODES,
+  type CustodianClosedRound,
+  type CustodianClosedSession,
   TASK_REQUEST_LIMITS,
   type LinearLink,
   type SessionTagRequest,
@@ -359,6 +362,29 @@ export function displayName(
   const self = joined["self.name"]?.value;
   if (self !== undefined) return { text: self, source: "self" };
   return { text: displayLine(window), source: "window" };
+}
+
+const CLOSED_SOURCES = ["owner", "self", "window"] as const;
+
+/**
+ * `SessionsResponse.custodianClosed` off the wire: null when absent or not a round; an entry it cannot read, or one
+ * past `CUSTODIAN_CLOSED_MAX`, is dropped, never the list. The name passes `displayLine` again: it is display text from
+ * another machine.
+ */
+export function parseCustodianClosed(raw: unknown): CustodianClosedRound | null {
+  if (!isRecord(raw) || !Array.isArray(raw["sessions"])) return null;
+  const end = raw["end"];
+  if (typeof end !== "number" || !Number.isSafeInteger(end) || end < 0) return null;
+  const sessions = raw["sessions"].slice(0, CUSTODIAN_CLOSED_MAX).flatMap((item: unknown): CustodianClosedSession[] => {
+    if (!isRecord(item) || typeof item["name"] !== "string") return [];
+    const source = CLOSED_SOURCES.find((s) => s === item["source"]);
+    const name = displayLine(item["name"]);
+    if (source === undefined || name === "") return [];
+    const taskId = item["taskId"];
+    if (taskId !== undefined && !isTaskId(taskId)) return [];
+    return [{ ...(taskId === undefined ? {} : { taskId }), name, source }];
+  });
+  return { end, sessions };
 }
 
 /** The namespaces a task's record holds, each with its own `TASK_TAG_BUDGET`. */

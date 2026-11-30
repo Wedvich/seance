@@ -861,6 +861,7 @@ describe("the verbs, over the round's own socket, from the round's own pane", ()
         count: (verb, ok) => r.seat.count(verb, ok),
         countWorktree: (kind) => r.seat.countWorktree(kind),
         countFlagged: () => r.seat.countFlagged(),
+        noteClosed: (closed) => r.seat.noteClosed(closed),
         done: (summary) => r.seat.done(summary),
         isDone: () => r.seat.isDone(),
       },

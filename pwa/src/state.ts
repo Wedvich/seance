@@ -21,6 +21,7 @@ import {
   type MetricsSeries,
   type PauseHold,
   type Decision,
+  type CustodianClosedRound,
   type SessionEntry,
   type Task,
   type TaskDep,
@@ -334,6 +335,8 @@ export interface PersistedForm {
 export interface SessionsView {
   readonly sessions: readonly SessionEntry[];
   readonly at: number;
+  /** The custodian's last round's closed sessions by name (`parseCustodianClosed`); null when the reply had none. */
+  readonly closed: CustodianClosedRound | null;
 }
 
 /**

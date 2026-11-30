@@ -2,7 +2,13 @@ import { describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { CustodianStatus, ExclaveInfo, MachineStatus, QuotaReading } from "@seance/shared";
+import {
+  CUSTODIAN_CLOSED_MAX,
+  type CustodianStatus,
+  type ExclaveInfo,
+  type MachineStatus,
+  type QuotaReading,
+} from "@seance/shared";
 import { CUSTODIAN_DEFAULTS } from "./config.ts";
 import {
   createCustodianSeat,
@@ -997,6 +1003,18 @@ describe("the round's verbs reach the seat", () => {
     expect(r.log).toContain("end %1 done");
     expect(r.rounds).toHaveLength(1);
     expect(r.state.record).toEqual({ lastEndedAt: NOW + 1_000 });
+    r.seat.stop();
+  });
+
+  test("the closed sessions' names go into the round's line, capped, and lastClosed reads the last logged round", async () => {
+    const r = await started();
+    expect(r.seat.lastClosed()).toBeNull();
+    for (let i = 0; i < CUSTODIAN_CLOSED_MAX + 2; i++) r.seat.noteClosed({ name: `s${i}`, source: "window" });
+    expect(await r.seat.done("closed them")).toBe("ok");
+    const closed = r.rounds[0]?.closed ?? [];
+    expect(closed).toHaveLength(CUSTODIAN_CLOSED_MAX);
+    expect(closed[0]).toEqual({ name: "s0", source: "window" });
+    expect(r.seat.lastClosed()).toEqual({ end: r.rounds[0]?.end ?? -1, sessions: closed });
     r.seat.stop();
   });
 

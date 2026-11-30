@@ -365,6 +365,19 @@ async function sessionsOf(
   return reply?.payload as SessionsResponse;
 }
 
+describe("the custodian's closed names on sessions", () => {
+  test("only an app on the relay leg gets them, never the scheduler or the local socket", async () => {
+    const closed = { end: 5_000, sessions: [{ taskId: "t-1", name: "work", source: "window" as const }] };
+    const named = { ...ctx, custodianClosed: () => closed };
+    expect((await sessionsOf(createHandler(named), APP_ID)).custodianClosed).toEqual(closed);
+    expect((await sessionsOf(createHandler(named))).custodianClosed).toBeUndefined();
+    expect((await sessionsOf(createHandler(named, "local"), APP_ID)).custodianClosed).toBeUndefined();
+    expect((await sessionsOf(createHandler(named, "local"), null)).custodianClosed).toBeUndefined();
+    const none = { ...ctx, custodianClosed: () => null };
+    expect(await sessionsOf(createHandler(none), APP_ID)).not.toHaveProperty("custodianClosed");
+  });
+});
+
 describe("a task's launch is recorded before it runs", () => {
   test("on the ledger as the spawn runs; listed in `ended` once no session carries it, beside the ledger's since", async () => {
     const ledger = LaunchLedger.memory(() => 1_000);

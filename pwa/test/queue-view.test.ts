@@ -469,6 +469,7 @@ describe("deriveQueue", () => {
           sessions: sessions ?? {
             [placedAt.deviceId]: {
               at: NOW,
+              closed: null,
               sessions: [
                 {
                   id: "%1",
@@ -1800,7 +1801,7 @@ describe("sessions on the queue screen", () => {
     ...extra,
   });
   const read = (entries: readonly SessionEntry[], deviceId = "dev-a"): AppState["sessions"] => ({
-    [deviceId]: { at: NOW, sessions: entries },
+    [deviceId]: { at: NOW, sessions: entries, closed: null },
   });
   const viewOf = (
     tasks: readonly Task[] | null,

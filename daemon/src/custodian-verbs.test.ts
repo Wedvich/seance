@@ -5,7 +5,7 @@ import { join } from "node:path";
 import type { CustodianAudit } from "./audit.ts";
 import { DespawnFailure } from "./backend.ts";
 import { CUSTODIAN_DEFAULTS } from "./config.ts";
-import { MESSAGE_PUSH_MAX, type CustodianEvent } from "@seance/shared";
+import { MESSAGE_PUSH_MAX, type CustodianClosedSession, type CustodianEvent, type SessionTag } from "@seance/shared";
 import type { CloseRefusal, CustodianReply, CustodianReplyCode, KeptWhy, PrView } from "./custodian-frame.ts";
 import { createCustodianFlags, type CustodianFlags } from "./custodian-flags.ts";
 import {
@@ -164,6 +164,8 @@ interface Rig {
   readonly warnings: string[];
   readonly calls: string[];
   readonly counts: string[];
+  /** The sessions a close named to the seat, in order. */
+  readonly closed: CustodianClosedSession[];
   /** What the verbs handed the leader, in order. */
   readonly events: CustodianEvent[];
   readonly flags: CustodianFlags;
@@ -221,6 +223,7 @@ function rig(over: Partial<CustodianVerbDeps> = {}, notesName = "notes.md"): Rig
   const warnings: string[] = [];
   const calls: string[] = [];
   const counts: string[] = [];
+  const closed: CustodianClosedSession[] = [];
   const events: CustodianEvent[] = [];
   // The real store on a real file: it is this package's own code, and the file is the boundary.
   flagFiles += 1;
@@ -328,6 +331,7 @@ function rig(over: Partial<CustodianVerbDeps> = {}, notesName = "notes.md"): Rig
       count: (verb, ok) => counts.push(`${verb} ${ok ? "ok" : "refused"}`),
       countWorktree: (kind) => counts.push(`worktree ${kind}`),
       countFlagged: () => counts.push("flagged"),
+      noteClosed: (session) => closed.push(session),
       done: () => Promise.resolve(state.doneAnswer),
       isDone: () => state.done,
     },
@@ -342,7 +346,7 @@ function rig(over: Partial<CustodianVerbDeps> = {}, notesName = "notes.md"): Rig
     warn: (line) => warnings.push(line),
     ...over,
   };
-  return { verbs: createCustodianVerbs(deps), lines, warnings, calls, counts, events, flags, state };
+  return { verbs: createCustodianVerbs(deps), lines, warnings, calls, counts, closed, events, flags, state };
 }
 
 const close = (pane = "%1"): unknown => ({ v: 1, kind: "custodian", verb: "close", pane });
@@ -681,6 +685,20 @@ describe("close", () => {
     expect(r.calls).toEqual(["despawn %1"]);
     expect(r.lines).toEqual(["close %1 t-1 exited"]);
     expect(r.counts).toEqual(["close ok"]);
+    expect(r.closed).toEqual([{ taskId: "t-1", name: "work", source: "window" }]);
+  });
+
+  test("a close names the session for the owner's app from the tags it held before the close", async () => {
+    const at = NOW - 1_000;
+    const owner: SessionTag = { value: "Billing fix", scope: "conversation", at };
+    const self: SessionTag = { value: "billing", scope: "process", at };
+    const label = rig({ sessionTags: () => ({ "owner.label": owner, "self.name": self }) });
+    label.state.panes = [info({ taskId: null })];
+    expect(await label.verbs.handle(close(), process.pid)).toMatchObject({ ok: true, outcome: "exited" });
+    expect(label.closed).toEqual([{ name: "Billing fix", source: "owner" }]);
+    const named = rig({ sessionTags: () => ({ "self.name": self }) });
+    expect(await named.verbs.handle(close(), process.pid)).toMatchObject({ ok: true });
+    expect(named.closed).toEqual([{ taskId: "t-1", name: "billing", source: "self" }]);
   });
 
   test("each refusal is the verdict's and acts on nothing", async () => {
@@ -696,6 +714,7 @@ describe("close", () => {
       expect(await r.verbs.handle(close(), process.pid)).toEqual({ ok: false, code });
       expect(r.calls).toEqual([]);
       expect(r.counts).toEqual(["close refused"]);
+      expect(r.closed).toEqual([]);
     }
   });
 
@@ -955,6 +974,7 @@ describe("done", () => {
         count: () => {},
         countWorktree: () => {},
         countFlagged: () => {},
+        noteClosed: () => {},
         done: () => Promise.reject(new Error("must not be asked")),
         isDone: () => false,
       },

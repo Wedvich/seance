@@ -4042,6 +4042,19 @@
   }
 }
 
+/* Tapped as well as hovered, so its underline always shows: a phone has no hover to find it by. */
+.has-tip {
+  border-radius: 3px;
+  cursor: help;
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+}
+
+.has-tip:hover,
+.has-tip:focus-visible {
+  color: var(--fg);
+}
+
 /* Top-layer popover; `left` and `top` are set from the anchor on open.
    base.css's reduced-motion rule clamps the transitions to an instant. */
 .tip {
@@ -4060,7 +4073,9 @@
   font-weight: 500;
   font-variant-numeric: tabular-nums;
   line-height: 1.4;
-  white-space: nowrap;
+  /* One line per `\n` (the custodian's closed names); a single line wraps only past the cap. */
+  max-width: min(28rem, calc(100vw - 32px));
+  white-space: pre-line;
   pointer-events: none;
   opacity: 0;
   transform: translateY(var(--tip-slide));

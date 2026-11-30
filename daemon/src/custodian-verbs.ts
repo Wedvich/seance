@@ -1,14 +1,18 @@
 import { mkdir } from "node:fs/promises";
 import { dirname } from "node:path";
 import {
+  displayName,
   FLAG_NOTE_MAX,
   isFlagNote,
   isFlagReason,
   isTaskId,
+  joinSessionTags,
   MESSAGE_PUSH_MAX,
   parseGithubPr,
+  type CustodianClosedSession,
   type CustodianEvent,
   type FlagReason,
+  type SessionTag,
 } from "@seance/shared";
 import type { CustodianAudit } from "./audit.ts";
 import { DespawnFailure, type SessionBackend } from "./backend.ts";
@@ -77,6 +81,22 @@ export interface CloseVerdictInput {
   readonly heldOpen: boolean;
   readonly now: number;
   readonly closeAfterMs: number;
+}
+
+/**
+ * A closed session's name for the owner's app (`SessionsResponse.custodianClosed`): the one its live row showed bar the
+ * task's title, which the app reads from the task itself by `taskId`.
+ */
+export function closedName(
+  info: Pick<PaneInfo, "taskId" | "windowName">,
+  tags: Readonly<Record<string, SessionTag>> | undefined,
+): CustodianClosedSession {
+  const { text, source } = displayName(joinSessionTags(tags), undefined, info.windowName);
+  return {
+    ...(info.taskId === null ? {} : { taskId: info.taskId }),
+    name: text,
+    source: source === "task" ? "window" : source,
+  };
 }
 
 /**
@@ -208,6 +228,7 @@ export interface VerbSeat {
   readonly countWorktree: (kind: "removed" | "kept") => void;
   /** A flag counted for the round: one a `flag` verb took as new, or one the daemon set after a close kept a worktree. */
   readonly countFlagged: () => void;
+  readonly noteClosed: (session: CustodianClosedSession) => void;
   readonly done: (summary: string) => Promise<"ok" | "too_late" | "no_round">;
   readonly isDone: () => boolean;
 }
@@ -246,6 +267,11 @@ export interface CustodianVerbDeps {
   readonly awaitsWake?: (pane: string, taskId: string | null) => boolean;
   /** Its live session asked to be left open (`KeepOpen.holds`); absent, none did. */
   readonly heldOpen?: (pane: string) => boolean;
+  /**
+   * The pane's session tags as an app's `sessions` joins them (`Conversations.tagsFor`): a close names the session
+   * from them for the owner's app before they go with it. Absent, the window names it.
+   */
+  readonly sessionTags?: (pane: string) => Readonly<Record<string, SessionTag>> | undefined;
   readonly tasks: Pick<EndedTasks, "worktree" | "prUrl" | "closing" | "harvestExits" | "launchedAt">;
   readonly worktree: WorktreeRule;
   readonly despawn: NonNullable<SessionBackend["despawn"]>;
@@ -597,9 +623,12 @@ export function createCustodianVerbs(deps: CustodianVerbDeps): CustodianVerbs {
           return await refuseClose(pane, info.taskId, again);
         }
       }
+      // Before the act: the despawn ends the process whose tags name it.
+      const named = closedName(info, deps.sessionTags?.(pane));
       const act = await actOn(verdict, info);
       if ("refused" in act) return await refuseClose(pane, info.taskId, act.refused);
       await deps.audit.close(pane, info.taskId, act.outcome);
+      deps.seat.noteClosed(named);
       const worktree =
         info.taskId === null
           ? null

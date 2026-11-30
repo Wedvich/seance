@@ -128,6 +128,7 @@ function sessions(count: number): SessionsView {
       path: "/Users/martin/repos/seance",
     })),
     at: NOW,
+    closed: null,
   };
 }
 

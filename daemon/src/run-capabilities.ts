@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import type { CustodianEvent, CustodianStatus, QuotaReading, RepoEntry } from "@seance/shared";
+import type { CustodianClosedRound, CustodianEvent, CustodianStatus, QuotaReading, RepoEntry } from "@seance/shared";
 import { takeRestartRequest, writeAdaptersView } from "./adapter-control.ts";
 import { createAdapterFeed } from "./adapter-feed.ts";
 import { startAdapterHost } from "./adapter-host.ts";
@@ -201,6 +201,8 @@ export interface Started {
   readonly custodianPoke?: () => void;
   /** Whether the seat exists: `starting` while its async checks run, `failed` once they declined. The op reads it, never the file view. */
   readonly custodianHost?: () => CustodianHost;
+  /** The seat's last logged round's closed sessions, for an app's `sessions`, read late by `run.ts`. */
+  readonly custodianClosed?: () => CustodianClosedRound | null;
   /** Session identity and tags, once session events run: an app's `sessions` and `session-tag` read it late (`run.ts`). */
   readonly conversations?: SessionTagsSource & Pick<Conversations, "label">;
   /** Run once the local op socket is up (`run.ts`): what must not start before a session's `seance` can reach it. */
@@ -786,6 +788,7 @@ const custodianSeat: DaemonCapability = (ctx) => {
           untouchable,
           awaitsWake,
           heldOpen,
+          sessionTags: (pane) => conversationsOf.get(ctx)?.tagsFor(pane),
           tasks: ctx.endedTasks,
           readPr: createPrReader({ now: ctx.now }),
           worktree: createWorktreeRule({ tasks: ctx.endedTasks, repos: ctx.repos, listPanes }),
@@ -805,6 +808,7 @@ const custodianSeat: DaemonCapability = (ctx) => {
             count: (verb, ok) => seat?.count(verb, ok),
             countWorktree: (kind) => seat?.countWorktree(kind),
             countFlagged: () => seat?.countFlagged(),
+            noteClosed: (session) => seat?.noteClosed(session),
             done: async (summary) => (await seat?.done(summary)) ?? "no_round",
             isDone: () => seat?.isDone() ?? false,
           },
@@ -1005,6 +1009,7 @@ const custodianSeat: DaemonCapability = (ctx) => {
     // A failed seat has no tick to read the owner's act: re-read the pause for the row.
     custodianPoke: () => (seatFailed ? readFailedControl() : seat?.poke()),
     custodianHost: () => (seatFailed ? "failed" : seat?.ready() === true ? "ready" : "starting"),
+    custodianClosed: () => (seat?.ready() === true ? seat.lastClosed() : null),
   };
 };
 
@@ -1136,6 +1141,7 @@ export interface StartedCapabilities {
   readonly custodianStatus?: (now: number) => CustodianStatus | null;
   readonly custodianPoke?: () => void;
   readonly custodianHost?: () => CustodianHost;
+  readonly custodianClosed?: Started["custodianClosed"];
   readonly conversations?: Started["conversations"];
   readonly local: LocalSurfaces;
   /** Every capability's `afterLocal`, in start order. */
@@ -1163,6 +1169,7 @@ export function startEach<C>(ctx: C, capabilities: readonly ((ctx: C) => Started
     let custodianStatus: Started["custodianStatus"];
     let custodianPoke: Started["custodianPoke"];
     let custodianHost: Started["custodianHost"];
+    let custodianClosed: Started["custodianClosed"];
     let conversations: Started["conversations"];
     for (const capability of capabilities) {
       const entry = capability(ctx);
@@ -1176,6 +1183,7 @@ export function startEach<C>(ctx: C, capabilities: readonly ((ctx: C) => Started
       custodianStatus ??= entry.custodianStatus;
       custodianPoke ??= entry.custodianPoke;
       custodianHost ??= entry.custodianHost;
+      custodianClosed ??= entry.custodianClosed;
       conversations ??= entry.conversations;
     }
     const afterLocal = (): void => {
@@ -1193,6 +1201,7 @@ export function startEach<C>(ctx: C, capabilities: readonly ((ctx: C) => Started
       ...(custodianStatus === undefined ? {} : { custodianStatus }),
       ...(custodianPoke === undefined ? {} : { custodianPoke }),
       ...(custodianHost === undefined ? {} : { custodianHost }),
+      ...(custodianClosed === undefined ? {} : { custodianClosed }),
       ...(conversations === undefined ? {} : { conversations }),
     };
   } catch (err) {

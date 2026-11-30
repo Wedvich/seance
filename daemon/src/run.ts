@@ -5,6 +5,7 @@ import {
   importPsk,
   ReplayGuard,
   STATUS_INTERVAL_MS,
+  type CustodianClosedRound,
   type CustodianStatus,
   type Envelope,
   type MachineInfo,
@@ -441,7 +442,7 @@ export async function startDaemon(opts: RunOpts = {}): Promise<DaemonHandle> {
         // `codexPass` beside it: a Codex pane's own pass closes through the despawn, and its ask is wired with this one.
         ...(handlerCtx.backend.despawn === undefined ? [] : [CAPABILITIES.drainAsk, CAPABILITIES.codexPass]),
         ...(authHealth === null ? [] : [CAPABILITIES.authHealth]),
-        ...(custodianOn ? [CAPABILITIES.custodian] : []),
+        ...(custodianOn ? [CAPABILITIES.custodian, CAPABILITIES.custodianClosed] : []),
         // Unconditional: session events always run, and a host whose frames cannot bind verifies no conversation,
         // which is all the PWA offers a rename for.
         CAPABILITIES.sessionTag,
@@ -640,6 +641,7 @@ export async function startDaemon(opts: RunOpts = {}): Promise<DaemonHandle> {
     poke?: () => void;
     host?: () => CustodianHost;
     status?: (now: number) => CustodianStatus | null;
+    closed?: () => CustodianClosedRound | null;
   } = {};
   // What the daemon itself knows of its seat, as the file view the shell reads: that file is stale once a failed
   // seat stopped writing it, and says nothing while the seat's checks still run.
@@ -688,6 +690,7 @@ export async function startDaemon(opts: RunOpts = {}): Promise<DaemonHandle> {
     availability,
     // Only where this daemon runs a seat: elsewhere the op answers `unsupported`, never an act nothing reads.
     ...(custodianOn ? { custodian } : {}),
+    custodianClosed: () => custodianSeat.closed?.() ?? null,
     armPassClose: (taskId) =>
       passClose.arm?.(taskId) ??
       Promise.resolve({ ok: false, code: "unsupported", message: "this daemon runs no session-event ingest" }),
@@ -985,6 +988,7 @@ export async function startDaemon(opts: RunOpts = {}): Promise<DaemonHandle> {
   if (capabilities.custodianPoke !== undefined) custodianSeat.poke = capabilities.custodianPoke;
   if (capabilities.custodianHost !== undefined) custodianSeat.host = capabilities.custodianHost;
   custodianSeat.status = capabilities.custodianStatus;
+  custodianSeat.closed = capabilities.custodianClosed;
   drainAsk.wire(capabilities.drainAsk, drainingOf(state)?.cl ?? null);
   // After the client and the status loop its changes reach: a probe answers in under a second.
   if (!stopped) codexAccount?.start();
