@@ -7188,12 +7188,32 @@ of this section built.
   makes reversible choices itself, recording each as "Decided: X, because Y" for
   review. It exists because confirmations, not decisions, are most of what an owner
   answers: a transcript count across the fleet (30 days, about 1,400 sessions) found
-  about 620 bare "yes / go / continue" turns. What a level means is told to the
-  session in its seed (`AUTONOMY_PREAMBLE`, `daemon/src/autonomy.ts`, after the
-  preamble and before the task, a resume's seed included), and the window carries
-  `SEANCE_AUTONOMY`, set on every spawn like `SEANCE_MACHINE_TAG` so a tmux server
-  started inside a session never hands its level on, and so the level outlives a
-  compaction for a skill or hook to read.
+  about 620 bare "yes / go / continue" turns. What a level means rides a Claude
+  session's system prompt (`autonomySystemPrompt`, `daemon/src/autonomy.ts`), on
+  every spawn's `--append-system-prompt`, ahead of a task's standing instruction;
+  the seed names the level in one line after the preamble and before the task.
+  The window carries `SEANCE_AUTONOMY`, set on every spawn like
+  `SEANCE_MACHINE_TAG` so a tmux server started inside a session never hands its
+  level on, and so a skill or hook can read it.
+  - **The system prompt, not the seed** (moved 2026-11-30). The seed is the
+    conversation's first user turn, which a compaction summarises: the guardrails
+    and "never stop to ask" mattered most late in a long task, exactly when they
+    had been summarised away. The text is a constant per level, so the argv rule
+    holds (only constants on the command line: it is in every local process list).
+    The seed keeps one line naming the level, so the transcript still shows it.
+    Spiked on 2.1.332 (Haiku, interactive, seed on stdin): the appended text
+    reached the model; it survived a `/compact` with `--append-system-prompt-file`'s
+    file already unlinked (read once at launch, so a file would need no lifetime;
+    the plain flag is used, the text being constant); and on `--resume` Claude Code
+    reused the first launch's system prompt (its `--system-prompt-snapshot`,
+    default `on`) and ignored new text until the next compaction, which re-rendered
+    it from the resumed launch's flags. `off` would re-render every request and
+    cost the prompt cache, so instead a resume's seed states the level's rules
+    whole and says they replace any level the system prompt names: a continuation
+    can run at another level than its snapshot (a `steer` task continues at
+    `checkpoint`), and a conversation started before this move has none. Codex
+    keeps the rules in its seed (`CODEX_AUTONOMY_PREAMBLE`): its
+    `developerInstructions` stays the standing instruction alone.
   - **A prompt rule, never a permission grant.** No level loosens the machine's
     permission mode: that is the bullet above's refusal, and a wire field that
     widened what a session may run unprompted would be a threat-model change.
@@ -13115,7 +13135,8 @@ instructions is bounded only by the model, through the wrapper's "if it fits …
 
 **Standing instruction: the spawn's command line only** (decided by the owner 2026-11-13; the mod's
 `prompt.compose` section, once "layer 1", is dropped). Every tasked spawn's command line carries
-`--append-system-prompt <STANDING_INSTRUCTION>` through `shq()`: a constant, never wire text, only on spawns
+`STANDING_INSTRUCTION` in its `--append-system-prompt`, after the autonomy level's rules ("Autonomy level"),
+through `shq()`: constants, never wire text, the instruction only on spawns
 with a `taskId` (**decided here**: hand-started sessions have no task id to address, so they get no standing
 instruction and need none; a reply to one names its handle in its own wrapper; D3, amended). Why layer 1 went: both spikes found the managed `cc-plugin-sec-default`
 plugin skips another mod's `prompt.compose` hook (Linux 2.1.323 and macOS 2.1.323), so the section never

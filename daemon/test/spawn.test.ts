@@ -12,7 +12,7 @@ import {
   type SessionEntry,
   type SpawnRequest,
 } from "@seance/shared";
-import { AUTONOMY_PREAMBLE, autonomyNote } from "../src/autonomy.ts";
+import { AUTONOMY_PREAMBLE, autonomyNote, autonomySystemPrompt } from "../src/autonomy.ts";
 import { SpawnFailure, type SpawnOutcome } from "../src/backend.ts";
 import { exec, git } from "../src/exec.ts";
 import { scanRepos } from "../src/scan.ts";
@@ -172,7 +172,7 @@ describe("spawnSession (real tmux, real git, stub claude)", () => {
     expect(new Set(ids).size).toBe(2);
   });
 
-  test("only a task's session carries the standing instruction, as one constant argv word", async () => {
+  test("every session's system prompt carries its level; only a task's the standing instruction, as one argv word", async () => {
     const tasked = await spawnSession(
       { repo: "myrepo", mode: "worktree", title: "Standing", prompt: "go", taskId: "task-standing" },
       repos,
@@ -182,17 +182,19 @@ describe("spawnSession (real tmux, real git, stub claude)", () => {
       const argv = await stub.argv();
       const at = argv.indexOf("--append-system-prompt");
       expect(at).toBeGreaterThan(-1);
-      expect(argv[at + 1]).toBe(STANDING_INSTRUCTION);
+      expect(argv[at + 1]).toBe(`${autonomySystemPrompt("checkpoint")}\n\n${STANDING_INSTRUCTION}`);
       expect(at).toBeLessThan(argv.indexOf("--"));
       // Sessions are recognised by `--remote-control` in the pane's command (`sessions.ts`); the text must not carry it.
       expect(STANDING_INSTRUCTION).not.toContain("--remote-control");
+      for (const level of AUTONOMY_LEVELS) expect(autonomySystemPrompt(level)).not.toContain("--remote-control");
     } finally {
       await killWindow(tasked.window);
     }
     await rm(stub.argvFile, { force: true });
     const untracked = await spawnSession({ repo: "myrepo", mode: "here", title: "No Standing" }, repos, WAIT);
     try {
-      expect(await stub.argv()).not.toContain("--append-system-prompt");
+      const argv = await stub.argv();
+      expect(argv[argv.indexOf("--append-system-prompt") + 1]).toBe(autonomySystemPrompt("checkpoint"));
     } finally {
       await killWindow(untracked.window);
     }
@@ -549,7 +551,7 @@ describe("spawnSession (real tmux, real git, stub claude)", () => {
     }
   });
 
-  test("each autonomy level reaches the window's env and the seed; only steer tightens the mode", async () => {
+  test("each autonomy level reaches the window's env, the system prompt and the seed; only steer tightens the mode", async () => {
     for (const level of AUTONOMY_LEVELS) {
       await rm(stub.argvFile, { force: true });
       await rm(stub.stdinFile, { force: true });
@@ -564,10 +566,14 @@ describe("spawnSession (real tmux, real git, stub claude)", () => {
         if (level === "steer") expect(argv[argv.indexOf("--permission-mode") + 1]).toBe("plan");
         else expect(argv).not.toContain("--permission-mode");
         expect(await stub.autonomy()).toBe(level);
+        // The rules ride the system prompt, which a compaction keeps; the seed only names the level.
+        expect(argv[argv.indexOf("--append-system-prompt") + 1]).toBe(autonomySystemPrompt(level));
         const seed = await stub.stdin();
-        expect(seed).toContain(AUTONOMY_PREAMBLE[level]);
-        // The level text sits between the preamble and the task, never after the user's words.
-        expect(seed.indexOf(AUTONOMY_PREAMBLE[level])).toBeLessThan(seed.indexOf("Task: do it"));
+        const note = autonomyNote(level, "claude", false);
+        expect(seed).toContain(note);
+        expect(seed).not.toContain(AUTONOMY_PREAMBLE[level]);
+        // The level's note sits between the preamble and the task, never after the user's words.
+        expect(seed.indexOf(note)).toBeLessThan(seed.indexOf("Task: do it"));
       } finally {
         await killWindow(outcome.window);
       }
@@ -581,7 +587,7 @@ describe("spawnSession (real tmux, real git, stub claude)", () => {
     try {
       // Always set, never inherited: the tmux server may have been started from a session at another level.
       expect(await stub.autonomy()).toBe("checkpoint");
-      expect(await stub.stdin()).toContain(AUTONOMY_PREAMBLE.checkpoint);
+      expect(await stub.argv()).toContain(autonomySystemPrompt("checkpoint"));
     } finally {
       await killWindow(ambient.window);
     }
@@ -595,7 +601,7 @@ describe("spawnSession (real tmux, real git, stub claude)", () => {
     );
     try {
       expect(await stub.autonomy()).toBe("steer");
-      expect(await stub.stdin()).toContain(AUTONOMY_PREAMBLE.steer);
+      expect(await stub.argv()).toContain(autonomySystemPrompt("steer"));
     } finally {
       await killWindow(planned.window);
     }
@@ -1155,8 +1161,10 @@ describe("spawnSession continuing a failed task's session", () => {
       expect(seed).toStartWith("This session was resumed by séance");
       expect(seed).toContain("was stopped before it finished (cancelled from séance)");
       expect(seed).toContain("processes it started in the background may still be running");
-      // A resume restates the level: the session may come back after a compaction, or days later.
-      expect(seed).toEndWith(autonomyNote("checkpoint"));
+      // A resume restates the level whole: its system prompt is the snapshot of the first launch's, which may name
+      // another level or none.
+      expect(seed).toEndWith(autonomyNote("checkpoint", "claude", true));
+      expect(seed).toContain(AUTONOMY_PREAMBLE.checkpoint);
       expect(seed).not.toContain("From the user");
     } finally {
       if (outcome !== undefined) await killWindow(outcome.window);
