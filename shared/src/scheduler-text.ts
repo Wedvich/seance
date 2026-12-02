@@ -37,10 +37,10 @@ const SCHEDULER_ERROR_TEXT: Record<SchedulerErrorCode, string> = {
   finished: "the task has already finished",
   not_waiting: "the task is not waiting for a slot — it is still waiting on its dependencies, or already placed",
   // Not "or the pause": an older leader's `run-now`, or a pause record no one can read, keeps the queue held.
-  unplaceable: "something besides the concurrency limit keeps it from every machine — see why it waits",
+  unplaceable: "something besides the session limit keeps it from every machine — see why it waits",
   despawn_failed: "its session could not be ended — its machine refused or is offline; nothing changed",
   conflict: "the task changed while this was on its way; try again",
-  reset_unknown: "no quota reading says when that account resets, so it can't be paused until then",
+  reset_unknown: "no quota reading says when that account resets, so it can't wait for its reset",
   internal_error: "the scheduler hit an error",
   too_large: "the scheduler's answer was too large to send back",
   subscriptions_full: "the scheduler already holds as many push subscriptions as it keeps; remove one first",
@@ -193,15 +193,19 @@ export function reasonText(reason: Reason): string {
       return reason.creditsSpent === true ? `${line}, and its credits are spent` : line;
     }
     case "model_not_included":
-      return `its seat bills ${reason.model} to credits`;
+      return `its tier bills ${reason.model} to credits`;
     case "cap_reached":
       if (reason.scope === "account")
         return `${reason.inFlight} of ${reason.max} auto tasks already in flight on its account`;
       if (reason.max === 0) return "the scheduler's limit cannot be read, so nothing is placed until it is set again";
       return `${reason.inFlight} of ${reason.max} auto tasks already in flight`;
     case "paused": {
-      const why = reason.until === "reset" ? "until its quota resets" : "until resumed";
-      return reason.scope === "account" ? `its account is paused ${why}` : `the queue is paused ${why}`;
+      if (reason.scope !== "account")
+        return `the queue is paused ${reason.until === "reset" ? "until its quota resets" : "until resumed"}`;
+      // An owner's hold is a close, like a machine's; a reset hold is a wait, never a close (TAXONOMY.md).
+      return reason.until === "reset"
+        ? "its account is waiting for its quota to reset"
+        : "its account is closed to new work";
     }
   }
 }

@@ -37,7 +37,7 @@ stay as they are; the table says which word each one means.
 | Deps              | Per edge `after: opened` (stacked, default) or `after: merged`; Linear relations + hand-declared                                                                                                                                                                                                                                                                                            |
 | Done signal       | Layered: PR merged (leader, forge: GitHub via `gh`) / PR merged (daemon, local git) / Linear Done → session ended → manual                                                                                                                                                                                                                                                                  |
 | Quota exhausted   | Spill into credits, loudly (Web Push), with pause: until resume / until next reset                                                                                                                                                                                                                                                                                                          |
-| Concurrency       | Global max, per-account max by seat (2026-10-29); a batch is a group with no bound or order (2026-10-26); asleep or idle-at-prompt tasks hold no slot past a grace (18, 20); `run-now` lifts both for one task (2026-10-27)                                                                                                                                                                 |
+| Concurrency       | Global max, per-account max by tier (2026-10-29); a batch is a group with no bound or order (2026-10-26); asleep or idle-at-prompt tasks hold no slot past a grace (18, 20); `run-now` lifts both for one task (2026-10-27)                                                                                                                                                                 |
 | Alerts            | Web Push (VAPID) from the leader to subscribed PWAs (built; DESIGN.md, _Scheduler_, "Web Push")                                                                                                                                                                                                                                                                                             |
 | Needs input       | `needs-input` state, alert, keeps its slot; idle timeout escalates, never kills                                                                                                                                                                                                                                                                                                             |
 | Event ingest      | New ingest-only `session-event` frame kind on the local socket, after the fleet broker's precedent (threat-model widening, recorded)                                                                                                                                                                                                                                                        |
@@ -171,7 +171,7 @@ they now live:
 
 **Routing, ahead.** M4 adds:
 
-- Filters (the per-account cap, gone again 2026-11-17, and `skill_absent` are DESIGN.md "Routing caps" and "Skills
+- Filters (the per-account cap, gone again 2026-11-17, and `skill_absent` are DESIGN.md "Session limit" and "Skills
   filter"; the per-batch bound M3 built went 2026-10-26, "Batches"): a daemon that cannot stack (`base_unsupported`, built,
   DESIGN.md "Stacking"; the sketched `base_unpushed` is never emitted, since an `opened` edge
   releases only on a pushed branch); auth expired (M4, _Auth health_); trait absent or unhealthy (built, DESIGN.md "Traits filter").
@@ -348,7 +348,7 @@ and the verified leader running an unverified-era task were added at close-out.
 - An app enqueues by `store-put` with the leader unverified or absent, and the task shows
   `queued` and is run by the next verified leader; the leader's `queue-changed` reaches an app
   and one an app seals does not (e2e, pwa + relay).
-- `mark-done` finishes a running task as `manual` and ends its session first; `pause` and `resume`
+- `mark-done` finishes a running task as `manual` and closes its session first; `pause` and `resume`
   show as `holds` in `queue` (e2e). A leader's nudge, an app's `queue`
   fetch it prompts, the leader's answer and its dispatch log no `wire` line (relay).
 
@@ -1058,7 +1058,7 @@ of M4 has landed.
 - **Batches are a group** — **Done** (owner, 2026-10-26). A batch is where a set of tasks came
   from, shown and acted on together, never a scheduling primitive: `sequential` and `parallel`
   went from the scheduler, `queue_batch` and the PWA, so order is `after` edges and concurrency
-  the global and per-account caps (since 2026-11-17 the one fleet limit, none by default). #318's carve-out (a batch bound counting members on an asleep
+  the global and per-account caps (since 2026-11-17 the one session limit, none by default). #318's carve-out (a batch bound counting members on an asleep
   machine) went with them. DESIGN.md "Batches" is the record, with both strategies as rejected
   alternatives.
   The `strategy` field left the wire 2026-10-27; the parser still drops a stored one.
@@ -1187,7 +1187,7 @@ of M4 has landed.
   or 7-day window fills stalls until the reset, while other accounts on the fleet have headroom.
   Continue cannot help, since it resumes the Claude conversation in the same worktree, on the same
   machine and account (DESIGN.md "Continuing a session"). This is not PR hand-off (`hand_off_task`,
-  above), which ends a session whose work is finished and whose PR awaits merge. A pass moves work
+  above), which closes a session whose work is finished and whose PR awaits merge. A pass moves work
   that is not finished. No identifier of this feature may contain the hand-off's names; the act is a
   **pass**, the new task the **successor**, the old one **`superseded`**. The record is DESIGN.md's
   "Passing to a successor".
@@ -1224,7 +1224,7 @@ of M4 has landed.
        "quota"`, `succeeds.account` the old account, the predecessor's slot released) through `route`
        itself, with the prompt the real successor will carry (routing reads `/skill` tokens from it), and needs
        a chosen candidate, so a successor held by `quota_over_line` (a successor never
-       spills), `predecessor_account`, auth, a model seat, a skill, traits, the repo or a cap is not
+       spills), `predecessor_account`, auth, a model its tier lacks, a skill, traits, the repo or a cap is not
        passed: it would strand `ready`, and the task alerts like any other level instead, once per window.
        No routing rule is restated in a second place. _Decided: an auto task alerted for lack of room is
        stamped `waiting` and its successor's placement is re-checked on every later tick of the window (one
@@ -1680,27 +1680,27 @@ same PR, with the reason.
    `scheduler/src/config.ts` is the copy that runs): weights account 1, machine 4,
    dependency 4, queue 1, keepFree 8 (a flat 0/1, added with traits, 2026-11-12: `globalMax`'s
    worth of in-flight tasks on a competitor, two fully loaded machines); sticky bonus 2; per-task estimate 5% of a 5h window and 1% of a
-   weekly (all-models or per-model); no cap on in-flight tasks unless the owner sets the fleet limit
-   (2026-11-17: a stored record set from the PWA, DESIGN.md "Routing caps"; a constant global max of 8
+   weekly (all-models or per-model); no cap on in-flight tasks unless the owner sets the session limit
+   (2026-11-17: a stored record set from the PWA, DESIGN.md "Session limit"; a constant global max of 8
    until then); a reservation's TTL 240 s
    (`reservationTtlMs`; 120 s, twice the replay window, until attachments (DESIGN.md, 2026-10-28)
    put a download of up to 120 s before launch: it outlives the leader's 210 s wait for a spawn
    reply, so no launch can start after the TTL check has proved the task never landed). The estimate is per span
    (owner, 2026-10-18): one number for both added a task's 5h share to every week, so a
-   standard seat (then ×6.25, item 17) at 41% weekly with one task in flight projected 104% and
+   standard tier (then ×6.25, item 17) at 41% weekly with one task in flight projected 104% and
    scored ~8000× worse than any other account. 1% is a guess at a week's share; tune both
    from observed deltas. Account pressure is the convex cost (1 at 50%, 16 at 80%) while the other three
    are fractions or counts, so the weights put one busy machine, or the farthest base, on
    the scale of an account near 70%. First guesses, to tune from decision records; nothing
-   observed yet argues for them. _The per-account cap that follows went 2026-11-17 with the fleet
+   observed yet argues for them. _The per-account cap that follows went 2026-11-17 with the session
    limit (owner): an account is bounded by its quota line alone, and the queue runs free by default._
    **Per-account max 4** in-flight tasks (`accountMax`, added
    with M3 item 5, 2026-10-17): half the global max, so one account cannot take every slot,
    and an account's parallel sessions draw on its 5h window together — at the 5% estimate, four
    already project +20%. A fleet on one account therefore runs at most four `auto` tasks at
-   once; raise it here if that bites. **2 on a standard seat** (owner, 2026-10-29): the cap is
-   per seat (`SeatProfile.accountMax`), since a standard task projects 25% of its 5h window
-   (item 17) and four would fill it; a premium seat and an unknown tier keep 4.
+   once; raise it here if that bites. **2 on a standard tier** (owner, 2026-10-29): the cap is
+   per tier (`TierProfile.accountMax`), since a standard task projects 25% of its 5h window
+   (item 17) and four would fill it; a premium tier and an unknown tier keep 4.
 9. **An unreported `free` is not under the disk floor.** The floor guards a disk known to
    be full; read as unknown-therefore-filtered, a machine with no statfs answer would never
    get work. Unlike quota, nothing about a missing disk reading makes it the risky choice.
@@ -1749,27 +1749,27 @@ same PR, with the reason.
     never ran (cancelled or marked done while waiting, expired, a failed dependency, a spawn
     refused before launch) has none. Slugs derived from it (window, branch) stay as labels
     (DESIGN.md, Scheduler, "The library").
-17. **Seats differ, so a percentage does not compare across them** (owner, 2026-10-18). A Team
-    premium seat (`seatTier` `team_tier_1`) has 5× a standard seat's (`team_standard`)
-    limits (Anthropic's Team plan page; 6.25× is premium against an individual Pro seat, until
+17. **Tiers differ, so a percentage does not compare across them** (owner, 2026-10-18). A Team
+    premium tier (`seatTier` `team_tier_1`) has 5× a standard tier's (`team_standard`)
+    limits (Anthropic's Team plan page; 6.25× is premium against an individual Pro plan, until
     2026-10-19 misread as against standard, which is itself 1.25× Pro), and only premium covers Fable from quota; on standard Fable is billed to credits.
-    So a Fable task never goes to a seat that doesn't include it — `model_not_included`, a hard
+    So a Fable task never goes to a tier that doesn't include it — `model_not_included`, a hard
     filter that extra usage does not spill past — and the per-task estimate (8) is scaled by
-    the seat's `capacity`: 5% / 1% (5h / 7d) on premium, 25% / 5% on standard, which keeps heavy work off the
-    small seat through the existing line and score, with no task-size field. Premium's own
+    the tier's `capacity`: 5% / 1% (5h / 7d) on premium, 25% / 5% on standard, which keeps heavy work off the
+    small tier through the existing line and score, with no task-size field. Premium's own
     Fable allowance is not modelled separately; its `7d Fable` window is what routing reads,
     and only for Fable tasks — a full Fable week leaves other models' work free.
-    The table is `seats` in `scheduler/src/config.ts`, keyed by the tier string the daemon
+    The table is `tiers` in `scheduler/src/config.ts`, keyed by the tier string the daemon
     reads from `.claude.json` — mapped, not set per account, so it needs no account records
     (M4). A tier the table doesn't name, or none (an older daemon, a non-Team account), keeps
-    today's estimate but includes no gated model: an unknown seat may bill Fable to credits.
+    today's estimate but includes no gated model: an unknown tier may bill Fable to credits.
 18. **A machine asleep 2 min holds no concurrency slot** (`slotReleaseAfterMs`, owner,
-    2026-10-26). Its in-flight tasks stop counting toward the fleet limit (then `globalMax` and `accountMax`) and projected
+    2026-10-26). Its in-flight tasks stop counting toward the session limit (then `globalMax` and `accountMax`) and projected
     usage, with no change of state; on return they count again and the fleet may sit over a cap
     until work drains. A blip or relay reconnect frees nothing, and a dark wake restarts the clock, so after each one
     the slots come back only after the connected-read window (~2.5 min, DESIGN.md) plus the grace; `lostAfterMs` (10)
     stays 15 min, because `lost` writes records and settles reservations. Nothing else counts them:
-    the batch-bound carve-out went with batch strategies (2026-10-26). DESIGN.md "Routing caps" has the rule and the rejected alternative.
+    the batch-bound carve-out went with batch strategies (2026-10-26). DESIGN.md "Session limit" has the rule and the rejected alternative.
 
 19. **A continuation `ready` over 4 days fails `continue_expired`** (`continueExpiryMs`, owner,
     2026-10-27). Without it an unplaceable continuation (target re-keyed, clone gone, daemon rolled back)
@@ -1787,7 +1787,7 @@ same PR, with the reason.
     mid-task, so work resumes for certain when it is answered. Detected from the mod's `idle`, never
     from what the session wrote. A release outlives a leader change (2026-11-13): the leader stamps
     it on the task record once it begins, and a new leader reads the stamp on takeover. DESIGN.md
-    "Routing caps" has the rule and the residuals.
+    "Session limit" has the rule and the residuals.
 
 21. **A pinned task `ready` over 30 days fails `pin_expired`** (`pinExpiryMs`, owner, 2026-10-27).
     A pin (`pin.deviceId` or `pin.account`) to a machine retired or re-keyed, or an account signed out for

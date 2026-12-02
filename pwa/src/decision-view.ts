@@ -288,7 +288,7 @@ export function decisionStartNowItem(decision: Decision | null, pastPause: boole
   if (held.length === 1) return { sub: `Skip the queue — spawn on ${where(only)}`, enabled: true };
   const past = [
     held.some((c) => c.rejected.some(isQueuePause)) ? "the pause" : null,
-    held.some((c) => c.rejected.some((r) => r.code === "cap_reached")) ? "the concurrency limit" : null,
+    held.some((c) => c.rejected.some((r) => r.code === "cap_reached")) ? "the session limit" : null,
   ].filter((part) => part !== null);
   return { sub: `Skip the queue — past ${past.join(" and ")}`, enabled: true };
 }
@@ -298,7 +298,7 @@ function isQueuePause(reason: Reason): boolean {
 }
 
 /**
- * Turned down only for what `run-now` lifts: the fleet limit, and with `pastPause` a whole-queue
+ * Turned down only for what `run-now` lifts: the session limit, and with `pastPause` a whole-queue
  * pause. An account's pause is a person closing that account, which `run-now` keeps.
  */
 function liftable(candidate: Candidate, pastPause: boolean): boolean {
@@ -591,7 +591,7 @@ export function isPlaced(task: Task): boolean {
 
 /** A cancel or a mark done that could not reach the task's machine: whatever session it had may outlive the record. */
 const LEFT_RUNNING =
-  "Its machine was away, so nothing was stopped there. End the session on that machine if it is still running.";
+  "Its machine was away, so nothing was stopped there. Close the session on that machine if it is still running.";
 
 /** What the person can do next about a task the scheduler holds, by its state. */
 export function queuedBody(task: Task): string {
@@ -619,7 +619,7 @@ export function queuedBody(task: Task): string {
         const merged = "Its pull request merged, so the scheduler marked it done.";
         // Not LEFT_RUNNING: a settle off a live session leaves it running with its machine present.
         return task.leftRunning === true
-          ? `${merged} Its session was left as it was. End the session on that machine if it is still running.`
+          ? `${merged} Its session was left as it was. Close the session on that machine if it is still running.`
           : merged;
       }
       if (task.leftRunning === true) return `Marked done by hand. ${LEFT_RUNNING}`;

@@ -38,7 +38,7 @@ import type { AuditSink } from "./audit.ts";
 import { BrokerError } from "./broker-client.ts";
 import { brokerFail, brokerOk } from "./broker-protocol.ts";
 import { resolveMachine, resolveOrigin, resolvePlacement, type PlacementInput } from "./auto.ts";
-import { brokerFleet, relayFleet, SCHEDULER_NEEDS_NEWER_DAEMON, selectFleet, type Fleet } from "./fleet.ts";
+import { brokerFleet, relayFleet, SCHEDULER_NEEDS_NEWER_DAEMON, selectFleet, type FleetConnection } from "./fleet.ts";
 import { LocalUnavailable } from "./local-client.ts";
 import type { handOff, passToSuccessor, reportDone } from "./report-done.ts";
 import type { RouteGate, sendMessage } from "./send-message.ts";
@@ -85,7 +85,7 @@ function fakeLocal(
 
 /** A bare `LazyRelay` is the direct transport, which is what most of these tests drive. */
 async function connectedClient(
-  relay: LazyRelay | Fleet,
+  relay: LazyRelay | FleetConnection,
   local: LocalMachine | null = null,
   audit: AuditSink = () => {},
   report?: typeof reportDone,
@@ -3743,12 +3743,12 @@ describe("watch_github and unwatch_github", () => {
     });
 
     test("no daemon state here refuses without opening the fleet", async () => {
-      const fleet: Fleet = { open: () => Promise.reject(new Error("opened")), stop: () => {} };
+      const fleet: FleetConnection = { open: () => Promise.reject(new Error("opened")), stop: () => {} };
       await refusedWith(watchGate(fleet, null)(), "no daemon state");
     });
 
     test("a lease with no scheduler leg (a broker daemon that could not say) cannot confirm a leader", async () => {
-      const fleet: Fleet = {
+      const fleet: FleetConnection = {
         open: () =>
           Promise.resolve({
             machines: fleetOf(true, true),
@@ -3947,7 +3947,7 @@ describe("start_task", () => {
     const waiting = await callStart(() => ({ ok: false, code: "not_waiting", message: "not ready" }));
     expect(waiting).toMatchObject({ error: true, text: expect.stringContaining("start_task refused (not_waiting)") });
     const stuck = await callStart(() => ({ ok: false, code: "unplaceable", message: "held" }));
-    expect(stuck.text).toContain("something besides the concurrency limit");
+    expect(stuck.text).toContain("something besides the session limit");
     const lost = await callStart(() => new RequestFailure("timeout", "no reply within 10000ms"));
     expect(lost).toMatchObject({
       error: true,

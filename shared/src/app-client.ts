@@ -2240,7 +2240,7 @@ export class RelayClient {
   }
 
   /**
-   * Marks the task `done`, ending its session first when one is live and its
+   * Marks the task `done`, closing its session first when one is live and its
    * machine reachable; the reply is the task as it now stands.
    */
   markDone(taskId: string): Promise<TaskReply | null> {
@@ -2249,7 +2249,7 @@ export class RelayClient {
   }
 
   /**
-   * Places a `ready` task now, past the concurrency limit and nothing else; the
+   * Places a `ready` task now, past the session limit and nothing else; the
    * reply is the task as reserved. Only to a leader advertising `CAPABILITIES.runNow`.
    */
   runNow(taskId: string): Promise<TaskReply | null> {
@@ -2286,7 +2286,7 @@ export class RelayClient {
   }
 
   /**
-   * Sets the fleet limit, or lifts it with null. Only to a verified leader advertising
+   * Sets the session limit, or lifts it with null. Only to a verified leader advertising
    * `CAPABILITIES.limits`: an older one answers an unknown op `invalid_request`.
    */
   setLimits(request: SetLimitsRequest): Promise<SetLimitsReply | null> {

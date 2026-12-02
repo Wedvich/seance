@@ -26,11 +26,11 @@ import {
   OLDER_DAEMON_CODEX,
   selectFleet,
   UNCONFIRMED_DAEMON_TRAITS,
-  type Fleet,
+  type FleetConnection,
   type FleetLease,
 } from "./fleet.ts";
 
-interface CountingFleet extends Fleet {
+interface CountingFleet extends FleetConnection {
   opened: number;
   sent: { deviceId: string; op: string }[];
 }

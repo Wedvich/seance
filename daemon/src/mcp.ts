@@ -123,7 +123,7 @@ import {
   relayFleet,
   SCHEDULER_NEEDS_NEWER_DAEMON,
   selectFleet,
-  type Fleet,
+  type FleetConnection,
   type FleetLease,
   type SchedulerLeg,
 } from "./fleet.ts";
@@ -545,7 +545,7 @@ function renderSessions(reply: SessionsResponse | ErrorResponse): ToolResult {
 
 /**
  * A session as another agent's context may see it: its tags cut to the allowlist (DESIGN.md, "Tags and session
- * identity"), and never its `live` state (docs/work.md WS6: what one session may learn of another's is presence's).
+ * identity"), and never its `live` state (docs/work.md WS6: what one session may learn of another's is docs/doing.md's).
  */
 function agentVisibleSession(entry: SessionEntry): SessionEntry {
   const { tags, live: _live, ...rest } = entry;
@@ -577,7 +577,7 @@ function openFailureText(err: unknown): string {
  * lease, so the idle clock sees it like any tool call. Exported because the e2e builds the gate exactly as the tool
  * does, over a real fleet.
  */
-export function messageRouteGate(fleet: Fleet): RouteGate {
+export function messageRouteGate(fleet: FleetConnection): RouteGate {
   return async (need) => {
     let lease: FleetLease;
     try {
@@ -613,7 +613,7 @@ export function messageRouteGate(fleet: Fleet): RouteGate {
  * `watches` (docs/gh-watch.md W10), never the daemon's word alone. Its own lease, as `messageRouteGate`'s. Exported
  * for its tests.
  */
-export function watchGate(fleet: Fleet, local: LocalMachine | null): WatchGate {
+export function watchGate(fleet: FleetConnection, local: LocalMachine | null): WatchGate {
   return async () => {
     if (local === null) return { ok: false, text: "this machine has no daemon state, so no daemon can watch for it" };
     let lease: FleetLease;
@@ -1152,7 +1152,7 @@ function renderCancelled(task: Task, machines: readonly Machine[]): ToolResult {
  * line beside it.
  */
 export function buildMcpServer(
-  fleet: Fleet,
+  fleet: FleetConnection,
   local: LocalMachine | null = null,
   audit: AuditSink = cliSink,
   report: typeof reportDone = reportDone,
@@ -1356,7 +1356,7 @@ export function buildMcpServer(
     {
       title: "Start a queued scheduler task now",
       description:
-        "Start a task waiting in the scheduler's queue right away, past the fleet's concurrency limit and a paused queue — the app's Start now. Only those are lifted (the queue stays paused for every other task): a paused account, the quota line, the disk floor, a pin or an avoid still hold it, and then it is refused unplaceable (get_queue's decision says why). The task must be ready — admitted, its dependencies released — so one still waiting on admission or its after is refused not_waiting; a task mid-dispatch is refused dispatching. Placed, it counts toward the limit like any task, so nothing new is placed until the count drains. Needs a scheduler leader whose daemon supports it. Answers with where it is starting.",
+        "Start a task waiting in the scheduler's queue right away, past the session limit and a paused queue — the app's Start now. Only those are lifted (the queue stays paused for every other task): a paused account, the quota line, the disk floor, a pin or an avoid still hold it, and then it is refused unplaceable (get_queue's decision says why). The task must be ready — admitted, its dependencies released — so one still waiting on admission or its after is refused not_waiting; a task mid-dispatch is refused dispatching. Placed, it counts toward the limit like any task, so nothing new is placed until the count drains. Needs a scheduler leader whose daemon supports it. Answers with where it is starting.",
       inputSchema: z.strictObject({ taskId: z.string().describe("The waiting task's id from get_queue") }),
       annotations: { readOnlyHint: false },
     },
@@ -1373,7 +1373,7 @@ export function buildMcpServer(
     {
       title: "Pass a running scheduler task to a successor",
       description:
-        "Pass a running task to a successor — the app's Pass to successor. The scheduler has the task's machine push its branch to origin, ends its session and queues a new task that carries the work on in a fresh session, with a prompt that names the branch and the pull request; the old task settles as superseded once the successor exists, and anything waiting on it waits on the successor instead. For a task that is stuck, or whose account is out of quota, and whose work is committed: a task with uncommitted changes, one in place (mode here) or one on the repo's default branch is refused, and nothing is pushed. Only a running task: one waiting for the user (needs-input) or for a merge is refused. Needs a scheduler leader and a task machine whose daemon supports it (get_queue shows both). Sent once and never retried by the tool: if the answer is lost, pass again, which is safe: a task already passed answers with its successor and sends nothing. To pass your own task use `pass_to_successor`; `pass_task` is for other tasks and closes the target session at once. Answers with the successor's task id.",
+        "Pass a running task to a successor — the app's Pass to successor. The scheduler has the task's machine push its branch to origin, closes its session and queues a new task that carries the work on in a fresh session, with a prompt that names the branch and the pull request; the old task settles as superseded once the successor exists, and anything waiting on it waits on the successor instead. For a task that is stuck, or whose account is out of quota, and whose work is committed: a task with uncommitted changes, one in place (mode here) or one on the repo's default branch is refused, and nothing is pushed. Only a running task: one waiting for the user (needs-input) or for a merge is refused. Needs a scheduler leader and a task machine whose daemon supports it (get_queue shows both). Sent once and never retried by the tool: if the answer is lost, pass again, which is safe: a task already passed answers with its successor and sends nothing. To pass your own task use `pass_to_successor`; `pass_task` is for other tasks and closes the target session at once. Answers with the successor's task id.",
       inputSchema: z.strictObject({ taskId: z.string().describe("The running task's id from get_queue") }),
       annotations: { readOnlyHint: false },
     },
@@ -1495,7 +1495,7 @@ export function buildMcpServer(
     "spawn_session",
     {
       title: "Spawn a Claude Code or Codex session",
-      description: `Queue a remote-controlled Claude Code session (or, with agent "codex", a Codex one) in a named repo for the scheduler, which picks the machine and account — under a pin, only what it leaves open. machine (or pin.machine) pins it to one machine, pin.account to one account, avoid keeps it off machines. Every scheduler limit still applies to a pinned task (the fleet limit when one is set, the quota line, the disk floor): it waits for a slot where it is pinned rather than going elsewhere, and get_queue says why. Defaults to a fresh git worktree; mode "here" runs in the repo's main checkout instead. Answers with the task id once it is queued (with start, also whether it started), never with a session: get_queue shows where it lands, and get_sessions on that machine shows it running. If this session is itself a scheduler task, opened no pull request and queued this one to carry its work on, call report_task_done once nothing of its own is left, or its task holds a slot until it exits. Goes through this machine's daemon when this process cannot read the key, and caps the prompt at ${TASK_REQUEST_LIMITS.prompt} characters. ${AUTO_LIMITS}`,
+      description: `Queue a remote-controlled Claude Code session (or, with agent "codex", a Codex one) in a named repo for the scheduler, which picks the machine and account — under a pin, only what it leaves open. machine (or pin.machine) pins it to one machine, pin.account to one account, avoid keeps it off machines. Every scheduler limit still applies to a pinned task (the session limit when one is set, the quota line, the disk floor): it waits for a slot where it is pinned rather than going elsewhere, and get_queue says why. Defaults to a fresh git worktree; mode "here" runs in the repo's main checkout instead. Answers with the task id once it is queued (with start, also whether it started), never with a session: get_queue shows where it lands, and get_sessions on that machine shows it running. If this session is itself a scheduler task, opened no pull request and queued this one to carry its work on, call report_task_done once nothing of its own is left, or its task holds a slot until it exits. Goes through this machine's daemon when this process cannot read the key, and caps the prompt at ${TASK_REQUEST_LIMITS.prompt} characters. ${AUTO_LIMITS}`,
       inputSchema: z.strictObject({
         machine: z
           .string()
@@ -1543,7 +1543,7 @@ export function buildMcpServer(
           .boolean()
           .optional()
           .describe(
-            "Start it now, past the fleet's concurrency limit and a paused queue, as start_task does — once the scheduler admits it (up to about 30 s; until then the call waits). Only those are lifted. Set this only when the user asks for the task to start immediately rather than wait its turn",
+            "Start it now, past the session limit and a paused queue, as start_task does — once the scheduler admits it (up to about 30 s; until then the call waits). Only those are lifted. Set this only when the user asks for the task to start immediately rather than wait its turn",
           ),
       }),
       annotations: { readOnlyHint: false },
@@ -1645,7 +1645,7 @@ export function buildMcpServer(
     "queue_batch",
     {
       title: "Queue a batch of tasks",
-      description: `Queue several tasks for the scheduler at once, as one batch: a group that shows together in get_queue and the app, numbered in the order given. A batch sets no order and no limit of its own — members run as soon as their dependencies and the fleet's concurrency limit (none unless the owner set one) allow, side by side unless told otherwise. To run members in order, give each its after: another member by its ref (an earlier one only), or an existing task by its id. Pin a member to a machine, an account or both with its pin, and keep it off machines with its avoid, as spawn_session's: an unknown or ambiguous machine or account refuses the whole batch, and a pinned member waits for a slot where it is pinned; each account a member is pinned to is named in the answer. Answers with the batch id and each member's task id, or names the member that failed and the ones that had already queued. As spawn_session's: a scheduler task's session that opened no pull request and queued these to carry its work on calls report_task_done once nothing of its own is left. The old strategy and max fields are retired. ${AUTO_LIMITS}`,
+      description: `Queue several tasks for the scheduler at once, as one batch: a group that shows together in get_queue and the app, numbered in the order given. A batch sets no order and no limit of its own — members run as soon as their dependencies and the session limit (none unless the owner set one) allow, side by side unless told otherwise. To run members in order, give each its after: another member by its ref (an earlier one only), or an existing task by its id. Pin a member to a machine, an account or both with its pin, and keep it off machines with its avoid, as spawn_session's: an unknown or ambiguous machine or account refuses the whole batch, and a pinned member waits for a slot where it is pinned; each account a member is pinned to is named in the answer. Answers with the batch id and each member's task id, or names the member that failed and the ones that had already queued. As spawn_session's: a scheduler task's session that opened no pull request and queued these to carry its work on calls report_task_done once nothing of its own is left. The old strategy and max fields are retired. ${AUTO_LIMITS}`,
       inputSchema: z.strictObject({
         // Retired, still listed: strict refuses them anyway, but the handler says what replaced them.
         strategy: z.unknown().optional().describe("Retired: refused unless absent or auto"),
@@ -1705,7 +1705,7 @@ export function buildMcpServer(
     async ({ strategy, max, autonomy, tasks }) => {
       if ((strategy !== undefined && strategy !== "auto") || max !== undefined) {
         return errorResult(
-          "queue_batch refused: a batch no longer orders or limits its members, so strategy and max are retired. Give each member its after to order them; concurrency is bounded by the fleet limit, when the owner set one",
+          "queue_batch refused: a batch no longer orders or limits its members, so strategy and max are retired. Give each member its after to order them; concurrency is bounded by the session limit, when the owner set one",
         );
       }
       const batchId = crypto.randomUUID();
@@ -1866,9 +1866,9 @@ export function buildMcpServer(
   server.registerTool(
     "despawn_session",
     {
-      title: "End a Claude Code session",
+      title: "Close a Claude Code session",
       description:
-        "End a running Claude Code session on a machine and close its window. Asks claude to /exit — a worktree session keeps its worktree — and kills it if it hasn't exited within about five seconds; force kills straight away. Take the id from get_sessions. Naming this machine goes straight to the local daemon.",
+        "Close a running Claude Code session on a machine, and its window. Asks claude to /exit — a worktree session keeps its worktree — and kills it if it hasn't exited within about five seconds; force kills straight away. Take the id from get_sessions. Naming this machine goes straight to the local daemon.",
       inputSchema: z.strictObject({
         machine: z.string().describe("Machine name (or deviceId) from list_machines"),
         id: z.string().describe('The session\'s id from get_sessions, e.g. "%12"'),
@@ -1919,7 +1919,7 @@ export function buildMcpServer(
     {
       title: "Close or reopen a machine",
       description:
-        "Close a machine to new scheduled work, or reopen it. A closed machine takes no task from the scheduler (auto, pinned, run-now, continuations), and a direct spawn still runs. Where the machine and the scheduler's leader support it the close is soft: its running tasks keep going until they finish, and nothing is interrupted or moved until you drain it (`drain`, also on a machine already closed). A drain (or any close elsewhere) asks each running session, on a daemon that supports it, to commit and pass itself at its next pause, interrupting a turn still running after 5 minutes, and has the leader pass what is left to other machines after 10 minutes unless it is reopened (pushing each one's branch and ending its session; a task run in place, a session that isn't a task, or a pass refused is left, and list_machines' drain field shows them). `now` (a machine advertising drain-now; implies `drain`) interrupts its sessions at once instead of after 5 minutes, and a session waiting on the person has its question dismissed. Closing needs the scheduler's leader to support it. Closing the machine that leads the queue is allowed and the reply says so: the queue runs only while that machine is up. Goes over the relay as an app-role client, this machine included, so a machine whose key is service-delivered cannot send it: use the PWA's Fleet screen there.",
+        "Close a machine to new scheduled work, or reopen it. A closed machine takes no task from the scheduler (auto, pinned, run-now, continuations), and a direct spawn still runs. Where the machine and the scheduler's leader support it the close is soft: its running tasks keep going until they finish, and nothing is interrupted or moved until you drain it (`drain`, also on a machine already closed). A drain (or any close elsewhere) asks each running session, on a daemon that supports it, to commit and pass itself at its next pause, interrupting a turn still running after 5 minutes, and has the leader pass what is left to other machines after 10 minutes unless it is reopened (pushing each one's branch and closing its session; a task run in place, a session that isn't a task, or a pass refused is left, and list_machines' drain field shows them). `now` (a machine advertising drain-now; implies `drain`) interrupts its sessions at once instead of after 5 minutes, and a session waiting on the person has its question dismissed. Closing needs the scheduler's leader to support it. Closing the machine that leads the queue is allowed and the reply says so: the queue runs only while that machine is up. Goes over the relay as an app-role client, this machine included, so a machine whose key is service-delivered cannot send it: use the PWA's Fleet screen there.",
       inputSchema: z.strictObject({
         machine: z.string().describe("Machine name (or deviceId) from list_machines"),
         open: z.boolean().describe("false closes it to new scheduled work; true reopens it"),
@@ -2180,7 +2180,7 @@ export function buildMcpServer(
     {
       title: "Keep this session open",
       description:
-        "Ask this machine's custodian never to close this session, for one meant to stay open after its work looks done: a standing assistant, a long-lived watcher, a session the owner returns to. Only when your task or the owner says the session is long-lived; never to avoid being cleaned up after finishing ordinary work. The hold lasts while this `claude` process runs (a restart or resume drops it) and touches nothing else: the owner can still end the session, and the custodian may still nudge it. `keep: false` releases it.",
+        "Ask this machine's custodian never to close this session, for one meant to stay open after its work looks done: a standing assistant, a long-lived watcher, a session the owner returns to. Only when your task or the owner says the session is long-lived; never to avoid being cleaned up after finishing ordinary work. The hold lasts while this `claude` process runs (a restart or resume drops it) and touches nothing else: the owner can still close the session, and the custodian may still nudge it. `keep: false` releases it.",
       inputSchema: z.strictObject({
         keep: z.boolean().optional().describe("false releases the hold; default true"),
       }),
@@ -2329,7 +2329,7 @@ export async function localMachine(config: Config): Promise<LocalMachine | null>
  * key never enters this process. `selectFleet` memoizes the direct choice and
  * re-asks the stores after a while when there was nothing to find.
  */
-function mcpFleet(config: Config): Fleet {
+function mcpFleet(config: Config): FleetConnection {
   return selectFleet({
     key: async (): Promise<AppKeys | null> => {
       const resolved = await loadPsk(config);

@@ -174,7 +174,7 @@ export interface SpawnCliArgs {
   readonly ref?: string;
   /** Queued spawn only, and only beside `ref`: its https: URL (`creator.ref-url`); present only when given. */
   readonly refUrl?: string;
-  /** Queued spawn only (refused with `--now`): start it past the concurrency limit and a paused queue once admitted, as `seance start`; present only when given. */
+  /** Queued spawn only (refused with `--now`): start it past the session limit and a paused queue once admitted, as `seance start`; present only when given. */
   readonly start?: true;
   /** The task's autonomy level, queued or `--now`; present only when given. */
   readonly autonomy?: AutonomyLevel;
@@ -471,7 +471,7 @@ export function parseStartArgs(argv: readonly string[]): StartCliArgs {
   return { taskId };
 }
 
-/** Starts a queued task now, past the concurrency limit and a paused queue (`cli-auto.ts`) — the app's Start now. */
+/** Starts a queued task now, past the session limit and a paused queue (`cli-auto.ts`) — the app's Start now. */
 export async function cmdStart(argv: readonly string[]): Promise<void> {
   return cmdStartAuto(parseStartArgs(argv));
 }
@@ -489,7 +489,7 @@ export function parsePassArgs(argv: readonly string[]): PassCliArgs {
   return { taskId };
 }
 
-/** Passes a running task to a successor: pushes its branch, ends its session, queues the task that carries on (`cli-auto.ts`). */
+/** Passes a running task to a successor: pushes its branch, closes its session, queues the task that carries on (`cli-auto.ts`). */
 export async function cmdPass(argv: readonly string[]): Promise<void> {
   return cmdPassAuto(parsePassArgs(argv));
 }

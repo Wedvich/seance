@@ -37,7 +37,7 @@ export interface OlderActions {
   readonly loadMore: () => void;
 }
 
-/** A first tap on a cancel that ends a session arms it this long; no confirm dialog for a thing this quick to take back. */
+/** A first tap on a cancel that closes a session arms it this long; no confirm dialog for a thing this quick to take back. */
 const ARM_MS = 4_000;
 
 /** How long an unmatched session link waits for its row before the focus is forgotten. */
@@ -73,7 +73,7 @@ export function WorkHeading(props: {
 }
 
 /**
- * The fleet limit: how many sessions the queue runs at once, across every machine and account.
+ * The session limit: how many sessions the queue runs at once, across every machine and account.
  * An empty field is no limit, the default. A form, so Enter saves.
  */
 /** The owner's label for one task: a form like the account rename, staying open on a refusal with the reason. */
@@ -242,11 +242,11 @@ export function WorkScreen(props: {
   onFocused: () => void;
   onCancel: (taskId: string) => void;
   onMarkDone: (taskId: string) => void;
-  /** Places a task the concurrency limit alone holds, past it. */
+  /** Places a task the session limit alone holds, past it. */
   onRunNow: (taskId: string) => void;
   /** Queues a task that resumes this failed or cancelled one's session in its worktree, on its machine. */
   onContinue: (taskId: string) => void;
-  /** Passes a running task to a successor: pushes its branch, ends its session, queues the task that carries on. */
+  /** Passes a running task to a successor: pushes its branch, closes its session, queues the task that carries on. */
   onPass: (taskId: string) => void;
   /** Starts a new task that waits on this one: the form opens on `auto` with it in After. */
   onFollowUp: (taskId: string) => void;
@@ -262,7 +262,7 @@ export function WorkScreen(props: {
   /** The archive's tasks past Finished; null while no archivist is online, and nothing of it renders (A35). */
   older: OlderView | null;
   olderActions: OlderActions;
-  /** Ends a session by its pane (the graceful despawn): a task's live one, or one running none. Settles once it is answered. */
+  /** Closes a session by its pane (the graceful despawn): a task's live one, or one running none. Settles once it is answered. */
   onCloseSession: (target: CloseTarget) => Promise<void>;
   /** Names an untasked session's conversation (blank clears); resolves null once it landed, else the refusal to show. */
   onRenameSession: (deviceId: string, pane: string, session: string, text: string) => Promise<string | null>;
@@ -387,7 +387,7 @@ export function WorkScreen(props: {
   // Stable: WorkCard's unmount cleanup depends on it, and a changing one would disarm every render.
   const onMenuClosed = useCallback((rowId: string): void => setArmed((current) => disarmRow(rowId, current)), []);
 
-  // Deleting records can't be taken back: the button asks twice, as an act that ends a session does.
+  // Deleting records can't be taken back: the button asks twice, as an act that closes a session does.
   const clear = (): void => {
     if (armed !== "discard") {
       setArmed("discard");
@@ -598,7 +598,7 @@ export function WorkScreen(props: {
 }
 
 /** What a pass does, under its item: the push and the end of the session are the parts a person should know first. */
-const PASS_CONFIRM = "Pushes its branch and ends this session; a new task picks it up.";
+const PASS_CONFIRM = "Pushes its branch and closes this session; a new task picks it up.";
 
 /**
  * Older (DESIGN.md, Archivist, A36g–A36j): the Asleep section's toggle, closed by
@@ -925,7 +925,7 @@ const CLOSE_CONFIRM = "Asks Claude to exit and closes its window; a worktree sta
 /** On a task's row: the despawn goes straight to its machine, so the task ends with its session, not as a cancel. */
 const CLOSE_TASK_CONFIRM = "Asks Claude to exit and closes its window; the task ends with it, not as a cancel.";
 
-/** Close session: ends a session, so it asks twice like Cancel. */
+/** Close session: closes a session, so it asks twice like Cancel. */
 function CloseItem(props: {
   rowId: string;
   armed: string | null;

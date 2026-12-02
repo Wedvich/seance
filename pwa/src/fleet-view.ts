@@ -1059,9 +1059,9 @@ function accountHold(holds: readonly PauseHold[], accountId: string, now: number
 
 function holdLine(hold: PauseHold, now: number): Timed {
   if (hold.until === "resume") return timed`Closed to new work ${seen(hold.at, now)}. Running sessions keep going.`;
-  if (hold.resumeAt === undefined) return ["Closed to new work until its quota resets"];
+  if (hold.resumeAt === undefined) return ["Waiting for its quota to reset"];
   const when = { text: formatUntil(hold.resumeAt, now).replace(/^resets /u, ""), at: hold.resumeAt };
-  return timed`Closed to new work until its quota resets (${when})`;
+  return timed`Waiting for its quota to reset (${when})`;
 }
 
 export function deriveFleet(

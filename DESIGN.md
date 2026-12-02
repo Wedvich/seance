@@ -1137,9 +1137,9 @@ nothing checked it. The last is the gap they leave.
   through `openAtRest` with its op, refused unless it came under `queue:pause` and
   sealed `to: "scheduler"`, and bound by its sealed `version` against the relay's
   (`getPause` in `daemon/src/queue-store.ts`); one that fails any of it fails
-  closed, as a whole-queue hold (Scheduler, "Pause"). `scheduler-settings`, the fleet limit under
+  closed, as a whole-queue hold (Scheduler, "Pause"). `scheduler-settings`, the session limit under
   `settings:scheduler`, is the leader's alone in the same way (`getLimits`), and one that fails any of
-  it places nothing (Scheduler, "Routing caps"). Both bindings hold against a
+  it places nothing (Scheduler, "Session limit"). Both bindings hold against a
   token holder, not the relay, which can serve an older version at its own
   version (Threat model, item 4). `settings` is the leader's alone too: sealed `to` and
   `from` `"scheduler"`, opened through `openAtRest` with its op, refused unless it came under
@@ -1499,6 +1499,9 @@ devices is checkable without comparing secrets.
 
 ## Presence & identity
 
+Presence is a daemon being online at the relay (2026-12-02, TAXONOMY.md). What a session says it is doing is
+`self.doing` (docs/doing.md, docs/presence.md until then), never presence.
+
 The Durable Object persists a machine registry:
 
 ```
@@ -1833,7 +1836,7 @@ Who owns each frame in code — the place to change when a frame changes:
 | `store-listed` / `store-record` / `store-written` / `store-refused`                          | `relay/src/hub.ts` `#onStoreFrame`, answering from `relay/src/store.ts`                                                                                                                                                                                                                                                                                                                                                                                                      | `parseStoreReply` in `shared/src/parse.ts`; correlated on `re` by the app-client, which settles a reply it cannot read as `null` at once, and by the queue and settings stores                                                                                                                                                                                                                          |
 | `store-changed`                                                                              | `relay/src/hub.ts` `#nudgeLeader`, to the leader's term socket after a write it did not make; `#nudgeApps`, to other apps after an `account:` write                                                                                                                                                                                                                                                                                                                          | `daemon/src/relay-client.ts` `onStoreChanged` → `daemon/src/leader.ts` `Leader.onStoreChanged`, via `parseStoreChanged` (`task:` keys only); `shared/src/app-client.ts`, via `parseStoreChanged`, to `onStoreChanged` listeners (`pwa/src/account-store.ts` re-reads an `account:` key on one)                                                                                                          |
 | records `task` / `pause-state` (at rest)                                                     | `task`: `sealTaskRecord` (`shared/src/task-record.ts`), by the app-client's `createTask` and the queue store; a continue task (`TaskSpec.continues`, from `shared/src/continue-task.ts`) is written the same way, and the leader dispatches it as a `spawn` with `mode: "continue"` (`#dispatch` in `scheduler/src/scheduler.ts`); `pause-state`: `sealAtRest`, by the queue store                                                                                           | `task`: `openTaskRecord` (`shared/src/task-record.ts`) — `openAtRest`, no replay guard, sealed `to: "scheduler"`, then `bindTaskRecord`; `pause-state`: `openAtRest` and `parsePauseRecord` in the queue store, held by `Scheduler.load`                                                                                                                                                                |
-| op `set-limits` (→`"scheduler"`, built 2026-11-17) and record `scheduler-settings` (at rest) | an app via `shared/src/app-client.ts` `setLimits`: `pwa/src/scheduler-store.ts` (the Queue screen's Session limit sheet), only to a verified leader advertising `CAPABILITIES.limits`; the record: `sealAtRest`, by the queue store's `putLimits`, under `settings:scheduler`                                                                                                                                                                                                | `daemon/src/leader-requests.ts` `answer`, parsed by `parseSetLimitsRequest`, run by `Scheduler.setLimits` (`scheduler/src/limits.ts`); the record: `openAtRest` and `parseSchedulerSettingsRecord` in the queue store's `getLimits`, held to the version floor, read by `Scheduler.load` (Scheduler, "Routing caps")                                                                                    |
+| op `set-limits` (→`"scheduler"`, built 2026-11-17) and record `scheduler-settings` (at rest) | an app via `shared/src/app-client.ts` `setLimits`: `pwa/src/scheduler-store.ts` (the Queue screen's Session limit sheet), only to a verified leader advertising `CAPABILITIES.limits`; the record: `sealAtRest`, by the queue store's `putLimits`, under `settings:scheduler`                                                                                                                                                                                                | `daemon/src/leader-requests.ts` `answer`, parsed by `parseSetLimitsRequest`, run by `Scheduler.setLimits` (`scheduler/src/limits.ts`); the record: `openAtRest` and `parseSchedulerSettingsRecord` in the queue store's `getLimits`, held to the version floor, read by `Scheduler.load` (Scheduler, "Session limit")                                                                                   |
 | ops `mark-done` / `run-now` / `pause` / `resume` / `discard`                                 | an app via `shared/src/app-client.ts`: `pwa/src/scheduler-store.ts` (the Queue screen; `run-now` also the Prompt screen's Start now; an account's `pause`/`resume` also the Fleet screen's account switch); `run-now` also `daemon/src/auto.ts` (`startAuto`, `startQueuedAuto`: MCP's `start_task` and `spawn_session` `start`, `seance start` and `spawn --start`); an account's `pause`/`resume` also `daemon/src/availability-client.ts` `setAccountOpen` (`seance close | open --account`, MCP `set_account_open`)                                                                                                                                                                                                                                                                                                                                                                | `daemon/src/leader-requests.ts` `answer`, parsed by `parsePauseRequest` / `parseResumeRequest` / `parseDiscardRequest`, run by `Scheduler.pause` / `resume`, `Scheduler.markDone`, `Scheduler.runNow` and `Scheduler.discard` |
 | op `pass` (→`"scheduler"`, built 2026-11-12)                                                 | an app via `shared/src/app-client.ts` `pass`: `pwa/src/scheduler-store.ts`, and `daemon/src/auto.ts` `passAuto` (MCP `pass_task`) and `daemon/src/cli-auto.ts` `passTaskAuto` (`seance pass`), through the broker when keyless                                                                                                                                                                                                                                               | `daemon/src/leader-requests.ts` → `Scheduler.pass` (Scheduler, "Passing to a successor")                                                                                                                                                                                                                                                                                                                |
 | op `amend` (→`"scheduler"`, built 2026-11-12)                                                | an app via `shared/src/amend-client.ts` `sendAmend` (a store read for `basis` or beside effort `max`, then `app-client.ts` `amend`): `daemon/src/mcp.ts` (`amend_task`) and `daemon/src/cli.ts` (`seance amend`), through the broker when keyless; no PWA surface yet                                                                                                                                                                                                        | `daemon/src/leader-requests.ts`, parsed by `parseAmendRequest` → `Scheduler.amend` (Scheduler, "Amending a waiting task")                                                                                                                                                                                                                                                                               |
@@ -2245,8 +2248,8 @@ leader (Scheduler, "The leader"), each `T | SchedulerError`:
   ignores it and answers its own listing, so a reader filters the reply again. `unreadable`
   lists every `task:` record the leader cannot read, whatever the filter, as `{ taskId,
   version, reason }` (at most `MAX_TASKS`, taken off the reply's budget before any task, as
-  the holds are): what fills the store without ever running. `globalMax` is the fleet limit
-  (Scheduler, "Routing caps"), the denominator of the Queue header's "8/8 running"; `run-now` places past it, so
+  the holds are): what fills the store without ever running. `globalMax` is the session limit
+  (Scheduler, "Session limit"), the denominator of the Queue header's "8/8 running"; `run-now` places past it, so
   the numerator may exceed it ("9/8"). Absent when no limit is set (and from a leader older than M2's cap),
   and the header shows the bare count; a leader older than the limits record always sends its built-in 8.
   `limitsUnreadable: true` says the leader cannot read its limits record and places nothing until a
@@ -2277,7 +2280,7 @@ leader (Scheduler, "The leader"), each `T | SchedulerError`:
   is in flight), `finished`, `conflict`, and, for a live session, `despawn_failed` (its
   machine refused; the task is unchanged), as `cancel` is.
 - `run-now { taskId }` (`TaskRef`) → `{ task }`, the task as reserved: `Scheduler.runNow`
-  (2026-10-27; Scheduler, "Routing caps"). Routes one `ready` task at once with neither
+  (2026-10-27; Scheduler, "Session limit"). Routes one `ready` task at once with neither
   concurrency cap applied and ignoring a not-before time ("Not before"), and reserves and dispatches it as a pass would. Refused
   `task_not_found`, `finished`, `dispatching` (`reserved`, or its spawn still out), `not_waiting`
   (not `ready`: waiting on admission or deps, or placed), `unplaceable` (another reason holds it
@@ -3304,7 +3307,7 @@ entry to it, `leader-adapters.ts` holds the fenced store and the term's `Fleet`,
   carries the holds in force (`QueueResponse.holds`, absent only from M2's leaders); they come
   off `REPLY_JSON_BUDGET` before any task, since a reader refuses a reply whose holds do not
   parse — 32 at every bound still seal under the envelope. It carries the idle releases too
-  (`QueueResponse.idle`, `{ taskId, since }` for each `running` task "Routing caps" releases
+  (`QueueResponse.idle`, `{ taskId, since }` for each `running` task "Session limit" releases
   for sitting idle at its prompt, whatever `tasks` named): the release is the leader's clock,
   which the record's `idleRelease` stamp only seeds, so the reply is where an app learns it. Off the
   budget first as well, at most one per task; a reader drops a bad entry alone and shows that task
@@ -3732,8 +3735,8 @@ it through the store: an app's `store-put` create, read by the leader on `store-
   task waits, worded "closed to new work"), `disk_low`, `pressure_unknown`, `pin_mismatch` (`field`: `deviceId` or `account`), `avoided` (the
   task's `avoid` names the machine), `repo_absent` (matched on
   `RepoEntry.origin`, never the machine-local name), `auth_missing`, `quota_unknown`,
-  `quota_over_line`, `model_not_included` (the task's model is a gated one its seat bills
-  to credits — "Seats" below), `cap_reached` (the fleet limit, "Routing caps" below; `scope: "account"` only from a leader older than 2026-11-17; the
+  `quota_over_line`, `model_not_included` (the task's model is a gated one its tier bills
+  to credits — "Tiers" below), `cap_reached` (the session limit, "Session limit" below; `scope: "account"` only from a leader older than 2026-11-17; the
   `scope: "batch"` and `batch_order` an older leader sent went with batch strategies, "Batches"), `paused` ("Pause"), `skill_absent` (naming the skill; "Skills filter" below), `trait_absent` (naming the trait; "Traits filter" below) and `trait_unhealthy` (the exclave carries the trait but its probe reads failing: `tf`; "Traits filter" below; an unknown probe routes).
   `auth_expired` (an exclave whose login `exclaveAuth` reads expired: its index in `ax`, or an `ae` time already
   past, on a daemon advertising `authHealth`; `expiring` and `unknown` still route, and `auth_missing`
@@ -3755,7 +3758,7 @@ it through the store: an app's `store-put` create, read by the leader on `store-
   computed at zero — the case where 0% would have won is in the suite.
 - **Score** (lower wins, weights in `SchedulerConfig`): `accountPressure` is
   `(u/(1-u))²` at projected usage, worst window (5h, 7d, and the per-model weekly of the
-  task's own model — "Seats" below), multiplied by the share of the window still to run; `machinePressure` is
+  task's own model — "Tiers" below), multiplied by the share of the window still to run; `machinePressure` is
   `max(cpu, mem)` as a fraction (disk never scores); `dependencyDistance` 0 / 0.25 /
   0.5 from `TaskSpec.base` (absent until M4's stacking fills it); `queuePressure` the
   in-flight scheduler tasks on the machine; `keepFree` (2026-11-12) is 1 when the exclave carries a
@@ -3770,7 +3773,7 @@ it through the store: an app's `store-put` create, read by the leader on `store-
   carries `spending` (2026-11-11) only when a window the task is judged on already reads 100%
   (by the filter's reading, so a window resetting within the grace is empty), naming that window
   over one that projects higher; without it the spill is a forecast. Past the line alone is no
-  proof: the projection adds a fixed guess per task (25% of a standard seat's 5h window), and
+  proof: the projection adds a fixed guess per task (25% of a standard tier's 5h window), and
   credits bill only once a window is full. Credits
   spent to the cap (`cu` reaching `cl` on the account's reading; `c` at 100 only from a daemon
   that predates the amounts — `c` rounds for the card, so it alone can say 100 with credits
@@ -3779,14 +3782,15 @@ it through the store: an app's `store-put` create, read by the leader on `store-
   it, or a trimmed status), or one from before this UTC month (credits reset then), still spills: refusing it would stop every spill until the fleet
   upgrades, and the spill alert still warns.
   Exact ties go to the lowest `deviceId`, then exclave, so a decision reproduces.
-- **Seats** (2026-10-18, docs/scheduler.md Settled defaults 17). `SchedulerConfig.seats`
-  maps `ExclaveInfo.seatTier` to a `capacity` (quota relative to the largest seat) and the
+- **Tiers** (2026-10-18, docs/scheduler.md Settled defaults 17; seats until 2026-12-02, TAXONOMY.md, since a seat is
+  where one daemon holds a role). `SchedulerConfig.tiers`
+  maps `ExclaveInfo.seatTier` (Claude's field name, kept) to a `capacity` (quota relative to the largest tier) and the
   `gatedModels` families its quota covers. A task whose model names a gated family
   (case-insensitive substring: `fable`, `claude-fable-5-1[1m]`) rejects every exclave whose
-  seat doesn't include it with `model_not_included`, never a spill — the point is that it
+  tier doesn't include it with `model_not_included`, never a spill — the point is that it
   would bill credits. The per-task estimate is `taskEstimatePct[span] / capacity`, for this task
   and each in-flight one on the account, in the filter, the score and `accountResetAt`
-  alike. A tier missing from the table, or no tier, is `unknownSeat`: capacity 1, no gated
+  alike. A tier missing from the table, or no tier, is `unknownTier`: capacity 1, no gated
   model, so an older daemon's exclave routes as before except that it gets no Fable task.
   Tiers are looked up by own key only (`Object.hasOwn`), since the string is daemon-reported.
   A per-model weekly (`7d Fable`) binds only a task on that model, matched on its display
@@ -3997,11 +4001,11 @@ it through the store: an app's `store-put` create, read by the leader on `store-
     `version` missing or below `CODEX_MIN_VERSION`, now in `shared/src/codex.ts` beside the parser it moved with),
     then by `loginHealth`: `auth_missing` (signed out or unidentified), `auth_expired` (`lx`), `login_blocked` (`lb`).
     `unknown` health (no probe yet, `lu`, a stale status) routes, as an exclave's does. The exclave's own
-    `auth_missing`/`auth_expired`, `skill_absent` and `model_not_included` are not applied: the skill inventory, seats
+    `auth_missing`/`auth_expired`, `skill_absent` and `model_not_included` are not applied: the skill inventory, tiers
     and gated models are Claude's. Quota, the line and the spill read the login account's newest reading (`lq`,
     folded by `newestQuotaByAccount`), windows matched against `DEFAULT_CODEX_MODEL` when the task names none, the
     spill gated on `AgentLogin.credits` and spent credits on the reading's `c`, as Claude's on extra usage. Every
-    Codex plan is estimated at `unknownSeat` (capacity 1) until observed deltas say otherwise. A Claude task's
+    Codex plan is estimated at `unknownTier` (capacity 1) until observed deltas say otherwise. A Claude task's
     candidates never read `logins`: its decision is unchanged by a machine's login and capability (under test).
   - **Refused beside `agent` in V1** (`codexSpecRefusal`): effort `max` and `steer` (and `plan`, which reads it).
     `attachments` were refused until item 13 (2026-11-26): `agentFilter` now places a Codex task carrying them (or a
@@ -4115,13 +4119,14 @@ it through the store: an app's `store-put` create, read by the leader on `store-
   - _Not built:_ a restack when the predecessor's branch moves in review (docs/scheduler.md, "Stacked
     rebases"), and lineage or a richer handoff preamble (predecessor title, PR URL) from the leader: the
     daemon's preamble names the base branch, and the PR is the handoff (#5).
-- **Routing caps** (one fleet limit, none by default; owner, 2026-11-17). `limits.fleet` is how many
+- **Session limit** (one for the fleet, none by default; owner, 2026-11-17; named so 2026-12-02, TAXONOMY.md, once
+  "routing caps", "fleet limit" and "concurrency limit", with the stored `limits.fleet` kept). `limits.fleet` is how many
   tasks may be in flight across the whole fleet. It counts `IN_FLIGHT` — reserved, running
   and `needs-input`, which keeps its slot — and never `lost` ("`lost`" below), nor a
   released task (asleep or idle, below). At the limit, `cap_reached` with no `scope` goes on every
   candidate, as M2's leaders sent it for their global cap (`scope: "account"` comes only from a
   leader older than this). With no limit set nothing is counted: the queue runs free, an account is
-  bounded by its quota line and spill guard ("Seats" below) and a machine by its filters.
+  bounded by its quota line and spill guard ("Tiers" below) and a machine by its filters.
   A client counting in-flight states sees more than the leader's count wherever a
   task holds no slot, so `get_queue` says which: `away: true` on a `reserved`, `running` or
   `needs-input` task whose machine is listed but not connected (`sleepingMachine`, the rule the Queue
@@ -4129,7 +4134,7 @@ it through the store: an app's `store-put` create, read by the leader on `store-
   slot (after about 2 minutes away, 10 minutes idle), and both count again on return, so the fleet can
   sit briefly over its limit.
   **The limit is a stored record, not config** (owner, 2026-11-17; it replaces `globalMax`, 8, and the
-  per-seat `accountMax`, 4 premium and 2 standard, of 2026-10-29, which were constants in
+  per-tier `accountMax`, 4 premium and 2 standard, of 2026-10-29, which were constants in
   `scheduler/src/config.ts`). It lives in the relay's store at `settings:scheduler`
   (`SCHEDULER_SETTINGS_KEY`), sealed scheduler to scheduler under the at-rest op `scheduler-settings`,
   body `{ version, limits: { fleet? } }` (`SchedulerSettingsRecord`), so it outlives the leader that
@@ -4147,7 +4152,7 @@ it through the store: an app's `store-put` create, read by the leader on `store-
   `limitsUnreadable: true` when the record cannot be read.
   **A limit the leader cannot read places nothing.** A record that will not open, is not this slot's,
   does not parse (an unknown key in `limits` included: a limit a newer leader wrote must not read as
-  none) or sits below the version floor makes routing enforce a fleet limit of 0, `cap_reached` with
+  none) or sits below the version floor makes routing enforce a session limit of 0, `cap_reached` with
   `max: 0`, reported once per read, until a `set-limits` overwrites it at its version. `run-now`
   passes it as it passes any limit. Why closed, as the pause is: the limit is a person's bound on
   spending or load, and running free through one nobody can read is the costlier guess. Rejected:
@@ -4383,7 +4388,7 @@ it through the store: an app's `store-put` create, read by the leader on `store-
   quota window per level, not per task: the record is the per-task trace. The two levels
   (2026-11-11) are the forecast and `spending` (Routing, above), de-duped apart, so a window
   warned of past the line alerts once more when a dispatch lands on it full. Until then every
-  spill alerted as spending credits from 90% projected, which on a standard seat with one task
+  spill alerted as spending credits from 90% projected, which on a standard tier with one task
   in flight was a window reading 41%. A spend that starts mid-task, with no dispatch onto the
   full window after it, gets no spending alert from this path (a full window of a task not passed
   raises `quota-exhausted`, which is not pushed when the dispatch's own spending alert covered that window;
@@ -4506,7 +4511,7 @@ it through the store: an app's `store-put` create, read by the leader on `store-
   `amend` that landed between the route and the reserve), and the next pass routes the new one.
   The transitions themselves are pure functions of the task and what was observed.
 - **The sweep** (M2 review, 2026-10-17). A running task whose `ended` event never arrived
-  would read `running` forever and hold its slot; under a fleet limit, after that many of them `auto` places
+  would read `running` forever and hold its slot; under a session limit, after that many of them `auto` places
   nothing (`cap_reached`). So once per `sweepIntervalMs` (120s, docs/scheduler.md Settled
   defaults 12) a pass also reads `sessions` from each connected machine holding a running,
   `needs-input` or `awaiting-merge` task, settled as takeover settles one: no session carrying
@@ -4653,8 +4658,8 @@ it through the store: an app's `store-put` create, read by the leader on `store-
   that name its id, each with its `index`. It is where a set of tasks came from, shown
   together (the Queue screen, `get_queue`) and acted on together; it holds no member back.
   Order between members is their `after` edges, which `queue_batch` writes by `ref`;
-  concurrency is the fleet limit, when one is set, with its asleep-grace rule ("Routing
-  caps"), and nothing else. A pass routes ready tasks oldest first, except that one batch's
+  concurrency is the session limit, when one is set, with its asleep-grace rule ("Session
+  limit"), and nothing else. A pass routes ready tasks oldest first, except that one batch's
   members go in `index` order from where its oldest ready member would have gone — so they
   sit together and in the order given, which is grouping, not a guarantee: a member
   unroutable this pass does not hold the next. `parseBatch` bounds `index` at `MAX_TASKS`
@@ -5171,7 +5176,7 @@ assumes: sealing, opening and the reader rules are its job, the record shapes ar
   `scheduler-settings` (`openAtRest` plus `parseSchedulerSettingsRecord`), with the pause slot's
   four unreadable reasons and the same `refused` before sealing for limits the parser would not
   read back. A second key under the leader's `settings:` prefix, so the relay's rule covers it
-  unchanged (Scheduler, "Routing caps").
+  unchanged (Scheduler, "Session limit").
 - **The version floor** (`daemon/src/version-floor.ts`, `flooredStore`; added 2026-10-18, M3
   review S1). Binding checks a record's sealed version against the one the relay reports, so it
   cannot see the relay itself serving an authentic old blob at that blob's own version. The
@@ -7429,7 +7434,7 @@ of this section built.
   longest named root by path prefix, `default` for the rest of `~` and anything
   outside it) and, per exclave, what its config dir says (`MachineInfo.exclaves`:
   `accountId` = `organizationUuid:accountUuid`, `email`, the extra-usage flag and
-  `seatTier` (what the scheduler's seat table reads; _Scheduler_, "Seats") from
+  `seatTier` (what the scheduler's tier table reads; _Scheduler_, "Tiers") from
   `.claude.json`'s `oauthAccount`, `authOk` = that object's presence (a lapsed or revoked login keeps it; auth health, below, is what
   tells), `skills` =
   the entries under `skills/` that hold a `SKILL.md` — directories, or symlinks
@@ -8452,7 +8457,10 @@ of this section built.
   list runs on every phone refresh and needs none of this. On macOS `pane_pid`
   is `caffeinate`, with claude as its child — whatever kills a pane has to
   account for that.
-- **Despawn** (designed 2026-08-21, built 2026-10-09; `despawn.ts`): ends one
+- **The verb is close** (2026-12-02, TAXONOMY.md): text a person reads says close a session (the PWA's Close,
+  `despawn_session`'s title and description, the CLI's help), never end or despawn. The ids keep `despawn`
+  (`despawn`, `despawn_session`, `seance despawn`): scripts, sessions and older peers call them.
+- **Despawn** (designed 2026-08-21, built 2026-10-09; `despawn.ts`): closes one
   session — the window only; its worktree and branch are `seance reap`'s. The
   wire op `despawn { id, force?, client? }`, `seance despawn <id> [--force]`
   and the MCP tool `despawn_session` all reach `SessionBackend.despawn`. The PWA's
@@ -9388,11 +9396,12 @@ The model behind four built parts, each recorded where it lives: the vocabulary,
 conversation table and its verification ("Session events", "Session identity"); the owner's label on an untasked
 session (there, "The owner's label"); task tags ("Task tags", below); and the adapter subscription and adapter tags
 ("Adapters", "The subscription" and "Tags"). docs/tags.md keeps the open questions and the spikes' evidence (S1–S3,
-macOS and Linux) that `agent.session`'s verification rests on.
+macOS and Linux) that `agent.session`'s verification rests on. The PWA's "Label…" sets one tag, `owner.label`:
+a label is that tag, and tags are the mechanism (2026-12-02, TAXONOMY.md).
 
 **The problem.** Three parties want to hang facts on a session, and each had grown its own field: the person (a
 hand-started session showed as "zsh" or a slug, and a task's session could be renamed only by amending the task's
-title), the session (what it is doing, docs/presence.md's `self.doing`), and a tool (the adapter seam), which wanted its
+title), the session (what it is doing, docs/doing.md's `self.doing`), and a tool (the adapter seam), which wanted its
 own ids on a session and a way to keep reaching it across restarts and `--resume`. The adapter seam as drafted keyed a
 session by `<pid>:<start time>`, which dies with the process and which the session cannot learn, and a reply handle
 lives an hour. Meanwhile `remoteSession`, `TaskSpec.linear` (a field naming a tool, read by nothing) and
@@ -9441,15 +9450,15 @@ record, `MachineStatus`, the store or the archive. Task scope lives in **the tas
 sealer, kept to few writers because each is a path into the sealer. What no writer re-sends (an untasked
 conversation's owner label and its adapter subscriptions) is at rest in the daemon's `conversations.json`.
 
-| Namespace          | Scope                  | Written by, and only over                                             | Accepts                                         |
-| ------------------ | ---------------------- | --------------------------------------------------------------------- | ----------------------------------------------- |
-| `agent.*`          | process / conversation | the agent's own mod and hooks, through `seance session-event`         | `kind`, `session`, `remote` only                |
-| `seance.*`         | process                | the daemon itself                                                     | known keys only; none in v1 (reserved)          |
-| `self.*`           | process                | the session, through MCP `set_self_tag` (docs/presence.md, not built) | `doing`, `name`; any other suffix `unknown_key` |
-| `adapter.<name>.*` | conversation, or task  | that adapter, over its own stdin                                      | any suffix, opaque value                        |
-| `owner.*`          | conversation, or task  | the owner, through the PWA only, sealed `from: "app"`                 | `label` known; any other suffix opaque          |
-| `creator.*`        | task                   | whoever enqueues the task, at create only                             | `ref`, `ref-url` known; any other suffix opaque |
-| `scheduler.*`      | task                   | the leader, through the one task sealer                               | known keys only; none in v1 (reserved)          |
+| Namespace          | Scope                  | Written by, and only over                                          | Accepts                                         |
+| ------------------ | ---------------------- | ------------------------------------------------------------------ | ----------------------------------------------- |
+| `agent.*`          | process / conversation | the agent's own mod and hooks, through `seance session-event`      | `kind`, `session`, `remote` only                |
+| `seance.*`         | process                | the daemon itself                                                  | known keys only; none in v1 (reserved)          |
+| `self.*`           | process                | the session, through MCP `set_self_tag` (docs/doing.md, not built) | `doing`, `name`; any other suffix `unknown_key` |
+| `adapter.<name>.*` | conversation, or task  | that adapter, over its own stdin                                   | any suffix, opaque value                        |
+| `owner.*`          | conversation, or task  | the owner, through the PWA only, sealed `from: "app"`              | `label` known; any other suffix opaque          |
+| `creator.*`        | task                   | whoever enqueues the task, at create only                          | `ref`, `ref-url` known; any other suffix opaque |
+| `scheduler.*`      | task                   | the leader, through the one task sealer                            | known keys only; none in v1 (reserved)          |
 
 - **Namespace is writer, and writer is path.** No frame names its own namespace: every write carries bare suffixes
   (the frame's `agent`, `set_self_tag`, the adapter's `tag`, `session-tag`, `creatorTags`, `ownerTags`), and only what
@@ -9524,7 +9533,7 @@ wire, beside the tags and from the same table:
   when no state is retained (a process that never sent a frame: no hooks, an exclave without the mod), which a reader
   shows as state unknown, never idle. On an app's `sessions` only, as the table above says: never a scheduler-sealed
   reply (the leader keeps its own idle list from forwarded events), and never MCP `get_sessions`, which strips it
-  (WS6: what one session may learn of another's state is docs/presence.md's question). A reader parses it with
+  (WS6: what one session may learn of another's state is docs/doing.md's question). A reader parses it with
   `parseSessionLive`, a bad one dropped alone, never the entry.
 - **`MachineStatus.sg`**: the client re-read a machine's sessions only on a `sess` change, and busy to idle changes no
   count. Each status tick sweeps the conversation table (as a `sessions` reply does; display-only, a failed sweep
@@ -10331,6 +10340,9 @@ store: a close is the leader's existing account hold (`pause { until: "resume", 
 reopen its `resume { account }`, which lifts any hold on that account, a reset hold included. Until now the PWA only
 lifted account holds and no client set one.
 
+- **Closed, or waiting; never paused, in text** (2026-12-02, TAXONOMY.md). An owner's account hold reads "closed
+  to new work", as a machine's does; a reset hold reads "waiting for its quota to reset", never closed or paused:
+  the first is the owner's act, the second the quota's. The wire keeps `pause`, `hold` and `paused { scope }`.
 - **What it does is the hold's.** The leader puts `paused { scope: "account" }` on that account's candidates on every
   machine, on every path (auto, pinned, `run-now`, continuations, successors): auto work goes to the fleet's other
   accounts and a task pinned to it waits. Running sessions are never touched, so there is no drain, no confirm sheet
@@ -11888,10 +11900,10 @@ as the default.
   (`components/menu.tsx`) with one item, Start now; without it the chevron is not
   rendered. The item's sub-line names where the placement preview would start it (`startNowItem`
   in `decision-view.ts`, which counts the whole-queue pause beside the caps as lifted while the
-  verified leader advertises `runNowPaused` — "past the pause", "past the pause and the concurrency
+  verified leader advertises `runNowPaused` — "past the pause", "past the pause and the session
   limit" — and otherwise greys a task the pause alone holds as "The queue is paused"; with a cap-held candidate beside the chosen one it stays generic, since
   `run-now` weighs both and the held one has no score, so it is plain "Skip the queue", naming
-  neither a machine nor the caps the chosen one would not need lifted; "past the concurrency
+  neither a machine nor the caps the chosen one would not need lifted; "past the session
   limit" is only for no chosen target and several cap-held candidates), and it is disabled when
   the preview turns every candidate down for more than `run-now` lifts; a candidate held by
   `cap_reached` alone (or, under `runNowPaused`, beside the whole-queue pause) keeps it on, and no preview (asking,
@@ -12367,7 +12379,7 @@ and receives registry pushes. Zero relay/DO changes; every channel property
   relay's queue until one does." `get_queue` is the
   `queue` op, read-only, each task with its placement and its decision's line, and now the
   `holds` in force and, per task, `escalated` and `doneBy`, and `away`/`idle` for a task that holds no slot
-  (Scheduler, "Routing caps"), and `stackedOn: { task, base }` for a task that ran stacked (`Task.stack`;
+  (Scheduler, "Session limit"), and `stackedOn: { task, base }` for a task that ran stacked (`Task.stack`;
   Scheduler, "Stacking": `base` is `branch`, `merged` or `nothing`). `after`'s `when` description (both
   `spawn_session`'s and each `queue_batch` member's) says that `opened`, the default, stacks a worktree task
   on its first such dep's pushed branch, and that `merged` is the choice for work that should start from the
@@ -13663,7 +13675,7 @@ the whole table to the leader, and turns each `watch-event` into one note in tha
   session's daemon delivers one fixed note that wakes it. Ten sessions watching one PR cost one alias in one query.
 - **W1, who may watch.** Any bound `claude` session, tasked or hand-started (a peer with no `claude` on its chain is
   `nosession`). Not tasked sessions only: the hand-started ones run /ship and deploy waits too, and the owner's
-  direction (docs/presence.md, O4) is that Séance serves every session in its tmux server. A pane with no inbox
+  direction (docs/doing.md, O4) is that Séance serves every session in its tmux server. A pane with no inbox
   listener is `nolistener` (past the listener grace): a note that can never land would leave the session waiting for
   good, and the refusal tells it to poll at 30 s or slower.
 - **W2, what may be watched.** A github.com PR (`/pull/<n>`, optional `head`) or Actions run (`/actions/runs/<id>`, an
@@ -13745,8 +13757,8 @@ the whole table to the leader, and turns each `watch-event` into one note in tha
   the session idle and wakes it into the same context; and it reverses "Continuing a session"'s manual-by-decision
   continue, an unattended retry on a red check, where the watch leaves the next step to the session, which /ship bounds
   at three fix attempts. **Decision: build the watch, keep the hand-off for what it is good at**: a PR that waits hours
-  on a review or merge queue should still hand off (an idle session holds a pane, a slot and a session limit for
-  nothing), minutes of CI or a run should watch, and the two compose (watch until checks pass, then hand off). The
+  on a review or merge queue should still hand off (an idle session holds a pane and a slot under the session limit
+  for nothing), minutes of CI or a run should watch, and the two compose (watch until checks pass, then hand off). The
   leader's automatic continue on `checks` is not proposed; it would be its own decision against the manual one.
 - **Rejected alternatives to the whole.** **Webhooks** (the relay is blind and holds no secret worth a GitHub-facing
   endpoint; per-repo installation the fleet does not own). **GitHub's notifications API** (CI outcomes reach it only as
@@ -14208,7 +14220,9 @@ reaches only the machine it runs on. The broker gives it the rest of the fleet: 
 second frame kind on the same socket, through which the server asks the daemon for
 the registry, for one of three ops on one other machine, or for the scheduler (enqueue,
 read the queue, cancel, list accounts), and the daemon makes that request itself as an
-app-role relay client with the key it imported at start.
+app-role relay client with the key it imported at start. A call's way to the fleet, direct or brokered, is a
+`FleetConnection` (`daemon/src/fleet.ts`; `Fleet` until 2026-12-02, TAXONOMY.md, which leaves that name to the
+scheduler's port).
 
 - **Only on a daemon whose key is service-delivered.** `run-capabilities.ts` builds the broker
   when the daemon's `loadPsk` answered `source: "credential"`, and nowhere else: on
@@ -14550,7 +14564,7 @@ a third frame kind on the op socket, and a widening of what the socket takes in.
   - `Stop` and `StopFailure` are a **note**, never a state (`{v, kind, stop, pane?}` alone): Claude
     runs them before the turn is over, and another `Stop` hook may continue it, so the turn's end
     stays the mod's `turn.complete`. `Stop`'s note is `background`, the turn's background work
-    counted by `BACKGROUND_KINDS` (Claude's `background_tasks` by type, `subagent` as `agent`, any
+    counted by `BACKGROUND_KINDS` (Claude's `background_tasks` by type, `subagent` as `agent`, which text calls a subagent, TAXONOMY.md; any
     unknown type `other`, and each of `session_crons` a `wakeup`), each count 1–99; `StopFailure`'s
     is `stopError`, the API error that ended the turn, one of `STOP_ERRORS` or `unknown`. The daemon
     keeps the latest note per pane, in memory, bound to the pane's pid and task (an untasked pane's

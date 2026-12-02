@@ -125,13 +125,13 @@ export interface FleetLease {
   readonly release: () => void;
 }
 
-export interface Fleet {
+export interface FleetConnection {
   /** Throws when the fleet cannot be reached at all; a lease that opens must be released. */
   readonly open: () => Promise<FleetLease>;
   readonly stop: () => void;
 }
 
-export function relayFleet(relay: LazyRelay): Fleet {
+export function relayFleet(relay: LazyRelay): FleetConnection {
   const cacheOf = accountCaches();
   return {
     open: async (): Promise<FleetLease> => {
@@ -296,7 +296,10 @@ export function brokerScheduler(
  * daemon that predates brokered scheduler access answers `unsupported`, and the
  * lease falls back to `machines` with no scheduler (`SCHEDULER_NEEDS_NEWER_DAEMON`).
  */
-export function brokerFleet(opts: BrokerCallOpts = {}, self: () => Promise<string | null> = ownDeviceId): Fleet {
+export function brokerFleet(
+  opts: BrokerCallOpts = {},
+  self: () => Promise<string | null> = ownDeviceId,
+): FleetConnection {
   // A machine's deviceId never changes once it exists, so a hit is kept and only a miss (no state yet) asks again.
   let known: string | null = null;
   const selfOnce = async (): Promise<string | null> => (known ??= await self());
@@ -497,8 +500,8 @@ export interface SelectFleetOpts<K> {
    * key that exists but is unusable throws, and that error is the answer.
    */
   readonly key: () => Promise<K | null>;
-  readonly direct: (key: K) => Fleet;
-  readonly broker: Fleet;
+  readonly direct: (key: K) => FleetConnection;
+  readonly broker: FleetConnection;
   readonly keyRetryMs?: number;
   readonly now?: () => number;
 }
@@ -510,10 +513,10 @@ export interface SelectFleetOpts<K> {
  * never retried through the daemon, since a spawn that may have landed must not
  * be fired twice.
  */
-export function selectFleet<K>(opts: SelectFleetOpts<K>): Fleet {
+export function selectFleet<K>(opts: SelectFleetOpts<K>): FleetConnection {
   const now = opts.now ?? Date.now;
   const retryMs = opts.keyRetryMs ?? KEY_RETRY_MS;
-  let direct: Fleet | null = null;
+  let direct: FleetConnection | null = null;
   let keylessUntil = 0;
   let resolving: Promise<K | null> | null = null;
 

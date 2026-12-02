@@ -158,7 +158,7 @@ export interface SessionBackend {
   ) => Promise<SpawnOutcome>;
   readonly sessions: (repos: readonly RepoEntry[]) => Promise<readonly SessionEntry[]>;
   /**
-   * Ends the session `id` names — a `SessionEntry.id` this backend handed out,
+   * Closes the session `id` names — a `SessionEntry.id` this backend handed out,
    * which it must validate before acting on: the id is wire-supplied. Throws
    * `DespawnFailure` with a wire code. Optional: a backend that can't stop a
    * session can still start them, and the frontend answers for it.

@@ -2164,7 +2164,7 @@ export function parsePauseRecord(value: unknown): PauseRecord | null {
   return holds === null ? null : { version: value["version"], holds };
 }
 
-export function isFleetLimit(value: unknown): value is number {
+export function isSessionLimit(value: unknown): value is number {
   return typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= FLEET_LIMIT_MAX;
 }
 
@@ -2176,7 +2176,7 @@ function parseLimits(value: unknown): SchedulerLimits | null {
   if (!isRecord(value) || Object.keys(value).some((key) => key !== "fleet")) return null;
   const { fleet } = value;
   if (fleet === undefined) return {};
-  return isFleetLimit(fleet) ? { fleet } : null;
+  return isSessionLimit(fleet) ? { fleet } : null;
 }
 
 export function parseSchedulerSettingsRecord(value: unknown): SchedulerSettingsRecord | null {
@@ -2928,7 +2928,7 @@ export function parseResumeRequest(value: unknown): ResumeRequest | null {
 export function parseSetLimitsRequest(value: unknown): SetLimitsRequest | null {
   if (!isRecord(value)) return null;
   const { fleet } = value;
-  return fleet === null || isFleetLimit(fleet) ? { fleet } : null;
+  return fleet === null || isSessionLimit(fleet) ? { fleet } : null;
 }
 
 /** `discard`, at the leader: the id and the version a `queue` reply listed the record under. */

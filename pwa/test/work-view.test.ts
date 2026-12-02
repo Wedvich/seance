@@ -704,8 +704,8 @@ describe("deriveWork", () => {
     expect(view.paused).toBe(true);
     expect(view.holds.map((h) => lineText(h.text))).toEqual([
       "The whole queue is paused until resumed",
-      "me@acme.dev is paused until its quota resets (in 3h)",
-      "acct unknown- is paused until resumed",
+      "me@acme.dev is waiting for its quota to reset (in 3h)",
+      "acct unknown- is closed to new work",
     ]);
     expect(view.holds.map((h) => h.account)).toEqual([undefined, "org:acct-1234567890", "org:unknown-account"]);
     const accountOnly = deriveWork(state(ok([], [{ account: "x", until: "resume", at: NOW }])), NOW);
@@ -745,10 +745,10 @@ describe("deriveWork", () => {
       NOW,
     );
     expect(view.holds.map((h) => lineText(h.text))).toEqual([
-      "me@acme.dev (org 1a2b3c4d) is paused until resumed",
-      "me@acme.dev (org 9f8e7d6c) is paused until resumed",
-      "acct abcdefgh (org org-p) is paused until resumed",
-      "acct abcdefgh (org org-q) is paused until resumed",
+      "me@acme.dev (org 1a2b3c4d) is closed to new work",
+      "me@acme.dev (org 9f8e7d6c) is closed to new work",
+      "acct abcdefgh (org org-p) is closed to new work",
+      "acct abcdefgh (org org-q) is closed to new work",
     ]);
   });
 
@@ -777,7 +777,7 @@ describe("deriveWork", () => {
       ),
       NOW,
     );
-    expect(view.holds.map((h) => lineText(h.text))).toEqual(["Acme is paused until resumed"]);
+    expect(view.holds.map((h) => lineText(h.text))).toEqual(["Acme is closed to new work"]);
   });
 
   test("the list stays up while the leader is away, and the empty line says why", () => {
@@ -2004,7 +2004,7 @@ describe("sessions on the Work screen", () => {
     expect(view.sections.flatMap((s) => s.sessions)).toHaveLength(1);
   });
 
-  test("the summary counts untasked sessions apart, and the fleet cap counts tasks only", () => {
+  test("the summary counts untasked sessions apart, and the session limit counts tasks only", () => {
     const view = deriveWork(
       state(ok([task("t", { state: "running", assignment: at })], [], 0, [], 3), {
         sessions: read([entry("%1", { live: live("busy", 1000) }), entry("%2", { live: live("idle", 1000) })]),

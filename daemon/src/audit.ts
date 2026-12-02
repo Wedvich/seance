@@ -246,7 +246,7 @@ export interface DespawnAudit {
 }
 
 /**
- * Despawns audit like spawns — same origins, same sink — since ending a session
+ * Despawns audit like spawns — same origins, same sink — since closing a session
  * is as much "something used my machine" as starting one. The id and window
  * name are both wire text, so both are quoted, as spawn's title is.
  */
@@ -344,7 +344,7 @@ export function sessionTagAudit(
 
 export interface QueueAudit {
   readonly markedDone: (id: string, task: { readonly id: string }) => Promise<void>;
-  /** A `run-now` that reserved the task past the concurrency limit and the queue's pause. */
+  /** A `run-now` that reserved the task past the session limit and the queue's pause. */
   readonly ranNow: (id: string, task: { readonly id: string }) => Promise<void>;
   readonly cancelled: (id: string, task: { readonly id: string; readonly leftRunning?: boolean }) => Promise<void>;
   /** A `pass` that created `successor` for `task`. The branch and the PR stay out: they are the user's own text. */

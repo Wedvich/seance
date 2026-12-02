@@ -3,11 +3,11 @@ import { LAUNCH_LEDGER_MAX_AGE_MS, MIN_FREE_MIB, STORE_TOMBSTONE_MS, type QuotaS
 /** How long a quota window runs: the 5h session window, or any weekly (all-models or per-model). */
 export type WindowSpan = QuotaSpan;
 
-/** One seat tier's size and the gated models its quota covers (docs/scheduler.md, Settled defaults 17). */
-export interface SeatProfile {
-  /** Quota relative to the largest seat; the per-task estimate there is `taskEstimatePct[span] / capacity`. */
+/** One tier's size and the gated models its quota covers (docs/scheduler.md, Settled defaults 17). */
+export interface TierProfile {
+  /** Quota relative to the largest tier; the per-task estimate there is `taskEstimatePct[span] / capacity`. */
   readonly capacity: number;
-  /** `gatedModels` families this seat's quota covers; any other gated one is billed to credits. */
+  /** `gatedModels` families this tier's quota covers; any other gated one is billed to credits. */
   readonly includes: readonly string[];
 }
 
@@ -32,21 +32,21 @@ export interface SchedulerConfig {
   /** A window resetting within this counts as empty for the filter: a task started now runs mostly after it. */
   readonly resetGraceMs: number;
   /**
-   * Fixed per-task usage estimate, percent of a window on a capacity-1 seat, by
+   * Fixed per-task usage estimate, percent of a window on a capacity-1 tier, by
    * the window's span (v1; tuned later from observed deltas). Per span because a
    * task's share of a week is a fraction of its share of five hours; per-model
-   * weeklies take `7d`. A smaller seat's is scaled up by its `capacity`.
+   * weeklies take `7d`. A smaller tier's is scaled up by its `capacity`.
    */
   readonly taskEstimatePct: Readonly<Record<WindowSpan, number>>;
   /** By `ExclaveInfo.seatTier`. */
-  readonly seats: Readonly<Record<string, SeatProfile>>;
+  readonly tiers: Readonly<Record<string, TierProfile>>;
   /**
-   * A tier `seats` doesn't name, or none reported (older daemon, non-Team
+   * A tier `tiers` lacks, or none reported (older daemon, non-Team
    * account): estimated as today, but including no gated model — an unknown
-   * seat may bill one to credits, so it never gets one.
+   * tier may bill one to credits, so it never gets one.
    */
-  readonly unknownSeat: SeatProfile;
-  /** Model families a seat bills to credits unless it `includes` them; found case-insensitively in the task's model. */
+  readonly unknownTier: TierProfile;
+  /** Model families a tier bills to credits unless it `includes` them; found case-insensitively in the task's model. */
   readonly gatedModels: readonly string[];
   /** Disk floor, MiB free; above it disk adds nothing to the score. */
   readonly minFreeMib: number;
@@ -67,7 +67,7 @@ export interface SchedulerConfig {
   readonly lostAfterMs: number;
   /**
    * An in-flight task whose machine has been absent this long stops counting
-   * toward the fleet limit (`SchedulerLimits.fleet`) and projected usage, its state unchanged:
+   * toward the session limit (`SchedulerLimits.fleet`) and projected usage, its state unchanged:
    * nothing runs there while it sleeps. Short of `lostAfterMs`, which settles
    * reservations and writes a record. A blip or reconnect frees nothing; a
    * dark wake restarts the clock, so slots return only after the
@@ -77,7 +77,7 @@ export interface SchedulerConfig {
   /**
    * A `running` task whose session has sat idle at its prompt this long (its
    * own machine's `idle` event, nothing since) stops counting toward the
-   * fleet limit and projected usage, as `slotReleaseAfterMs` does: nothing bills
+   * session limit and projected usage, as `slotReleaseAfterMs` does: nothing bills
    * while it waits for a reply. Counted again on its next state, over the limit
    * or not. `needs-input` keeps its slot: a dialog is mid-task.
    */
@@ -178,12 +178,12 @@ export const DEFAULT_CONFIG: SchedulerConfig = {
   quotaLinePct: 90,
   resetGraceMs: 15 * 60_000,
   taskEstimatePct: { "5h": 5, "7d": 1 },
-  // Premium seats have 5× a standard seat's limits, and only they cover Fable from quota.
-  seats: {
+  // Premium tiers have 5× a standard tier's limits, and only they cover Fable from quota.
+  tiers: {
     team_tier_1: { capacity: 1, includes: ["fable"] },
     team_standard: { capacity: 1 / 5, includes: [] },
   },
-  unknownSeat: { capacity: 1, includes: [] },
+  unknownTier: { capacity: 1, includes: [] },
   gatedModels: ["fable"],
   minFreeMib: MIN_FREE_MIB,
   needsInputAlertMs: 2 * 60_000,

@@ -7,7 +7,7 @@ import { serveStdio } from "@modelcontextprotocol/server/stdio";
 import { RequestFailure, type RequestOp, type Task } from "@seance/shared";
 import { LazyRelay } from "../src/app-relay.ts";
 import { createBroker, type Broker } from "../src/broker.ts";
-import { brokerFleet, relayFleet, selectFleet, type Fleet } from "../src/fleet.ts";
+import { brokerFleet, relayFleet, selectFleet, type FleetConnection } from "../src/fleet.ts";
 import { startLocalSocket, type LocalSocketHandle } from "../src/local-socket.ts";
 import { buildMcpServer, type LocalMachine } from "../src/mcp.ts";
 import type { AuditSink } from "../src/audit.ts";
@@ -96,7 +96,7 @@ function relayDouble(leader = false, into: FakeRelay[] = relays): LazyRelay {
 
 /** `audit` stands in for the log an `auto` enqueue would otherwise append to: never the developer's own. */
 async function connect(
-  fleet: Fleet,
+  fleet: FleetConnection,
   audit: AuditSink = () => {},
 ): Promise<(name: string, args?: Record<string, unknown>) => Promise<string>> {
   const client = new Client(
@@ -129,7 +129,7 @@ afterAll(async () => {
   await rm(base, { recursive: true, force: true });
 });
 
-function brokerOnly(path: string): Fleet {
+function brokerOnly(path: string): FleetConnection {
   return selectFleet({
     key: () => Promise.resolve(null),
     direct: () => {

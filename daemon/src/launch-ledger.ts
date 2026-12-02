@@ -135,7 +135,7 @@ export interface TaskNote {
    */
   readonly handedOff?: true;
   /**
-   * The scheduler ended the session by hand (cancel, mark done): `closedHere` as well. Its PR is no scheduler
+   * The scheduler closed the session by hand (cancel, mark done): `closedHere` as well. Its PR is no scheduler
    * watch's, so a continuation of it inherits none (`EndedTasks.continuation`). Sticky; internal, never in
    * `TaskProgress`.
    */

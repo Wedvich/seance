@@ -2111,7 +2111,7 @@ describe("the automatic quota trigger", () => {
       expect(s.alerts.map((a) => a.kind)).toEqual(["spill"]);
     });
 
-    test("a successor routing could not place is not passed: the other account's seat lacks the model", async () => {
+    test("a successor routing could not place is not passed: the other account's tier lacks the model", async () => {
       const s = setup([
         machine("a", { capabilities: CAPABLE, exclaves: [exclave("main", "org:a", { seatTier: "team_tier_1" })] }),
         machine("b", { capabilities: CAPABLE, exclaves: [exclave("main", "org:b", { seatTier: "team_standard" })] }),

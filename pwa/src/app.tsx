@@ -102,7 +102,7 @@ export function App(props: { store: Store; push: PushClient }): JSX.Element {
           onSetLimit={(fleet) => {
             // Closed at once: a refusal is the screen's notice, as a pause's is.
             setLimitsOpen(false);
-            void store.setFleetLimit(fleet);
+            void store.setSessionLimit(fleet);
           }}
           focusedTask={visibleFocus(state)}
           onFocused={() => store.clearFocus()}

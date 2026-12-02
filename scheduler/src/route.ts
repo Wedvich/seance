@@ -37,7 +37,7 @@ import {
   type SchedulerLimits,
   type ScoreComponents,
 } from "@seance/shared";
-import type { SchedulerConfig, SeatProfile } from "./config.ts";
+import type { SchedulerConfig, TierProfile } from "./config.ts";
 import { codeUnitOrder } from "./order.ts";
 import { accountPause, activeHolds, queuePause } from "./pause.ts";
 import { mayStack, stackOf } from "./stack.ts";
@@ -74,7 +74,7 @@ export interface RouteInput {
   /** What a person set to bound the queue (`settings:scheduler`); absent, or a part absent, is no limit. */
   readonly limits?: SchedulerLimits;
   /**
-   * A person's `run-now`: the fleet limit (`cap_reached`) and the whole-queue pause do not apply; an
+   * A person's `run-now`: the session limit (`cap_reached`) and the whole-queue pause do not apply; an
    * account's hold and every other filter do.
    */
   readonly runNow?: boolean;
@@ -205,7 +205,7 @@ function judge(
   const elsewhere = rejected.some((r) => r.code === "continue_elsewhere");
   if (clone === undefined && !elsewhere)
     rejected.push({ code: at === undefined ? "repo_absent" : "continue_clone_gone" });
-  // The skill inventory, seats and gated models are Claude's: none applies to a Codex task, whose login's own
+  // The skill inventory, tiers and gated models are Claude's: none applies to a Codex task, whose login's own
   // health is `agentFilter`'s (machine-wide, since every exclave shares the one login).
   if (agent === undefined) {
     const missing = lacking(clone);
@@ -218,12 +218,12 @@ function judge(
     if (!exclave.authOk || exclave.accountId === null) rejected.push({ code: "auth_missing" });
     else if (exclaveAuth(machine, index, pass.now).state === "expired") rejected.push({ code: "auth_expired" });
   }
-  const seat = agent === undefined ? seatOf(config, exclave.seatTier) : config.unknownSeat;
+  const tier = agent === undefined ? tierProfile(config, exclave.seatTier) : config.unknownTier;
   const gated = agent === undefined ? gatedModel(task.spec.model ?? DEFAULT_MODEL, config) : null;
-  if (gated !== null && !seat.includes.includes(gated)) rejected.push({ code: "model_not_included", model: gated });
+  if (gated !== null && !tier.includes.includes(gated)) rejected.push({ code: "model_not_included", model: gated });
   const sharing = accountId === null ? 0 : accountInFlight(pass, accountId);
   const credits = spillsInto(machine, exclave, agent);
-  const account = accountId === null ? null : judgeAccount(pass, credits, accountId, sharing, seat.capacity);
+  const account = accountId === null ? null : judgeAccount(pass, credits, accountId, sharing, tier.capacity);
   if (account?.reason !== undefined) rejected.push(account.reason);
   const paused = accountId === null ? null : accountPause(pass.holds, accountId);
   if (paused !== null) rejected.push(paused);
@@ -273,7 +273,7 @@ interface AccountJudgement {
 }
 
 /**
- * What the fleet limit and projected usage count: in flight, and not released. A
+ * What the session limit and projected usage count: in flight, and not released. A
  * released task that counts again is counted over the limit or not.
  */
 function holdingSlots(tasks: readonly Task[], released: ReadonlySet<string> = new Set()): Task[] {
@@ -371,7 +371,7 @@ function agentFilter(task: Task, machine: Machine, now: number, attached: boolea
 
 /**
  * Projected usage counts this task and every in-flight one on the same account
- * (`sharing`), each at the estimate scaled to the seat's `capacity`.
+ * (`sharing`), each at the estimate scaled to the tier's `capacity`.
  */
 function judgeAccount(
   pass: Pass,
@@ -596,7 +596,7 @@ export function accountResetAt(
     },
     accountId,
   );
-  const { capacity } = seatOf(config, seatTierOf(machines, accountId));
+  const { capacity } = tierProfile(config, tierOfAccount(machines, accountId));
   const windows = account.windows.filter((w) => w.model === undefined);
   const added = estimate(config, capacity, sharing + 1);
   const over = windows.filter((w) => overLine([w], added, now, config) !== null);
@@ -674,14 +674,14 @@ export function exhaustion(
 }
 
 /** `seatTier` is daemon-reported, so only the table's own keys answer — never one off its prototype. */
-function seatOf(config: SchedulerConfig, tier: string | undefined): SeatProfile {
+function tierProfile(config: SchedulerConfig, tier: string | undefined): TierProfile {
   return (
-    (tier !== undefined && Object.hasOwn(config.seats, tier) ? config.seats[tier] : undefined) ?? config.unknownSeat
+    (tier !== undefined && Object.hasOwn(config.tiers, tier) ? config.tiers[tier] : undefined) ?? config.unknownTier
   );
 }
 
-/** The tier any exclave signed into `accountId` reports: one account, one seat. */
-function seatTierOf(machines: readonly Machine[], accountId: string): string | undefined {
+/** The tier any exclave signed into `accountId` reports: one account, one tier. */
+function tierOfAccount(machines: readonly Machine[], accountId: string): string | undefined {
   for (const machine of machines) {
     const tier = machine.exclaves?.find((x) => x.accountId === accountId && x.seatTier !== undefined)?.seatTier;
     if (tier !== undefined) return tier;
@@ -710,7 +710,7 @@ function carries(machine: Machine, status: MachineStatus, accountId: string): bo
   );
 }
 
-/** Percent `tasks` add to a window on a seat of `capacity`: the span's estimate, scaled to the seat. */
+/** Percent `tasks` add to a window on a tier of `capacity`: the span's estimate, scaled to the tier. */
 function estimate(config: SchedulerConfig, capacity: number, tasks: number): (w: QuotaWindow) => number {
   return (w) => (config.taskEstimatePct[w.span] / capacity) * tasks;
 }

@@ -182,7 +182,7 @@ export const COMMAND_SPECS: Readonly<Record<CommandName, CommandSpec>> = {
       { flag: "--ref-url", value: "url", help: "the ref's https: URL, shown beside it; only with --ref" },
       {
         flag: "--start",
-        help: "once the scheduler admits it, start it past the concurrency limit and a paused queue (as seance start)",
+        help: "once the scheduler admits it, start it past the session limit and a paused queue (as seance start)",
       },
       {
         flag: "--at",
@@ -224,7 +224,7 @@ export const COMMAND_SPECS: Readonly<Record<CommandName, CommandSpec>> = {
     ],
   },
   start: {
-    summary: "start a queued task now, past the concurrency limit and a paused queue (the app's Start now)",
+    summary: "start a queued task now, past the session limit and a paused queue (the app's Start now)",
     usage: "<task-id>",
     details: [RELAY_NOTE],
   },
@@ -254,7 +254,7 @@ export const COMMAND_SPECS: Readonly<Record<CommandName, CommandSpec>> = {
   pass: {
     summary: "pass a running task to a successor (the app's Pass to successor)",
     usage: "<task-id>",
-    details: ["pushes its branch, ends its session, queues the task that carries on", RELAY_NOTE],
+    details: ["pushes its branch, closes its session, queues the task that carries on", RELAY_NOTE],
   },
   amend: {
     summary: "change a task still waiting in the queue",
@@ -286,7 +286,7 @@ export const COMMAND_SPECS: Readonly<Record<CommandName, CommandSpec>> = {
     ],
   },
   despawn: {
-    summary: "end a session — asks claude to exit (keeping its worktree), kills the pane after ~5s",
+    summary: "close a session — asks claude to exit (keeping its worktree), kills the pane after ~5s",
     usage: "<session id, e.g. %12> [--force]",
     flags: [{ flag: "--force", help: "kill the pane at once" }],
   },

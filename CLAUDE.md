@@ -35,8 +35,8 @@ a **Status** line (built, spec, draft); trust it over memory.
   presence or the systemd unit.
 - **docs/messaging.md** — session messages and the adapter seam; built, keeps spikes, D1–D4 and open
   questions. Read it, and DESIGN.md's "Adapters", before adding a leader event op or an adapter.
-- **docs/presence.md** — spec: `self.doing`, presence-answered `status`, coalesced wakes. Read before
-  touching `doing`, presence, receipts or the inbox mod's delivery.
+- **docs/doing.md** — spec: `self.doing`, `status` answered from it, coalesced wakes. Read before
+  touching `doing`, receipts or the inbox mod's delivery.
 - **docs/gh-watch.md** — GitHub watches; built, keeps an index into DESIGN.md. Read before touching the
   PR poller, `askGithub`, watches, or a new way for sessions to wait on GitHub.
 - **docs/custodian.md** — the custodian; built, keeps 4b's open drill questions and an index of C1–C49.

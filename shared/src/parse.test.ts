@@ -1425,7 +1425,7 @@ describe("scheduler ops", () => {
     expect(parseSchedulerSettingsRecord({ limits: {} })).toBeNull();
   });
 
-  test("set-limits names a fleet limit or null for none; 0 is a pause's job and is refused", () => {
+  test("set-limits names a session limit or null for none; 0 is a pause's job and is refused", () => {
     expect(parseSetLimitsRequest({ fleet: 4, extra: 1 })).toEqual({ fleet: 4 });
     expect(parseSetLimitsRequest({ fleet: null })).toEqual({ fleet: null });
     for (const fleet of [0, -1, 1.5, "4", FLEET_LIMIT_MAX + 1]) {
