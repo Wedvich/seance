@@ -14,7 +14,7 @@ own. Decision: **build a spawner only** — sessions start in tmux with
 Happy Coder was evaluated and rejected because it wraps sessions in its own
 UI instead of tmux + Remote Control.
 
-Out of scope for v1: killing sessions, streaming output, deep-linking into
+Out of scope for v1: killing sessions, deep-linking into
 the _specific_ session the spawn verdict just created. The success screen links to
 `claude://code` (opens the app's Code tab/session list — mobile-only, no desktop
 equivalent), because no Claude-assigned session ID ever reaches the daemon: Remote
@@ -26,6 +26,17 @@ Handoff to the right session in the list is manual. That still holds for the spa
 verdict. Scheduler tasks got the late channel on 2026-10-23: session events carry
 the id once the bridge connects, and the Queue screen links a task's title to
 `https://claude.ai/code/<id>` (Session events, "The remote session id").
+
+**Streaming output is back in scope (decided by the owner, 2026-12-02).** It was out of
+scope for v1, beside killing sessions. That leaves a gap (docs/roadmap.md): the official app reaches only the account it is signed
+into, so with three Claude accounts it misses most of the fleet's sessions. The
+decision is an on-demand session view in the PWA, not a transcript mirror:
+agent-neutral session events (docs/session-events.md), sealed, streamed only while
+a view is open, and stored nowhere central. Its first step is a progress digest
+(docs/session-view.md). Replying from the PWA is reopened alongside it (Autonomy
+level, "Every real choice goes through AskUserQuestion"; docs/pwa-reply.md). All
+three are drafts; nothing is built. The opening decision stands: sessions run in tmux
+with Remote Control, and the official apps stay the session UI wherever they reach.
 
 ## Topology: blind relay, daemons dial out
 
@@ -7333,8 +7344,18 @@ of this section built.
     card's claude.ai link reach the question. The push says only that it is one
     ("A task is asking you a question") and carries none of its text:
     the service worker holds no PSK and its text is fixed per kind (PWA, "Web
-    Push"), and answering from the PWA through the daemon into the pane would type
-    wire text into a session, which Remote Control already does without séance.
+    Push").
+    **Replying from the PWA: reopened by the owner (2026-12-02).** The design is a
+    draft and nothing is built (docs/pwa-reply.md). It was rejected here because
+    "answering from the PWA through the daemon into the pane would type wire text
+    into a session, which Remote Control already does without séance". Both halves
+    are wrong. Remote Control reaches only the account the Claude app is signed
+    into, so with three accounts most of the fleet is out of its reach. And a reply
+    types nothing into the pane: it goes through message delivery (the inbox mod,
+    or `turn/steer` / `turn/start` for Codex), never tmux keys. **Approvals stay
+    out.** A reply cannot answer a permission prompt or an AskUserQuestion, and
+    approves nothing the preamble says to stop for. So this bullet's rule stands: a
+    real choice is still an AskUserQuestion.
   - **`plan` and `autonomy` are one setting.** `plan: true` alone is `steer`
     (`autonomyOf`), and `steer` always travels with `plan: true` (`withAutonomy`,
     applied by `parseRequestFields` and the MCP's request builder), so a leader or

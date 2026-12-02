@@ -635,3 +635,11 @@ Sources: Google's transition post
 
 The launcher is not where the cost is. Every new task field takes the sealer, sentinel and
 capability dance the invariants require, and a second credential store widens the threat model.
+
+## Another orchestrator as a backend — not started (owner, 2026-12-02)
+
+One proposal (docs/roadmap.md) was an opt-in agent that would launch work through a third-party orchestrator's local
+server and its MCP, and so reach Cursor, OpenCode and ACP agents without a driver each. **The owner decided not to start it (2026-12-02).** Such sessions run on the Agent SDK, so they would leave
+Remote Control and the official apps, and their transcripts would sit in that orchestrator's per-machine store. Both run against
+DESIGN.md's opening decision. A new agent still comes in through a driver (`daemon/src/agents/`, DESIGN.md "Agent
+drivers").
