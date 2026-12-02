@@ -19,6 +19,7 @@ import {
   writeForm,
 } from "./persist.ts";
 import { deriveAccountKey, FLEET_QUOTA_INTERVAL_MS, RelayClient } from "@seance/shared";
+import { browserNetwork } from "./network.ts";
 import { loadPsk, loadPskBase, readBearer, readRelayUrl } from "./relay/keys.ts";
 import "./screen.css";
 import { watchPushResync } from "./push-browser.ts";
@@ -79,6 +80,7 @@ if (key === null || token === null) {
     token,
     key,
     fleetQuotaRefreshMs: FLEET_QUOTA_INTERVAL_MS,
+    network: browserNetwork,
     ...(accountKey === null ? {} : { accountKey }),
   });
   const store = new Store(client, readForm(), readHeld(), readFormAttachments());

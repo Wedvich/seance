@@ -401,7 +401,7 @@ function HeldList(props: {
 /**
  * The composer bar's paperclip, shown only while attaching is offered. The input stays
  * mounted regardless: returning from a slow pick (Android's multi-select) re-dials the
- * relay, `offered` drops until the leader re-verifies, and an input unmounted then
+ * relay, `offered` drops from the socket's open until the leader re-verifies, and an input unmounted then
  * loses the pick's `change`.
  */
 function AttachButton(props: {

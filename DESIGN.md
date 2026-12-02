@@ -6469,7 +6469,11 @@ with files queues as soon as its last upload ends, and a refusal shows before th
 - **When**: a file admitted by pick, paste, drop or share starts at once while attaching
   is offered (`deriveAttachmentsAvailability`). One admitted while it isn't (a share at
   boot, a pick during a re-dial) waits and starts when the relay state next offers it.
-  No upload starts while not offered. An upload is its own HTTP request, so a dropped or
+  No upload starts while not offered. The paperclip shows while attaching is offered and
+  also while the socket is down, offline or unreachable (2026-12-02): nothing is known
+  about the leader then, so a pick waits on the form, pending, previews from its local
+  bytes, and uploads once a verified leader takes files; paste and drop admit at any time.
+  An upload is its own HTTP request, so a dropped or
   re-dialing socket does not cut one in flight (a 25 MiB video must not restart from zero
   because a ping was late); one is aborted only when a settled registry shows a verified
   leader lacking `attachments` (`attachmentsWithdrawn`), and goes back to waiting (its
@@ -6490,7 +6494,10 @@ with files queues as soon as its last upload ends, and a refusal shows before th
   that way back in line, so they go again with the rest. An upload with no
   progress for a minute is cut off and fails as unreachable, so a dead connection can't
   hold a Queue press. The timer is wall-clock: a page suspended past a minute may cut a
-  healthy upload on resume. Accepted: the file fails and a press sends it again.
+  healthy upload on resume. Accepted: the file fails and a press sends it again. A file
+  that failed on no answer while the socket is down, or whose socket then drops, goes back
+  to waiting with no halt rather than standing failed: nothing starts while disconnected,
+  and the reopen sends it, so a failed chip would only say what the header already does.
 - **Per-file state** (`UploadState`, `pwa/src/attachments.ts`): waiting, uploading with a
   percent (held under 100 until the `201`), stored with id and hash, or failed with the
   chip's short reason, the verdict's sentence and the refusal's code. A Queue press sends
@@ -6520,7 +6527,8 @@ with files queues as soon as its last upload ends, and a refusal shows before th
   the press ends.
 - **Chips**: one column on a phone (up to 480px), two columns beyond, so a name isn't cut
   to a few letters; two rows beside a 40px thumbnail: the name and × on the first, size and
-  state on the second ("PNG · 14 KB", "14 KB · 45%", "14 KB · waiting", "Failed: limit
+  state on the second ("PNG · 14 KB", "14 KB · 45%", "14 KB · waiting" in line behind
+  another upload, "14 KB · pending" while attaching isn't offered, "Failed: limit
   reached"), with a bar along the bottom while uploading. An `image/*` file previews
   through an object URL the chip makes in an effect and revokes on cleanup, so remove,
   a stored task or leaving the screen frees it. An image the browser can't decode (HEIC
@@ -11539,7 +11547,8 @@ as the default.
   since a `run-now` fired whenever the app next reconnects would skip the caps at a
   moment nobody chose. A task with files is never held: files upload at the tap and
   go only to a leader verified to advertise `attachments`, which a dropped socket
-  can't verify, so the form refuses them until they are removed, and `readHeld`
+  can't verify, so the form refuses to queue them until they are removed (they can still be
+  picked, and wait pending to upload once connected: "Upload at pick"), and `readHeld`
   drops a stored one carrying a manifest. Only the create is held: every other write is a leader op
   under the replay window, or an account overwrite at a version, and neither keeps.
   Rejected: sealing held tasks at rest (the key is usable by anything running in
@@ -11667,6 +11676,20 @@ as the default.
   "connecting…" with the pulsing amber dot and no banner, and anything that recovers inside
   it is never reported at all. The window opens only on leaving `open`, so the
   backoff retries after a real outage keep the banner up rather than blinking it.
+- **With no network the app stops dialling and says "offline"** (2026-12-02). The PWA hands
+  `RelayClient` the browser's network signal (`network`, `pwa/src/network.ts`: `navigator.onLine` and the
+  `online`/`offline` events). While it reports none — airplane mode, no Wi-Fi or data — `#connect` dials
+  nothing, a close arms no backoff retry, and the status is `offline` at once, with no settle window (no
+  re-dial is coming to excuse it): the header reads "offline · waiting for network" and the banner
+  "Offline", and a task is still held as above. The `online` event dials at once, past any backoff. Only a
+  "no" is acted on, since "online" means an interface is up, not that the relay answers. Going offline
+  under an open socket probes it as a resume does rather than closing it, so a wrong "no network" (or a
+  socket that still works through it) costs nothing; an unanswered probe re-dials, which lands on
+  `offline`, failing the requests still out on the replaced socket at once. Settings' Reconnect
+  (`reconnect()`) dials past the signal, the one way past a wrong "no"; resume, heartbeat and probe
+  re-dials honour it. Clients without the signal (MCP, Raycast, the daemon's leader leg) dial as before. Rejected:
+  a slow backoff kept running while offline — it is the retry loop the owner asked to stop, and the
+  `online` event is the cheaper wake.
 - **The service worker's update lifecycle is configured explicitly, not inherited
   from `registerType`.** vite-plugin-pwa only derives `skipWaiting`/`clientsClaim`
   from `autoUpdate` when `injectRegister` is left at `"auto"`, and this build sets

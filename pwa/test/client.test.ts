@@ -26,6 +26,7 @@ import {
   type SessionsResponse,
   type Task,
   type MetricsSeries,
+  type NetworkSignal,
 } from "@seance/shared";
 import { afterAll, beforeAll, describe, expect, jest, test } from "bun:test";
 import {
@@ -136,6 +137,7 @@ function startClient(
     readonly scheduler?: { readonly term: number };
     readonly strandedGraceMs?: number;
     readonly strandedAwayMs?: number;
+    readonly network?: NetworkSignal;
   } = {},
 ): {
   client: RelayClient;
@@ -167,6 +169,7 @@ function startClient(
     ...(opts.scheduler === undefined ? {} : { scheduler: opts.scheduler }),
     ...(opts.strandedGraceMs === undefined ? {} : { strandedGraceMs: opts.strandedGraceMs }),
     ...(opts.strandedAwayMs === undefined ? {} : { strandedAwayMs: opts.strandedAwayMs }),
+    ...(opts.network === undefined ? {} : { network: opts.network }),
   });
   const waitFor = (predicate: (state: RelayState) => boolean, label: string): Promise<RelayState> =>
     new Promise((resolve, reject) => {
@@ -1975,7 +1978,7 @@ describe("resume", () => {
   /** A client against a peer, open and with its first dial seen. */
   async function openAgainst(
     peer: Peer,
-    opts: { pingIntervalMs?: number; pongTimeoutMs?: number; resumeProbeMs?: number } = {},
+    opts: { pingIntervalMs?: number; pongTimeoutMs?: number; resumeProbeMs?: number; network?: NetworkSignal } = {},
   ): Promise<RelayClient> {
     const client = new RelayClient({
       url: peer.url,
@@ -2223,6 +2226,193 @@ describe("resume", () => {
     } finally {
       client.stop();
     }
+  });
+
+  describe("the device's network", () => {
+    /** A `NetworkSignal` the test flips; `set` notifies as the browser's events do. */
+    function fakeNetwork(online: boolean): {
+      readonly signal: NetworkSignal;
+      readonly set: (next: boolean, notify?: boolean) => void;
+      readonly listeners: () => number;
+    } {
+      let up = online;
+      const listeners = new Set<() => void>();
+      return {
+        signal: {
+          online: () => up,
+          subscribe: (onChange) => {
+            listeners.add(onChange);
+            return () => listeners.delete(onChange);
+          },
+        },
+        set: (next, notify = true) => {
+          up = next;
+          if (notify) for (const listener of [...listeners]) listener();
+        },
+        listeners: () => listeners.size,
+      };
+    }
+
+    test("offline at start dials nothing and says so at once; the network's return dials", async () => {
+      const peer = startPeer(true);
+      const net = fakeNetwork(false);
+      const client = new RelayClient({ url: peer.url, token: TOKEN, key, pingIntervalMs: 60_000, network: net.signal });
+      try {
+        client.start();
+        expect(client.getState()).toMatchObject({ status: "offline", settling: false });
+        await Bun.sleep(100);
+        expect(peer.dials).toBe(0);
+        net.set(true);
+        await pollUntil(() => client.getState().status === "open" && peer.dials === 1, "a dial once back online");
+      } finally {
+        client.stop();
+        peer.stop();
+      }
+    });
+
+    // A "no network" that is wrong, or a socket that still works through it, must not cost the connection.
+    test("losing the network probes an open socket, and a live one is kept", async () => {
+      const peer = startPeer();
+      const net = fakeNetwork(true);
+      const client = await openAgainst(peer, { resumeProbeMs: 60_000, network: net.signal });
+      try {
+        const watch = drops(client);
+        net.set(false);
+        await pollUntil(() => peer.pings >= 1, "the probe's ping");
+        const probe = client.reconnectIfStale(0);
+        peer.pong();
+        expect(await probe).toBe("live");
+        watch.stop();
+        expect(watch.seen).toEqual([]);
+        expect(peer.dials).toBe(1);
+      } finally {
+        client.stop();
+        peer.stop();
+      }
+    });
+
+    test("losing the network goes offline once the probe goes unanswered, with no dial until it's back", async () => {
+      const peer = startPeer();
+      const net = fakeNetwork(true);
+      const client = await openAgainst(peer, { resumeProbeMs: 80, network: net.signal });
+      try {
+        net.set(false);
+        await pollUntil(() => client.getState().status === "offline", "offline after the unanswered probe");
+        expect(client.getState().settling).toBe(false);
+        await Bun.sleep(100);
+        expect(peer.dials).toBe(1);
+        peer.autoPong = true;
+        net.set(true);
+        await pollUntil(() => client.getState().status === "open" && peer.dials === 2, "a dial once back online");
+      } finally {
+        client.stop();
+        peer.stop();
+      }
+    });
+
+    // The close can beat the browser's `offline` event; it must not start the backoff chain.
+    test("a socket that closes while offline arms no retry", async () => {
+      const peer = startPeer(true);
+      const net = fakeNetwork(true);
+      const client = await openAgainst(peer, { network: net.signal });
+      try {
+        net.set(false, false);
+        peer.closeAll();
+        await pollUntil(() => client.getState().status === "offline", "offline on the close");
+        // Past the first retry's longest delay (BACKOFF_BASE_MS).
+        await Bun.sleep(700);
+        expect(peer.dials).toBe(1);
+        net.set(true);
+        await pollUntil(() => client.getState().status === "open" && peer.dials === 2, "a dial once back online");
+      } finally {
+        client.stop();
+        peer.stop();
+      }
+    });
+
+    // Settings' Reconnect is the one way past a "no network" that is wrong.
+    test("an explicit reconnect dials past the signal's no", async () => {
+      const peer = startPeer(true);
+      const net = fakeNetwork(false);
+      const client = new RelayClient({ url: peer.url, token: TOKEN, key, pingIntervalMs: 60_000, network: net.signal });
+      try {
+        client.start();
+        expect(client.getState().status).toBe("offline");
+        client.reconnect();
+        await pollUntil(() => client.getState().status === "open" && peer.dials === 1, "the forced dial open");
+      } finally {
+        client.stop();
+        peer.stop();
+      }
+    });
+
+    // No socket's close follows the re-dial into `offline`, so nothing else would fail it before its 210 s deadline.
+    test("a request out when a resume re-dials into offline fails at once as dropped", async () => {
+      const deviceId = await newDeviceId();
+      const lines: string[] = [];
+      const sockets: WebSocket[] = [];
+      const net = fakeNetwork(true);
+      const client = new RelayClient({
+        url: appUrl(),
+        token: TOKEN,
+        key,
+        network: net.signal,
+        log: (line) => lines.push(line),
+        createSocket: (url) => {
+          const socket = new WebSocket(url, { perMessageDeflate: false });
+          sockets.push(socket);
+          return socket;
+        },
+      });
+      client.start();
+      // No `spawn` handler: a request that reaches it is never answered.
+      const daemon = await startFakeDaemon(relay, key, deviceId, machineInfo("Dropper"));
+      try {
+        await pollUntil(
+          () => client.getState().machines.some((m) => m.deviceId === deviceId && m.connected),
+          "machine online",
+        );
+        const sent = client.request(deviceId, "spawn", { repo: "seance", mode: "worktree" });
+        await pollUntil(() => lines.some((line) => line.startsWith("wire send ")), "the request to go out");
+        net.set(false, false);
+        // No longer open, its close event not yet dispatched: the resume re-dials and detaches it, so
+        // that close fails nothing and only the offline path can.
+        sockets.at(-1)?.close();
+        expect(await client.reconnectIfStale(0)).toBe("redialed");
+        expect(client.getState().status).toBe("offline");
+        await expect(sent).rejects.toMatchObject({ reason: "dropped" });
+      } finally {
+        // Forgotten so the next test has room under the relay's registry cap (32, shared by this file).
+        daemon.close();
+        net.set(true);
+        await pollUntil(
+          () => client.getState().machines.some((m) => m.deviceId === deviceId && !m.connected),
+          "registry sees it gone",
+        );
+        client.forget(deviceId);
+        await pollUntil(() => !client.getState().machines.some((m) => m.deviceId === deviceId), "entry is gone");
+        client.stop();
+      }
+    });
+
+    test("a stopped or rejected client stops listening, and a network change wakes neither", async () => {
+      const net = fakeNetwork(true);
+      const stopped = new RelayClient({ url: "ws://127.0.0.1:1/app", token: TOKEN, key, network: net.signal });
+      stopped.start();
+      stopped.stop();
+      expect(net.listeners()).toBe(0);
+
+      const rejected = new RelayClient({ url: appUrl(), token: "wrong", key, network: net.signal });
+      try {
+        rejected.start();
+        await pollUntil(() => rejected.getState().status === "rejected", "rejected");
+        net.set(false);
+        net.set(true);
+        expect(rejected.getState().status).toBe("rejected");
+      } finally {
+        rejected.stop();
+      }
+    });
   });
 });
 
