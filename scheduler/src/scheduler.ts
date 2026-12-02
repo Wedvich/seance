@@ -173,7 +173,7 @@ export interface SchedulerOptions {
 /**
  * `cancel` and `markDone`: the task as written, or why not (`#byHand`).
  * `dispatching`: it is `reserved`, its spawn in flight. `despawn_failed`: its
- * machine refused to end the session. `conflict`: it moved under the write.
+ * machine refused to close the session. `conflict`: it moved under the write.
  * `unrecorded`: the session was ended, then the term was lost before the write.
  */
 export type ByHandResult =
@@ -189,7 +189,7 @@ export type MarkDoneResult = ByHandResult;
 /**
  * `runNow`: the task as reserved, or why not. `not_waiting`: it is not `ready`
  * (waiting on admission or deps, or already placed). `unplaceable`: something
- * besides the fleet limit holds it. `conflict`: it moved under the write.
+ * besides the session limit holds it. `conflict`: it moved under the write.
  */
 export type RunNowResult =
   | { readonly ok: true; readonly task: Task }
@@ -824,7 +824,7 @@ export class Scheduler {
    * task's skills from the prompt, routed through the same filters and judgement a queued task meets, with
    * the predecessor's slot released, since it settles `superseded` once the pass commits. Asked of routing
    * itself so no rule is restated: a successor held by `quota_over_line` (it never spills), auth, a model
-   * seat, a skill, traits or the repo would strand `ready`, and the task is alerted instead of passed.
+   * its tier lacks, a skill, traits or the repo would strand `ready`, and the task is alerted instead of passed.
    * Read-only: nothing is decided, reserved or logged.
    */
   #successorTarget(task: Task, accountId: string, now: number): Target | null {
@@ -843,7 +843,7 @@ export class Scheduler {
 
   /**
    * What a successor placed at `target` takes that no other could also have: its machine and its account
-   * (a seat's cap). At most one automatic pass is out per key, so several tasks filling at once, or while
+   * (a tier's cap). At most one automatic pass is out per key, so several tasks filling at once, or while
    * a pass is still pushing, never all count the one free slot: the rest are judged on a later tick, when
    * routing itself counts the first successor. Restates no cap.
    */
@@ -1244,7 +1244,7 @@ export class Scheduler {
   /**
    * `next`, unless it settles a task whose cancel is out (`#cancelling`) as its
    * session ended — `failed`, or `done` by `session`: the cancel's own despawn
-   * ends that session, and its write says `cancelled`. A merge and the
+   * closes that session, and its write says `cancelled`. A merge and the
    * session's own `done` report are its statement, not the despawn's. A
    * `superseded` settle is held the same way: a task a person cancels or marks done after a pass's
    * commit ends as they said, and its successor fails `pass_abandoned`. The
@@ -1275,7 +1275,7 @@ export class Scheduler {
 
   /**
    * What `cancel` and `markDone` share: refuse a `reserved` or finished task,
-   * end the session of a live one (`running`, `needs-input`, or `lost` on a
+   * close the session of a live one (`running`, `needs-input`, or `lost` on a
    * machine that is connected), then write what `decide` makes of the task as
    * it is by then — a result instead answers without writing, and null is a
    * `conflict`. A despawn that ran and then lost the right to write is
@@ -1316,7 +1316,7 @@ export class Scheduler {
   }
 
   /**
-   * Ends the session of a placed task: whether it was despawned, or refused as
+   * Closes the session of a placed task: whether it was despawned, or refused as
    * `despawn_failed`. No pane to name and none listed is nothing to end.
    */
   async #endSession(task: Task): Promise<{ readonly ok: true; readonly despawned: boolean } | CancelFailure> {
@@ -1341,7 +1341,7 @@ export class Scheduler {
    * waiting for. A `running` or `needs-input` task, or a `lost` one whose
    * machine is connected, has its session ended first, as `cancel` does, since a
    * `done` task holds no slot and a session left running would keep working
-   * beyond the fleet limit. `lost`, `awaiting-merge` and the waiting states are settled
+   * beyond the session limit. `lost`, `awaiting-merge` and the waiting states are settled
    * as they stand (their session is gone, or unreachable, or never was); a
    * `lost` one is marked `leftRunning`, as `cancel` marks it. A later event for a `done` task is ignored
    * (`sessionChange` and `branchChange` touch placed tasks only). `reserved` is
@@ -1361,7 +1361,7 @@ export class Scheduler {
       const leftRunning = !live && current.state === "lost";
       return advance(current, "done", { doneBy: "manual", ...(leftRunning ? { leftRunning: true } : {}) });
     };
-    // A passed task's despawn ends its session as a cancel's does, and would settle it `superseded` first; so
+    // A passed task's despawn closes its session as a cancel's does, and would settle it `superseded` first; so
     // would one whose pass is in flight, which may commit while this despawn runs.
     const counted = this.task(taskId)?.successor !== undefined || this.#passInFlight.has(taskId);
     return this.#stopOut(taskId, () =>
@@ -1370,7 +1370,7 @@ export class Scheduler {
   }
 
   /**
-   * Places a `ready` task now, past the fleet limit and the whole-queue pause
+   * Places a `ready` task now, past the session limit and the whole-queue pause
    * (`RouteInput.runNow`) and nothing else: an account's hold, the quota line,
    * disk, a pin and every other filter still hold it, answered `unplaceable` with
    * nothing written. The pause stays: the next pass places nothing else. Once placed it
@@ -1693,7 +1693,7 @@ export class Scheduler {
       this.#log(`pass refused op=session-pass task=${quote(taskId)} from=${quote(session.from)} outcome=not_holder`);
       return { ok: false, code: "conflict" };
     }
-    // A cancel or mark-done already out wins: its despawn would otherwise end a session this pass then supersedes.
+    // A cancel or mark-done already out wins: its despawn would otherwise close a session this pass then supersedes.
     if (this.#stopping.has(taskId)) return { ok: false, code: "conflict" };
     const fleet = this.#fleet;
     const create = this.#create;
@@ -2028,7 +2028,7 @@ export class Scheduler {
     await this.#expire();
     const ready = dispatchOrder(this.tasks().filter((t) => t.state === "ready" && !this.#dispatches.has(t.id)));
     // Reserve one at a time, so each sees the reservations before it in projected
-    // usage and the fleet limit. The spawns are not awaited: one slow machine
+    // usage and the session limit. The spawns are not awaited: one slow machine
     // must not hold every other placement, TTL and absence check behind its 90s
     // timeout.
     for (const seen of ready) {

@@ -1117,8 +1117,8 @@ export class Store {
     return this.#queue.pauseQueue();
   }
 
-  setFleetLimit(fleet: number | null): Promise<void> {
-    return this.#queue.setFleetLimit(fleet);
+  setSessionLimit(fleet: number | null): Promise<void> {
+    return this.#queue.setSessionLimit(fleet);
   }
 
   resumeQueue(account?: string): Promise<void> {

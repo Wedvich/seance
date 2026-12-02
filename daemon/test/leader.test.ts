@@ -930,7 +930,7 @@ describe("leader requests", () => {
     expect(audits).toContainEqual(expect.stringContaining(`op=resume id="${ids["resume"]}" ok`));
   });
 
-  test("set-limits holds dispatch at the fleet limit and queue shows it; lifting it places the rest; each is audited", async () => {
+  test("set-limits holds dispatch at the session limit and queue shows it; lifting it places the rest; each is audited", async () => {
     const relay = startTestRelay(TOKEN);
     relay.schedulerTerm = 1;
     const store = new MemoryQueueStore();

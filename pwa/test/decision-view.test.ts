@@ -497,7 +497,7 @@ describe("the queued verdict's body", () => {
     expect(queuedBody({ ...base, doneBy: "merged" })).toBe("Its pull request merged, so the scheduler marked it done.");
     const left = queuedBody({ ...base, doneBy: "merged", leftRunning: true });
     expect(left).toContain("Its pull request merged");
-    expect(left).toContain("End the session on that machine if it is still running.");
+    expect(left).toContain("Close the session on that machine if it is still running.");
     expect(left).not.toContain("by hand");
     expect(left).not.toContain("machine was away");
     expect(queuedBody({ ...base, doneBy: "manual", leftRunning: true })).toContain("Marked done by hand.");
@@ -509,7 +509,7 @@ describe("the queued verdict's body", () => {
     const marked: Task = { ...base, doneBy: "manual", assignment: at, leftRunning: true };
     const cancelled: Task = { ...base, state: "cancelled", assignment: at, leftRunning: true };
     for (const left of [marked, cancelled]) {
-      expect(queuedBody(left)).toContain("End the session on that machine if it is still running.");
+      expect(queuedBody(left)).toContain("Close the session on that machine if it is still running.");
       expect(taskHeadline(left, machines, 1)).toContain("its session may still be running on Mac · default");
     }
     expect(queuedBody({ ...base, doneBy: "manual", assignment: at })).toBe("Marked done by hand.");
@@ -693,7 +693,7 @@ describe("startNowItem", () => {
     const one = ok(null, [rejected("mac", "Mac", [GLOBAL, ACCOUNT]), rejected("lxc", "LXC", [{ code: "offline" }])]);
     expect(startNowItem(one, true)).toEqual({ sub: "Skip the queue — spawn on Mac · work", enabled: true });
     const two = ok(null, [rejected("mac", "Mac", [GLOBAL]), rejected("wsl", "WSL", [ACCOUNT])]);
-    expect(startNowItem(two, true)).toEqual({ sub: "Skip the queue — past the concurrency limit", enabled: true });
+    expect(startNowItem(two, true)).toEqual({ sub: "Skip the queue — past the session limit", enabled: true });
   });
 
   test("a chosen target is not named while a cap-held candidate, unscored, may win run-now; nor are the caps", () => {
@@ -717,7 +717,7 @@ describe("startNowItem", () => {
     expect(startNowItem(one, true)).toEqual({ sub: "Skip the queue — spawn on Mac · work", enabled: true });
     const two = ok(null, [rejected("mac", "Mac", [PAUSED, GLOBAL]), rejected("wsl", "WSL", [PAUSED])]);
     expect(startNowItem(two, true)).toEqual({
-      sub: "Skip the queue — past the pause and the concurrency limit",
+      sub: "Skip the queue — past the pause and the session limit",
       enabled: true,
     });
     const pausedOnly = ok(null, [rejected("mac", "Mac", [PAUSED]), rejected("wsl", "WSL", [PAUSED])]);

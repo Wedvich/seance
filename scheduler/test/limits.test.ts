@@ -20,7 +20,7 @@ async function pass(scheduler: Scheduler): Promise<void> {
   await scheduler.drain();
 }
 
-describe("the fleet limit", () => {
+describe("the session limit", () => {
   test("no record is no limit: the queue runs free, and nothing is written to say so", async () => {
     const { fleet, scheduler, store } = setup();
     await scheduler.takeover();

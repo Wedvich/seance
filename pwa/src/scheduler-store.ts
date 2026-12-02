@@ -896,7 +896,7 @@ export class SchedulerStore {
     return this.#actOnTask({ taskId, op: "mark-done" });
   }
 
-  /** Places a task the concurrency limit alone holds, past it; the reply is the task as reserved. */
+  /** Places a task the session limit alone holds, past it; the reply is the task as reserved. */
   runNow(taskId: string): Promise<void> {
     return this.#actOnTask({ taskId, op: "run-now" });
   }
@@ -912,7 +912,7 @@ export class SchedulerStore {
 
   /**
    * Passes a running task to a successor: the leader has its machine push the branch, queues the
-   * task that carries on and ends the session, and answers last, so the row stays busy until then.
+   * task that carries on and closes the session, and answers last, so the row stays busy until then.
    * A lost answer says it may have landed: the push, and the successor, may be there anyway.
    */
   passTask(taskId: string): Promise<void> {
@@ -1044,11 +1044,11 @@ export class SchedulerStore {
   }
 
   /**
-   * Sets the fleet limit, or lifts it with null. Offered only to a verified leader that keeps the
+   * Sets the session limit, or lifts it with null. Offered only to a verified leader that keeps the
    * record (`deriveLimitsAvailability`): an older one would refuse the op, and what it enforces is
    * its own built-in caps, not anything this could change.
    */
-  async setFleetLimit(fleet: number | null): Promise<void> {
+  async setSessionLimit(fleet: number | null): Promise<void> {
     if (this.#state.limiting) return;
     if (!deriveLimitsAvailability(this.#state.relay)) {
       this.#patch({ workNotice: LIMITS_UNSUPPORTED });

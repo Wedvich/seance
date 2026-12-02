@@ -620,9 +620,9 @@ describe("a machine that stops answering", () => {
   const LOST_AFTER = DEFAULT_CONFIG.lostAfterMs;
 
   /** One task running on `a`, then `a` gone — disconnected, or forgotten from the registry. */
-  async function runningThenGone(gone: "disconnected" | "forgotten", fleetLimit?: number) {
+  async function runningThenGone(gone: "disconnected" | "forgotten", sessionLimit?: number) {
     const env = setup(new FakeFleet([machine("a"), machine("b")]));
-    if (fleetLimit !== undefined) await env.scheduler.setLimits({ fleet: fleetLimit });
+    if (sessionLimit !== undefined) await env.scheduler.setLimits({ fleet: sessionLimit });
     env.fleet.scripts.set("b", () => ({ ok: false, code: "repo_not_found", message: "only a runs it" }));
     const task = await enqueue(env.store, env.scheduler, spec({ pin: { deviceId: "a" } }));
     await pass(env.scheduler);
@@ -661,7 +661,7 @@ describe("a machine that stops answering", () => {
     }
   });
 
-  test("a lost task frees its slot: it does not count toward the fleet limit", async () => {
+  test("a lost task frees its slot: it does not count toward the session limit", async () => {
     const { clock, fleet, scheduler, store, task } = await runningThenGone("disconnected", 1);
     fleet.scripts.delete("b");
     expect(scheduler.preview(spec()).candidates.flatMap((c) => c.rejected)).toContainEqual(
@@ -772,7 +772,7 @@ describe("a machine that stops answering", () => {
 describe("a machine asleep past slotReleaseAfterMs", () => {
   const GRACE = DEFAULT_CONFIG.slotReleaseAfterMs;
 
-  /** One task running on `a` under a fleet limit of 1, then `a` asleep, seen by a pass. */
+  /** One task running on `a` under a session limit of 1, then `a` asleep, seen by a pass. */
   async function asleepHoldingTheSlot() {
     const env = setup(new FakeFleet([machine("a"), machine("b")]));
     await env.scheduler.setLimits({ fleet: 1 });
@@ -899,7 +899,7 @@ describe("a session idle past idleReleaseAfterMs", () => {
   /** `STAMP_RETRY_MS`: how long a refused stamp write waits. */
   const STAMP_RETRY = 5 * 60_000;
 
-  /** One task running on `a` under a fleet limit of 1, a second waiting behind it. */
+  /** One task running on `a` under a session limit of 1, a second waiting behind it. */
   async function holdingTheSlot(onError?: (e: unknown) => void) {
     const env = setup(new FakeFleet([machine("a"), machine("b")]), DEFAULT_CONFIG, onError);
     await env.scheduler.setLimits({ fleet: 1 });
@@ -1636,7 +1636,7 @@ describe("a reply lost, then the session ends", () => {
 });
 
 describe("run now", () => {
-  /** One task running on `a`, a second `ready` and held by the fleet limit. */
+  /** One task running on `a`, a second `ready` and held by the session limit. */
   async function capped() {
     const env = setup(new FakeFleet([machine("a")]));
     await env.scheduler.setLimits({ fleet: 1 });
@@ -1651,7 +1651,7 @@ describe("run now", () => {
     return { ...env, first, second };
   }
 
-  test("places a task past the fleet limit; it then counts, so the next waits over the limit", async () => {
+  test("places a task past the session limit; it then counts, so the next waits over the limit", async () => {
     const { fleet, scheduler, store, first, second } = await capped();
     const ran = await scheduler.runNow(second.id);
     expect(ran).toMatchObject({ ok: true, task: { state: "reserved", reservation: { deviceId: "a" } } });

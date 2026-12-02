@@ -106,7 +106,7 @@ export function armKey(op: ArmOp, rowId: string): string {
 export type ArmRow = Pick<WorkRow, "id"> & Partial<Pick<WorkRow, "cancelEndsSession" | "markDoneEndsSession">>;
 
 /**
- * An act that ends a session asks twice: a first tap only arms (`fire` false, and the menu stays
+ * An act that closes a session asks twice: a first tap only arms (`fire` false, and the menu stays
  * open to relabel), a second within the arm window fires. `armed` is what the screen holds next.
  */
 export function armTap(
@@ -115,7 +115,7 @@ export function armTap(
   armed: string | null,
 ): { readonly fire: boolean; readonly armed: string | null } {
   const key = armKey(op, row.id);
-  // A pass or a close always ends the session it names, and is only offered while one is live.
+  // A pass or a close always closes the session it names, and is only offered while one is live.
   const endsSession =
     op === "pass" ||
     op === "close" ||
@@ -164,7 +164,7 @@ export interface WorkRow {
   /**
    * A running task that can hand its work to a successor: it has a branch of its own, its machine
    * and the leader both advertise `successor`, and it is not waiting on anyone (`passOffer`).
-   * Only ever in the menu: it ends the session, so it asks twice.
+   * Only ever in the menu: it closes the session, so it asks twice.
    */
   readonly canPass: boolean;
   /**
@@ -302,7 +302,7 @@ export interface HoldRow {
   readonly account?: string;
 }
 
-/** The fleet limit, as the header's count opens it in the Limits sheet. */
+/** The session limit, as the header's count opens it in the Limits sheet. */
 export interface LimitView {
   /** The limit in force; null is none. */
   readonly fleet: number | null;
@@ -324,11 +324,11 @@ export function parseLimitDraft(draft: string): number | null | undefined {
 export interface WorkScreenView {
   /**
    * The header's meta line, "2 running · 1 waiting · 3 sessions", or "2/8 running" under a limit; null until a list has
-   * been read. Sessions running no task are counted apart, since the fleet cap counts tasks only.
+   * been read. Sessions running no task are counted apart, since the session limit counts tasks only.
    */
   readonly summary: string | null;
   /**
-   * The fleet limit to change; null while no verified leader that keeps one has answered `queue`,
+   * The session limit to change; null while no verified leader that keeps one has answered `queue`,
    * and the header's line is then plain text.
    */
   readonly limit: LimitView | null;
@@ -368,11 +368,11 @@ function statusLine(state: AppState): { text: string; available: boolean } {
 function holdText(hold: PauseHold, state: AppState, known: readonly KnownAccount[], now: number): Timed {
   if (hold.account === undefined) return ["The whole queue is paused until resumed"];
   const who = accountDisplayName(known, hold.account, state.accounts.aliases);
-  if (hold.until === "resume") return [`${who} is paused until resumed`];
-  if (hold.resumeAt === undefined) return [`${who} is paused until its quota resets`];
+  if (hold.until === "resume") return [`${who} is closed to new work`];
+  if (hold.resumeAt === undefined) return [`${who} is waiting for its quota to reset`];
   // `formatUntil` reads "resets in 3h"; inside this sentence the verb is already said.
   const when = { text: formatUntil(hold.resumeAt, now).replace(/^resets /u, ""), at: hold.resumeAt };
-  return timed`${who} is paused until its quota resets (${when})`;
+  return timed`${who} is waiting for its quota to reset (${when})`;
 }
 
 function holdRow(hold: PauseHold, state: AppState, known: readonly KnownAccount[], now: number): HoldRow {
@@ -866,7 +866,7 @@ const SECTIONS: readonly { readonly title: string; readonly pick: SectionPick; r
         ? 0
         : null,
   },
-  // Done its turn and waiting on a reply nobody owes it, so it holds no slot (DESIGN.md, "Routing caps").
+  // Done its turn and waiting on a reply nobody owes it, so it holds no slot (DESIGN.md, "Session limit").
   {
     title: IDLE_SECTION,
     pick: (t, ctx) =>

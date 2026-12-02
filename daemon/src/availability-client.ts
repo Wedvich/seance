@@ -22,7 +22,7 @@ import {
   type Task,
 } from "@seance/shared";
 import { advertises, resolveAccount, resolveMachine, type AutoEnqueued } from "./auto.ts";
-import { SCHEDULER_NEEDS_NEWER_DAEMON, type Fleet, type FleetLease, type SchedulerLeg } from "./fleet.ts";
+import { SCHEDULER_NEEDS_NEWER_DAEMON, type FleetConnection, type FleetLease, type SchedulerLeg } from "./fleet.ts";
 import { RESTART_GRACE_MS } from "./local-client.ts";
 
 /**
@@ -264,7 +264,7 @@ const UNREADABLE_POLLS = 60;
  * Nothing here may call `log.ts`.
  */
 export async function waitForDrain(opts: {
-  readonly fleet: Fleet;
+  readonly fleet: FleetConnection;
   readonly deviceId: string;
   readonly closedAt: number;
   /** The close drained (`AvailabilityOutcome.closed.draining`): false waits for the tasks to finish on their own, and says so. */

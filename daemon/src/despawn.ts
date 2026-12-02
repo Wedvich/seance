@@ -35,7 +35,7 @@ export interface DespawnOptions {
 }
 
 /**
- * Ends one session: asks its agent to leave (`AgentDriver.close`: claude's `/exit`, the worktree prompt that
+ * Closes one session: asks its agent to leave (`AgentDriver.close`: claude's `/exit`, the worktree prompt that
  * follows answered Keep), and kills the pane if it is still there when the grace runs out. The window only — the
  * worktree and its branch are reap's.
  */

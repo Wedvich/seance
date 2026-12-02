@@ -45,7 +45,7 @@ import {
   ownDeviceId,
   relayFleet,
   SCHEDULER_NEEDS_NEWER_DAEMON,
-  type Fleet,
+  type FleetConnection,
   type FleetLease,
 } from "./fleet.ts";
 import type { PskStore } from "./psk-store.ts";
@@ -75,7 +75,7 @@ export interface AutoFleetOpts {
 export async function autoFleet(
   config: Config,
   opts: AutoFleetOpts = {},
-): Promise<{ readonly fleet: Fleet; readonly keyless: boolean }> {
+): Promise<{ readonly fleet: FleetConnection; readonly keyless: boolean }> {
   const resolved = await loadPsk(config, opts.stores);
   if (resolved === null) return { fleet: brokerFleet(opts.broker, opts.self), keyless: true };
   const keys = await importAppKeys(resolved.psk);
@@ -152,7 +152,7 @@ function withTime(args: { readonly at?: string; readonly in?: string }): { at?: 
  */
 export async function spawnAuto(
   args: SpawnCliArgs,
-  fleet: Fleet,
+  fleet: FleetConnection,
   audit: AuditSink,
   opts: SpawnAutoOpts = {},
 ): Promise<AutoEnqueued> {
@@ -236,7 +236,7 @@ export async function spawnAuto(
  */
 export async function continueTaskAuto(
   args: ContinueCliArgs,
-  fleet: Fleet,
+  fleet: FleetConnection,
   audit: AuditSink,
   opts: { readonly keyless?: boolean } = {},
 ): Promise<AutoEnqueued> {
@@ -271,7 +271,7 @@ export async function continueTaskAuto(
 /** `seance start`: MCP's `start_task` (`startAuto`) from this shell, through its key or the daemon's broker. */
 export async function startTaskAuto(
   args: StartCliArgs,
-  fleet: Fleet,
+  fleet: FleetConnection,
   opts: { readonly keyless?: boolean } = {},
 ): Promise<AutoEnqueued> {
   let lease: FleetLease;
@@ -296,7 +296,7 @@ export async function startTaskAuto(
 /** `seance pass`: MCP's `pass_task` (`passAuto`) from this shell, through its key or the daemon's broker. */
 export async function passTaskAuto(
   args: PassCliArgs,
-  fleet: Fleet,
+  fleet: FleetConnection,
   opts: { readonly keyless?: boolean } = {},
 ): Promise<AutoEnqueued> {
   let lease: FleetLease;
@@ -321,7 +321,7 @@ export async function passTaskAuto(
 /** `seance amend`: MCP's `amend_task` (`amendAuto`) from this shell, through its key or the daemon's broker. */
 export async function amendTaskAuto(
   draft: AmendDraft,
-  fleet: Fleet,
+  fleet: FleetConnection,
   opts: { readonly keyless?: boolean } = {},
 ): Promise<AutoEnqueued> {
   let lease: FleetLease;
@@ -360,7 +360,7 @@ export async function availabilityViaFleet(
   machine: string | null,
   open: boolean,
   now: boolean,
-  fleet: Fleet,
+  fleet: FleetConnection,
   self: () => Promise<string | null> = ownDeviceId,
   wait = false,
   drain = false,
@@ -397,7 +397,11 @@ export async function availabilityViaFleet(
 }
 
 /** `seance close|open --account`: over the relay as app-role (`setAccountOpen`), so a keyless machine refuses. */
-export async function accountAvailabilityViaFleet(account: string, open: boolean, fleet: Fleet): Promise<AutoEnqueued> {
+export async function accountAvailabilityViaFleet(
+  account: string,
+  open: boolean,
+  fleet: FleetConnection,
+): Promise<AutoEnqueued> {
   let lease: FleetLease;
   try {
     lease = await fleet.open();

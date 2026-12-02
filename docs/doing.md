@@ -1,8 +1,8 @@
-# Session presence — spec
+# What a session is doing — spec
 
 **Status: draft 2026-11-17, nothing built. The owner decided O1–O4 (below) on 2026-11-17; the rest is proposed.** Three features borrowed from huddle
 (`pengefix/huddle`, `origin/main`): a one-line `self.doing` tag a session declares about itself (§1), status questions
-answered from presence without waking anyone (§2), and coalesced wakes (§3). Each stands on its own and lands on its
+answered from what the session declared, without waking anyone (§2), and coalesced wakes (§3). Each stands on its own and lands on its
 own; each also feeds the adapter seam (DESIGN.md, "Adapters", #486), which none of them depends on. It builds on
 the tags model (docs/tags.md, #533, built and folded into DESIGN.md, "Tags and session identity"), whose edits for this file are applied here. Like docs/messaging.md, this file is the working record until the code lands; each part folds into DESIGN.md as
 it is built, and its text here goes.
@@ -41,8 +41,8 @@ PR 1's and PR 2's did, so the split costs nothing later.
   to more, one `nudge` frame (`{open, oldest, asks}`: ids, no text) goes to its attach, and none while it stays
   non-empty; the flag resets when the count returns to 0. An idle session is not nudged unless an open item asked to
   `wake`. The session then pulls its inbox.
-- **The idle self-answer** (`presence_answer`, `file`). A `status-ask` with no `wake` to a session that is idle or not
-  connected is answered by the service at once, from presence, and filed `answered` by `huddle`:
+- **The idle self-answer** (`presence_answer` (huddle's name), `file`). A `status-ask` with no `wake` to a session that is idle or not
+  connected is answered by the service at once, from what the session declared, and filed `answered` by `huddle`:
   "`<display>` is idle since `<turn_since>`, last doing: `<doing>`, item `<item>`. Not woken; ask again with wake to
   wake it." (or "is not connected (last seen …)"). Nobody is nudged. A running session gets the ask as usual.
 
@@ -86,7 +86,7 @@ This spec builds one key of it, `self.doing`, and shapes everything so the rest 
   `TAGS_PER_PANE_MAX` (16) over a session's non-adapter tags (D1.2).
 - **Every wire shape carries the `tags` map keyed by the full namespaced key**, `{ "self.doing": { value, at, scope:
   "process" } }` (`joinTags`' entry shape, `SessionEntry.tags` as #543 built it), never a `doing` field:
-  `SessionEntry.tags`, the custodian's `CustodianPaneView.tags`, `Presence.tags`, and the adapter `Session` record
+  `SessionEntry.tags`, the custodian's `CustodianPaneView.tags`, `StatusAnswer.tags`, and the adapter `Session` record
   (DESIGN.md, "Adapters"). Every parser keeps only the keys it knows (`parseTags`) and drops the rest.
 - **`self.doing` is a line, not a name.** It never enters the name precedence above; the PWA shows it under the
   session's name, never in its place.
@@ -270,7 +270,7 @@ Wording this changes, in the same PR as the code:
   verb's verdict reads it; DESIGN.md, "The custodian frame kind" (the `sessions` reply) and "The custodian's seat" (the
   seed's sentence).
 
-## 2. Status questions answered from presence
+## 2. Status questions answered from `doing`
 
 ### What happens today
 
@@ -282,8 +282,8 @@ knows.
 ### Decisions
 
 **D2.1 A new message kind, `status`, never a flag on `question`.** `send_message { to, kind: "status" }`, no text.
-It addresses a task only (`to`), never a reply by handle: a session with no task has no presence anyone asks about.
-`to: "adapter:<name>"` (DESIGN.md, "Adapters") is refused `invalid`: an adapter has no presence, and it already
+It addresses a task only (`to`), never a reply by handle: a session with no task has no `doing` anyone asks about.
+`to: "adapter:<name>"` (DESIGN.md, "Adapters") is refused `invalid`: an adapter declares no `doing`, and it already
 reads every session's from its own snapshot.
 
 - **Wire shape.** `text` is absent on every frame that carries a `status` (`message`, `session-message`,
@@ -293,7 +293,7 @@ reads every session's from its own snapshot.
 - **Skew.** An older daemon's `parseMessageFrame` refuses the kind (`isMessageKind`), so a local asker hears
   `invalid` and nothing is delivered. An older **leader** is different: it drops an unparseable `session-message` with
   no receipt, so an ungated asker would wait and hear nothing. That is why the client gate (D2.5) is required, not
-  belt-and-braces: across machines a `status` is sent only to a verified leader advertising `messageStatus`. A flag (`presence: true` on a `question`) would be dropped by an older
+  belt-and-braces: across machines a `status` is sent only to a verified leader advertising `messageStatus`. A flag (`status: true` on a `question`) would be dropped by an older
   daemon's or leader's parser and the question delivered: the wake the flag exists to avoid.
 - **No `wake` on it.** Huddle's `status-ask` carries `wake` because its kinds are fixed per item. Séance's sender
   picks the authority per message (owner's decision, docs/messaging.md): to ask the session itself, send a `question`.
@@ -303,7 +303,7 @@ reads every session's from its own snapshot.
 pane, its task (`@seance-task`, checked against its launch ledger), the retained state, `stateSince`, `turnEnded`,
 `reason` and `doing`, all in the bound `claude` process's `conversations.ts` entry (§1, D1.3; #543 keeps `stateAt`,
 `turnEnded` and `reason` there, and PR 2 adds them to its `ProcessView`). The leader never answers from its own record of a session's state: it is a step
-behind the daemon, and it would have to keep presence text it must not. The answer, by state:
+behind the daemon, and it would have to keep `doing` text it must not. The answer, by state:
 
 | Target                                | Answer                                                                                                        |
 | ------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
@@ -312,7 +312,7 @@ behind the daemon, and it would have to keep presence text it must not. The answ
 | live pane, `idle` without `turnEnded` | `idle since <t>`                                                                                              |
 | live pane, `needs-input`              | `waiting for your user since <t>` with `(a question)` or `(a permission)` by `reason`; never the tool name    |
 | live pane, no state retained          | `state unknown` (its account may lack the session-events mod, or the daemon restarted since it last reported) |
-| no live pane                          | the existing `ended` outcome; no presence                                                                     |
+| no live pane                          | the existing `ended` outcome; no answer                                                                       |
 | not started, unknown, offline         | the existing `held`, `unknown`, `offline` outcomes, from the leader as today                                  |
 
 Each `live pane` answer adds `, last said <age> ago: "<doing>"` when a `doing` is held. Chain resolution (a
@@ -325,10 +325,10 @@ to avoid, and `busy` plus a fresh `doing` is the answer a status question wants.
 to a busy session as a `$.session.append` note it could answer mid-turn (an answer then costs the target a reply and
 the asker a wake, for what the daemon already holds).
 
-**D2.3 The answer is structured on the wire and rendered by the asker's daemon.** `Presence` in
+**D2.3 The answer is structured on the wire and rendered by the asker's daemon.** `StatusAnswer` in
 `shared/src/types.ts`: `{ task, state: "busy" | "idle" | "needs-input" | "unknown", since?, turnEnded?, reason?,
-tags? }`, `tags` holding only `self.doing` (`{ value, at }`), parsed by `parsePresence` (strict, unknown tag keys dropped, the value re-held to `displayLine`/`TAG_VALUE_MAX`: never trust the
-other machine's scrub). A new fixed renderer, `presenceNote(presence, machine)` in `shared/src/messages.ts`, words it:
+tags? }`, `tags` holding only `self.doing` (`{ value, at }`), parsed by `parseStatusAnswer` (strict, unknown tag keys dropped, the value re-held to `displayLine`/`TAG_VALUE_MAX`: never trust the
+other machine's scrub). A new fixed renderer, `statusAnswerNote(answer, machine)` in `shared/src/messages.ts`, words it:
 
 > Séance status for task `3f2a…` "fix flaky spawn test" on `mini`: idle since 14:02 UTC (12 min), its turn ended.
 > It last said, 40 min ago: "waiting on CI for #512". Answered by Séance from what its daemon sees; the session was
@@ -339,29 +339,29 @@ Séance's words. The note names the session by its task's title, never by `self.
 "The join and the name", keeps the joined name to the owner's own surfaces and an adapter's `Session`.
 
 **D2.4 Local: answered in the `send_message` result.** A `message` frame of kind `status` whose target the sender's
-daemon holds a live pane for is answered synchronously, `{ok: true, id, outcome: "answered", presence}`, and
-`send_message` returns `presenceNote`'s text as its tool result: the asker is mid-turn (it just called the tool), so
+daemon holds a live pane for is answered synchronously, `{ok: true, id, outcome: "answered", answer}`, and
+`send_message` returns `statusAnswerNote`'s text as its tool result: the asker is mid-turn (it just called the tool), so
 it reads the answer in the same turn and nobody spends one. A new outcome, `answered`.
 
 **D2.5 Cross-machine: through the leader, receipt-shaped, nothing kept.** The existing two-frame gate (`route: "ask"`,
 then `"send"`) and `session-message` carry `kind: "status"`. The leader resolves as for any message and forwards
-`deliver-message` to the target daemon, whose reply carries `outcome: "answered"` and `presence`. The leader puts
-`presence` in the `message-receipt` it sends the sealing machine, and keeps nothing: no table, no log line per answer,
-`presence` never in a log, audit, `progress` or push (D2, docs/messaging.md, holds: nothing is held at rest).
+`deliver-message` to the target daemon, whose reply carries `outcome: "answered"` and `answer`. The leader puts
+`answer` in the `message-receipt` it sends the sealing machine, and keeps nothing: no table, no log line per answer,
+`answer` never in a log, audit, `progress` or push (D2, docs/messaging.md, holds: nothing is held at rest).
 
 - **The asker's daemon waits for the receipt.** For a `status` sent with `route: "send"`, the daemon holds the
   `message` frame's reply for up to `STATUS_WAIT_MS` (3 s) for the receipt naming that message id. 3 s, because
   `send_message`'s own socket exchange gives up at 5 s (`SEND_TIMEOUT_MS`, `daemon/src/send-message.ts`) and the
   reply must reach it first; a leader round trip is well under a second when both legs are up. The waiter is
   registered **before** the route call, since an in-process leader's receipt can arrive before `route` returns.
-  In time: the reply is `answered` with `presence`, and the receipt is not also delivered as a note. Late, or the
+  In time: the reply is `answered` with `answer`, and the receipt is not also delivered as a note. Late, or the
   caller's connection closed during the wait (the waiter is dropped on close): the reply, if anyone still reads it, is
-  `routed`, and the receipt, when it comes, is one `presenceNote` appended to the sender's pane like any receipt (a
+  `routed`, and the receipt, when it comes, is one `statusAnswerNote` appended to the sender's pane like any receipt (a
   note, no wake: the asker can ask again, and a stale status is worth less than the turn).
-- **The leader parses, never copies.** The target's reply is read by `parsePresence` into a fresh value, and its
-  `presence.task` must equal the task the leader's own resolution chose; a malformed or mismatched `presence` makes
-  the receipt carry outcome `unknown` with no `presence`, never a pass-through. The asker's daemon parses the receipt's
-  `presence` again before rendering.
+- **The leader parses, never copies.** The target's reply is read by `parseStatusAnswer` into a fresh value, and its
+  `answer.task` must equal the task the leader's own resolution chose; a malformed or mismatched `answer` makes
+  the receipt carry outcome `unknown` with no `answer`, never a pass-through. The asker's daemon parses the receipt's
+  `answer` again before rendering.
 - **Gate.** A target daemon answers `status` only when it advertises `CAPABILITIES.messageStatus`; the leader forwards
   `status` only to such a machine and answers `unsupported` otherwise (never forwarding it as a `question`, which an
   older daemon's parser would refuse anyway). A client sends `status` across machines only to a verified leader
@@ -370,7 +370,7 @@ then `"send"`) and `session-message` carry `kind: "status"`. The leader resolves
 
 **D2.6 Rate and audit.** A `status` counts one in the sender's message bucket (20 a minute, 200 an hour), like any
 message. Audit: the sender's daemon writes its `dir=out` line, `kind=status`, `outcome=answered` (or the failure), the
-target's daemon a `dir=in` line, `outcome=answered`, with ids and `bytes=0`; never `presence`, never `doing`. A local
+target's daemon a `dir=in` line, `outcome=answered`, with ids and `bytes=0`; never `answer`, never `doing`. A local
 `status` writes both lines on one machine, as a local message does.
 
 **Rejected:**
@@ -393,21 +393,21 @@ New: **the daemon answers on a session's behalf**, and **a receipt carries more 
 - The answer is made only by the target's daemon, only from its own facts (state from bound frames, the task from
   the pane and its ledger), never from a frame field, and only for a task its launch ledger holds a launch of on a live
   pane (`ended` otherwise), the same rule as delivery.
-- `presence`'s only free text is `doing`, which its session chose to show (§1), scrubbed at both ends. A session's
+- `answer`'s only free text is `doing`, which its session chose to show (§1), scrubbed at both ends. A session's
   status can be read by any session in the fleet that can message it: the same set that can already send it a
   question and get an answer. The person's own surfaces see it too.
-- The leader acts on a `deliver-message` reply's `presence` only by parsing it into a fresh value bound to the task
+- The leader acts on a `deliver-message` reply's `answer` only by parsing it into a fresh value bound to the task
   it resolved and putting that in the receipt for the machine that sealed the message; it never keeps, logs or pushes
   it.
 
 Wording this changes:
 
 - `.claude/rules/messages.md`: "sends `message-receipt` (ids, kind and an outcome; never text)" becomes "… and, for
-  an answered `status`, the target daemon's `presence`, whose only text is the target's own `doing`; never message
-  text"; "as the one fixed line `receiptNote` makes per outcome" gains "or `presenceNote` for an answered `status`";
-  the kinds list and `CAPABILITIES.messageStatus`; "the leader … keeps nothing" stands and is repeated for `presence`.
+  an answered `status`, the target daemon's `answer`, whose only text is the target's own `doing`; never message
+  text"; "as the one fixed line `receiptNote` makes per outcome" gains "or `statusAnswerNote` for an answered `status`";
+  the kinds list and `CAPABILITIES.messageStatus`; "the leader … keeps nothing" stands and is repeated for `answer`.
 - DESIGN.md, "Session messages" (kinds, outcomes, wrappers), "Cross-machine" (the forward, the receipt, the skew
-  table row for `messageStatus`), Wire protocol (`deliver-message`'s reply and `message-receipt` gain `presence`) and
+  table row for `messageStatus`), Wire protocol (`deliver-message`'s reply and `message-receipt` gain `answer`) and
   Threat model item 6.
 
 ## 3. Coalescing wakes
@@ -525,14 +525,14 @@ needs the tags model's step 1 (#543, built).
      `scope: "process"`;
      a PWA view test for the line and its age; the layering test that nothing in the path logs the text; and the
      existing `STANDING_INSTRUCTION` test still holding (it names `set_self_tag` and never `--remote-control`).
-2. **Status answers** (§2). Kind `status`, `Presence`/`parsePresence`, `presenceNote`, outcome `answered`, the local
-   synchronous answer, `deliver-message`'s reply and `message-receipt` carrying `presence`, the receipt wait
+2. **Status answers** (§2). Kind `status`, `StatusAnswer`/`parseStatusAnswer`, `statusAnswerNote`, outcome `answered`, the local
+   synchronous answer, `deliver-message`'s reply and `message-receipt` carrying `answer`, the receipt wait
    (`STATUS_WAIT_MS`), `CAPABILITIES.messageStatus`, `messageRouteGate("status")`, the audit lines.
-   - Tested by: `shared` unit tests for `parsePresence` (strict, re-scrubs `doing`) and `presenceNote`;
+   - Tested by: `shared` unit tests for `parseStatusAnswer` (strict, re-scrubs `doing`) and `statusAnswerNote`;
      `daemon/test/messages.test.ts` with real peers for each row of D2.2's table, `status` with text refused, nothing
      delivered to the target's listener, the bucket counted; leader tests for forwarding only to a `messageStatus`
-     target (`unsupported` otherwise), parsing `presence` into the receipt for the sealer only, `unknown` for a
-     malformed or mismatched `presence.task`, and no log line; a daemon test that a cross-machine `status` reply reaches
+     target (`unsupported` otherwise), parsing `answer` into the receipt for the sealer only, `unknown` for a
+     malformed or mismatched `answer.task`, and no log line; a daemon test that a cross-machine `status` reply reaches
      `send_message` inside `SEND_TIMEOUT_MS` (the real client, not a stub timeout), that a receipt arriving before
      `route` returns is still taken, and that a closed caller's late receipt becomes a note; a wire test that `status`
      with `text`, `inReplyTo` or `replyTo` is refused on all three frames;

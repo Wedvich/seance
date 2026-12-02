@@ -113,7 +113,7 @@ This doc's:
 - **D4. One home per login, every session on it** (O3). A home limits only remote control (one remote-control server
   per home, docs/agents.md spike 2), never sessions: S3's server ran on a home beside the owner's own Codex daemon. So
   there is no pool, no symlinked credential, no per-machine Codex session cap of its own (machine pressure, quota and the
-  fleet limit bound Codex sessions as they bound Claude's), and the phone reaches one session per machine at a time
+  session limit bound Codex sessions as they bound Claude's), and the phone reaches one session per machine at a time
   (phase 3).
 - **D5. Approvals: `approvalPolicy: "on-request"`, `approvalsReviewer: "auto_review"`, `sandbox: "workspace-write"`**,
   the defaults of the machine's own `config.json` `codex` block, never a frame (O5). _Decided, because_ S3 showed an
@@ -217,7 +217,7 @@ stateDir()/codex/              0700, the daemon's own
 ### Credits and spill
 
 - **The rule is Claude's** (O2): past the quota line a task may spill while the account can spend credits; a successor
-  never spills; seats and `model_not_included` stay Claude's.
+  never spills; tiers and `model_not_included` stay Claude's.
 - **Can spend**: `credits.hasCredits` or `credits.unlimited`, and none of: `spendControlReached`, an `individualLimit`
   at 0% remaining, a `rateLimitReachedType` of `workspace_owner_credits_depleted`, `workspace_member_credits_depleted`,
   `workspace_owner_usage_limit_reached` or `workspace_member_usage_limit_reached`. `AgentLogin.credits` is set when
@@ -309,7 +309,7 @@ the machine's Codex login instead of the exclave's Claude login (`accountOf(mach
 | `login_blocked` (new)                                        | the login is in `lb`                                                                  |
 | `quota_unknown`, `quota_over_line`, spill                    | as for Claude, on the login account's newest reading and `AgentLogin.credits`         |
 | `paused`, `pin_mismatch`, `avoided`, traits, machine filters | unchanged: a hold, pin or close names a Codex account id as it names a Claude one     |
-| `skill_absent`, `model_not_included`                         | not applied: the skill inventory, seats and gated models are Claude's                 |
+| `skill_absent`, `model_not_included`                         | not applied: the skill inventory, tiers and gated models are Claude's                 |
 
 - **Counting by account follows each task's own agent.** `accountInFlight` asks every in-flight task's agent for its
   account, so a running Codex task counts against the Codex account, never the exclave's Claude one. A Claude task's
@@ -317,7 +317,7 @@ the machine's Codex login instead of the exclave's Claude login (`accountOf(mach
 - **One account on two machines is one account.** `newestQuotaByAccount` folds `lq` by `logins[x].accountId` beside the
   exclaves' quota; the fleet quota writer folds it the same way, and the archivist's quota series label it by its
   `account:` store key.
-- **Estimates:** every Codex plan uses `unknownSeat` (capacity 1) until observed deltas say otherwise.
+- **Estimates:** every Codex plan uses `unknownTier` (capacity 1) until observed deltas say otherwise.
 - All of a machine's exclaves share its login, so their account pressure ties and the existing tie order (device, then
   exclave in code-unit order) decides, reproducibly.
 
@@ -554,7 +554,7 @@ To land in DESIGN.md's threat model with the code that makes them true:
 ## Rejected alternatives
 
 - **The login as an entry in `exclaves`.** An older leader would place Claude tasks on it; `quota[].x`, `ax` and `sess`
-  index that list; seats would misread it.
+  index that list; tiers would misread it.
 - **A pool of homes, one per concurrent session, sharing one `auth.json` by symlink** (this doc's first draft, after
   docs/agents.md's verdict). A home limits only remote control, so the pool bought nothing but phone reach for more
   than one session per machine, at a pairing code per home and a symlinked credential. The owner chose one home like an

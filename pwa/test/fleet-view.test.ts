@@ -110,7 +110,7 @@ describe("an account's Open for work switch", () => {
     const reset = (resumeAt: number) => accountOf([{ account: ACCOUNT, until: "reset", at: NOW - 1000, resumeAt }]);
     const held = reset(NOW + 3 * 3_600_000);
     expect(held?.openSwitch).toBe("off");
-    expect(plain(held?.hold ?? [])).toBe("Closed to new work until its quota resets (in 3h)");
+    expect(plain(held?.hold ?? [])).toBe("Waiting for its quota to reset (in 3h)");
     expect(reset(NOW - 1)).toMatchObject({ openSwitch: "on", hold: null });
   });
 });

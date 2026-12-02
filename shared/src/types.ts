@@ -408,7 +408,7 @@ export const PAUSE_KEY = "queue:pause";
 export const SETTINGS_KEY = "settings:main";
 
 /**
- * The scheduler's own settings (`SchedulerSettingsRecord`: the fleet limit), under `settings:` beside
+ * The scheduler's own settings (`SchedulerSettingsRecord`: the session limit), under `settings:` beside
  * `SETTINGS_KEY` and apart from it: that record holds the VAPID private key, sits near the store's size
  * bound and is never written over once unreadable, none of which a routing limit should inherit.
  */
@@ -972,7 +972,7 @@ export interface ExclaveInfo {
   readonly extraUsageEnabled: boolean | null;
   /**
    * `oauthAccount.seatTier` (`team_tier_1`, `team_standard`): what the scheduler
-   * reads a seat's size and included models from (`SchedulerConfig.seats`).
+   * reads a tier's size and included models from (`SchedulerConfig.tiers`). Claude's own field name, kept.
    * Absent from older daemons and from accounts whose file doesn't carry one.
    */
   readonly seatTier?: string;
@@ -1306,7 +1306,7 @@ export interface MachineInfo {
  * keeps it in `conversations.json` and joins it into `SessionEntry.tags` as `owner.label`. Advertised unconditionally: the
  * conversation table it needs starts with the session-events capability, which every daemon runs. The PWA offers a session's
  * Rename only on a machine advertising it: an older daemon ignores the unknown op, which an app sees only as a timeout.
- * `limits`: as a leader, reads its concurrency limit from `settings:scheduler` (none until one is set) and answers
+ * `limits`: as a leader, reads its session limit from `settings:scheduler` (none until one is set) and answers
  * `set-limits`. An older leader runs its built-in caps (8 in flight, 4 or 2 per account) and answers the op
  * `invalid_request`, so a client offers the limit only to a verified leader advertising it.
  * `taskTags`: as a leader, parses, keeps and re-seals `TaskSpec.tags` behind `TAGS_DEP_SENTINEL` and takes
@@ -2165,7 +2165,7 @@ export type SpawnResponse =
     };
 
 /**
- * Ends one session: claude is asked to exit, and its pane is killed if it
+ * Closes one session: claude is asked to exit, and its pane is killed if it
  * hasn't within a few seconds. The window only — a worktree and its branch are
  * left for `seance reap`.
  */
@@ -2733,7 +2733,8 @@ export const TOOL_NAME_MAX_LENGTH = 64;
  * What a session left running when its turn ended (Claude's settings `Stop` hook: `background_tasks` by type, and
  * `session_crons` as `wakeup`), so an idle session waiting on its own work (a CI watch) reads apart from one that is
  * done. Counts only, never a command, description or prompt (DESIGN.md, "Session events", "Settings hooks").
- * Display-only: no reader binds, routes, moves, releases or settles anything by it.
+ * Display-only: no reader binds, routes, moves, releases or settles anything by it. `agent` is a subagent, and text
+ * says so (TAXONOMY.md); the key stays, as older peers parse it.
  */
 export const BACKGROUND_KINDS = ["shell", "agent", "monitor", "workflow", "other", "wakeup"] as const;
 
@@ -3481,13 +3482,13 @@ export type Reason =
       readonly creditsSpent?: true;
     }
   /**
-   * The task's model is one its seat bills to credits (`model`, the gated
+   * The task's model is one its tier bills to credits (`model`, the gated
    * family as `SchedulerConfig.gatedModels` names it). Never spilled past, as
    * `quota_over_line` may be.
    */
   | { readonly code: "model_not_included"; readonly model: string }
   /**
-   * `scope` absent is `global`, as M2's leaders sent it: the fleet limit (`SchedulerLimits.fleet`), and
+   * `scope` absent is `global`, as M2's leaders sent it: the session limit (`SchedulerLimits.fleet`), and
    * `max: 0` is a limit record the leader cannot read, which holds every task. `account` is what a leader
    * that predates `CAPABILITIES.limits` sends for its per-account cap. (Scope `batch` and the `batch_order`
    * reason went with batch strategies; a reader drops either as a reason it does not know.)
@@ -3867,7 +3868,7 @@ export interface Task {
    */
   readonly flag?: TaskFlag;
   /**
-   * Its session's idle release ("Routing caps" in DESIGN.md): when the stay at its prompt began
+   * Its session's idle release ("Session limit" in DESIGN.md): when the stay at its prompt began
    * and on which machine, written by the leader once the stay passes `idleReleaseAfterMs` and
    * dropped by the write that ends it, so a new leader seeds its clock from it instead of counting
    * the task until its next `idle`. Never from a frame. Kept on `running` only; dropped, never
@@ -4014,7 +4015,7 @@ export interface PauseRecord extends VersionBound {
   readonly holds: readonly PauseHold[];
 }
 
-/** The highest fleet limit `set-limits` takes: past the store's `MAX_TASKS` nothing could reach it. */
+/** The highest session limit `set-limits` takes: past the store's `MAX_TASKS` nothing could reach it. */
 export const FLEET_LIMIT_MAX = MAX_TASKS;
 
 /**
@@ -4330,7 +4331,7 @@ export const SCHEDULER_ERROR_CODES = [
   "finished",
   /** `run-now`: the task is not `ready` — waiting on admission or its deps, or already placed. */
   "not_waiting",
-  /** `run-now`: something besides the concurrency limit (an account's pause, an unreadable pause record or an older leader's queue pause, quota, a pin, …) keeps it from every machine. */
+  /** `run-now`: something besides the session limit (an account's pause, an unreadable pause record or an older leader's queue pause, quota, a pin, …) keeps it from every machine. */
   "unplaceable",
   /** `cancel`, `mark-done` of a running task: its machine answered the despawn with a refusal; the task is unchanged. */
   "despawn_failed",
@@ -4457,7 +4458,7 @@ export interface QueueResponse {
    */
   readonly idle?: readonly IdleTaskRef[];
   /**
-   * The fleet limit (`SchedulerLimits.fleet`): the in-flight cap the header's "8/8 running" divides by. Not a
+   * The session limit (`SchedulerLimits.fleet`): the in-flight cap the header's "8/8 running" divides by. Not a
    * ceiling on `running` — a task placed past it (`run-now`) overprovisions it. Absent when none is set (a
    * leader advertising `CAPABILITIES.limits` then runs unbounded) and from older leaders.
    */

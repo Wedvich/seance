@@ -2,7 +2,7 @@ import { SCHEDULER_SETTINGS_KEY, type SchedulerLimits } from "@seance/shared";
 import { WRITE_ATTEMPTS, type QueueStore, type StoredLimits, type UnreadableLimits } from "./ports.ts";
 
 /**
- * The limits in `settings:scheduler` (DESIGN.md, Scheduler, "Routing caps"):
+ * The limits in `settings:scheduler` (DESIGN.md, Scheduler, "Session limit"):
  * what a person set to bound the queue, kept in the store so it outlives the
  * leader that took it. No record is no limit.
  */

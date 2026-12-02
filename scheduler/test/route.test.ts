@@ -77,7 +77,7 @@ function resetOf(quota: ReturnType<typeof obs>): number | null {
 }
 
 /** Machine `a` with a premium exclave `main` and a standard one `alt`, both observed at `pct`, both holding a clone. */
-function seats(pct: number, extra: Partial<ExclaveInfo> = {}): Machine {
+function bothTiers(pct: number, extra: Partial<ExclaveInfo> = {}): Machine {
   return machine("a", {
     exclaves: [
       exclave("main", "org:a", { seatTier: "team_tier_1", ...extra }),
@@ -88,8 +88,8 @@ function seats(pct: number, extra: Partial<ExclaveInfo> = {}): Machine {
   });
 }
 
-/** Machine `a` with one standard-seat exclave `main`, observed at `quota`. */
-function standardSeat(quota: ReturnType<typeof obs>): Machine {
+/** Machine `a` with one standard-tier exclave `main`, observed at `quota`. */
+function standardTier(quota: ReturnType<typeof obs>): Machine {
   return machine("a", {
     exclaves: [exclave("main", "org:a", { seatTier: "team_standard" })],
     status: status({ quota: [quota] }),
@@ -100,7 +100,7 @@ function byExclave(decision: Decision, id: string): Candidate | undefined {
   return decision.candidates.find((c) => c.exclave === id);
 }
 
-/** `org:a` on one seat tier, at 60% in a 5h window resetting after its 7d one. */
+/** `org:a` on one tier, at 60% in a 5h window resetting after its 7d one. */
 function seatReading(seatTier: string): Machine {
   return machine("a", {
     exclaves: [exclave("main", "org:a", { seatTier })],
@@ -775,7 +775,7 @@ describe("filter", () => {
     });
   });
 
-  test("cap_reached: the fleet limit counts every in-flight task, reserved included", () => {
+  test("cap_reached: the session limit counts every in-flight task, reserved included", () => {
     const tasks = [held("x", "b"), held("y", "b", "reserved"), task({ id: "z", state: "done" })];
     const candidate = only(decide([machine("a")], { tasks, limits: { fleet: 2 } }));
     expect(candidate.rejected).toEqual([{ code: "cap_reached", inFlight: 2, max: 2 }]);
@@ -795,7 +795,7 @@ describe("filter", () => {
     });
   });
 
-  test("a fleet limit of 0, an unreadable record's, holds every task and run-now alone passes it", () => {
+  test("a session limit of 0, an unreadable record's, holds every task and run-now alone passes it", () => {
     const held0 = only(decide([machine("a")], { limits: { fleet: 0 } }));
     expect(held0.rejected).toEqual([{ code: "cap_reached", inFlight: 0, max: 0 }]);
     const forced = route({
@@ -939,8 +939,8 @@ describe("filter", () => {
       );
     });
 
-    test("a standard seat's estimate is scaled, as routing scales it", () => {
-      // 70% plus one standard-seat task (25%) crosses the line in 5h; on premium it is under everywhere.
+    test("a standard tier's estimate is scaled, as routing scales it", () => {
+      // 70% plus one standard-tier task (25%) crosses the line in 5h; on premium it is under everywhere.
       expect(accountResetAt("org:a", [seatReading("team_standard")], [], NOW, DEFAULT_CONFIG)).toBe(
         (NOW_S + 7200) * 1000,
       );
@@ -971,16 +971,18 @@ describe("filter", () => {
     });
   });
 
-  describe("seats", () => {
-    test("a Fable task never lands on a standard seat, even one that may spill into credits", () => {
+  describe("tiers", () => {
+    test("a Fable task never lands on a standard tier, even one that may spill into credits", () => {
       for (const model of ["fable", "Fable", "claude-fable-5-1[1m]"]) {
-        const decision = decide([seats(10, { extraUsageEnabled: true })], { task: task({ spec: spec({ model }) }) });
+        const decision = decide([bothTiers(10, { extraUsageEnabled: true })], {
+          task: task({ spec: spec({ model }) }),
+        });
         expect(byExclave(decision, "alt")?.rejected).toEqual([{ code: "model_not_included", model: "fable" }]);
         expect(decision.chosen?.exclave).toBe("main");
       }
     });
 
-    test("an unknown seat — an older daemon's, or an unlisted tier — gets no Fable task, other models as before", () => {
+    test("an unknown tier — an older daemon's, or an unlisted tier — gets no Fable task, other models as before", () => {
       const fleet = [
         machine("a", {
           exclaves: [exclave("main", "org:a"), exclave("alt", "org:b", { seatTier: "enterprise_whatever" })],
@@ -994,15 +996,15 @@ describe("filter", () => {
       expect(decide(fleet).candidates.map(codes)).toEqual([[], []]);
     });
 
-    test("a standard seat's estimate is 5× a premium one's, in the filter and the score", () => {
+    test("a standard tier's estimate is 5× a premium one's, in the filter and the score", () => {
       // 70% + 25% crosses the line on standard; 70% + 5% does not on premium.
-      const decision = decide([seats(70)]);
+      const decision = decide([bothTiers(70)]);
       expect(byExclave(decision, "alt")?.rejected).toEqual([
         { code: "quota_over_line", window: "5h", projectedPct: 95 },
       ]);
       expect(byExclave(decision, "main")?.rejected).toEqual([]);
-      // Both under the line at the same reading, the standard seat still costs more.
-      const level = decide([seats(10)]);
+      // Both under the line at the same reading, the standard tier still costs more.
+      const level = decide([bothTiers(10)]);
       const premium = byExclave(level, "main")?.score?.components.accountPressure ?? 0;
       const standard = byExclave(level, "alt")?.score?.components.accountPressure ?? 0;
       expect(standard).toBeGreaterThan(premium);
@@ -1011,19 +1013,19 @@ describe("filter", () => {
 
     test("a weekly takes the 7d estimate, not the 5h one, scaled alike", () => {
       // 41% + 2 × 5% stays well under in 7d; the same reading in 5h is 2 × 25% over.
-      expect(only(decide([standardSeat(obs(0, { d: 41 }))], { tasks: [held("x", "a")] })).rejected).toEqual([]);
-      expect(only(decide([standardSeat(obs(0, { h: 41 }))], { tasks: [held("x", "a")] })).rejected).toEqual([
+      expect(only(decide([standardTier(obs(0, { d: 41 }))], { tasks: [held("x", "a")] })).rejected).toEqual([]);
+      expect(only(decide([standardTier(obs(0, { h: 41 }))], { tasks: [held("x", "a")] })).rejected).toEqual([
         { code: "quota_over_line", window: "5h", projectedPct: 91 },
       ]);
       // 85% + 2 × 5% crosses only if the 7d estimate is scaled too; unscaled it would be 87%.
-      expect(only(decide([standardSeat(obs(0, { d: 85 }))], { tasks: [held("x", "a")] })).rejected).toEqual([
+      expect(only(decide([standardTier(obs(0, { d: 85 }))], { tasks: [held("x", "a")] })).rejected).toEqual([
         { code: "quota_over_line", window: "7d", projectedPct: 95 },
       ]);
     });
 
-    test("in-flight tasks on a standard seat each count at its scaled estimate", () => {
-      const standard = standardSeat(obs(0, { h: 20 }));
-      // 20% + 2 × 25% is under; one more in flight makes it 95%. The line is the seat's only bound.
+    test("in-flight tasks on a standard tier each count at its scaled estimate", () => {
+      const standard = standardTier(obs(0, { h: 20 }));
+      // 20% + 2 × 25% is under; one more in flight makes it 95%. The line is the tier's only bound.
       expect(only(decide([standard], { tasks: [held("x", "a")] })).rejected).toEqual([]);
       expect(only(decide([standard], { tasks: [held("x", "a"), held("y", "a")] })).rejected).toEqual([
         { code: "quota_over_line", window: "5h", projectedPct: 95 },
@@ -1046,9 +1048,9 @@ describe("score", () => {
     expect(candidate.score?.components.accountPressure).toBeCloseTo(1, 10);
   });
 
-  test("account_pressure: a weekly adds the 7d estimate, scaled to the seat", () => {
+  test("account_pressure: a weekly adds the 7d estimate, scaled to the tier", () => {
     // 7d: 80% + 5% = 85% outweighs 5h's 0% + 25%; the 5h estimate there would cap at 99% and cost 9801.
-    const candidate = only(decide([standardSeat(obs(0, { h: 0, d: 80 }))]));
+    const candidate = only(decide([standardTier(obs(0, { h: 0, d: 80 }))]));
     expect(candidate.score?.components.accountPressure).toBeCloseTo((0.85 / 0.15) ** 2, 10);
   });
 
@@ -1671,7 +1673,7 @@ describe("a Codex task", () => {
 
   /**
    * Machine `a` advertising codex, its Codex login observed at 10% beside a standard Claude exclave whose own reading is
-   * full: a decision reading the exclave's account, seat or quota would show it.
+   * full: a decision reading the exclave's account, tier or quota would show it.
    */
   function codexMachine(fields: Partial<Machine> = {}, statusFields: Partial<MachineStatus> = {}): Machine {
     return machine("a", {

@@ -125,10 +125,10 @@ the branch push are github.md; the drain's own ask is drain.md.
 
 ## Limits and settings records
 
-- The limits record (`settings:scheduler`, DESIGN.md "Routing caps") is written only by the leader, on a
+- The limits record (`settings:scheduler`, DESIGN.md "Session limit") is written only by the leader, on a
   `set-limits` sealed `from: "app"`, read only through `getLimits` (`openAtRest` under
   `scheduler-settings`, then `parseSchedulerSettingsRecord`, strict down to an unknown key in `limits`).
-- One the leader cannot read places nothing (a fleet limit of 0, which `run-now` alone passes) until a
+- One the leader cannot read places nothing (a session limit of 0, which `run-now` alone passes) until a
   `set-limits` overwrites it — never read as no limit; no record is no limit, the default.
 - `set-limits` is on no MCP tool, broker action or local op (a session must not raise a limit its owner
   set), and a client offers it only to a verified leader advertising `CAPABILITIES.limits`.

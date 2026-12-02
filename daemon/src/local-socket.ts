@@ -76,7 +76,7 @@ import { isWatchFrameKind, type WatchReply } from "./watch-frame.ts";
 
 /**
  * Ops reachable from the socket. `despawn` is here for the reason `spawn` is:
- * an MCP session ending a session on its own machine must not need the relay, which
+ * an MCP session closing a session on its own machine must not need the relay, which
  * on a credential-delivered machine is unreachable by construction — and it is
  * the same kind of op, an action on this machine's own tmux, audited `origin=local`.
  * `rescan` is here so `seance scan` can refresh a running daemon's set rather
