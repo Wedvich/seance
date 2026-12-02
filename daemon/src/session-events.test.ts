@@ -425,7 +425,7 @@ describe("a claude another claude started in the pane", () => {
   beforeAll(async () => {
     base = await mkdtemp(join(tmpdir(), "seance-nested-"));
     claude = await bunNamed("claude");
-    // Its first exec outside any timed window (CLAUDE.md, Testing).
+    // Its first exec outside any timed window (.claude/rules/testing.md).
     await Bun.spawn([claude, "-e", ""]).exited;
   });
 

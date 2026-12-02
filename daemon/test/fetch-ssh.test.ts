@@ -46,7 +46,7 @@ beforeAll(async () => {
   record = join(base, "ssh-argv");
   await writeFile(stub, `#!/bin/sh\nprintf '%s\\n' "$*" >> '${record}'\nexit 1\n`);
   await chmod(stub, 0o755);
-  // First exec outside any timed window (CLAUDE.md, "Testing").
+  // First exec outside any timed window (.claude/rules/testing.md).
   await exec([stub, "warm"]);
 });
 
