@@ -37,10 +37,13 @@ import {
   servedSourcePathIn,
   statePathIn,
   updateRequestPathIn,
+  usagePathIn,
 } from "./paths.ts";
 import { loadSeatState } from "./state.ts";
 import { rootRefusal } from "./unprivileged.ts";
 import { createUpdateRequester } from "./update-request.ts";
+import { UsageArchive } from "./usage-archive.ts";
+import { startUsageCollector } from "./usage-collect.ts";
 
 export interface ArchivistOpts {
   readonly configPath?: string;
@@ -56,6 +59,8 @@ export interface ArchivistOpts {
   readonly collect?: Partial<CollectTimings>;
   /** The metrics pull's pacing; tests shorten it. */
   readonly metrics?: Partial<MetricsTimings>;
+  /** Between usage pull rounds; tests shorten it. */
+  readonly usagePullMs?: number;
 }
 
 /**
@@ -82,7 +87,7 @@ const STATE_DIR_MODE = 0o700;
  * leader's own app leg reads. It advertises no repos and no exclaves, answers
  * three ops, from the app only (`archive-status`: counts, sizes and times;
  * `archive-metrics` and `archive-tasks`: reads of its own two files), never enqueues and never writes the store; it writes only
- * `archive.sqlite` (`collect.ts`) and `metrics.sqlite` (`metrics-collect.ts`),
+ * `archive.sqlite` (`collect.ts`), `metrics.sqlite` (`metrics-collect.ts`) and `usage.sqlite` (`usage-collect.ts`),
  * plus the update request a fleet announce asks for (`update-request.ts`).
  * What it may import is held by
  * archivist/test/layering.test.ts.
@@ -116,17 +121,20 @@ export async function startArchivist(opts: ArchivistOpts = {}): Promise<Archivis
   const fingerprint = await pskFingerprint(psk);
   const archive = await Archive.open(archivePathIn(stateDir));
   let metricsArchive: MetricsArchive | null = null;
+  let usageArchive: UsageArchive | null = null;
   try {
     metricsArchive = await MetricsArchive.open(metricsPathIn(stateDir));
-    return await startLegs(metricsArchive);
+    usageArchive = await UsageArchive.open(usagePathIn(stateDir));
+    return await startLegs(metricsArchive, usageArchive);
   } catch (err) {
     // A throw before the returned `stop` exists would leave the handles, and the files' locks, open.
     archive.close();
     metricsArchive?.close();
+    usageArchive?.close();
     throw err;
   }
 
-  async function startLegs(metrics: MetricsArchive): Promise<Archivist> {
+  async function startLegs(metrics: MetricsArchive, usage: UsageArchive): Promise<Archivist> {
     const startedAt = Date.now();
     const clock = createIngestClock();
     const refusals = createRefusalTally();
@@ -228,6 +236,15 @@ export async function startArchivist(opts: ArchivistOpts = {}): Promise<Archivis
       clock,
       ...(opts.metrics === undefined ? {} : { timings: opts.metrics }),
     });
+    const usageCollector = startUsageCollector({
+      source: appLeg,
+      archive: usage,
+      accountKey,
+      selfId: identity.deviceId,
+      log,
+      clock,
+      ...(opts.usagePullMs === undefined ? {} : { pullMs: opts.usagePullMs }),
+    });
 
     log.info(
       `seance-archivist ${quote(config.name)} on ${hostname()}: deviceId ${identity.deviceId}, ` +
@@ -244,11 +261,13 @@ export async function startArchivist(opts: ArchivistOpts = {}): Promise<Archivis
         collector.stop();
         counts.stop();
         metricsCollector.stop();
+        usageCollector.stop();
         seat.stop();
         appLeg.stop();
         // After the collectors: a reply landing past this point is dropped there, never written.
         archive.close();
         metrics.close();
+        usage.close();
       },
     };
   }

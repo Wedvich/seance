@@ -18,7 +18,7 @@ a **Status** line (built, spec, draft); trust it over memory.
 - **DESIGN.md** — the decision record: architecture, wire protocol, threat model, every rejected
   alternative. A change to decided behavior updates it. Protocol work starts at "The map: one spawn,
   end to end" (which module owns each frame); `shared/src/types.ts` is the schema of record, so a frame
-  change touches both. "Archivist" holds A1–A37: read it before touching history, retention, registry
+  change touches both. "Archivist" holds A1–A38: read it before touching history, retention, registry
   roles or the Fleet screen's charts.
 - **TAXONOMY.md** — one name per concept, the same in UI, docs and code, and how the concepts relate. Read
   before naming anything a person sees or a new module, type or field; a retired name fails a test.
@@ -72,8 +72,8 @@ a **Status** line (built, spec, draft); trust it over memory.
 - **docs/work.md** — the Work screen (once Queue), listing every live session beside the tasks by its live state;
   built, keeps WS1–WS7 and an index into DESIGN.md. Read before touching the session list, `sessions`' reply or the
   Work screen's sections.
-- **docs/usage.md** — spec, nothing built: token usage in séance, its gaps and owner decisions; the interim report
-  and its runbook are `scripts/usage-report/`. Read before reading transcript usage or adding a usage op or screen.
+- **docs/usage.md** — token usage: collection built (DESIGN.md, "Token usage", A38), the query op and screen a spec;
+  the interim report is `scripts/usage-report/`. Read before touching transcript reads, the usage ops or screen.
 
 Like DESIGN.md, the docs/ files are part of the record: a change that alters behavior they describe
 updates them in the same commit. They are not auto-discovered — this list is how sessions find them.

@@ -204,6 +204,12 @@ import {
   TASK_REQUEST_LIMITS,
   TASK_STATES,
   UPDATE_OUTCOMES,
+  USAGE_ERROR_CODES,
+  USAGE_LIMITS,
+  type UsageReply,
+  type UsageRequest,
+  type UsageResponse,
+  type UsageRow,
   type Assignment,
   type Candidate,
   type Decision,
@@ -848,6 +854,49 @@ export function parseMetricsResponse(value: unknown): MetricsResponse | null {
 export function parseMetricsReply(value: unknown): MetricsReply | null {
   if (!isRecord(value) || value["ok"] !== false) return parseMetricsResponse(value);
   const code = METRICS_ERROR_CODES.find((c) => c === value["code"]);
+  if (code === undefined || typeof value["message"] !== "string") return null;
+  return { ok: false, code, message: value["message"] };
+}
+
+/** A `usage` request: a sequence to continue after. A later one may add a field. */
+export function parseUsageRequest(value: unknown): UsageRequest | null {
+  if (!isRecord(value) || !isUint(value["after"])) return null;
+  return { after: value["after"] };
+}
+
+function isUsageLabel(value: unknown, max: number): value is string {
+  return typeof value === "string" && value.length <= max;
+}
+
+function parseUsageRow(value: unknown): UsageRow | null {
+  if (!isRecord(value)) return null;
+  const { h, ag, x, ac, e, m, p, in: input, out, cw5, cw1, cr, req, ses, q } = value;
+  if (!isUint(h) || h % 3600 !== 0) return null;
+  if (!isUsageLabel(ag, USAGE_LIMITS.label) || ag === "" || !isUsageLabel(x, USAGE_LIMITS.label)) return null;
+  if (!isUsageLabel(ac, USAGE_LIMITS.account) || !isUsageLabel(e, USAGE_LIMITS.label)) return null;
+  if (!isUsageLabel(m, USAGE_LIMITS.model) || !isUsageLabel(p, USAGE_LIMITS.project)) return null;
+  if (!isUint(input) || !isUint(out) || !isUint(cw5) || !isUint(cw1) || !isUint(cr)) return null;
+  if (!isUint(req) || !isUint(ses) || !isUint(q)) return null;
+  return { h, ag, x, ac, e, m, p, in: input, out, cw5, cw1, cr, req, ses, q };
+}
+
+/**
+ * A `usage` reply, all or nothing: the archivist moves its cursor past every row a page carries, so a row this build
+ * could not read and dropped would be lost for good. A label it does not know (a newer agent) still reads.
+ */
+export function parseUsageResponse(value: unknown): UsageResponse | null {
+  if (!isRecord(value)) return null;
+  const { epoch, more } = value;
+  if (typeof epoch !== "string" || epoch === "" || epoch.length > USAGE_LIMITS.label) return null;
+  if (typeof more !== "boolean") return null;
+  const rows = parseList(value["rows"], parseUsageRow);
+  if (rows === null || rows.length > USAGE_LIMITS.page) return null;
+  return { epoch, rows, more };
+}
+
+export function parseUsageReply(value: unknown): UsageReply | null {
+  if (!isRecord(value) || value["ok"] !== false) return parseUsageResponse(value);
+  const code = USAGE_ERROR_CODES.find((c) => c === value["code"]);
   if (code === undefined || typeof value["message"] !== "string") return null;
   return { ok: false, code, message: value["message"] };
 }

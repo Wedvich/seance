@@ -154,6 +154,16 @@ async function readAccount(file: string): Promise<Account | typeof UNPARSABLE> {
 }
 
 /**
+ * The account a config dir's `.claude.json` names, as `describeExclave` reads it, for a config dir that may be no
+ * exclave (the usage collector reads every `~/.claude-*`): null signed out, undefined for a torn read, which keeps
+ * the caller's last answer.
+ */
+export async function configAccountId(file: string): Promise<string | null | undefined> {
+  const account = await readAccount(file);
+  return account === UNPARSABLE ? undefined : account.accountId;
+}
+
+/**
  * Skill names are the entries under `<configDir>/skills/` that hold a `SKILL.md`
  * — what `/skill` resolves. `stat` follows symlinks, so a dotfiles-managed link
  * counts when its target is a skill dir and a dangling one drops out with the

@@ -260,13 +260,17 @@ describe("archivist layering", () => {
     expect(offenders).toEqual([]);
   });
 
-  test("only archive.ts and metrics-archive.ts open SQLite, and neither holds a statement that removes history", async () => {
+  test("only the three archive files open SQLite, and none holds a statement that removes history", async () => {
     const sqliteUsers: string[] = [];
     for (const file of await archivistSources()) {
       // oxlint-disable-next-line no-await-in-loop -- a handful of small files
       if (specifiers(await readFile(join(ROOT, file), "utf8")).includes("bun:sqlite")) sqliteUsers.push(file);
     }
-    expect(sqliteUsers.toSorted()).toEqual(["archivist/src/archive.ts", "archivist/src/metrics-archive.ts"]);
+    expect(sqliteUsers.toSorted()).toEqual([
+      "archivist/src/archive.ts",
+      "archivist/src/metrics-archive.ts",
+      "archivist/src/usage-archive.ts",
+    ]);
     // Append-only (DESIGN.md, Archivist, A23): a purge is SQL on the machine, never this code. The metrics tiers'
     // retention (A22) is the one prune, and it is the daemon's own module's, not a statement here.
     // Comments are stripped first: one saying "never delete" is not a statement.
@@ -277,8 +281,10 @@ describe("archivist layering", () => {
           (await readFile(join(ROOT, file), "utf8")).replaceAll(/\/\*[\s\S]*?\*\/|^\s*\/\/.*$/gmu, ""),
         ),
     );
-    const [archive = "", metrics = ""] = sources;
+    const [archive = "", metrics = "", usage = ""] = sources;
     expect(removing(metrics)).toBeNull();
+    // A usage row is only ever replaced by a later version of itself, an upsert, never a delete (A38).
+    expect(removing(usage)).toBeNull();
     // The one exception: migration 2's rebuild drops the old `tasks` only after copying every row and checking the
     // count (SQLite cannot alter a CHECK), so it moves history and removes none. Pinned to that exact statement,
     // beside the `wal_checkpoint(TRUNCATE)` that follows a migrating open (it empties the log file, no row).
@@ -287,7 +293,7 @@ describe("archivist layering", () => {
     expect(sources.join("\n").match(/\bUPDATE\s+events\b/giu)).toBeNull();
   });
 
-  test("bun:sqlite reaches the archivist only through its two files and the shared tiers' type", async () => {
+  test("bun:sqlite reaches the archivist only through its three files and the shared tiers' type", async () => {
     const { files } = await closure(await archivistSources());
     const users: string[] = [];
     for (const file of files) {
@@ -298,6 +304,7 @@ describe("archivist layering", () => {
     expect(users.toSorted()).toEqual([
       "archivist/src/archive.ts",
       "archivist/src/metrics-archive.ts",
+      "archivist/src/usage-archive.ts",
       "daemon/src/metrics-tiers.ts",
     ]);
   });

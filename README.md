@@ -580,7 +580,7 @@ is one id:
    copy them too.
 2. Set up the new machine as above, up to and including the config. Don't start the service
    yet.
-3. Copy `archive.sqlite` and `metrics.sqlite` from the old state dir into
+3. Copy `archive.sqlite`, `metrics.sqlite` and `usage.sqlite` from the old state dir into
    `~archivist/.local/state/seance-archivist/` on the new machine, owned by `archivist`, mode 600.
    Copy no `state.json`: the new machine mints its own identity, so the old machine's copy can
    never claim the seat again.
@@ -636,6 +636,17 @@ are `cpu_pct`, `mem_pct`, `disk_pct`, `disk_free_mib`, `disk_read_kibs`,
 `disk_write_kibs`, `sessions`, `quota_5h_pct`, `quota_7d_pct`, `quota_7d_model_pct`,
 `quota_credits_pct` and `github_used_pct` (label `resource`: `core` or `graphql`).
 
+`usage.sqlite` (times in Unix seconds) is every machine's token usage, as its daemon counted it
+from transcripts. Read it through the view `usage_hourly`: one row per `machine` (device id), `h`
+(the UTC hour's start), `ag` (`claude` or `codex`), `x` (the Claude Code config dir's id), `ac`
+(the `account:<hex>` key, empty when unknown), `e` (harness: Claude Code's `entrypoint`, such as
+`cli`, `claude-vscode`, `claude-desktop` or `sdk-ts`, or Codex's `originator`), `m` (model id) and
+`p` (the repo's origin, or a bucket such as `(home)`), with `input`
+(uncached), `output`, `cw5` and `cw1` (5-minute and 1-hour cache writes), `cr` (cache reads),
+`req` (responses) and `ses` (sessions, each counted once in its first hour). The tables under
+it, `usage` and `usage_epochs`, keep each daemon store's rows apart; summing them directly
+counts an hour twice for a machine whose daemon store was replaced.
+
 ```sql
 -- Finished tasks per repo and outcome, last 30 days
 SELECT repo, state, count(*) FROM tasks
@@ -655,6 +666,11 @@ SELECT ma.name, datetime(h.ts, 'unixepoch') AS hour, round(h.value, 1) AS cpu
 FROM m.h1 h JOIN m.series s ON s.id = h.series
 JOIN machines ma ON ma.device_id = json_extract(s.labels, '$.machine')
 WHERE s.metric = 'cpu_pct' AND h.ts > unixepoch() - 7 * 86400 ORDER BY ma.name, h.ts;
+
+-- Tokens per day (UTC) and model over the last 30 days, every machine
+ATTACH 'file:/home/archivist/.local/state/seance-archivist/usage.sqlite?mode=ro' AS u;
+SELECT date(h, 'unixepoch') AS day, m, sum(input + output + cw5 + cw1 + cr) AS tokens, sum(ses) AS sessions
+FROM u.usage_hourly WHERE h > unixepoch() - 30 * 86400 GROUP BY 1, 2 ORDER BY 1, 3 DESC;
 ```
 
 The `file:` URI's `?mode=ro` keeps the attached file read-only on its own, whatever

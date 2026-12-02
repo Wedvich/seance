@@ -36,6 +36,7 @@ async function runForeground(): Promise<void> {
     codex: {},
     custodian: {},
     githubRate: {},
+    usage: {},
     usageRefresh: {},
     ...(supervised ? { selfUpdate: {} } : {}),
   });

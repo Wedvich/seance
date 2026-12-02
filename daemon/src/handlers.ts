@@ -26,6 +26,9 @@ import type {
   SpawnResponse,
   TaskProgress,
   UpdateAvailable,
+  UsageReply,
+  UsageRequest,
+  UsageResponse,
   WatchEventResponse,
 } from "@seance/shared";
 import {
@@ -46,6 +49,7 @@ import {
   parseCustodianRequest,
   parsePushBranchRequest,
   parseSessionTagRequest,
+  parseUsageRequest,
   quote,
   REPLY_JSON_BUDGET,
   SCHEDULER_CLIENT,
@@ -104,6 +108,8 @@ export interface HandlerContext {
   readonly auditSink: AuditSink;
   /** The local metrics store's read; absent, a `metrics` request is answered with a code, not dropped. */
   readonly metrics?: (request: MetricsRequest) => readonly MetricsSeries[];
+  /** The token-usage store's page read; absent, a `usage` request is answered with a code, not dropped. */
+  readonly usage?: (request: UsageRequest) => UsageResponse;
   /**
    * Task launches (`EndedTasks`): a spawn with a task id is recorded here before
    * it runs, and the `sessions` reply's `ended`, `ledgerSince` and `interrupted` come from it.
@@ -1006,6 +1012,14 @@ function handleMetrics(ctx: HandlerContext, payload: unknown): MetricsReply {
   return { series: rounded(ctx.metrics(payload)) };
 }
 
+/** A read of the daemon's own usage rows (DESIGN.md, Daemon, "Token usage"): rows only, never a path or a line. */
+function handleUsage(ctx: HandlerContext, payload: unknown): UsageReply {
+  const request = parseUsageRequest(payload);
+  if (request === null) return { ok: false, code: "invalid_request", message: "malformed usage request" };
+  if (ctx.usage === undefined) return { ok: false, code: "internal_error", message: "this daemon keeps no usage" };
+  return ctx.usage(request);
+}
+
 /**
  * Every op, not just spawn: with a stolen PSK, "something enumerated my
  * sessions at 3am" is the same signal as "something spawned" — and the origin
@@ -1231,6 +1245,8 @@ export function createHandler(
           return { payload: await handleSessionTag(ctx, sessionTagTrail, plain.payload, from, origin) };
         case "metrics":
           return { payload: handleMetrics(ctx, plain.payload) };
+        case "usage":
+          return { payload: handleUsage(ctx, plain.payload) };
         case "rescan": {
           const repos = await ctx.rescan();
           const payload: RescanResponse = { repos, scannedAt: Date.now() };

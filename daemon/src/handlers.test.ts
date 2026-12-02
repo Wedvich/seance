@@ -7,6 +7,7 @@ import {
   BRANCH_MAX_LENGTH,
   METRIC_NAMES,
   parseMetricsReply,
+  parseUsageReply,
   RequestFailure,
   REPLY_JSON_BUDGET,
   SCHEDULER_CLIENT,
@@ -38,6 +39,7 @@ import {
   type TaskLaunches,
 } from "./handlers.ts";
 import { termFleet } from "./leader-adapters.ts";
+import { UsageStore } from "./usage-store.ts";
 import { LaunchLedger } from "./launch-ledger.ts";
 import { MetricsStore, type Sample } from "./metrics-store.ts";
 import { EndedTasks, LaunchesClosed } from "./session-events.ts";
@@ -1045,6 +1047,56 @@ describe("metrics answers from the store, within one envelope", () => {
   test("a daemon without a store answers with a code instead of leaving the chart to time out", async () => {
     const reply = await metricsReply(null, { from: NOW, to: NOW, step: 30 });
     expect(reply).toMatchObject({ ok: false, code: "internal_error" });
+  });
+});
+
+describe("usage answers a page of the store's rows", () => {
+  const H = 1_700_000_000 - (1_700_000_000 % 3600);
+
+  async function usageReply(store: UsageStore | null, payload: unknown): Promise<unknown> {
+    const handler = createHandler(store === null ? ctx : { ...ctx, usage: (r) => store.page(r.after) });
+    const plain = await handler(request("usage", payload));
+    if (plain === null) throw new Error("usage produced no reply");
+    return plain.payload;
+  }
+
+  test("rows changed after the cursor, in the wire's shape, audited without a payload", async () => {
+    const store = UsageStore.memory();
+    const record = { ag: "claude", x: "default", ac: "org:acct", e: "cli", m: "claude-opus-5-5", p: "github.com/o/r" };
+    const counts = { session: null, in: 1, out: 2, cw5: 3, cw1: 4, cr: 5 };
+    store.apply("/a.jsonl", "/root", { ident: "1:1", offset: 0, state: null }, [
+      { ...record, ...counts, ts: H + 1, key: "k1" },
+      { ...record, ...counts, ts: H + 3601, key: "k2" },
+    ]);
+    const all = parseUsageReply(await usageReply(store, { after: 0 }));
+    if (all === null || !("rows" in all)) throw new Error("expected a page");
+    expect(all.rows.map((row) => row.h)).toEqual([H, H + 3600]);
+    expect(all.more).toBe(false);
+    const rest = parseUsageReply(await usageReply(store, { after: all.rows[0]?.q ?? 0 }));
+    expect(rest).toMatchObject({ epoch: all.epoch, rows: [{ h: H + 3600 }] });
+    expect(logged()).toContain('audit request origin=relay op="usage" id="req-1"');
+    expect(logged()).not.toContain("github.com/o/r");
+    store.close();
+  });
+
+  test("a malformed request is refused before the store is read", async () => {
+    let reads = 0;
+    const handler = createHandler({
+      ...ctx,
+      usage: () => {
+        reads++;
+        return { epoch: "e", rows: [], more: false };
+      },
+    });
+    for (const payload of [null, {}, { after: -1 }, { after: "0" }]) {
+      const plain = await handler(request("usage", payload));
+      expect(parseUsageReply(plain?.payload)).toMatchObject({ ok: false, code: "invalid_request" });
+    }
+    expect(reads).toBe(0);
+  });
+
+  test("a daemon keeping no usage answers with a code, so the archivist moves on", async () => {
+    expect(parseUsageReply(await usageReply(null, { after: 0 }))).toMatchObject({ ok: false, code: "internal_error" });
   });
 });
 

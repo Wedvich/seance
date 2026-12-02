@@ -68,3 +68,7 @@ export function archivePathIn(stateDirectory: string): string {
 export function metricsPathIn(stateDirectory: string): string {
   return join(stateDirectory, "metrics.sqlite");
 }
+
+export function usagePathIn(stateDirectory: string): string {
+  return join(stateDirectory, "usage.sqlite");
+}
