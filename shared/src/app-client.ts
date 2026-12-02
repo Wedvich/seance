@@ -39,6 +39,8 @@ import {
   type MachineStatus,
   type MetricsReply,
   type MetricsRequest,
+  type UsageReply,
+  type UsageRequest,
   type Plain,
   type PauseReply,
   type PauseRequest,
@@ -87,6 +89,7 @@ import {
   parseMachineInfo,
   parseMachineStatus,
   parseMetricsReply,
+  parseUsageReply,
   parsePauseReply,
   parsePushSubscribeReply,
   parsePushUnsubscribeReply,
@@ -671,6 +674,7 @@ const INITIAL_STATE: RelayState = {
 const RESENDABLE_OPS: ReadonlySet<RequestOp> = new Set<RequestOp>([
   "sessions",
   "metrics",
+  "usage",
   "archive-status",
   "archive-metrics",
   "archive-tasks",
@@ -1195,6 +1199,21 @@ export class RelayClient {
     }
     const parsed = parseMetricsReply(await this.request<unknown>(deviceId, "metrics", request));
     if (parsed === null) this.#wireLog("dropped", `from=${quote(deviceId)} reason=metrics-shape`);
+    return parsed;
+  }
+
+  /**
+   * One page of a machine's usage rows (`usage`; DESIGN.md, Daemon, "Token usage"), parsed all or nothing: the
+   * archivist moves its cursor past every row a page carries. Refused unsent for a machine that doesn't advertise the
+   * op, as `metrics` is. Null means the reply was unreadable.
+   */
+  async usage(deviceId: string, request: UsageRequest): Promise<UsageReply | null> {
+    const machine = this.#state.machines.find((m) => m.deviceId === deviceId);
+    if (machine !== undefined && machine.capabilities?.includes(CAPABILITIES.usage) !== true) {
+      throw new RequestFailure("unsupported", `${quote(machine.name)} runs a daemon that predates the usage op`);
+    }
+    const parsed = parseUsageReply(await this.request<unknown>(deviceId, "usage", request));
+    if (parsed === null) this.#wireLog("dropped", `from=${quote(deviceId)} reason=usage-shape`);
     return parsed;
   }
 

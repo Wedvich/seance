@@ -137,7 +137,8 @@ recorded as invariants below.
 **Assets, in order**: the PSK (it is the only trust boundary); code execution
 on four dev machines; prompts and repo names; presence and telemetry metadata —
 each machine's pressure, sessions per exclave and quota (the `status` beat), the
-hourly history in `metrics.sqlite` kept forever, account ids, skill names and
+hourly history in `metrics.sqlite` kept forever, the tokens spent per hour,
+account, model and project in `usage.sqlite` kept forever, account ids, skill names and
 repo origins, sealed in transit and plaintext at rest on the machine. Since M3,
 repo names and prompts also sit at rest in the relay's Durable Object, sealed in
 each `task:` record. A repo name stays for as long as the record does: the
@@ -189,6 +190,7 @@ reads as one to any EDR:
 | reading each exclave's Claude Code credential store, through a short-lived `bun -e` child (macOS: the child's `security -w`) | T1552.001 Credentials In Files (Linux/WSL), T1555.001 Keychain (macOS) |
 | trait probes: an argv the operator wrote in `config.json`, run on a cadence (Daemon, "Trait probes")                         | T1059-adjacent (the operator's own command, no shell)                  |
 | a local activity history (`metrics.sqlite`, hourly tier kept forever)                                                        | T1074.001-adjacent                                                     |
+| reading every Claude Code and Codex transcript in home for its token counts, kept by hour (`usage.sqlite`, forever)          | T1005 Data from Local System, T1074.001-adjacent                       |
 | tmux pane enumeration                                                                                                        | T1057                                                                  |
 | a local socket client's pid via `getsockopt`, walked up its parents                                                          | T1057                                                                  |
 | `despawn`: keys into a session's pane, `kill-pane`, signals                                                                  | T1489-adjacent (stopping work)                                         |
@@ -301,7 +303,8 @@ Séance's noise is cover for a real intruder.
    **The archivist, a PSK holder that never acts** (added 2026-11-12; "Archivist" below,
    A8, A11, A12). The fleet's optional history service holds the PSK — and,
    in `archive.sqlite` (0600 in that 0700 dir), a plaintext history of finished tasks, accounts,
-   fleet events and later metrics — on a machine of its choosing, so it is one more place the key
+   fleet events, and beside it metrics (`metrics.sqlite`) and every machine's token usage by hour,
+   model and project (`usage.sqlite`, added 2026-12-02) — on a machine of its choosing, so it is one more place the key
    rests. The history holds no prompt text, no attachment manifest and no raw account id (only
    the store's HMAC'd key), and of a task's tags only its ref, so a thief of the file alone learns titles, repos, PRs, refs and timings,
    not what was asked. Its key is held only the way this item ends: delivered
@@ -860,13 +863,32 @@ nothing checked it. The last is the gap they leave.
   `~/.codex/auth.json` (`ownerCodexAuth`, under the `HOME` `codexEnv` gives its children, never `CODEX_HOME`), whose
   existence alone becomes `AgentLogin.ownerHome`, so a plain `codex login` is told apart from no sign-in. Never asked
   while signed in, never opened, read, copied or linked, and nothing of the entry but that bit kept or sent; it
-  names only that the owner signed a ChatGPT login in somewhere on that machine, which their fleet may know. No test, live check or
+  names only that the owner signed a ChatGPT login in somewhere on that machine, which their fleet may know. The rest
+  of `~/.codex` stays unread but for its session logs, which token usage reads for their counts (next item). No test, live check or
   verb points `CODEX_HOME` at the owner's `~/.codex`: every probe and verb child gets the env `codexEnv` builds
   (bare, plus `CODEX_HOME`), never an inherited one. A session's pane is the exception, as a Claude pane is: its
   server and TUI run in the tmux server's environment (a session needs the owner's `PATH`, toolchains and agent
   sockets), with no `CREDENTIALS_DIRECTORY` (`exec.ts` strips it before tmux boots), `CODEX_HOME` set to the home by
   the pane's own script, and `OPENAI_API_KEY` and `CODEX_API_KEY` unset there, so the session bills the login the
   probe reads and the scheduler routes by, never a key the server's environment carries (Daemon, "Codex sessions").
+- **Transcripts, read for their counts alone** (Daemon, "Token usage"; added 2026-12-02, owner). The daemon reads
+  every Claude Code transcript in home, `~/.claude/projects/` and each `~/.claude-<id>/projects/` whose `<id>` is an
+  exclave name (an exclave in `config.json` or not), each config dir's `.claude.json` for its account as the exclave
+  scan reads it, Séance's own Codex home's `sessions/`, and the owner's `~/.codex/sessions/`: of `~/.codex` that
+  directory alone, never `auth.json`, `config.toml` or a file beside them, and never through `CODEX_HOME` or a child.
+  The walk follows no symlink. A pure parser (`daemon/src/usage-read.ts`) keeps of a line only a response's token
+  counts, its model id and harness (each a short printable label, else dropped), its dedup key, session id and cwd,
+  and, from a Codex log's `session_meta`, the creator ids the probe keys a login by; prompt and message text stay in
+  the string it drops. The cwd never leaves the daemon: it is named a project (`daemon/src/usage-projects.ts`) by the
+  scan's own key for a repo (its `origin`), a checkout's own origin or directory name, or one of five fixed buckets
+  (`USAGE_PROJECT_BUCKETS`), never a path, since a worktree's directory is named from its task's prompt. Session ids
+  and dedup keys stay in `usage.sqlite` (0600) and never reach the wire or a log; a log line carries a source's id
+  (`claude:<id>`, `codex:seance`, `codex:own`), counts and error codes. The **`usage` op** pages the store's rows to
+  an app-role reader, as `metrics` pages its series: hour, agent, config dir id, raw account id, harness, model,
+  project and counts, parsed by `parseUsageRequest` (`{after}` alone) and audited as every op is, on none of
+  `LOCAL_OPS`, `BROKER_OPS` or MCP, and advertised (`CAPABILITIES.usage`) only while the store opened. A PSK holder
+  learns from it what the registry and `metrics` already say (account ids, repo origins, models) and how many tokens
+  each spent by hour and project.
 - **Identity, quota and login health come over Codex's API, never from the home's files.** The probe
   (`daemon/src/codex/probe.ts`) is `codex --version` and then a `codex app-server` child on stdio, both argv arrays
   with no frame, config or file value in them, a bare env (`HOME`, `PATH`, `USER`/`LOGNAME`, `CODEX_HOME`: so no
@@ -1828,6 +1850,7 @@ Who owns each frame in code — the place to change when a frame changes:
 | `status` (daemon→relay)                                                                      | `daemon/src/run-collectors.ts` via `daemon/src/relay-client.ts`: every 30s, and after each register (`ax`/`ae`/`au` from `daemon/src/auth-health.ts` through the `auth` collector, `tf`/`tu` from `daemon/src/trait-probes.ts` through the `traits` collector, `lq`/`lx`/`lu`/`lb` from `daemon/src/codex/account.ts` through the `login` collector; `cl` and `dr` through the `closed` collector, from `state.json`)                                                        | `relay/src/hub.ts` (bounds-checked in `relay/src/wire.ts`): latest on the socket attachment, kept in the entry on close/sweep until the next register                                                                                                                                                                                                                                                   |
 | `status` (relay→app)                                                                         | `relay/src/hub.ts`, forwarded as it arrives; latest per daemon also rides `registry`                                                                                                                                                                                                                                                                                                                                                                                         | `shared/src/app-client.ts` — opened like `machine-info`, bound to its `deviceId`, replay guard skipped                                                                                                                                                                                                                                                                                                  |
 | op `metrics`                                                                                 | `pwa/src/store.ts` and `archivist/src/metrics-collect.ts` via `shared/src/app-client.ts` `metrics()`, gated and parsed                                                                                                                                                                                                                                                                                                                                                       | `daemon/src/handlers.ts` → the metrics store in `daemon/src/metrics-store.ts` (tiers in `metrics-tiers.ts`); sized at the transport (`#sealReply`, `daemon/src/relay-client.ts`)                                                                                                                                                                                                                        |
+| op `usage` (built 2026-12-02)                                                                | `archivist/src/usage-collect.ts` via `shared/src/app-client.ts` `usage()`, gated on `CAPABILITIES.usage` and parsed (`parseUsageReply`)                                                                                                                                                                                                                                                                                                                                      | `daemon/src/handlers.ts` `handleUsage` → `UsageStore.page` in `daemon/src/usage-store.ts`, filled by `daemon/src/usage-collect.ts` (Daemon, "Token usage"); a page is cut to `USAGE_LIMITS.page` rows and `REPLY_JSON_BUDGET`                                                                                                                                                                           |
 | op `archive-status`                                                                          | `pwa/src/archivist-store.ts` via `shared/src/app-client.ts` `archiveStatus()`                                                                                                                                                                                                                                                                                                                                                                                                | `archivist/src/health.ts` via the seat's `handle` in `archivist/src/run.ts` (sealed `from: "app"` only)                                                                                                                                                                                                                                                                                                 |
 | op `archive-metrics`                                                                         | `pwa/src/store.ts` via `shared/src/app-client.ts` `archiveMetrics()`                                                                                                                                                                                                                                                                                                                                                                                                         | `archivist/src/query.ts` → `queryArchive` in `archivist/src/metrics-archive.ts`, via the seat's `handle` (sealed `from: "app"` only, `parseArchiveMetricsRequest`)                                                                                                                                                                                                                                      |
 | op `archive-tasks`                                                                           | `pwa/src/older-store.ts` via `shared/src/app-client.ts` `archiveTasks()`                                                                                                                                                                                                                                                                                                                                                                                                     | `archivist/src/query.ts` → `queryTasks` and `taskMachines` in `archivist/src/archive.ts`, via the seat's `handle` (sealed `from: "app"` only, `parseArchiveTasksRequest`)                                                                                                                                                                                                                               |
@@ -2088,7 +2111,7 @@ requesting socket only.
   same process redialling after a network change (its backoff caps at 60 s) still
   owes the answer, and failing its spawn as "may have landed" would throw away a
   real reply. A presence push cannot say which it is; the blob can.
-  - **A read** (`RESENDABLE_OPS`: `sessions`, `metrics`, `archive-status`,
+  - **A read** (`RESENDABLE_OPS`: `sessions`, `metrics`, `usage`, `archive-status`,
     `archive-metrics`, `archive-tasks`, `queue`, `route-preview`)
     whose target is shown gone or offline, or whose term moved on, waits a
     one-second grace (`STRANDED_GRACE_MS`), then waits for the target to come back
@@ -7595,6 +7618,70 @@ of this section built.
   macOS (free pages only, a fraction of what is reclaimable); a fixed EMA alpha
   (sleep gaps); a positional store schema (a new metric must cost nothing but a
   name).
+- **Token usage** (`daemon/src/usage-read.ts`, `usage-projects.ts`, `usage-store.ts`, `usage-collect.ts`; built
+  2026-12-02, docs/usage.md). The tokens each model response cost, read from the transcripts Claude Code and Codex
+  already write, summed by UTC hour into `usage.sqlite` in the state dir and paged to the archivist (Archivist,
+  "Usage", A38) by the `usage` op. Not "Usage refresh" (next item), which keeps a quota reading fresh. On only
+  through `RunOpts.usage`, which `main.ts` always passes: a test daemon must never read the developer's transcripts.
+  What it reads and sends, and what it never opens, is the threat model's ("Transcripts, read for their counts
+  alone").
+  - **Sources, every one in home.** `~/.claude/projects/` (config dir id `default`) and each `~/.claude-<id>/projects/`
+    whose `<id>` is an exclave name other than `default`, an exclave in `config.json` or not; Séance's Codex home's
+    `sessions/` and the owner's `~/.codex/sessions/` (`x` empty). Decided: every config dir, not only the configured
+    exclaves, because a fleet's spend is every account it signs in, and the interim report (`scripts/usage-report/`)
+    counts them all. A Claude Code line names no account, so a config dir's responses are filed under the account its
+    `.claude.json` names now (`configAccountId`, as the exclave scan reads it; a torn read keeps the last answer,
+    signed out files under `""`): a config dir that changed login files what is still on disk under the new one,
+    accepted, since the backfill is read once and a login change on a config dir is rare. A Codex response is filed
+    under the creator its log's `session_meta` names (`creator_account_id` and `creator_user_id`, joined as the probe
+    joins them), else the newest creator any log in that home named, else, in Séance's home only, the probe's login.
+    Decided: from the logs, never a probe of the owner's own login, because that probe would point `CODEX_HOME` at
+    `~/.codex`, which the threat model forbids; the creator ids are the ones the probe keys Séance's login by, so the
+    two logins of one account file as one account. Only `~/.codex` is read, never a `CODEX_HOME` the owner's shell
+    may set: the service's environment does not carry it.
+  - **Lines.** A Claude Code response is an `assistant` line carrying `message.usage`, keyed `message.id:requestId`
+    (else the line's `uuid`): a resumed session copies earlier responses into its new file, and the key counts each
+    once. Harness from `entrypoint` (`cli` when absent), model from `message.model`, `<synthetic>` turns skipped; an
+    older line's cache write without `cache_creation` counts as 5-minute. A Codex log counts `token_usage_record`
+    lines (one per response, keyed by `response_id`) when it has them, else an older log's `token_count` events, each
+    a `last_token_usage` keyed by its running total; Codex counts cached input inside `input_tokens`, so the row takes
+    it out into `cr`, as Claude's rows keep them apart. A label that is not short printable ASCII is dropped
+    (`(unknown)` for a model). The cwd is named a project (`usage-projects.ts`): the scan set's repo holding it, by
+    path or by the checkout's common dir, so every worktree folds into its repo and one repo is one project on every
+    machine; else a checkout's own origin, else its main directory's name; else a worktree whose directory is gone,
+    matched to the clone beside it by name (`<repo>-<slug>`, `wt-<repo>-<slug>`); else a bucket: `(home)`,
+    `(séance)` (the state dir, a custodian round), `(tmp)`, `(other)`, `(unknown)` for no cwd.
+  - **Reading.** A round a minute (`USAGE_INTERVAL_MS`; the first 15 s after start), one source and one file at a
+    time, newest first. Each file is read from its mark (`dev:ino` and byte offset) in 8 MiB slices, each slice and
+    its mark applied in one transaction and the event loop yielded between them, so a crash re-reads a slice or none
+    of it. A last line with no newline waits for one, or for its file to be still 10 minutes (its writer gone). A
+    file whose inode changed or that shrank is read again
+    from its start, its responses deduplicated. A file gone from a whole walk loses its mark, nothing it counted.
+    A line over 64 MiB is skipped; the cap only bounds a slice's growth, since no usage line comes near it.
+    The first whole round is the backfill: every transcript still on disk; `usage: first whole read of this
+    machine's transcripts done` says when it landed.
+  - **Rows.** One per UTC hour, agent, config dir, account, harness, model and project: uncached input, output,
+    5-minute and 1-hour cache writes, cache reads, requests and sessions. Decided: hourly UTC, not daily, because a
+    day in the viewer's time zone cannot be cut from UTC days, and an hour sums into any whole-hour zone's day. A
+    session counts once, in its first hour, under the model that served most of its tokens so far, its other key
+    fields its first response's; when either moves, both rows are rewritten. Rows are kept forever. Each row write
+    takes the next change sequence (`q`), and `epoch`, a UUID minted with the file, names the store, so a reader
+    pages what changed since its last page and knows when the sequence started over.
+  - **The dedup horizon.** Dedup keys (a 64-bit hash of each) and session placements are kept 90 days
+    (`USAGE_SEEN_KEEP_S`) after the backfill and pruned daily; a response older than the horizon is skipped, so a
+    session resumed from further back counts nothing twice. Before the backfill lands nothing is skipped.
+  - **Failures, logged so a gap can be diagnosed.** A source whose walk, read or write fails warns once per streak
+    with its id and error code (`usage: reading claude:default failed: EACCES (3 files); retrying each round`) and
+    logs its recovery; a walk that could not read a directory fails as `incomplete_walk`, so no backfill is marked
+    over it. Lines that do not parse are warned once per source, as a count. The marks hold, and the next round
+    retries. A store that will not open warns once, and the daemon keeps no usage and advertises no `usage`. No
+    memory fallback, unlike metrics: rows kept until a restart would read as history that later vanished.
+  - **What cleanup took.** Claude Code deletes a transcript 30 days after its last write (`cleanupPeriodDays`), so
+    the backfill is the last 30 days of Claude Code use at most, and what Codex has kept; from then on the store keeps
+    what cleanup deletes. The interim report's snapshots, taken before this was built, hold some of the older days.
+    Decided: no snapshot import here, because a snapshot holds days in the owner's time zone, not UTC hours, and
+    names machines and accounts by a private config, so an import is rows of another grain under another key, a
+    change of its own (docs/usage.md).
 - **Usage refresh** (`daemon/src/usage-refresh.ts`, added 2026-10-20 for scheduler M4): the
   daemon keeps each signed-in exclave's `cachedUsageUtilization` fresh by having Claude Code
   rewrite it: `claude --safe-mode --no-session-persistence --output-format json -p /usage` with
@@ -16198,12 +16285,12 @@ Local op socket, "Session messages"):
 
 ## Archivist (`archivist/`) — built 2026-11-12 to 2026-11-13
 
-The fleet's optional history service. Its decisions, A1–A37, and the alternatives rejected are at
+The fleet's optional history service. Its decisions, A1–A38, and the alternatives rejected are at
 the end of this section ("Decisions", "Rejected alternatives"), where the spec it was built from
 was folded once the last item landed. Build order item 2 is the
 workspace and its two relay legs; item 3 (2026-11-12) is
 `archive.sqlite` and what it collects into it: finished tasks, accounts and fleet events; item 4
-(2026-11-12) is metrics, in `metrics.sqlite` beside it. Its trust entry is the Threat model, item 2 ("The archivist, a PSK holder
+(2026-11-12) is metrics, in `metrics.sqlite` beside it; token usage, in `usage.sqlite`, came after (2026-12-02, A38). Its trust entry is the Threat model, item 2 ("The archivist, a PSK holder
 that never acts"); its seat on the relay is Scheduler, "Leadership" ("The archivist's seat").
 
 - **A workspace of its own, reusing the daemon by import.** `archivist/`, command
@@ -16376,8 +16463,8 @@ that never acts"); its seat on the relay is Scheduler, "Leadership" ("The archiv
   drops its list, so a reopen reads afresh.
 - **The read leg.** A second, app-role socket from `appRelayClient` with the PSK's key and the
   account key derived from it, as the leader's own app leg reads (A7); `archivist/src/collect.ts`
-  reads the store through it, and `archivist/src/metrics-collect.ts` the registry's `status`
-  snapshots and each daemon's `metrics` op (below). A 4401 on it is
+  reads the store through it, `archivist/src/metrics-collect.ts` the registry's `status`
+  snapshots and each daemon's `metrics` op, and `archivist/src/usage-collect.ts` each daemon's `usage` op (below). A 4401 on it is
   permanent for that client, so the seat leg's `/daemon` upgrade succeeding — proof the token works
   now — redials it. The seat leg's `onConnect` fires when the register has left, not when it is
   accepted (the relay sends no ack), so `runtime.json` and `status` can say "connected" for a seat
@@ -16390,7 +16477,7 @@ that never acts"); its seat on the relay is Scheduler, "Leadership" ("The archiv
   in the closure. A second scan forbids every write method either
   client offers (dotted, bracketed or destructured), and `execPath`, in the archivist's own source. Transitive because an allowed
   module that later grows an edge to a forbidden one must fail here, not in review. A third holds
-  `bun:sqlite` to `archive.ts` and `metrics-archive.ts`, and both to no `DELETE`, `DROP`,
+  `bun:sqlite` to `archive.ts`, `metrics-archive.ts` and `usage-archive.ts`, and all three to no `DELETE`, `DROP`,
   `TRUNCATE` or replacing insert (A23) but the one pinned `DROP TABLE tasks` of migration 2's
   rebuild in `archive.ts`; a fourth holds the shared tiers'
   (`daemon/src/metrics-tiers.ts`) removing statements to their two horizon prunes, the one way a
@@ -16546,6 +16633,35 @@ that never acts"); its seat on the relay is Scheduler, "Leadership" ("The archiv
     streak and its recovery logged. The relay's `store-list` floors do not apply: the op is an envelope
     to a daemon, which the relay neither reads nor rate-limits.
 
+- **Usage** (2026-12-02; A38). `usage.sqlite` in the state dir, beside `metrics.sqlite` and opened like it (0600
+  before SQLite, WAL, `busy_timeout`, `user_version`, a newer schema refuses start). A file of its own: its rows are
+  counters a pull replaces, unlike the archive's appended history or the metrics tiers' averages.
+  `archivist/src/usage-archive.ts` holds it, `usage-collect.ts` fills it.
+  - **Per machine and epoch.** `usage` holds each machine's rows (Daemon, "Token usage") as its daemon last sent
+    them, keyed by machine (device id), the daemon store's `epoch` and the row's own key (hour, agent, config dir,
+    account, harness, model, project). A row is replaced only by one carrying a higher `q` from the same epoch, so a
+    page sent again after a lost reply moves nothing back. The account is the `account:` store key
+    (`accountStoreKey`, A15), memoized per raw id; a row with no account keeps `""`. `usage_epochs` holds each
+    epoch's cursor (the newest `q` taken) and the order this archive first saw it in.
+  - **Read through `usage_hourly`.** A daemon whose `usage.sqlite` was lost starts a new epoch, and its backfill
+    reads only the transcripts still on disk: the old epoch's rows stay, and the view takes, per machine and hour,
+    the epoch holding the most tokens (a tie to the newest), whole. Never a sum across epochs, which would count an
+    hour twice, nor a merge of rows, since two builds may name a project or an account apart.
+  - **The pull.** Every connected machine advertising `CAPABILITIES.usage` (never the seat), one machine and one
+    request at a time, at the leg's ready, when a machine (re)connects and every 5 minutes (`USAGE_PULL_MS`): pages
+    of `{after}` from the machine's newest epoch's cursor, each page written with its cursor in one transaction, at
+    most 200 pages a machine a round, so a long first pull continues next round. A machine's first pull is its
+    backfill: every row its daemon counted, history included. A reply from another epoch than the one asked of
+    re-asks from that epoch's own cursor (its start, if unseen), once a round, and logs `usage: <id> has a new usage
+    store; reading it from the start`. A failure (a request's `RequestFailure` reason, an error reply's code,
+    `unreadable_reply`, `no_progress` for a page saying `more` that moves no cursor, `epoch_changing`, a local
+    write's error code) ends that machine's round with its cursor held, warns once per streak with the device id and
+    the code, never a message (a request's may name a repo or a path), and logs its recovery. A pull that wrote rows
+    notes the ingest clock's `pull`, the metrics pull's, so the health card's last ingest counts it; no new
+    `ArchiveIngestSource`.
+  - **No query op yet.** The Fleet usage screen's `archive-usage` (docs/usage.md) is ahead; until then the file is
+    read with `sqlite3` (A30).
+
 Item 5 (2026-11-12): installing, updating and the docs (A25–A30; setup, the
 move-the-seat runbook, the schema and example queries are the README's step 9).
 
@@ -16650,7 +16766,7 @@ move-the-seat runbook, the schema and example queries are the README's step 9).
   and `unitUser` take or name a unit; `updateNow` takes an audit origin. The daemon's own
   behaviour is unchanged.
 
-### Decisions (A1–A37)
+### Decisions (A1–A38)
 
 Decided with the owner on 2026-11-12 unless marked _derived_; numbered as code comments cite them.
 Built in ten items, 2026-11-12 to 2026-11-13: the seat (item 1), the workspace (2), tasks and fleet
@@ -16721,7 +16837,7 @@ prompt text or any act on the fleet.
 - **A22.** Metrics: 30 s for 48 h, 5 min for 1 year, hourly forever (`ARCHIVE_RETENTION`,
   `archivist/src/metrics-archive.ts`).
 - **A23.** Append-only. Nothing on the wire removes or changes history; a purge is SQL on the machine.
-  Held by the layering test (no removing statement in `archive.ts` or `metrics-archive.ts` but migration
+  Held by the layering test (no removing statement in `archive.ts`, `metrics-archive.ts` or `usage-archive.ts` but migration
   2's pinned `DROP TABLE tasks`, which moves every row into the rebuilt table first; A22's prunes are the
   shared tiers' two horizon deletes).
 - **A24.** A retired machine's and a removed account's history stays, keyed by its stable id with the
@@ -16818,6 +16934,19 @@ prompt text or any act on the fleet.
   Built 2026-11-13: Scheduler, "Web Push", "Silence alert". The relay derives the seat flag per push,
   so moving the seat turns the old id's kept entry into an ordinary offline one (never a `Machine`,
   removed by `forget` per the runbook), and both the health card and this alert follow the seat.
+
+**Token usage.**
+
+- **A38.** Each machine's token usage, as its daemon counted it from transcripts (Daemon, "Token usage"), is
+  pulled into `usage.sqlite` (2026-12-02, owner: "backfill into the archivist … + it collects data going forward").
+  The first pull of a machine is the backfill, so history reaches as far back as its transcripts did when its daemon
+  first read them. Rows are hourly UTC, by machine, agent, config dir, account store key (A15), harness, model and
+  project; the daemon's store keeps every row, so a day the archivist missed is pulled later, not lost (unlike A20's
+  metrics), unless the daemon's own file is lost first. Per machine and hour, the epoch counting the most tokens is
+  the reading (`usage_hourly`): a daemon that lost its store re-reads only what cleanup left, so its new epoch's
+  hours are equal or smaller where the old one had them. Append-only in A23's sense: no statement removes a row, and
+  a row changes only to a later version of itself from the same daemon store, as a pulled metric replaces a live
+  one. The decisions of the daemon's half are recorded there.
 
 ### Rejected alternatives
 

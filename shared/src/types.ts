@@ -749,6 +749,7 @@ export type OpName =
   | "session-tag"
   | "rescan"
   | "metrics"
+  | "usage"
   | "push-branch"
   | "pass-close"
   | "deliver-message"
@@ -819,6 +820,8 @@ export const OP_TIMEOUT_MS = {
   // A pane listing, at most one session-file read and one small write.
   "session-tag": 10_000,
   metrics: 15_000,
+  // One indexed page of one SQLite file, at most `USAGE_LIMITS.page` rows.
+  usage: 15_000,
   // Answered from a cached count and two stat calls, never a scan.
   "archive-status": 10_000,
   // As `metrics`: a bounded read of one SQLite file, a year at most at a coarse step.
@@ -1347,6 +1350,8 @@ export interface MachineInfo {
  * `attachments` beside `agent` (`agent_unsupported` on every candidate), so it holds such a record readable and places
  * it nowhere, and an older daemon refuses the spawn `launch_error`. A client writes a Codex task carrying files only to
  * a verified leader advertising it. One build does both halves.
+ * `usage`: the `usage` op (DESIGN.md, Daemon, "Token usage"); a daemon without it drops the op, so the archivist
+ * pulls only from a machine advertising it.
  */
 export const CAPABILITIES = {
   metrics: "metrics",
@@ -1388,6 +1393,7 @@ export const CAPABILITIES = {
   codexPass: "codexPass",
   codexCheckpoint: "codexCheckpoint",
   codexAttachments: "codexAttachments",
+  usage: "usage",
 } as const;
 
 export type Capability = (typeof CAPABILITIES)[keyof typeof CAPABILITIES];
@@ -1738,6 +1744,99 @@ export interface MetricsError {
 }
 
 export type MetricsReply = MetricsResponse | MetricsError;
+
+/**
+ * The agents whose token usage a daemon reads (DESIGN.md, Daemon, "Token usage"). A reader keeps a slug it does not
+ * know (`USAGE_LIMITS.label`): a newer daemon's agent costs a label on a chart, never the pull.
+ */
+export const USAGE_AGENTS = ["claude", "codex"] as const;
+
+/**
+ * Where a session ran when its cwd names no repo the daemon knows: a fixed bucket, never the path, which can hold a
+ * worktree slug made from a prompt's first words.
+ */
+export const USAGE_PROJECT_BUCKETS = {
+  home: "(home)",
+  seance: "(séance)",
+  tmp: "(tmp)",
+  other: "(other)",
+  unknown: "(unknown)",
+} as const;
+
+/** Bounds on a usage row's labels: a slug-like harness or agent, a model id, a repo origin, an account id. */
+export const USAGE_LIMITS = {
+  label: 64,
+  model: 128,
+  project: 256,
+  account: 128,
+  /** Rows one `usage` reply carries at most; the reply is also cut to `REPLY_JSON_BUDGET`. */
+  page: 500,
+} as const;
+
+/**
+ * One hour's usage of one model, by one agent and harness, on one account, for one project, on the answering machine:
+ * counters as the daemon has summed them so far. A row changes while its hour is open, and when a session's count
+ * moves to the model it used most, so a reader replaces the row it holds with a newer `q`, never adds to it.
+ */
+export interface UsageRow {
+  /** The UTC hour's start, unix seconds. */
+  readonly h: number;
+  /** `USAGE_AGENTS`, or a newer daemon's slug. */
+  readonly ag: string;
+  /** The Claude config dir's id (an exclave's, or the `<id>` of a `~/.claude-<id>` that is none); `""` for Codex. */
+  readonly x: string;
+  /** The raw account id the daemon knows the sessions by (`ExclaveInfo.accountId`, `AgentLogin.accountId`); `""` when unknown. */
+  readonly ac: string;
+  /** The harness: Claude Code's `entrypoint` (`cli`, `claude-desktop`, `sdk-ts`), Codex's `originator`. */
+  readonly e: string;
+  /** The model id the provider served (`claude-opus-5-5`, `gpt-5.1-codex`). */
+  readonly m: string;
+  /** `RepoEntry.origin` (`github.com/owner/repo`), else one of `USAGE_PROJECT_BUCKETS`. */
+  readonly p: string;
+  /** Uncached input tokens. */
+  readonly in: number;
+  readonly out: number;
+  /** Cache writes held 5 minutes and 1 hour. */
+  readonly cw5: number;
+  readonly cw1: number;
+  /** Cache reads. */
+  readonly cr: number;
+  /** Requests (one model response each). */
+  readonly req: number;
+  /** Sessions counted here: each once, in its first hour, under the model it used most. */
+  readonly ses: number;
+  /** The daemon's change sequence: higher is newer within one `epoch`. */
+  readonly q: number;
+}
+
+/** `op: "usage"`: every row the daemon changed after sequence `after`, oldest change first. Unknown keys are ignored. */
+export interface UsageRequest {
+  readonly after: number;
+}
+
+export interface UsageResponse {
+  /**
+   * The daemon's usage store, minted when it was created: a sequence from another epoch says nothing about this
+   * one, so a reader whose epoch differs asks again from 0.
+   */
+  readonly epoch: string;
+  readonly rows: readonly UsageRow[];
+  /** More rows changed after the last one here: ask again from its `q`. */
+  readonly more: boolean;
+}
+
+/** `internal_error` also stands for a daemon whose usage store could not open. */
+export const USAGE_ERROR_CODES = ["invalid_request", ...TRANSPORT_ERROR_CODES] as const;
+
+export type UsageErrorCode = (typeof USAGE_ERROR_CODES)[number];
+
+export interface UsageError {
+  readonly ok: false;
+  readonly code: UsageErrorCode;
+  readonly message: string;
+}
+
+export type UsageReply = UsageResponse | UsageError;
 
 /** Nothing to ask: the archivist answers with what it holds. Unknown keys are ignored. */
 export type ArchiveStatusRequest = Record<string, never>;

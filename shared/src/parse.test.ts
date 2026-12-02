@@ -74,6 +74,9 @@ import {
   parseAttachmentManifest,
   parseTaskSpec,
   parseAmendRequest,
+  parseUsageReply,
+  parseUsageRequest,
+  parseUsageResponse,
 } from "./parse.ts";
 import { REPLAY_WINDOW_MS } from "./crypto.ts";
 import { taskRecordAtRest } from "./task-record.ts";
@@ -133,6 +136,7 @@ import {
   TASK_PRS_MAX_LENGTH,
   TASK_REQUEST_LIMITS,
   TASK_SPEC_LIMITS,
+  USAGE_LIMITS,
   type AttachmentRef,
   type BatchMembership,
   type BranchState,
@@ -157,6 +161,7 @@ import {
   type TaskRecord,
   type TaskRequest,
   type TaskSpec,
+  type UsageRow,
 } from "./types.ts";
 import { TAG_VALUE_MAX } from "./tags.ts";
 import { TRAIT_LIMITS } from "./traits.ts";
@@ -493,6 +498,72 @@ describe("metrics", () => {
     expect(parseMetricsResponse({ series: [{ metric: "cpu", labels: {}, points: [[1, Infinity]] }] })).toBeNull();
     expect(parseMetricsResponse({ series: [{ metric: "cpu", labels: {}, points: [[1, Number.NaN]] }] })).toBeNull();
     expect(parseMetricsResponse({ rows: [] })).toBeNull();
+  });
+});
+
+describe("usage", () => {
+  const row: UsageRow = {
+    h: 1_764_583_200,
+    ag: "claude",
+    x: "default",
+    ac: "org:acct",
+    e: "cli",
+    m: "claude-opus-5-5",
+    p: "github.com/o/r",
+    in: 1,
+    out: 2,
+    cw5: 3,
+    cw1: 4,
+    cr: 5,
+    req: 6,
+    ses: 1,
+    q: 7,
+  };
+  const page = (rows: readonly unknown[], more = false): unknown => ({ epoch: "e-1", rows, more });
+
+  test("a request names where the last page ended, as a whole number", () => {
+    expect(parseUsageRequest({ after: 0 })).toEqual({ after: 0 });
+    expect(parseUsageRequest({ after: 41, extra: true })).toEqual({ after: 41 });
+    expect(parseUsageRequest({ after: -1 })).toBeNull();
+    expect(parseUsageRequest({ after: 1.5 })).toBeNull();
+    expect(parseUsageRequest({})).toBeNull();
+    expect(parseUsageRequest(null)).toBeNull();
+  });
+
+  test("a page reads whole, a label a newer daemon added included, and empty labels are labels", () => {
+    expect(parseUsageResponse(page([row], true))).toEqual({ epoch: "e-1", rows: [row], more: true });
+    const newer = { ...row, ag: "agy", x: "", ac: "", p: "(home)" };
+    expect(parseUsageResponse(page([newer]))).toEqual({ epoch: "e-1", rows: [newer], more: false });
+  });
+
+  test("one unreadable row makes the page unreadable: a cursor moved past a dropped row would lose it", () => {
+    expect(parseUsageResponse(page([row, { ...row, h: row.h + 1 }]))).toBeNull();
+    expect(parseUsageResponse(page([{ ...row, ag: "" }]))).toBeNull();
+    expect(parseUsageResponse(page([{ ...row, in: -1 }]))).toBeNull();
+    expect(parseUsageResponse(page([{ ...row, req: 1.5 }]))).toBeNull();
+    expect(parseUsageResponse(page([{ ...row, q: undefined }]))).toBeNull();
+    expect(parseUsageResponse(page([{ ...row, p: "p".repeat(USAGE_LIMITS.project + 1) }]))).toBeNull();
+    expect(parseUsageResponse(page([{ ...row, m: "m".repeat(USAGE_LIMITS.model + 1) }]))).toBeNull();
+  });
+
+  test("a page names its epoch and whether more remain, and holds at most a page of rows", () => {
+    expect(parseUsageResponse({ epoch: "", rows: [], more: false })).toBeNull();
+    expect(parseUsageResponse({ epoch: "e-1", rows: [] })).toBeNull();
+    expect(parseUsageResponse(page(Array.from({ length: USAGE_LIMITS.page }, () => row)))).not.toBeNull();
+    expect(parseUsageResponse(page(Array.from({ length: USAGE_LIMITS.page + 1 }, () => row)))).toBeNull();
+  });
+
+  test("a reply is a page or a known refusal", () => {
+    const refusal = { ok: false, code: "invalid_request", message: "m" } as const;
+    expect(parseUsageReply(refusal)).toEqual(refusal);
+    expect(parseUsageReply({ ok: false, code: "internal_error", message: "m" })).toEqual({
+      ok: false,
+      code: "internal_error",
+      message: "m",
+    });
+    expect(parseUsageReply({ ok: false, code: "nope", message: "m" })).toBeNull();
+    expect(parseUsageReply(page([row]))).toEqual({ epoch: "e-1", rows: [row], more: false });
+    expect(parseUsageReply(null)).toBeNull();
   });
 });
 

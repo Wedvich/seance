@@ -9,6 +9,7 @@ import {
   type Envelope,
   type MachineInfo,
   type UpdateAvailable,
+  type UsageRequest,
 } from "@seance/shared";
 import { realpath } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -35,12 +36,14 @@ import type { SeatView } from "./custodian-control.ts";
 import { ownerAct } from "./custodian-owner.ts";
 import { readRounds } from "./custodian-rounds.ts";
 import { seatEnabled, type CustodianSeatOpts } from "./custodian-seat.ts";
-import { custodianRoundsPath } from "./paths.ts";
+import { custodianRoundsPath, stateDir } from "./paths.ts";
 import { createLeader, type Leader, type QueueStore, type SchedulerConfig } from "./leader.ts";
 import { startLocalSocket } from "./local-socket.ts";
 import { log } from "./log.ts";
 import { sealMachineInfo } from "./machine-info.ts";
 import { MetricsStore } from "./metrics-store.ts";
+import { startUsageCollector } from "./usage-collect.ts";
+import { UsageStore } from "./usage-store.ts";
 import { procOomProbe } from "./oom-kill.ts";
 import { peerPidSupported } from "./peer.ts";
 import type { PrPollerOpts } from "./pr-status.ts";
@@ -49,6 +52,7 @@ import { createAuthHealth, type AuthHealthDeps } from "./auth-health.ts";
 import { graphqlResetOf, startGithubRate, type GithubRateOpts } from "./github-rate.ts";
 import { codexRunnable, startCodex, type CodexAccountOpts } from "./codex/account.ts";
 import { codexSessions } from "./codex/sessions.ts";
+import { codexHome } from "./codex/home.ts";
 import { createTraitProbes, hasProbe, type TraitProbesDeps } from "./trait-probes.ts";
 import { createLateDrainAsk } from "./drain-ask.ts";
 import { createDrainEmptyWatch, watchedSessions } from "./drain-empty.ts";
@@ -167,6 +171,16 @@ export interface RunOpts {
    * tmux; main.ts passes `{}`. The rest are test seams.
    */
   readonly custodian?: CustodianSeatOpts;
+  /**
+   * Enables token usage (`usage-collect.ts`): `usage.sqlite`, the collector reading every transcript under `home`
+   * into it, the `usage` op and its capability. Off unless supplied, as `githubRate` is — a test daemon must never
+   * read the developer's transcripts; main.ts passes `{}`. The rest are test seams.
+   */
+  readonly usage?: {
+    readonly path?: string;
+    readonly intervalMs?: number;
+    readonly startDelayMs?: number;
+  };
   /**
    * Seams only — probes run whenever `config.traits` declares one (`trait-probes.ts`), unlike the
    * opt-in children above: a probe exists only because this machine's own config file named it, and a
@@ -459,6 +473,7 @@ export async function startDaemon(opts: RunOpts = {}): Promise<DaemonHandle> {
         CAPABILITIES.codexAttachments,
         // As `sessionTag`: `live` and `sg` read the same table, which always runs.
         CAPABILITIES.sessionLive,
+        ...(usageStore === null ? [] : [CAPABILITIES.usage]),
       ],
     };
     const candidate: Registered = { scan: info.scannedAt, exclaves: exclaveScan, logins: info.logins ?? [] };
@@ -558,6 +573,16 @@ export async function startDaemon(opts: RunOpts = {}): Promise<DaemonHandle> {
     log.warn(`metrics store unavailable (${String(err)}) — keeping history in memory`);
     return MetricsStore.memory();
   });
+  // No memory fallback, unlike metrics: rows kept only until a restart would read as history that later vanished.
+  // Without the file the daemon advertises no `usage`, and the archivist pulls nothing from it.
+  const usageStore =
+    opts.usage === undefined
+      ? null
+      : await UsageStore.open(opts.usage.path).catch((err: unknown) => {
+          const code = err instanceof Error && "code" in err && typeof err.code === "string" ? err.code : "error";
+          log.warn(`usage store unavailable (${code}) — keeping no usage`);
+          return null;
+        });
 
   // Session events (the session-events mod): ended tasks fold into the `sessions`
   // reply, and task sessions' states go to the leader. Built before the handler
@@ -717,6 +742,7 @@ export async function startDaemon(opts: RunOpts = {}): Promise<DaemonHandle> {
     rescan,
     auditSink: daemonSink,
     metrics: (request) => metrics.query(request),
+    ...(usageStore === null ? {} : { usage: (request: UsageRequest) => usageStore.page(request.after) }),
     tasks: endedTasks,
     attachments: taskAttachments({
       relayUrl: config.relayUrl,
@@ -988,6 +1014,21 @@ export async function startDaemon(opts: RunOpts = {}): Promise<DaemonHandle> {
   drainAsk.wire(capabilities.drainAsk, drainingOf(state)?.cl ?? null);
   // After the client and the status loop its changes reach: a probe answers in under a second.
   if (!stopped) codexAccount?.start();
+  // Its first round waits out the start; every round reads only what grew since the last.
+  const usageCollector =
+    usageStore === null || stopped
+      ? null
+      : startUsageCollector({
+          store: usageStore,
+          home,
+          stateDir: stateDir(),
+          codexHome: codexAccount?.home ?? codexHome(opts.codex?.stateDir),
+          codexAccount: () => codexAccount?.login().accountId ?? null,
+          repos: () => state.repos,
+          exclaveRoots: () => exclaveScan.exclaves.map((exclave) => exclave.root),
+          ...(opts.usage?.intervalMs === undefined ? {} : { intervalMs: opts.usage.intervalMs }),
+          ...(opts.usage?.startDelayMs === undefined ? {} : { startDelayMs: opts.usage.startDelayMs }),
+        });
   // After session events, whose step a Codex session's states reach: the launch's sessions report there from now,
   // and the ones a previous daemon process left running are re-joined (DESIGN.md, Daemon, "Codex session events").
   const codexState = capabilities.codexState;
@@ -1037,6 +1078,9 @@ export async function startDaemon(opts: RunOpts = {}): Promise<DaemonHandle> {
       // Last, after every timer that writes: a tick still in flight fails its
       // write into the warn above rather than a closed-handle throw elsewhere.
       metrics.close();
+      // Its round in flight finishes its slice first: the store closes under no write.
+      await usageCollector?.stop();
+      usageStore?.close();
       const runtime = updateRuntime(false);
       // A scan past its `stopped` check has its save queued already, and nothing queues one after
       // it but work begun before stop; drain until the chain stands still.

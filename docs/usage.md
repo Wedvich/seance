@@ -1,10 +1,12 @@
 # Fleet usage — spec
 
-**Status: draft spec, nothing built.** Drafted 2026-12-02 from a gap analysis against `main` at `39b36bb7`
-and from the owner's answers that day, which are marked **Decided**. Until it is built,
-`scripts/usage-report/` produces the same numbers as a claude.ai dashboard from snapshots collected by hand.
-Its README is the runbook. The screen described below is that dashboard. As parts land, their decisions move
-into DESIGN.md and their text here goes.
+**Status: collection built (2026-12-02), the screen ahead.** Drafted 2026-12-02 from a gap analysis against
+`main` at `39b36bb7` and from the owner's answers that day, which are marked **Decided**. Collection is built
+and its design folded into DESIGN.md: the daemon reads usage (Daemon, "Token usage"), and the archivist pulls
+and backfills it (Archivist, "Usage", A38). The query op and the screen ("Ahead") are spec.
+Until it is built, `scripts/usage-report/` produces the numbers as a claude.ai dashboard from snapshots
+collected by hand. Its README is the runbook. The screen described below is that dashboard. As parts land,
+their decisions move into DESIGN.md and their text here goes.
 
 ## Goal
 
@@ -17,90 +19,52 @@ machine, account and harness:
 - A ranked list for each of those dimensions.
 - What the numbers leave out (below).
 
-Séance already knows the fleet's machines, exclaves and logins. The archivist already keeps history forever.
-Neither one reads a token yet.
+Séance already knows the fleet's machines, exclaves and logins, and since 2026-12-02 every daemon counts its
+machine's tokens and the archivist keeps them forever.
 
-## What séance has today
+## What séance has now
 
-**Nothing in séance reads token usage.** No module in `daemon/`, `archivist/`, `scheduler/`, `relay/`, `shared/`
-or `pwa/` touches a transcript's `usage` block. The archive (DESIGN.md, "Archivist") holds:
+Every machine on a build with `CAPABILITIES.usage` counts its own token usage, and the archivist keeps every
+machine's in `usage.sqlite` (DESIGN.md, Daemon, "Token usage"; Archivist, "Usage"). What the screen needs and
+where it stands:
 
-- `archive.sqlite`:
-  - finished tasks, with repo, machine, account, outcome and the model the task asked for;
-  - accounts, machines, and presence events.
-- `metrics.sqlite`, from 2026-10-15:
-  - machine gauges, including `sessions`, the number of live sessions per exclave;
-  - per-account quota percentages (5-hour, 7-day, 7-day per model, credits), the Codex login's too.
+| The screen needs                                       | Where it is                                                                                   |
+| ------------------------------------------------------ | --------------------------------------------------------------------------------------------- |
+| Tokens: input, output, 5m/1h cache writes, cache reads | `usage_hourly`, per machine and UTC hour                                                      |
+| Cost                                                   | Not yet: tokens × list price needs a price table (open question below)                        |
+| Model served                                           | The model id per response (`claude-opus-5-5`)                                                 |
+| Day, machine, account                                  | Hours sum into any whole-hour time zone's days; accounts as `account:` store keys (A15)       |
+| Project                                                | The repo's origin, worktrees folded in, else a bucket (`(home)`, `(séance)`, `(tmp)`, ...)    |
+| Harness                                                | Claude Code's `entrypoint`, Codex's `originator`                                              |
+| Provider                                               | The row's agent, `claude` or `codex`                                                          |
+| Sessions                                               | Each counted once, in its first hour, under its most-used model                               |
+| Codex                                                  | Séance's home and the owner's `~/.codex/sessions`, one account when they share one            |
+| History                                                | From each machine's first read on: the transcripts then on disk, about 30 days of Claude Code |
 
-| The screen needs                                       | In the archive?                                                                                    | Gap                                                              |
-| ------------------------------------------------------ | -------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------- |
-| Tokens: input, output, 5m/1h cache writes, cache reads | No                                                                                                 | Collected nowhere                                                |
-| Cost                                                   | No                                                                                                 | Tokens × list price, so it needs the tokens and a price table    |
-| Model served                                           | A task's requested model (an alias such as `opus`, absent for the default); quota per model family | The model id per request (`claude-opus-5-5`)                     |
-| Day, machine, account                                  | For tasks                                                                                          | Sessions that are not tasks                                      |
-| Project                                                | A task's repo                                                                                      | Hand-started sessions, custodian rounds, sessions outside a repo |
-| Harness                                                | No                                                                                                 | The transcript's `entrypoint` (CLI, desktop, IDE, Agent SDK)     |
-| Provider                                               | A task's `agent`                                                                                   | Sessions that are not tasks                                      |
-| Sessions                                               | Finished tasks only; the `sessions` gauge counts concurrency, not starts                           | Hand-started and desktop sessions                                |
-| Codex                                                  | The séance login's quota                                                                           | Tokens; the user's own login                                     |
-| History past 30 days                                   | Yes, kept forever                                                                                  | None: what the archive is for                                    |
+**Decided while building**, recorded in DESIGN.md with their reasons:
 
-Today the archive can approximate two things:
+- **Hourly UTC rows, not daily:** a day in the viewer's time zone can't be cut from UTC days.
+- **Every Claude Code config dir in home is read**, `~/.claude` and each `~/.claude-<id>`, an exclave or not:
+  this closes the open question this spec had.
+- **The own Codex login's account comes from its logs' `session_meta`**, not a probe with `CODEX_HOME` at
+  `~/.codex`, which the threat model forbids. Its creator ids are the ones the probe keys Séance's login by,
+  so the owner's login and Séance's are one account when they share one (**Decided**, 2026-12-02).
+- **No snapshot import yet** (next section).
 
-- **Each account's weekly burn**, from the rises in `quota_7d_pct` (and per model family). It is a share of the
-  week's allowance, not tokens or dollars, and it can't be split by project, machine or harness.
-- **Task counts** per repo, machine, account and day.
+## Ahead
 
-## Design sketch
-
-1. **The daemon reads usage.**
-   - **Sources:**
-     - each exclave's config dir (`exclaves.ts`) and its `projects/**/*.jsonl`;
-     - séance's Codex home (`codex/home.ts`), `sessions/**/*.jsonl` only;
-     - **Decided:** the user's own Codex login as well (`$CODEX_HOME`, else `~/.codex`), its `sessions/` only.
-   - **Reading:** tail incrementally, with an offset stored per file. A full scan is about 2,000 files per
-     machine; `scripts/usage-report/collect.ts` is that scan, and shows how both formats parse.
-   - **Deduplication:**
-     - Claude Code: key each request on `message.id:requestId`, since a resumed session copies earlier turns
-       into its new file. Skip the `<synthetic>` model.
-     - Codex: key on `token_usage_record`'s `response_id`. An older log has only a running total, so read its
-       increments.
-   - **Roll-up:** one row per day, account, model, entrypoint and repo, with seven counters (input, output,
-     cache write 5m and 1h, cache read, requests, sessions started).
-     - Each session counts once, on its first day, under its most-used model.
-     - The repo comes from `cwd`, resolved against the scan set (else a fixed bucket). The row never carries the
-       path: a worktree path holds the prompt-derived slug the archive strips from `branch` and `window`.
-   - **Logging:** counts only, never text (the recurring rule "Text never reaches a log").
-2. **A Codex login is named by its account.**
-   - **Decided:** two logins of one account are one account. If the user's own login has the same key as
-     séance's, `codex:<account>:<user>` (DESIGN.md, "Codex login"), their usage merges into that account.
-     Otherwise it is its own.
-   - Séance's login gets its key from the probe (`account/rateLimits/read`, `account/read`). The own login
-     must get its key the same way: a probe with `CODEX_HOME` set to the user's home.
-   - The daemon never opens either `auth.json`, so a "second credential store, never opened" holds for both.
-     The interim collector does read two fields from each `auth.json`, as its README says. That is acceptable
-     for a script the owner runs, and never acceptable for the daemon.
-3. **The archivist pulls it.** It uses a new app-sealed pull op beside `metrics`, into a table of its own.
-   - The tiered metric store is the wrong home: it averages on roll-up, and usage is counters.
-   - **Key:** machine, day, account store key (A15), model, harness and repo.
-   - **Open days:** a day's total only grows while the day is open, so a pull replaces the row. It is never
-     added to what was there.
-   - **Retention:** rows are kept forever. A day deleted before its first pull is lost, which A20 already
-     accepts for metrics.
-4. **The PWA reads it.** It uses an `archive-usage` query op, built the way `archive-metrics` is, for the Fleet
-   usage screen.
+1. **An `archive-usage` query op**, built the way `archive-metrics` is: sealed `from: "app"`, its own parser, a
+   bounded read of `usage_hourly`, grouped by the dimension asked for.
+2. **The Fleet usage screen** in the PWA, on that op, replacing the interim dashboard.
    - Cost needs a price table: list prices per model in USD per million tokens, today the interim
      `pricing.csv`.
-5. **Recorded as a threat-model change.** The following go into DESIGN.md in the same change ("A new act is a
-   threat-model change"):
-   - a new op;
-   - a new kind of archived data (repo and model names per account per day);
-   - the daemon reading the user's own Codex home.
+3. **Importing the interim snapshots**, for the days before each machine's backfill reached. A snapshot holds
+   days in the owner's time zone, not UTC hours, and names machines and accounts through the report's private
+   config, so the import is rows of another grain under another key: a table or flag of its own, mapped by
+   hand, and never summed with an hour `usage_hourly` already holds.
 
 ## Open questions
 
-- **Claude config dirs that are not exclaves.** Should the daemon read them? `collect.ts` reads every
-  `~/.claude*`.
 - **Prices.** Where does the price table live, and who updates it when a model ships?
 - **Other harnesses.** Copilot CLI and others leave their own logs. `collect.ts` only reports that their
   folders exist.
@@ -111,15 +75,16 @@ Claude Code deletes a transcript once it has gone untouched for `cleanupPeriodDa
 that is **30 days**. The minimum is 1, and the setting also prunes debug and MCP logs (checked against Claude
 Code 2.1.334).
 
-**Once the daemon reads usage, the default is enough.** The daemon reads each transcript within moments of it
+**Now that the daemon reads usage, the default is enough.** The daemon reads each transcript within moments of it
 being written, and the archive keeps the roll-up forever. A longer retention would add only three things:
 
 - resuming or searching older sessions;
 - re-deriving a breakdown the roll-up didn't keep;
-- a deeper backfill on the first run. The first run reads whatever is still on disk, so it backfills 30 days
+- a deeper backfill on the first run. The first run reads whatever is still on disk, so it backfilled 30 days
   by default.
 
-Until then, the interim report's snapshots keep history, as long as refreshes are at most about 30 days apart.
+The interim report's snapshots keep the days before that, as long as they were refreshed at most about 30 days
+apart, until a machine runs a build that reads usage.
 
 Longer retention is cheap on a large disk but not small. Measured on 2026-12-02 on the owner's machines:
 

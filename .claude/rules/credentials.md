@@ -1,6 +1,6 @@
 ---
 paths:
-  - "daemon/src/{auth-*,exec*,credential*,psk-store*,keychain,dpapi*,tpmcreds*,usage-refresh}.ts"
+  - "daemon/src/{auth-*,exec*,credential*,psk-store*,keychain,dpapi*,tpmcreds*,usage-refresh,usage-collect}.ts"
   - "daemon/src/codex/**"
 ---
 
@@ -24,8 +24,13 @@ constraints.
   points at the owner's `~/.codex`, and no answer's text reaches a log or an audit line.
 - The owner's `~/.codex/auth.json` is only `lstat`ed, by `ownerCodexAuth` under `codexEnv`'s `userHome` (never
   `CODEX_HOME`), only while Séance's login reads signed out, and only its existence is kept or sent
-  (`AgentLogin.ownerHome`). Opening, reading, copying or linking it, or any other look at `~/.codex`, is a
-  threat-model change.
+  (`AgentLogin.ownerHome`). Opening, reading, copying or linking it, or any other look at `~/.codex` than this
+  and the next item's, is a threat-model change.
+- Token usage (`daemon/src/usage-collect.ts`; DESIGN.md, Threat model, "Transcripts, read for their counts alone")
+  reads, of `~/.codex`, only `sessions/**/*.jsonl`, as plain files from a walk that follows no symlink, never
+  through a child or `CODEX_HOME`. A Codex response's account comes from its log's `session_meta` creator ids,
+  never from `auth.json` or a probe of the owner's login. Of a Claude Code config dir it reads `projects/**/*.jsonl`
+  and the account `.claude.json` names, as the exclave scan does; never a credential store.
 - A Codex session's pane (DESIGN.md, Daemon, "Codex sessions") gets `CODEX_HOME` only from its own `run.sh`, set to
   Séance's home through `shq()`, with `OPENAI_API_KEY` and `CODEX_API_KEY` unset; the daemon dials its server only
   after `socketState` and accepts it only when `initialize` answers that home's realpath.

@@ -43,6 +43,7 @@ is a bug, not a matter of style.
 | Capability                    | `CAPABILITIES`                                                                   | A flag a daemon advertises sealed, saying which op or field it understands; clients offer only what a peer advertises                                   | Not a trait                                                                                                                  |
 | Trait                         | `traits`                                                                         | An ability the owner declares in a machine's `config.json` (a tool, a credential), that a task can require                                              | Not a capability                                                                                                             |
 | Archivist                     | `archivist/`, `ArchivistInfo`                                                    | The fleet's optional history service, on one machine                                                                                                    |                                                                                                                              |
+| Token usage                   | `usage` op, `UsageRow`, `UsageStore`, `usage.sqlite`, `usage-collect.ts`         | Tokens model responses cost, read from a machine's transcripts, kept by UTC hour, account, model and project; not quota, a share of an allowance        |
 | Custodian                     | `custodian-*`                                                                    | A machine's periodic round that tidies its sessions and worktrees                                                                                       |                                                                                                                              |
 | Relay                         | `relay/`                                                                         | The Cloudflare Worker and Durable Object that routes ciphertext; blind to content                                                                       |                                                                                                                              |
 | Open for work / close / drain | `availability` (machine), `pause`/`hold` (account)                               | Whether the scheduler places new tasks on a machine or account; the owner closes and opens either. A drain also moves running ones off a closed machine | Not the quota wait: an account held until its quota resets is waiting, never closed or paused                                |
@@ -78,6 +79,8 @@ belongs to two tasks, an account without an exclave) changes this section with i
 - A **session** runs one **agent** on one machine; it carries **tags** (a **label** among them, `self.doing` its
   **doing**) and may belong to no task. The owner **closes** it. The **session limit** bounds the tasks in flight.
   An account or machine is **open for work** or closed, and an account at its quota's line waits for its reset.
+- A machine's daemon counts its **token usage** per account, model and project, whatever ran it (a task's session,
+  one started by hand, a desktop app); the **archivist** keeps every machine's.
 - The **Prompt screen** creates tasks, the **Work screen** shows tasks and sessions, the **Fleet screen** shows
   machines (machine cards), accounts (account cards) and the archivist.
 
@@ -90,6 +93,7 @@ current spelling and don't add a third.
 | ------------------ | --------------------------------------------------------------------------------------------------------------------------- | ---------------------------------- |
 | Agent, three ways  | Claude/Codex; the `agent.*` tag namespace; `custodian-agent.ts`                                                             | Keep Claude/Codex; rename the rest |
 | Adapter, two ways  | Messaging adapters vs `leader-adapters.ts` (ports-and-adapters)                                                             | Rename `leader-adapters.ts`        |
+| Usage, two ways    | Token usage (`usage-collect.ts`, the `usage` op) vs the usage refresh (`usage-refresh.ts`), which refreshes a quota reading | Call the refresh quota refresh     |
 | Hand-off, two ways | Hand off (a PR to the scheduler) vs docs/scheduler.md's "Handoff" (the preamble a dependent task gets from its predecessor) | Rename the preamble                |
 
 ## Retired

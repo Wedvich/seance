@@ -7,7 +7,7 @@ paths:
 # The archivist
 
 **The archivist holds the PSK and never acts.** Requirements, not observations: DESIGN.md's Threat model
-item 2 and its "Archivist" section (A1–A37) are the record. CLAUDE.md's recurring rules hold throughout.
+item 2 and its "Archivist" section (A1–A38) are the record. CLAUDE.md's recurring rules hold throughout.
 
 - Its key comes only from its unit's `$CREDENTIALS_DIRECTORY/seance-psk` (`CRED_NAME`, imported), never a
   config field; it never runs as root; its state dir is its own, never the daemon's.
@@ -55,3 +55,8 @@ item 2 and its "Archivist" section (A1–A37) are the record. CLAUDE.md's recurr
 - `metrics.sqlite` (`archivist/src/metrics-archive.ts`) labels an account only by the `account:` store key
   and removes rows only through the shared tiers' two horizon prunes (`daemon/src/metrics-tiers.ts`, the
   daemon's own rollup, imported, never copied).
+- `usage.sqlite` (`archivist/src/usage-archive.ts`) is written only by `usage-collect.ts`, from each daemon's `usage`
+  op through `parseUsageReply`; it labels an account only by the `account:` store key (`accountStoreKey`, `""` for
+  none), and no statement there removes a row: a row is replaced only by a higher `q` from the same machine and epoch.
+  Read it through `usage_hourly`, never by summing epochs (A38). A pull's log line carries a device id and a code,
+  never a row or a request's message.
