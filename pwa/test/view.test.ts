@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { deriveMachines } from "../src/machines-view.ts";
+import { deriveFleet } from "../src/fleet-view.ts";
 import { CAPABILITIES, type ExclaveInfo, type Machine, type RelayState } from "@seance/shared";
 import {
   CLOSED_OLDER,
@@ -787,7 +787,7 @@ describe("the pickers", () => {
     });
   });
 
-  test("the Account sheet lists accounts in the Machines screen's card order, not by name", () => {
+  test("the Account sheet lists accounts in the Fleet screen's card order, not by name", () => {
     const zed = machine({ deviceId: "zed", name: "Zed", exclaves: [exclave("z", "acct-z"), exclave("a", "acct-a")] });
     const fleet = leader([zed, mac, wsl]);
     const aliases = {
@@ -797,7 +797,7 @@ describe("the pickers", () => {
       "acct-home": "Claude Two",
     };
     const view = deriveView(state({ relay: fleet, accounts: { ...state().accounts, aliases } }), NOW);
-    const cards = deriveMachines(fleet.machines, NOW, fleet.scheduler, aliases).accounts;
+    const cards = deriveFleet(fleet.machines, NOW, fleet.scheduler, aliases).accounts;
     expect(view.accountChoices.map((c) => c.accountId)).toEqual(cards.map((c) => c.accountId));
     expect(view.accountChoices.map((c) => c.label)).toEqual([
       "Claude One",

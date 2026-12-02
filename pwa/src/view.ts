@@ -1017,7 +1017,7 @@ function deriveAccountChoices(state: AppState): readonly AccountChoice[] {
         dot: presenceDot(relay, relay.machines.some((m) => m.connected && hasAccount(m, accountId)) ? "ok" : "off"),
       };
     });
-  // Unsorted: `knownAccounts`' first-seen order is the Machines screen's account cards' order too (`deriveAccounts`).
+  // Unsorted: `knownAccounts`' first-seen order is the Fleet screen's account cards' order too (`deriveAccounts`).
 }
 
 function deriveBanner(state: AppState): Banner | null {
