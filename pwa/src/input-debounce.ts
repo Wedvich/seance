@@ -6,7 +6,7 @@ import type { Task } from "@seance/shared";
  * they never show; Claude Code auto-denies an unanswered prompt after 120 s, so a 2-minute
  * debounce (the push's `needsInputAlertMs`) would hide exactly the waits that matter, and 30 s
  * leaves ~90 s to answer. A long approved call still reaches Needs you, worded "may be waiting".
- * DESIGN.md, "The Queue screen".
+ * DESIGN.md, "The Work screen".
  */
 export const NEEDS_INPUT_SCREEN_MS = 30_000;
 

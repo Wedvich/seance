@@ -4,7 +4,7 @@ import { sleepingMachine, type Machine, type Task } from "@seance/shared";
 // `sleepingMachine` itself is shared: `seance mcp` marks the same tasks `away`.
 export { sleepingMachine };
 
-/** True when the task's machine is asleep: its row moves to Asleep and reads differently on the Queue screen. */
+/** True when the task's machine is asleep: its row moves to Asleep and reads differently on the Work screen. */
 export function machineAsleep(task: Task, machines: readonly Machine[]): boolean {
   return sleepingMachine(task, machines) !== undefined;
 }

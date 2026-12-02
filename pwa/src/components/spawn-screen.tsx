@@ -10,7 +10,7 @@ import {
   type TaskUntil,
 } from "@seance/shared";
 import { describeDecision, startNowItem } from "../decision-view.ts";
-import type { AfterSheetView } from "../queue-view.ts";
+import type { AfterSheetView } from "../work-view.ts";
 import {
   AGENT_LABELS,
   AUTONOMY_HINTS,

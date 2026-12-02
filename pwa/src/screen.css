@@ -2402,7 +2402,7 @@
   overflow-wrap: anywhere;
 }
 
-/* The section toggle's chevron (`.queue-section-toggle` turns it). */
+/* The section toggle's chevron (`.work-section-toggle` turns it). */
 .disclosure-chevron {
   font-size: 0.5625rem;
   transition: transform 150ms ease;
@@ -3271,16 +3271,16 @@
   color: var(--fg2);
 }
 
-/* ---- queue screen ---- */
+/* ---- Work screen ---- */
 
-.queue-section {
+.work-section {
   display: flex;
   flex-direction: column;
   gap: var(--gap);
 }
 
 /* The heading's own type, made tappable; padding grows the target, negative margins take it back (the column's gutter absorbs the sideways give-back). */
-.queue-section-toggle {
+.work-section-toggle {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -3294,16 +3294,16 @@
 }
 
 @media (hover: hover) {
-  .queue-section-toggle:hover {
+  .work-section-toggle:hover {
     color: var(--acc);
   }
 }
 
-.queue-section-toggle:focus-visible {
+.work-section-toggle:focus-visible {
   color: var(--acc);
 }
 
-.queue-section-toggle[aria-expanded="true"] > .disclosure-chevron {
+.work-section-toggle[aria-expanded="true"] > .disclosure-chevron {
   transform: rotate(90deg);
 }
 
@@ -3314,25 +3314,25 @@
   color: var(--fg2);
 }
 
-.queue-actions {
+.work-actions {
   display: flex;
   justify-content: flex-end;
   gap: var(--gap);
 }
 
 /* The shared quiet button is full-width; beside the chip it sizes to its label. */
-.queue-actions .quiet {
+.work-actions .quiet {
   width: auto;
   padding: 8px 12px;
   font-size: 0.875rem;
 }
 
-.queue-actions .quiet:disabled {
+.work-actions .quiet:disabled {
   opacity: 0.5;
 }
 
 /* The shared primary is the form's full-width button; on a card it sizes to its label like the quiet one. */
-.queue-actions .primary {
+.work-actions .primary {
   width: auto;
   padding: 8px 14px;
   border-radius: 10px;
@@ -3343,25 +3343,25 @@
 /* Inline in the mono meta line, after the age; back to the body face for `.fleet-badge`'s reason.
    `.fleet-badge` is styled as a flex item, so here it needs its own box: an inline span's padding
    and border overlap the line above when the pill wraps onto a line by itself. */
-.queue-tags {
+.work-tags {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
 }
 
-.queue-ref {
+.work-ref {
   font-family: var(--sans);
   overflow-wrap: anywhere;
 }
 
-.queue-ref {
+.work-ref {
   text-decoration: none;
 }
 
 /* A session row's "Not a task": the body face, so it reads as a word about the row, not a reading of it.
    Inline in the meta line, so an inline-block that never breaks inside: it moves to the next line whole,
    with its own box so its border clears the line above. */
-.queue-kind {
+.work-kind {
   display: inline-block;
   margin-left: 6px;
   font-family: var(--sans);
@@ -3466,7 +3466,7 @@
 }
 
 /* The autonomy chip: a small fact beside the age. */
-.queue-autonomy {
+.work-autonomy {
   display: inline-block;
   margin-left: 6px;
   font-family: var(--sans);
@@ -3476,7 +3476,7 @@
 
 /* The card's ⋯: every action it allows (menu.tsx). Pulled into the card's padding so the dots sit
    flush with its corner while the target stays 36px. */
-.queue-more {
+.work-more {
   flex: none;
   display: grid;
   place-items: center;
@@ -3491,13 +3491,13 @@
   cursor: pointer;
 }
 
-.queue-more[aria-expanded="true"] {
+.work-more[aria-expanded="true"] {
   background: var(--sur2);
 }
 
 /* A task title that opens its session on claude.ai: still the title, so the underline is faint
    until hovered, and the ellipsis on `.fleet-name` still cuts it. */
-.queue-session {
+.work-session {
   color: inherit;
   text-decoration: underline;
   text-decoration-color: var(--line);
@@ -3505,17 +3505,17 @@
 }
 
 @media (hover: hover) {
-  .queue-session:hover {
+  .work-session:hover {
     text-decoration-color: currentColor;
   }
 }
 
-.queue-session:focus-visible {
+.work-session:focus-visible {
   text-decoration-color: currentColor;
 }
 
 /* A body line that scrolls to another card: reads as the line it is, underlined like the title link. */
-.queue-reveal {
+.work-reveal {
   position: relative;
   padding: 0;
   border: 0;
@@ -3527,19 +3527,19 @@
 }
 
 /* The pseudo-element takes the tap target toward 44px without growing the line. */
-.queue-reveal::before {
+.work-reveal::before {
   content: "";
   position: absolute;
   inset: -12px -4px;
 }
 
 @media (hover: hover) {
-  .queue-reveal:hover {
+  .work-reveal:hover {
     text-decoration-color: currentColor;
   }
 }
 
-.queue-reveal:focus-visible {
+.work-reveal:focus-visible {
   text-decoration-color: currentColor;
 }
 
@@ -3558,7 +3558,7 @@
    beside it (~34px tall); the pseudo-element takes the tap target to 44px without growing
    the pill. Leads the actions row; the auto margin keeps the inline action right, and a row
    with none holds the chip alone. */
-.queue-pr {
+.work-pr {
   position: relative;
   display: inline-flex;
   align-items: center;
@@ -3574,7 +3574,7 @@
   font-variant-numeric: tabular-nums;
 }
 
-.queue-pr::before {
+.work-pr::before {
   content: "";
   position: absolute;
   inset: -5px -4px;
@@ -3587,39 +3587,39 @@
    PR that did not change; a merge is exempt (`prOf`). The CI icon says only pending, passing or
    failing, and the `title` carries the words; a merged chip has none (`prOf` gives it no
    checks), its CI no longer saying anything. */
-.queue-pr-open .queue-pr-icon {
+.work-pr-open .work-pr-icon {
   color: var(--ok);
 }
 
-.queue-pr-merged .queue-pr-icon {
+.work-pr-merged .work-pr-icon {
   color: var(--acc);
 }
 
-.queue-pr-closed .queue-pr-icon {
+.work-pr-closed .work-pr-icon {
   color: var(--err);
 }
 
-.queue-pr-icon,
-.queue-pr-ci {
+.work-pr-icon,
+.work-pr-ci {
   flex: none;
 }
 
-.queue-pr-ci-passing {
+.work-pr-ci-passing {
   color: var(--ok);
 }
 
-.queue-pr-ci-failing {
+.work-pr-ci-failing {
   color: var(--err);
 }
 
-.queue-pr-ci-pending,
-.queue-pr-ci-unrun {
+.work-pr-ci-pending,
+.work-pr-ci-unrun {
   color: var(--warn);
 }
 
-/* Why the PR is stuck (`QueueRow.pr.blocked`), beside the icons. The chip stays one line at 360px:
+/* Why the PR is stuck (`WorkRow.pr.blocked`), beside the icons. The chip stays one line at 360px:
    the label gives way with an ellipsis before the number or the icons do. */
-.queue-pr-blocked {
+.work-pr-blocked {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -3627,9 +3627,9 @@
   color: var(--err);
 }
 
-.queue-pr-stale .queue-pr-icon,
-.queue-pr-stale .queue-pr-ci,
-.queue-pr-stale .queue-pr-blocked {
+.work-pr-stale .work-pr-icon,
+.work-pr-stale .work-pr-ci,
+.work-pr-stale .work-pr-blocked {
   color: inherit;
   opacity: 0.5;
 }
@@ -3936,7 +3936,7 @@
 }
 
 @media (hover: hover) {
-  .queue-more:hover {
+  .work-more:hover {
     background: var(--sur2);
   }
 

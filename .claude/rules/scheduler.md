@@ -3,7 +3,7 @@ paths:
   - "scheduler/src/**"
   - "daemon/src/{leader*,launch-ledger*,version-floor*,run,run-capabilities,spawn,auto,branch-state,settings,settings-store,queue-store,store-frames,report-done*,handoff*}.ts"
   - "shared/src/{successor,amend,amend-client,continue-task,task-record,autonomy,task-prs}*.ts"
-  - "pwa/src/{scheduler-store,store,queue-view,decision-view,verdict-view}.ts"
+  - "pwa/src/{scheduler-store,store,work-view,decision-view,verdict-view}.ts"
 ---
 
 # The leader, the launch ledger and task state

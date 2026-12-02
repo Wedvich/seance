@@ -2,7 +2,7 @@ import type { ComponentChildren, JSX } from "preact";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { HeaderMenu } from "./components/header-menu.tsx";
 import { FleetHeading, FleetScreen } from "./components/fleet.tsx";
-import { QueueHeading, QueueScreen, type OlderActions } from "./components/queue.tsx";
+import { WorkHeading, WorkScreen, type OlderActions } from "./components/work.tsx";
 import { RelaySettings } from "./components/relay-dot.tsx";
 import { Settings } from "./components/settings.tsx";
 import { PromptHeading, SpawnScreen, type SpawnActions } from "./components/spawn-screen.tsx";
@@ -12,7 +12,7 @@ import { readRelayUrl } from "./relay/keys.ts";
 import { deriveArchivist, deriveCloseSheet, deriveDrainSheet, deriveFleet, type DrainInputs } from "./fleet-view.ts";
 import { deriveOlder } from "./older-view.ts";
 import { archiveCharts } from "./state.ts";
-import { deriveAfterSheet, deriveQueue } from "./queue-view.ts";
+import { deriveAfterSheet, deriveWork } from "./work-view.ts";
 import "./screen.css";
 import type { Store } from "./store.ts";
 import { screenKey, TransitionRunner, visibleFocus } from "./transition.ts";
@@ -25,7 +25,7 @@ export function App(props: { store: Store; push: PushClient }): JSX.Element {
   const actions = useSpawnActions(store);
   const olderActions = useOlderActions(store);
   const wide = useWide(store);
-  // Here, not in the store: the header's count and the Queue screen's banner both open it, and it holds nothing to keep.
+  // Here, not in the store: the header's count and the Work screen's banner both open it, and it holds nothing to keep.
   const [limitsOpen, setLimitsOpen] = useState(false);
 
   useEffect(() => store.attach(), [store]);
@@ -55,7 +55,7 @@ export function App(props: { store: Store; push: PushClient }): JSX.Element {
         machines={state.relay.machines}
         aliases={state.accounts.aliases}
         now={now}
-        onQueue={wide ? undefined : () => store.openQueue()}
+        onWork={wide ? undefined : () => store.openWork()}
         waitingNote={view.autoAvailability.note}
         startNowRefusal={state.startNowRefusal}
         onRetry={() => store.retrySpawn(verdict)}
@@ -82,20 +82,17 @@ export function App(props: { store: Store; push: PushClient }): JSX.Element {
     heading: verdict === null ? <PromptHeading meta={view.meta} /> : null,
     body: formOrVerdict,
   });
-  const queue = (): Pane => {
-    const queueView = deriveQueue(state, now);
+  const work = (): Pane => {
+    const workView = deriveWork(state, now);
     return {
       heading: (
-        <QueueHeading
-          summary={queueView.summary}
-          onLimits={queueView.limit === null ? null : () => setLimitsOpen(true)}
-        />
+        <WorkHeading summary={workView.summary} onLimits={workView.limit === null ? null : () => setLimitsOpen(true)} />
       ),
       body: (
-        <QueueScreen
-          view={queueView}
-          notice={state.queueNotice}
-          onDismissNotice={() => store.dismissQueueNotice()}
+        <WorkScreen
+          view={workView}
+          notice={state.workNotice}
+          onDismissNotice={() => store.dismissWorkNotice()}
           pausing={state.pausing}
           discarding={state.discarding}
           limitsOpen={limitsOpen}
@@ -192,7 +189,7 @@ export function App(props: { store: Store; push: PushClient }): JSX.Element {
           onOpenSession={(row) => {
             // A notification's sequence (`openDeepLink`): the mark first, so the screen finds it as it opens.
             store.focusTask(row);
-            store.openQueue();
+            store.openWork();
           }}
           onSetOpen={(deviceId, open, close) => void store.setMachineOpen(deviceId, open, close)}
           accountOpen={state.accountOpen}
@@ -213,7 +210,7 @@ export function App(props: { store: Store; push: PushClient }): JSX.Element {
   if (wide) {
     const form = prompt();
     const fleetPane = fleet();
-    const tasks = queue();
+    const tasks = work();
     return (
       <div className="desk">
         <main key="form" className="screen desk-col screen-base-host">
@@ -224,7 +221,7 @@ export function App(props: { store: Store; push: PushClient }): JSX.Element {
           <header className="header">{fleetPane.heading}</header>
           {fleetPane.body}
         </main>
-        <main key="queue" className="screen desk-col">
+        <main key="work" className="screen desk-col">
           <header className="header">
             {tasks.heading}
             {/* The rightmost column, so the settings pill sits in its header. */}
@@ -244,7 +241,7 @@ export function App(props: { store: Store; push: PushClient }): JSX.Element {
   // Only the current screen's body renders: a view transition's old screen is a
   // snapshot. Under Settings the page is hidden rather than unmounted, so the
   // push captures it giving way and closing Settings finds it as it was.
-  const pane = screen === "queue" ? queue() : screen === "fleet" ? fleet() : prompt();
+  const pane = screen === "work" ? work() : screen === "fleet" ? fleet() : prompt();
   return (
     <div className="stage">
       <main className="screen stage-panel screen-base-host" hidden={settingsOpen}>
@@ -257,9 +254,9 @@ export function App(props: { store: Store; push: PushClient }): JSX.Element {
               <HeaderMenu
                 state={view.relayState}
                 current={screen}
-                queueAttention={view.queueAttention}
+                workAttention={view.workAttention}
                 onPrompt={() => store.showPrompt()}
-                onQueue={() => store.openQueue()}
+                onWork={() => store.openWork()}
                 onFleet={() => store.openFleet()}
                 onSettings={actions.openSettings}
               />
@@ -378,7 +375,7 @@ function useSpawnActions(store: Store): SpawnActions {
   );
 }
 
-/** The Queue screen's Older acts, wrapped and memoized as `useSpawnActions` is. */
+/** The Work screen's Older acts, wrapped and memoized as `useSpawnActions` is. */
 function useOlderActions(store: Store): OlderActions {
   return useMemo(
     () => ({

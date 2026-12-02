@@ -52,7 +52,7 @@ import {
 
 /**
  * The app's side of the scheduler, apart from `Store`'s layers, form and
- * spawns: the Queue screen's reads and actions, the queued verdict's follow,
+ * spawns: the Work screen's reads and actions, the queued verdict's follow,
  * and the `auto` preview. What these show lives in the `AppState` its `Store`
  * holds, read and patched through the constructor's two seams; the fields here
  * are only the bookkeeping behind them (timers, read sequences, what was last
@@ -76,7 +76,7 @@ const SCHEDULER_UNREADABLE = "Couldn't read the scheduler's answer. Update seanc
 const REFRESH_HINT = "Refresh to see whether it did.";
 const MAY_HAVE_LANDED = `It may have landed anyway. ${REFRESH_HINT}`;
 
-/** A task action's refusal, or its lost answer, as the Queue screen's notice words it. */
+/** A task action's refusal, or its lost answer, as the Work screen's notice words it. */
 function actionReplyText(reply: { readonly ok: false; readonly code: string } | null): string {
   if (reply === null) return `${SCHEDULER_UNREADABLE} ${MAY_HAVE_LANDED}`;
   const text = sentence(schedulerErrorText(reply.code));
@@ -213,7 +213,7 @@ export class SchedulerStore {
    * dismissed verdict or a follow that stopped or ran out.
    */
   #intent: StartNowIntent | null = null;
-  /** The leader the Queue screen last read from: a new one asks again. */
+  /** The leader the Work screen last read from: a new one asks again. */
   #queueLeader = "";
   /** The socket dropped since the last catch-up read: nudges sent meanwhile are lost, so the next verified leader is read whole. */
   #queueMissed = false;
@@ -227,7 +227,7 @@ export class SchedulerStore {
    */
   #noticeFromRead = false;
   /**
-   * Whether the notice up now is a Start now's, set with the Queue screen
+   * Whether the notice up now is a Start now's, set with the Work screen
    * closed: it outlives reads until one asked with the screen open lands.
    */
   #noticeKept = false;
@@ -254,7 +254,7 @@ export class SchedulerStore {
     // A read that sets the notice marks it as its own after patching, as a Start now's note marks it kept;
     // every other notice write unmarks both.
     this.#patch = (next) => {
-      if ("queueNotice" in next) {
+      if ("workNotice" in next) {
         this.#noticeFromRead = false;
         this.#noticeKept = false;
       }
@@ -524,7 +524,7 @@ export class SchedulerStore {
   }
 
   /**
-   * Not through `#actOnTask`: that is single-flight for the Queue screen's
+   * Not through `#actOnTask`: that is single-flight for the Work screen's
    * buttons and would drop this silently behind one. No verified leader at the
    * sighting asks nothing: the intent reads on, and asks on the first `ready`
    * it sees once one leads.
@@ -618,7 +618,7 @@ export class SchedulerStore {
 
   /**
    * Where a Start now's note shows: on its task's queued verdict, else on the
-   * Queue screen's notice, naming the task, kept until the screen has been open
+   * Work screen's notice, naming the task, kept until the screen has been open
    * for a read.
    */
   #startNowNote(task: Task, message: string): void {
@@ -627,7 +627,7 @@ export class SchedulerStore {
       this.#patch({ startNowRefusal: { taskId: task.id, message } });
       return;
     }
-    this.#patch({ queueNotice: `Couldn't start "${taskTitle(task)}" at once: ${message}` });
+    this.#patch({ workNotice: `Couldn't start "${taskTitle(task)}" at once: ${message}` });
     this.#noticeKept = true;
   }
 
@@ -637,7 +637,7 @@ export class SchedulerStore {
    */
   #watchesQueue(): boolean {
     return (
-      this.#queueOnScreen() || (this.#state.relay.status === "open" && this.#state.relay.scheduler.kind === "ready")
+      this.#workOnScreen() || (this.#state.relay.status === "open" && this.#state.relay.scheduler.kind === "ready")
     );
   }
 
@@ -650,8 +650,8 @@ export class SchedulerStore {
     }, PREVIEW_DEBOUNCE_MS);
   }
 
-  #queueOnScreen(): boolean {
-    return this.#state.queue || this.#state.wide;
+  #workOnScreen(): boolean {
+    return this.#state.work || this.#state.wide;
   }
 
   /**
@@ -774,7 +774,7 @@ export class SchedulerStore {
   /** Only while the screen is open and has no list to show: a read nobody sees leaves no `loading` behind. */
   #showQueueLoading(): void {
     const view = this.#state.queueView;
-    if (!this.#queueOnScreen() || (view !== null && view.kind !== "failed")) return;
+    if (!this.#workOnScreen() || (view !== null && view.kind !== "failed")) return;
     this.#queuePrior = view;
     this.#patch({ queueView: { kind: "loading" } });
   }
@@ -782,7 +782,7 @@ export class SchedulerStore {
   async #readQueue(tasks: readonly string[] | null, nudged: boolean): Promise<void> {
     const current = this.#state.queueView;
     const named = tasks !== null && current?.kind === "ok" ? capNamed(tasks) : null;
-    const watched = this.#queueOnScreen();
+    const watched = this.#workOnScreen();
     this.#showQueueLoading();
     let next: QueueState | { readonly notice: string } | null;
     try {
@@ -839,7 +839,7 @@ export class SchedulerStore {
       const before = this.#state.queueView;
       const kept = this.#noticeKept;
       const keep = kept || (nudged && !this.#noticeFromRead);
-      this.#patch({ queueView: next, ...(keep ? {} : { queueNotice: null }) });
+      this.#patch({ queueView: next, ...(keep ? {} : { workNotice: null }) });
       // A Start now's note has been seen once a read asked with the screen open lands under it.
       if (kept && watched) this.#noticeKept = false;
       // Another device's pause or resume, or a reset lifting a hold. A first read has nothing to
@@ -855,13 +855,13 @@ export class SchedulerStore {
     }
     const view = this.#state.queueView;
     // A read nobody is looking at has no one to tell, and leaves the view as it was.
-    if (next === null || !this.#queueOnScreen()) {
+    if (next === null || !this.#workOnScreen()) {
       if (view?.kind === "loading") this.#patch({ queueView: this.#queuePrior });
       return;
     }
     // Keeps a list that was read: the status line says whether anyone is leading.
     if (view?.kind === "ok") {
-      this.#patch({ queueNotice: next.notice });
+      this.#patch({ workNotice: next.notice });
       this.#noticeFromRead = true;
     } else this.#patch({ queueView: { kind: "failed", message: next.notice } });
   }
@@ -996,17 +996,17 @@ export class SchedulerStore {
 
   async #actOnTask(action: TaskAction): Promise<void> {
     if (this.#state.taskAction !== null) return;
-    this.#patch({ taskAction: action, queueNotice: null });
+    this.#patch({ taskAction: action, workNotice: null });
     let notice: string | null = null;
     try {
       if (action.op === "continue") {
         notice = await this.#continue(action.taskId);
-        this.#patch({ taskAction: null, queueNotice: notice });
+        this.#patch({ taskAction: null, workNotice: notice });
         return;
       }
       if (action.op === "pass") {
         notice = await this.#pass(action.taskId);
-        this.#patch({ taskAction: null, queueNotice: notice });
+        this.#patch({ taskAction: null, workNotice: notice });
         return;
       }
       const send = { cancel: "cancel", "mark-done": "markDone", "run-now": "runNow" } as const;
@@ -1016,7 +1016,7 @@ export class SchedulerStore {
     } catch (err) {
       notice = this.#actionFailure(err);
     }
-    this.#patch({ taskAction: null, queueNotice: notice });
+    this.#patch({ taskAction: null, workNotice: notice });
   }
 
   /** The reply is the task as it now stands: shown at once, before any nudge says so. */
@@ -1051,10 +1051,10 @@ export class SchedulerStore {
   async setFleetLimit(fleet: number | null): Promise<void> {
     if (this.#state.limiting) return;
     if (!deriveLimitsAvailability(this.#state.relay)) {
-      this.#patch({ queueNotice: LIMITS_UNSUPPORTED });
+      this.#patch({ workNotice: LIMITS_UNSUPPORTED });
       return;
     }
-    this.#patch({ limiting: true, queueNotice: null });
+    this.#patch({ limiting: true, workNotice: null });
     let notice: string | null = null;
     try {
       const reply = await this.#client.setLimits({ fleet });
@@ -1075,13 +1075,13 @@ export class SchedulerStore {
     } catch (err) {
       notice = this.#actionFailure(err);
     }
-    this.#patch({ limiting: false, queueNotice: notice });
+    this.#patch({ limiting: false, workNotice: notice });
   }
 
   /**
    * The account card's "Open for work" switch. Closing is an account hold until resumed, which the leader applies to
    * placements only (running sessions are never touched); opening lifts the account's hold, a reset hold included.
-   * A failure stays on that card, not the Queue screen's notice, which a phone showing Fleet does not show.
+   * A failure stays on that card, not the Work screen's notice, which a phone showing Fleet does not show.
    */
   async setAccountOpen(accountId: string, open: boolean): Promise<void> {
     if (this.#state.pausing) return;
@@ -1101,10 +1101,10 @@ export class SchedulerStore {
     send: () => Promise<
       { readonly holds: readonly PauseHold[] } | { readonly ok: false; readonly code: string } | null
     >,
-    queueNotice: boolean,
+    workNotice: boolean,
   ): Promise<string | null> {
     if (this.#state.pausing) return null;
-    this.#patch({ pausing: true, ...(queueNotice ? { queueNotice: null } : {}) });
+    this.#patch({ pausing: true, ...(workNotice ? { workNotice: null } : {}) });
     let notice: string | null = null;
     try {
       const reply = await send();
@@ -1119,7 +1119,7 @@ export class SchedulerStore {
     } catch (err) {
       notice = this.#actionFailure(err);
     }
-    this.#patch({ pausing: false, ...(queueNotice ? { queueNotice: notice } : {}) });
+    this.#patch({ pausing: false, ...(workNotice ? { workNotice: notice } : {}) });
     return notice;
   }
 
@@ -1132,7 +1132,7 @@ export class SchedulerStore {
   async discardUnreadable(): Promise<void> {
     const view = this.#state.queueView;
     if (this.#state.discarding || view?.kind !== "ok" || view.unreadable.length === 0) return;
-    this.#patch({ discarding: true, queueNotice: null });
+    this.#patch({ discarding: true, workNotice: null });
     let notice: string | null = null;
     for (const { taskId, version } of view.unreadable) {
       try {
@@ -1151,12 +1151,12 @@ export class SchedulerStore {
     this.#patch({ discarding: false });
     await this.refreshQueue();
     // After the read, which clears the notice when it lands.
-    if (notice !== null) this.#patch({ queueNotice: notice });
+    if (notice !== null) this.#patch({ workNotice: notice });
   }
 
-  /** The person closed the Queue screen's notice, or its toast timed out. */
+  /** The person closed the Work screen's notice, or its toast timed out. */
   dismissNotice(): void {
-    if (this.#state.queueNotice !== null) this.#patch({ queueNotice: null });
+    if (this.#state.workNotice !== null) this.#patch({ workNotice: null });
   }
 
   /** How many unreadable records the last queue read listed; zero when there is no read to go by. */
@@ -1200,7 +1200,7 @@ export class SchedulerStore {
             : { kind: "refused", message: sentence(schedulerErrorText(reply.code)) };
       } else {
         // An older leader ignores the filter, so the reply is searched. One that lacks the task was answered
-        // all the same; only the store says whether the task is gone, and the Queue screen asks it the same way.
+        // all the same; only the store says whether the task is gone, and the Work screen asks it the same way.
         const task = reply.tasks.find((t) => t.id === taskId);
         if (task !== undefined) read = { task };
         else {

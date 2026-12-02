@@ -16,15 +16,15 @@ import {
 import {
   armTap,
   deriveAfterSheet,
-  deriveQueue,
+  deriveWork,
   disarmRow,
   idleClause,
   LIMITS_UNREADABLE,
   parseLimitDraft,
   primaryAction,
   sectionOf,
-  type QueueRow,
-} from "../src/queue-view.ts";
+  type WorkRow,
+} from "../src/work-view.ts";
 import { sessionRowId } from "../src/fleet-view.ts";
 import { NEEDS_INPUT_SCREEN_MS, nextReveal } from "../src/input-debounce.ts";
 import { plain as lineText } from "../src/timed.ts";
@@ -42,7 +42,7 @@ import { deriveView, failedBody, type AppState } from "../src/view.ts";
 const NOW = 1_800_000_000_000;
 const ORIGIN = "github.com/acme/app";
 
-const placementText = (row: QueueRow | undefined): string | null | undefined =>
+const placementText = (row: WorkRow | undefined): string | null | undefined =>
   row?.placement === null || row?.placement === undefined ? row?.placement : lineText(row.placement);
 
 function machine(overrides: Partial<Machine> = {}): Machine {
@@ -98,12 +98,12 @@ function state(
     held: [],
     preview: null,
     sessions: {},
-    queue: true,
+    work: true,
     wide: false,
     queueView,
     focusedTask: null,
     taskAction: null,
-    queueNotice: null,
+    workNotice: null,
     startNowRefusal: null,
     pausing: false,
     accountOpen: null,
@@ -145,13 +145,13 @@ function ok(
   };
 }
 
-function titles(view: ReturnType<typeof deriveQueue>): string[] {
+function titles(view: ReturnType<typeof deriveWork>): string[] {
   return view.sections.map((section) => section.title);
 }
 
-describe("deriveQueue", () => {
+describe("deriveWork", () => {
   test("groups by what each task needs, in a fixed order, dropping empty sections and keeping the leader's order within one", () => {
-    const view = deriveQueue(
+    const view = deriveWork(
       state(
         ok([
           task("done", { state: "done", doneBy: "session" }),
@@ -183,12 +183,12 @@ describe("deriveQueue", () => {
     expect(ids("Awaiting merge")).toEqual(["merge"]);
     expect(ids("Finished")).toEqual(["done", "bad", "gone"]);
 
-    const only = deriveQueue(state(ok([task("w1")])), NOW);
+    const only = deriveWork(state(ok([task("w1")])), NOW);
     expect(titles(only)).toEqual(["Waiting"]);
   });
 
   test("Waiting lists oldest first, the order the scheduler routes it", () => {
-    const view = deriveQueue(
+    const view = deriveWork(
       state(
         ok([
           task("newest", { createdAt: NOW - 1_000 }),
@@ -206,7 +206,7 @@ describe("deriveQueue", () => {
     const asleep = machine({ deviceId: "dev-b", name: "MacBook", connected: false, lastSeen: NOW - 600_000 });
     const onB = { ...placedAt, deviceId: "dev-b" };
     const onGone = { ...placedAt, deviceId: "dev-gone" };
-    const view = deriveQueue(
+    const view = deriveWork(
       state(
         ok([
           task("lost", { state: "lost", assignment: onB }),
@@ -266,7 +266,7 @@ describe("deriveQueue", () => {
   });
 
   test("reserved tasks stay in Running on a connected or an unlisted machine", () => {
-    const view = deriveQueue(
+    const view = deriveWork(
       state(
         ok([
           task("here", { state: "reserved", reservation: { ...placedAt, expiresAt: NOW } }),
@@ -281,7 +281,7 @@ describe("deriveQueue", () => {
 
   test("when every task is asleep the screen is not empty, and only Asleep shows", () => {
     const asleep = machine({ connected: false, lastSeen: NOW - 600_000 });
-    const view = deriveQueue(
+    const view = deriveWork(
       state(ok([task("run", { state: "running", assignment: placedAt })]), {}, { machines: [asleep] }),
       NOW,
     );
@@ -290,18 +290,18 @@ describe("deriveQueue", () => {
     expect(view.summary).toBe("0 running · 0 waiting");
   });
 
-  test("the Queue chip's attention (queueAttention) skips escalated tasks on asleep machines", () => {
+  test("the Queue chip's attention (workAttention) skips escalated tasks on asleep machines", () => {
     const asleep = machine({ connected: false, lastSeen: NOW - 600_000 });
     const dozing = task("dozing", { state: "needs-input", assignment: placedAt, escalated: true });
     const live = task("live", { state: "needs-input", escalated: true });
     const relay = { machines: [asleep] };
-    expect(deriveView(state(ok([dozing]), {}, relay), NOW).queueAttention).toBe(false);
-    expect(deriveView(state(ok([dozing, live]), {}, relay), NOW).queueAttention).toBe(true);
+    expect(deriveView(state(ok([dozing]), {}, relay), NOW).workAttention).toBe(false);
+    expect(deriveView(state(ok([dozing, live]), {}, relay), NOW).workAttention).toBe(true);
   });
 
   test("an escalated task an awake machine holds still outranks plain needs-input", () => {
     const awake = machine();
-    const view = deriveQueue(
+    const view = deriveWork(
       state(
         ok([
           task("plain", { state: "needs-input", assignment: placedAt }),
@@ -317,20 +317,20 @@ describe("deriveQueue", () => {
 
   test("an escalated task says how long it has waited, and attention follows it", () => {
     const stuck = task("stuck", { state: "needs-input", escalated: true, needsInputSince: NOW - 3 * 3_600_000 });
-    const view = deriveQueue(state(ok([stuck])), NOW);
+    const view = deriveWork(state(ok([stuck])), NOW);
     expect(view.sections[0]?.rows[0]).toMatchObject({
       dot: "err",
       body: ["Waiting for input since ", { text: "3h ago", at: NOW - 3 * 3_600_000 }],
     });
     expect(view.attention).toBe(true);
-    const quiet = deriveQueue(state(ok([task("ask", { state: "needs-input" })])), NOW);
+    const quiet = deriveWork(state(ok([task("ask", { state: "needs-input" })])), NOW);
     expect(quiet.attention).toBe(false);
     expect(quiet.sections[0]?.rows[0]?.body).toBeNull();
   });
 
   test("a failed task is worded by failedBody, including the codes the scheduler sets itself", () => {
     for (const code of ["lost_expired", "merge_expired", "repo_not_found", "queue_expired"]) {
-      const view = deriveQueue(state(ok([task("f", { state: "failed", failure: { code, message: "m" } })])), NOW);
+      const view = deriveWork(state(ok([task("f", { state: "failed", failure: { code, message: "m" } })])), NOW);
       expect(view.sections[0]?.rows[0]?.body).toEqual([failedBody(code)]);
       expect(view.sections[0]?.rows[0]?.dot).toBe("err");
     }
@@ -338,11 +338,11 @@ describe("deriveQueue", () => {
 
   test("a failed session's card says how it ended, from the exit status its failure carries", () => {
     const failure = { code: "session_failed", message: "m", exit: 137 };
-    const view = deriveQueue(state(ok([task("f", { state: "failed", failure })])), NOW);
+    const view = deriveWork(state(ok([task("f", { state: "failed", failure })])), NOW);
     expect(view.sections[0]?.rows[0]?.body).toEqual([failedBody("session_failed", 137)]);
     expect(lineText(view.sections[0]?.rows[0]?.body ?? [])).toContain("killed (SIGKILL), possibly out of memory");
     const judged = { ...failure, oomKill: true };
-    const confirmed = deriveQueue(state(ok([task("f", { state: "failed", failure: judged })])), NOW);
+    const confirmed = deriveWork(state(ok([task("f", { state: "failed", failure: judged })])), NOW);
     expect(lineText(confirmed.sections[0]?.rows[0]?.body ?? [])).toContain(
       "killed (SIGKILL), out of memory (the kernel's OOM killer fired as it died),",
     );
@@ -366,14 +366,14 @@ describe("deriveQueue", () => {
         ],
       },
     });
-    const body = lineText(deriveQueue(state(ok([held])), NOW).sections[0]?.rows[0]?.body ?? []);
+    const body = lineText(deriveWork(state(ok([held])), NOW).sections[0]?.rows[0]?.body ?? []);
     expect(body).toContain("Waiting: FullBox · default:");
     expect(body).toContain(reasonText(over));
     expect(body).not.toContain("Mac");
   });
 
   test("a row's title is the task's, else its window (unless it is the daemon's `session` fallback), else its prompt's first line cut to 80, else its repo", () => {
-    const rows = deriveQueue(
+    const rows = deriveWork(
       state(
         ok([
           task("a", { spec: { repo: ORIGIN, mode: "worktree", title: "Fix the thing", prompt: "ignored" } }),
@@ -417,8 +417,8 @@ describe("deriveQueue", () => {
   });
 
   test("cancel and mark done are offered unless the task is dispatching or finished; only a placed one's cancel ends a session", () => {
-    const rowOf = (fields: Partial<Task>): ReturnType<typeof deriveQueue>["sections"][number]["rows"][number] => {
-      const row = deriveQueue(state(ok([task("t", fields)])), NOW).sections[0]?.rows[0];
+    const rowOf = (fields: Partial<Task>): ReturnType<typeof deriveWork>["sections"][number]["rows"][number] => {
+      const row = deriveWork(state(ok([task("t", fields)])), NOW).sections[0]?.rows[0];
       if (row === undefined) throw new Error("no row");
       return row;
     };
@@ -444,7 +444,7 @@ describe("deriveQueue", () => {
 
   test("a reported PR is the row's chip, numbered where its URL names one", () => {
     const prOf = (prUrl?: string) =>
-      deriveQueue(state(ok([task("a", { state: "awaiting-merge", ...(prUrl === undefined ? {} : { prUrl }) })])), NOW)
+      deriveWork(state(ok([task("a", { state: "awaiting-merge", ...(prUrl === undefined ? {} : { prUrl }) })])), NOW)
         .sections[0]?.rows[0]?.pr;
     expect(prOf("https://github.com/acme/app/pull/123")).toEqual({
       url: "https://github.com/acme/app/pull/123",
@@ -465,7 +465,7 @@ describe("deriveQueue", () => {
 
   test("a reported remote session links the row to its claude.ai page", () => {
     const sessionOf = (remoteSession?: string) =>
-      deriveQueue(
+      deriveWork(
         state(ok([task("a", { state: "needs-input", ...(remoteSession === undefined ? {} : { remoteSession }) })])),
         NOW,
       ).sections[0]?.rows[0]?.session;
@@ -479,7 +479,7 @@ describe("deriveQueue", () => {
     const live = "session_01LiveLiveLiveLiveLiveLive";
     const stored = "session_01TuECqfR7Twko9QJm98sWAw";
     const linkOf = (tags: SessionEntry["tags"], sessions?: AppState["sessions"]) =>
-      deriveQueue(
+      deriveWork(
         state(ok([task("a", { state: "running", assignment: placedAt, remoteSession: stored })]), {
           sessions: sessions ?? {
             [placedAt.deviceId]: {
@@ -516,7 +516,7 @@ describe("deriveQueue", () => {
   test("Answer in Claude is offered only on a task waiting for input with a session link", () => {
     const SESSION = "session_01TuECqfR7Twko9QJm98sWAw";
     const answerOf = (fields: Partial<Task>) =>
-      deriveQueue(state(ok([task("a", fields)])), NOW).sections[0]?.rows[0]?.answer;
+      deriveWork(state(ok([task("a", fields)])), NOW).sections[0]?.rows[0]?.answer;
     expect(answerOf({ state: "needs-input", needsInputSince: NOW - 60_000, remoteSession: SESSION })).toBe(
       `https://claude.ai/code/${SESSION}`,
     );
@@ -529,7 +529,7 @@ describe("deriveQueue", () => {
 
   test("the autonomy chip names a level off the default; plan alone reads as steer", () => {
     const chipOf = (spec: Partial<Task["spec"]>) =>
-      deriveQueue(state(ok([task("a", { spec: { repo: ORIGIN, mode: "worktree", ...spec } })])), NOW).sections[0]
+      deriveWork(state(ok([task("a", { spec: { repo: ORIGIN, mode: "worktree", ...spec } })])), NOW).sections[0]
         ?.rows[0]?.autonomy;
     expect(chipOf({})).toBeNull();
     expect(chipOf({ autonomy: "checkpoint" })).toBeNull();
@@ -555,7 +555,7 @@ describe("deriveQueue", () => {
         spec: { repo: ORIGIN, mode: "worktree", ...spec },
       });
       const accounts = { aliases, nameable: true, saving: null, renaming: null, notice: null };
-      return deriveQueue(state(ok([t]), { accounts }, { machines }), NOW).sections[0]?.rows[0]?.headline.find(
+      return deriveWork(state(ok([t]), { accounts }, { machines }), NOW).sections[0]?.rows[0]?.headline.find(
         (part) => typeof part !== "string" && "agent" in part,
       );
     };
@@ -573,7 +573,7 @@ describe("deriveQueue", () => {
 
   test("a custodian flag shows a fixed label per reason and the note as written, and no flag shows none", () => {
     const flagOf = (flag: Task["flag"]) =>
-      deriveQueue(state(ok([task("a", flag === undefined ? {} : { flag })])), NOW).sections[0]?.rows[0]?.flag;
+      deriveWork(state(ok([task("a", flag === undefined ? {} : { flag })])), NOW).sections[0]?.rows[0]?.flag;
     expect(flagOf(undefined)).toBeNull();
     expect(flagOf({ reason: "stuck", note: "same error four times", at: 1 })).toEqual({
       label: "Custodian: looks stuck",
@@ -586,7 +586,7 @@ describe("deriveQueue", () => {
 
   test("a flag moves neither the section nor the actions of its task", () => {
     const rowFor = (fields: Partial<Task>) =>
-      deriveQueue(state(ok([task("a", { state: "running", ...fields })])), NOW).sections.map((section) => [
+      deriveWork(state(ok([task("a", { state: "running", ...fields })])), NOW).sections.map((section) => [
         section.title,
         section.rows.map((row) => [row.canCancel, row.canMarkDone, row.canFollowUp, row.dot]),
       ]);
@@ -596,7 +596,7 @@ describe("deriveQueue", () => {
   describe("the leader's forge reading of the PR", () => {
     const URL = "https://github.com/acme/app/pull/123";
     const chip = (pr: PrStatus | undefined, now = NOW, skew = 0) =>
-      deriveQueue(
+      deriveWork(
         state(ok([task("a", { state: "awaiting-merge", prUrl: URL, ...(pr === undefined ? {} : { pr }) })], [], skew)),
         now,
       ).sections[0]?.rows[0]?.pr;
@@ -647,7 +647,7 @@ describe("deriveQueue", () => {
     test("an awaiting-merge task's blocked reason is a chip word and part of the title, and no other task shows one", () => {
       const HEAD = "0".repeat(40);
       const blockedOf = (pr: PrStatus, fields: Partial<Task> = {}) =>
-        deriveQueue(state(ok([task("a", { state: "awaiting-merge", prUrl: URL, pr, ...fields })])), NOW).sections[0]
+        deriveWork(state(ok([task("a", { state: "awaiting-merge", prUrl: URL, pr, ...fields })])), NOW).sections[0]
           ?.rows[0]?.pr;
       const reasons: readonly (readonly [Partial<PrStatus>, string])[] = [
         [{ required: "failing", failing: ["test"] }, "check failing"],
@@ -672,7 +672,7 @@ describe("deriveQueue", () => {
   });
 
   test("a row is busy while its action is in flight", () => {
-    const view = deriveQueue(state(ok([task("a"), task("b")]), { taskAction: { taskId: "b", op: "cancel" } }), NOW);
+    const view = deriveWork(state(ok([task("a"), task("b")]), { taskAction: { taskId: "b", op: "cancel" } }), NOW);
     expect(view.sections[0]?.rows.map((r) => r.busy)).toEqual([false, true]);
   });
 
@@ -686,7 +686,7 @@ describe("deriveQueue", () => {
       skills: [],
     };
     const mac = machine({ exclaves: [exclave] });
-    const view = deriveQueue(
+    const view = deriveWork(
       state(
         ok(
           [],
@@ -708,7 +708,7 @@ describe("deriveQueue", () => {
       "acct unknown- is paused until resumed",
     ]);
     expect(view.holds.map((h) => h.account)).toEqual([undefined, "org:acct-1234567890", "org:unknown-account"]);
-    const accountOnly = deriveQueue(state(ok([], [{ account: "x", until: "resume", at: NOW }])), NOW);
+    const accountOnly = deriveWork(state(ok([], [{ account: "x", until: "resume", at: NOW }])), NOW);
     expect(accountOnly.paused).toBe(false);
   });
 
@@ -727,7 +727,7 @@ describe("deriveQueue", () => {
         signedIn("9f8e7d6c-team:acct-same", "me@acme.dev"),
       ],
     });
-    const view = deriveQueue(
+    const view = deriveWork(
       state(
         ok(
           [],
@@ -761,7 +761,7 @@ describe("deriveQueue", () => {
       extraUsageEnabled: null,
       skills: [],
     };
-    const view = deriveQueue(
+    const view = deriveWork(
       state(
         ok([], [{ account: "org:acct-1234567890", until: "resume", at: NOW }]),
         {
@@ -782,16 +782,16 @@ describe("deriveQueue", () => {
 
   test("the list stays up while the leader is away, and the empty line says why", () => {
     const list = ok([task("a")]);
-    expect(deriveQueue(state(list), NOW)).toMatchObject({ available: true, empty: null });
-    const none = deriveQueue(state(list, {}, { scheduler: { kind: "none" } }), NOW);
+    expect(deriveWork(state(list), NOW)).toMatchObject({ available: true, empty: null });
+    const none = deriveWork(state(list, {}, { scheduler: { kind: "none" } }), NOW);
     expect(none).toMatchObject({ available: false, empty: null });
     expect(none.sections).toHaveLength(1);
-    const unverified = deriveQueue(
+    const unverified = deriveWork(
       state(null, {}, { scheduler: { kind: "unverified", deviceId: "dev-a", term: 2 } }),
       NOW,
     );
     expect(unverified.empty).toContain("Leader unverified");
-    const down = deriveQueue(state(null, {}, { status: "retrying" }), NOW);
+    const down = deriveWork(state(null, {}, { status: "retrying" }), NOW);
     expect(down).toMatchObject({ summary: null, available: false });
   });
 
@@ -802,33 +802,33 @@ describe("deriveQueue", () => {
       task("c", { state: "queued" }),
       task("d", { state: "needs-input" }),
     ]);
-    expect(deriveQueue(state(list), NOW).summary).toBe("2 running · 1 waiting");
-    expect(deriveQueue(state(ok([])), NOW).summary).toBe("0 running · 0 waiting");
+    expect(deriveWork(state(list), NOW).summary).toBe("2 running · 1 waiting");
+    expect(deriveWork(state(ok([])), NOW).summary).toBe("0 running · 0 waiting");
     // The cap is the denominator, and a run-now task can push the numerator past it.
     const running = [
       task("a", { state: "running", assignment: placedAt }),
       task("b", { state: "running", assignment: placedAt }),
     ];
-    expect(deriveQueue(state(ok(running, [], 0, [], 2)), NOW).summary).toBe("2/2 running · 0 waiting");
-    expect(deriveQueue(state(ok(running, [], 0, [], 1)), NOW).summary).toBe("2/1 running · 0 waiting");
-    expect(deriveQueue(state(null), NOW).summary).toBeNull();
+    expect(deriveWork(state(ok(running, [], 0, [], 2)), NOW).summary).toBe("2/2 running · 0 waiting");
+    expect(deriveWork(state(ok(running, [], 0, [], 1)), NOW).summary).toBe("2/1 running · 0 waiting");
+    expect(deriveWork(state(null), NOW).summary).toBeNull();
   });
 
   test("the limit is offered only by a verified leader that keeps one, and null there is none", () => {
     const keeps = { machines: [machine({ capabilities: [CAPABILITIES.limits] })] };
-    expect(deriveQueue(state(ok([])), NOW).limit).toBeNull();
-    expect(deriveQueue(state(ok([]), {}, keeps), NOW).limit).toEqual({ fleet: null });
-    expect(deriveQueue(state(ok([], [], 0, [], 3), {}, keeps), NOW).limit).toEqual({ fleet: 3 });
+    expect(deriveWork(state(ok([])), NOW).limit).toBeNull();
+    expect(deriveWork(state(ok([]), {}, keeps), NOW).limit).toEqual({ fleet: null });
+    expect(deriveWork(state(ok([], [], 0, [], 3), {}, keeps), NOW).limit).toEqual({ fleet: 3 });
     // Nothing read yet, or no leader to send it to: nothing to change.
-    expect(deriveQueue(state(null, {}, keeps), NOW).limit).toBeNull();
-    expect(deriveQueue(state(ok([]), {}, { ...keeps, scheduler: { kind: "none" } }), NOW).limit).toBeNull();
+    expect(deriveWork(state(null, {}, keeps), NOW).limit).toBeNull();
+    expect(deriveWork(state(ok([]), {}, { ...keeps, scheduler: { kind: "none" } }), NOW).limit).toBeNull();
   });
 
   test("an unreadable limit is a banner, whether or not it can be set from here", () => {
     const read = ok([]);
     const unreadable: QueueState = read.kind === "ok" ? { ...read, limitsUnreadable: true } : read;
-    expect(deriveQueue(state(ok([])), NOW).limitsUnreadable).toBeNull();
-    expect(deriveQueue(state(unreadable), NOW).limitsUnreadable).toBe(LIMITS_UNREADABLE);
+    expect(deriveWork(state(ok([])), NOW).limitsUnreadable).toBeNull();
+    expect(deriveWork(state(unreadable), NOW).limitsUnreadable).toBe(LIMITS_UNREADABLE);
   });
 
   test("the limit field reads empty as none and refuses what is no limit", () => {
@@ -842,16 +842,16 @@ describe("deriveQueue", () => {
   });
 
   test("an empty screen says why: loading, failed, or nothing", () => {
-    expect(deriveQueue(state(null), NOW).empty).toBe("Loading…");
-    expect(deriveQueue(state({ kind: "loading" }), NOW).empty).toBe("Loading…");
-    expect(deriveQueue(state({ kind: "failed", message: "Taking over." }), NOW).empty).toBe("Taking over.");
-    expect(deriveQueue(state(ok([])), NOW).empty).toBe("Nothing in the queue.");
+    expect(deriveWork(state(null), NOW).empty).toBe("Loading…");
+    expect(deriveWork(state({ kind: "loading" }), NOW).empty).toBe("Loading…");
+    expect(deriveWork(state({ kind: "failed", message: "Taking over." }), NOW).empty).toBe("Taking over.");
+    expect(deriveWork(state(ok([])), NOW).empty).toBe("Nothing in the queue.");
   });
 
   test("a full reply says it is partial", () => {
     const many = Array.from({ length: QUEUE_MAX_TASKS }, (_, i) => task(`t${i}`));
-    expect(deriveQueue(state(ok(many)), NOW).partial).toBe(`Showing the ${QUEUE_MAX_TASKS} most relevant tasks`);
-    expect(deriveQueue(state(ok(many.slice(1))), NOW).partial).toBeNull();
+    expect(deriveWork(state(ok(many)), NOW).partial).toBe(`Showing the ${QUEUE_MAX_TASKS} most relevant tasks`);
+    expect(deriveWork(state(ok(many.slice(1))), NOW).partial).toBeNull();
   });
 
   test("a task the leader released idle leaves Running for Idle, says since when on this device's clock, and counts in the summary", () => {
@@ -865,7 +865,7 @@ describe("deriveQueue", () => {
       { taskId: "idle", since: NOW + skew - 20 * 60_000 },
       { taskId: "settled", since: NOW + skew - 20 * 60_000 },
     ];
-    const view = deriveQueue(state(ok([idle, busy, settled], [], skew, released)), NOW);
+    const view = deriveWork(state(ok([idle, busy, settled], [], skew, released)), NOW);
     expect(view.sections.map((s) => [s.title, s.rows.map((r) => r.id)])).toEqual([
       ["Running", ["busy"]],
       ["Idle", ["idle"]],
@@ -875,14 +875,14 @@ describe("deriveQueue", () => {
     expect(lineText(row?.body ?? [])).toBe("Idle at its prompt since 20m ago — its slot is free");
     expect(row?.markDoneEndsSession).toBe(true);
     expect(view.summary).toBe("1 running · 1 idle · 0 waiting");
-    expect(deriveQueue(state(ok([busy])), NOW).summary).toBe("1 running · 0 waiting");
+    expect(deriveWork(state(ok([busy])), NOW).summary).toBe("1 running · 0 waiting");
   });
 
   test("an idle task says what its last turn left: its background work by kind, else the API error that ended it", () => {
     const at = { deviceId: "dev-a", exclave: "main", clone: "app" };
     const watching = task("idle", { state: "running", assignment: at });
     const released = [{ taskId: "idle", since: NOW - 5 * 60_000, background: { shell: 1, wakeup: 2 } }];
-    const row = deriveQueue(state(ok([watching], [], 0, released)), NOW).sections.find((s) => s.title === "Idle")
+    const row = deriveWork(state(ok([watching], [], 0, released)), NOW).sections.find((s) => s.title === "Idle")
       ?.rows[0];
     expect(lineText(row?.body ?? [])).toBe(
       "Idle, waiting on its background work (1 shell, 2 scheduled wake-ups) since 5m ago — its slot is free",
@@ -904,20 +904,20 @@ describe("deriveQueue", () => {
       at: NOW,
       skew: 0,
     });
-    expect(deriveQueue(state(listing(1)), NOW).unreadable).toBe(
+    expect(deriveWork(state(listing(1)), NOW).unreadable).toBe(
       "1 unreadable record holds a queue slot — junk, or sealed under an earlier key",
     );
-    expect(deriveQueue(state(listing(4)), NOW).unreadable).toStartWith("4 unreadable records hold queue slots");
-    expect(deriveQueue(state(listing(0)), NOW).unreadable).toBeNull();
+    expect(deriveWork(state(listing(4)), NOW).unreadable).toStartWith("4 unreadable records hold queue slots");
+    expect(deriveWork(state(listing(0)), NOW).unreadable).toBeNull();
     // Nothing else on the screen claims the queue is empty of them.
-    expect(deriveQueue(state(listing(4)), NOW).empty).toBe("Nothing in the queue.");
+    expect(deriveWork(state(listing(4)), NOW).empty).toBe("Nothing in the queue.");
   });
 });
 
 describe("authoring on a row", () => {
   const batch = { id: "b-1", index: 2 } as const;
   const rowOf = (tasks: readonly Task[], id: string) =>
-    deriveQueue(state(ok(tasks)), NOW)
+    deriveWork(state(ok(tasks)), NOW)
       .sections.flatMap((section) => section.rows)
       .find((row) => row.id === id);
 
@@ -996,7 +996,7 @@ describe("authoring on a row", () => {
     const placed = (fields: Partial<Task["spec"]>, taskState: Task["state"] = "ready"): string | null | undefined => {
       const t = task("t", { state: taskState, spec: { repo: ORIGIN, mode: "worktree", ...fields } });
       const accounts = { aliases: { [account]: "Acme" }, nameable: true, saving: null, renaming: null, notice: null };
-      return placementText(deriveQueue(state(ok([t]), { accounts }, { machines }), NOW).sections[0]?.rows[0]);
+      return placementText(deriveWork(state(ok([t]), { accounts }, { machines }), NOW).sections[0]?.rows[0]);
     };
     expect(placed({ pin: { deviceId: "dev-b" } })).toBe("Pinned to WSL");
     expect(placed({ pin: { deviceId: "dev-b" } }, "running")).toBe("Pinned to WSL");
@@ -1018,7 +1018,7 @@ describe("authoring on a row", () => {
     const machines = [withTraits(machine(), ["atlas"]), machine({ deviceId: "dev-b", name: "WSL" })];
     const placed = (fields: Partial<Task["spec"]>): string | null | undefined => {
       const t = task("t", { state: "ready", spec: { repo: ORIGIN, mode: "worktree", ...fields } });
-      return placementText(deriveQueue(state(ok([t]), {}, { machines }), NOW).sections[0]?.rows[0]);
+      return placementText(deriveWork(state(ok([t]), {}, { machines }), NOW).sections[0]?.rows[0]);
     };
     expect(placed({ requires: ["atlas"] })).toBe("Needs atlas (on Mac)");
     expect(placed({ requires: ["atlas", "gone"], avoid: ["dev-b"] })).toBe(
@@ -1039,7 +1039,7 @@ describe("authoring on a row", () => {
     const pinned = task("t", { spec: { repo: ORIGIN, mode: "worktree", pin: { account } } });
     const row = (aliases: Readonly<Record<string, string>>): string | null | undefined =>
       placementText(
-        deriveQueue(
+        deriveWork(
           state(
             ok([pinned]),
             { accounts: { aliases, nameable: true, saving: null, renaming: null, notice: null } },
@@ -1054,7 +1054,7 @@ describe("authoring on a row", () => {
 
   test("an account pin no machine reports and no alias reads by accountNameIn's short-id fallback", () => {
     const pinned = task("t", { spec: { repo: ORIGIN, mode: "worktree", pin: { account: "org:acct-1234567890" } } });
-    const placement = placementText(deriveQueue(state(ok([pinned])), NOW).sections[0]?.rows[0]);
+    const placement = placementText(deriveWork(state(ok([pinned])), NOW).sections[0]?.rows[0]);
     expect(placement).toBe("Pinned to acct acct-123");
   });
 
@@ -1082,7 +1082,7 @@ describe("continuing a failed task", () => {
 
   /** The row for `id`, with the leader and the machine it ran on (both dev-a here) advertising `capabilities`. */
   const rowOf = (tasks: readonly Task[], id: string, capabilities?: readonly string[], machines?: readonly Machine[]) =>
-    deriveQueue(
+    deriveWork(
       state(
         ok(tasks),
         {},
@@ -1112,14 +1112,14 @@ describe("continuing a failed task", () => {
     const leader = machine({ deviceId: "dev-leader", name: "Leader" });
     const ran = machine({ capabilities: CAN });
     const relay = { scheduler: { kind: "ready", deviceId: "dev-leader", term: 1 } } as const;
-    const row = deriveQueue(state(ok([failed]), {}, { machines: [ran, leader], ...relay }), NOW).sections[0]?.rows[0];
+    const row = deriveWork(state(ok([failed]), {}, { machines: [ran, leader], ...relay }), NOW).sections[0]?.rows[0];
     expect(row?.canContinue).toBe(false);
   });
 
   test("not offered while the leader is unverified or absent, or when the machine it ran on is gone", () => {
     const unverified = { scheduler: { kind: "unverified", deviceId: "dev-a", term: 2 } } as const;
     expect(
-      deriveQueue(state(ok([failed]), {}, { machines: [machine({ capabilities: CAN })], ...unverified }), NOW)
+      deriveWork(state(ok([failed]), {}, { machines: [machine({ capabilities: CAN })], ...unverified }), NOW)
         .sections[0]?.rows[0]?.canContinue,
     ).toBe(false);
     const elsewhere = machine({ deviceId: "dev-z", capabilities: CAN });
@@ -1236,7 +1236,7 @@ describe("continuing an awaiting-merge task whose PR is blocked", () => {
     pr: { state: "open", required: "failing", failing: ["test"], merge: "blocked", at: NOW },
   });
   const rowOf = (t: Task, capabilities: readonly string[]) =>
-    deriveQueue(state(ok([t]), {}, { machines: [machine({ capabilities })] }), NOW)
+    deriveWork(state(ok([t]), {}, { machines: [machine({ capabilities })] }), NOW)
       .sections.flatMap((section) => section.rows)
       .find((row) => row.id === t.id);
 
@@ -1264,7 +1264,7 @@ describe("continuing an awaiting-merge task whose PR is blocked", () => {
       spec: { repo: ORIGIN, mode: "continue", title: "Unblock PR #7", continues: { task: "c1", at: placedAt } },
     });
     const pointed = { ...blocked, continuedBy: { task: "c1", createdAt: NOW } };
-    const row = deriveQueue(
+    const row = deriveWork(
       state(ok([pointed, landed, waiting]), {}, { machines: [machine({ capabilities: HANDOFF })] }),
       NOW,
     )
@@ -1279,7 +1279,7 @@ describe("continuing an awaiting-merge task whose PR is blocked", () => {
       failure: { code: "not_continuable", message: `its worktree /p ${WORKTREE_AND_BRANCH_GONE}` },
       spec: { repo: ORIGIN, mode: "continue", continues: { task: "w", at: placedAt } },
     });
-    const row = deriveQueue(state(ok([blocked, gone]), {}, { machines: [machine({ capabilities: HANDOFF })] }), NOW)
+    const row = deriveWork(state(ok([blocked, gone]), {}, { machines: [machine({ capabilities: HANDOFF })] }), NOW)
       .sections.flatMap((section) => section.rows)
       .find((r) => r.id === "w");
     expect(row).toMatchObject({ canContinue: false, inlinePrimary: false });
@@ -1298,7 +1298,7 @@ describe("continuing an awaiting-merge task whose PR is blocked", () => {
 
 describe("the card's inline action", () => {
   const inline = (t: Task, capabilities: readonly string[] = []) =>
-    deriveQueue(state(ok([t]), {}, { machines: [machine({ capabilities })] }), NOW)
+    deriveWork(state(ok([t]), {}, { machines: [machine({ capabilities })] }), NOW)
       .sections.flatMap((section) => section.rows)
       .find((row) => row.id === t.id)?.inline;
 
@@ -1323,7 +1323,7 @@ describe("the card's inline action", () => {
       },
     });
     expect(inline(capped, [CAPABILITIES.runNow])).toBeNull();
-    const row = deriveQueue(state(ok([capped])), NOW).sections.flatMap((section) => section.rows)[0];
+    const row = deriveWork(state(ok([capped])), NOW).sections.flatMap((section) => section.rows)[0];
     expect(row?.canFollowUp).toBe(true);
   });
 
@@ -1337,7 +1337,7 @@ describe("the card's inline action", () => {
   test("nothing inline on a lost task, nor on one whose machine is asleep", () => {
     expect(inline(task("l", { state: "lost", assignment: placedAt }))).toBeNull();
     const asleep = machine({ connected: false, lastSeen: NOW - 600_000 });
-    const row = deriveQueue(
+    const row = deriveWork(
       state(ok([task("a", { state: "running", assignment: placedAt })]), {}, { machines: [asleep] }),
       NOW,
     ).sections.flatMap((section) => section.rows)[0];
@@ -1360,7 +1360,7 @@ describe("passing a running task to a successor", () => {
   });
 
   const rowOf = (tasks: readonly Task[], id: string, capabilities?: readonly string[]) =>
-    deriveQueue(
+    deriveWork(
       state(ok(tasks), {}, { machines: [machine({ ...(capabilities === undefined ? {} : { capabilities }) })] }),
       NOW,
     )
@@ -1593,7 +1593,7 @@ describe("the Start now menu item", () => {
       },
     });
   const item = (t: Task, capabilities: readonly string[] = CAN) =>
-    deriveQueue(state(ok([t]), {}, { machines: [machine({ capabilities })] }), NOW)
+    deriveWork(state(ok([t]), {}, { machines: [machine({ capabilities })] }), NOW)
       .sections.flatMap((section) => section.rows)
       .find((row) => row.id === t.id)?.startNow;
 
@@ -1635,7 +1635,7 @@ describe("the screen debounce on needs-input", () => {
   const HOUR = 3_600_000;
   const waiting = (fields: Partial<Task> = {}, skew = 0): Task =>
     task("w", { state: "needs-input", assignment: placedAt, needsInputSince: NOW + skew - 10_000, ...fields });
-  const view = (t: Task, skew = 0) => deriveQueue(state(ok([t], [], skew)), NOW);
+  const view = (t: Task, skew = 0) => deriveWork(state(ok([t], [], skew)), NOW);
 
   test("a young stay shows as running: Running section, running headline, no Answer, counted as running", () => {
     const v = view(waiting({ remoteSession: "session_01TuECqfR7Twko9QJm98sWAw" }));
@@ -1728,7 +1728,7 @@ describe("a task deferred by its not-before time", () => {
       },
     });
   const rowAt = (t: Task, skew = 0) =>
-    deriveQueue(state(ok([t], [], skew), {}, { machines: [machine({ capabilities: [CAPABILITIES.runNow] })] }), NOW)
+    deriveWork(state(ok([t], [], skew), {}, { machines: [machine({ capabilities: [CAPABILITIES.runNow] })] }), NOW)
       .sections.flatMap((section) => section.rows)
       .find((row) => row.id === t.id);
 
@@ -1755,7 +1755,7 @@ describe("a task deferred by its not-before time", () => {
 
 describe("a task's tags on its row", () => {
   const rowOf = (t: Task, capabilities: readonly string[] = [CAPABILITIES.taskTags]) =>
-    deriveQueue(state(ok([t]), {}, { machines: [machine({ capabilities })] }), NOW)
+    deriveWork(state(ok([t]), {}, { machines: [machine({ capabilities })] }), NOW)
       .sections.flatMap((section) => section.rows)
       .find((row) => row.id === t.id);
 
@@ -1824,7 +1824,7 @@ describe("a task's tags on its row", () => {
   });
 });
 
-describe("sessions on the queue screen", () => {
+describe("sessions on the Work screen", () => {
   const conversation = "1a2b3c4d-1c2d-4e5f-8a9b-0c1d2e3f4a5b";
   const REMOTE = "session_01TuECqfR7Twko9QJm98sWAw";
   const at = { deviceId: "dev-a", exclave: "main", clone: "app", window: "w" };
@@ -1848,8 +1848,8 @@ describe("sessions on the queue screen", () => {
     sessions: AppState["sessions"],
     machines: readonly Machine[] = [machine()],
     idle: readonly IdleTaskRef[] = [],
-  ) => deriveQueue(state(tasks === null ? null : ok(tasks, [], 0, idle), { sessions }, { machines }), NOW);
-  const placement = (view: ReturnType<typeof deriveQueue>) =>
+  ) => deriveWork(state(tasks === null ? null : ok(tasks, [], 0, idle), { sessions }, { machines }), NOW);
+  const placement = (view: ReturnType<typeof deriveWork>) =>
     view.sections.map((s) => [s.title, [...s.rows.map((r) => r.id), ...s.sessions.map((r) => r.id)]]);
 
   test("a tasked session folds into its task's row, adding Close and its tags, and makes no row of its own", () => {
@@ -1987,7 +1987,7 @@ describe("sessions on the queue screen", () => {
       // The leader released it, though its session reads busy: Running, and no slot.
       entry("%2", { taskId: "b", live: live("busy", 1000) }),
     ]);
-    const view = deriveQueue(state(ok(tasks, [], 0, [{ taskId: "b", since: NOW - 60_000 }], 3), { sessions }), NOW);
+    const view = deriveWork(state(ok(tasks, [], 0, [{ taskId: "b", since: NOW - 60_000 }], 3), { sessions }), NOW);
     expect(placement(view)).toEqual([
       ["Running", ["b"]],
       ["Idle", ["a"]],
@@ -1996,7 +1996,7 @@ describe("sessions on the queue screen", () => {
   });
 
   test("a failed queue read stays said beside an untasked session", () => {
-    const view = deriveQueue(
+    const view = deriveWork(
       state({ kind: "failed", message: "Couldn't read the queue" }, { sessions: read([entry("%1")]) }),
       NOW,
     );
@@ -2005,7 +2005,7 @@ describe("sessions on the queue screen", () => {
   });
 
   test("the summary counts untasked sessions apart, and the fleet cap counts tasks only", () => {
-    const view = deriveQueue(
+    const view = deriveWork(
       state(ok([task("t", { state: "running", assignment: at })], [], 0, [], 3), {
         sessions: read([entry("%1", { live: live("busy", 1000) }), entry("%2", { live: live("idle", 1000) })]),
       }),
@@ -2020,7 +2020,7 @@ describe("sessions on the queue screen", () => {
       "agent.session": { value: conversation, at: NOW, scope: "conversation", verified: true },
     };
     const rowWith = (machines: readonly Machine[], relay: Partial<RelayState> = {}) =>
-      deriveQueue(
+      deriveWork(
         state(ok([]), { sessions: read([entry("%1", { tags: verified })]) }, { machines, ...relay }),
         NOW,
       ).sections.flatMap((s) => s.sessions)[0];

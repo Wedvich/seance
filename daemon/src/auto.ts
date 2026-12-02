@@ -759,7 +759,7 @@ async function sendRunNow(lease: SchedulerLease, taskId: string, surface: Enqueu
 }
 
 /**
- * `start_task` / `seance start`: the Queue screen's Start now — one `run-now` for a task already
+ * `start_task` / `seance start`: the Work screen's Start now — one `run-now` for a task already
  * queued, placing it past the concurrency limit and the queue's pause and nothing else (DESIGN.md "Run now
  * lifts the cap for one task"). Sent once, never retried: a lost answer may have reserved it. Never logs; the
  * leader's own `op=run-now` audit line, and the broker's where it carried it, are the record.
@@ -782,7 +782,7 @@ const PASS_CHECK: Readonly<Record<EnqueueSurface, string>> = {
 };
 
 /**
- * `pass_task` / `seance pass`: the Queue screen's "Pass to successor" — one `pass` for a running
+ * `pass_task` / `seance pass`: the Work screen's "Pass to successor" — one `pass` for a running
  * task, which pushes its branch, ends the session and queues the task that carries on (DESIGN.md
  * "Passing to a successor"). The queue is read once first and the shared `passOffer` rule applied,
  * so a task the leader would refuse is refused here with the same words. A task the read shows

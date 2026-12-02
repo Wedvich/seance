@@ -32,7 +32,7 @@ import { buildMcpServer } from "../daemon/src/mcp.ts";
 import { identityOfState, readState } from "../daemon/src/state.ts";
 import { pollUntil } from "../daemon/test/fixtures.ts";
 import { connectApp, connectDaemon, newDeviceId, register } from "../relay/test/harness.ts";
-import { deriveQueue } from "../pwa/src/queue-view.ts";
+import { deriveWork } from "../pwa/src/work-view.ts";
 import { plain as lineText } from "../pwa/src/timed.ts";
 import { describeVerdict } from "../pwa/src/verdict-view.ts";
 import { deriveView, type AppState } from "../pwa/src/view.ts";
@@ -1046,9 +1046,9 @@ describe("auto: app ↔ relay ↔ leader ↔ the machine it chose", () => {
       expect(text).not.toContain("pinned machine");
       expect(text).not.toContain("offline");
 
-      app.store.openQueue();
+      app.store.openWork();
       const withQueue = await app.waitForApp((state) => state.queueView?.kind === "ok", "the queue read");
-      const row = deriveQueue(withQueue, Date.now())
+      const row = deriveWork(withQueue, Date.now())
         .sections.flatMap((section) => section.rows)
         .find((r) => r.id === task.id);
       expect(lineText(row?.body ?? [])).toContain("Waiting: FullBox");

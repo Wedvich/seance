@@ -66,7 +66,7 @@ describe("opening a link", () => {
     history = fakeHistory([null]);
     const store = storeOver();
     openDeepLink(store, { to: "task", taskId: TASK });
-    expect(store.getState()).toMatchObject({ queue: true, focusedTask: TASK });
+    expect(store.getState()).toMatchObject({ work: true, focusedTask: TASK });
     store.clearFocus();
     expect(store.getState().focusedTask).toBeNull();
   });
@@ -81,11 +81,11 @@ describe("opening a link", () => {
   test("a link replaces whichever screen shows, and a task link keeps its focus", () => {
     history = fakeHistory([null]);
     const store = storeOver();
-    store.openQueue();
+    store.openWork();
     openDeepLink(store, { to: "fleet" });
-    expect(store.getState()).toMatchObject({ queue: false, fleet: true });
+    expect(store.getState()).toMatchObject({ work: false, fleet: true });
     openDeepLink(store, { to: "task", taskId: TASK });
-    expect(store.getState()).toMatchObject({ queue: true, fleet: false, focusedTask: TASK });
+    expect(store.getState()).toMatchObject({ work: true, fleet: false, focusedTask: TASK });
     expect(history.entries()).toHaveLength(2);
   });
 
@@ -94,9 +94,9 @@ describe("opening a link", () => {
     const store = storeOver();
     openLaunchLink(store, "?task=../x");
     openLaunchLink(store, "?task=a%2Fb");
-    expect(store.getState()).toMatchObject({ queue: false, fleet: false, focusedTask: null });
+    expect(store.getState()).toMatchObject({ work: false, fleet: false, focusedTask: null });
     openLaunchLink(store, `?task=${TASK}`);
-    expect(store.getState()).toMatchObject({ queue: true, focusedTask: TASK });
+    expect(store.getState()).toMatchObject({ work: true, focusedTask: TASK });
   });
 
   test("a message from the worker opens its link; a forged one does nothing", () => {

@@ -99,12 +99,12 @@ function state(overrides: Partial<AppState> = {}, form: Partial<PersistedForm> =
     held: [],
     preview: null,
     sessions: {},
-    queue: false,
+    work: false,
     wide: false,
     queueView: null,
     focusedTask: null,
     taskAction: null,
-    queueNotice: null,
+    workNotice: null,
     startNowRefusal: null,
     pausing: false,
     accountOpen: null,
@@ -194,7 +194,7 @@ describe("banner and button", () => {
     const held = [
       { task, failure: null, sending: false },
       { task: { ...task, id: "t-2", spec: { ...task.spec, prompt: "" } }, failure: "Refused.", sending: false },
-      // Named as the Queue screen names it: the first line with text, not a blank one.
+      // Named as the Work screen names it: the first line with text, not a blank one.
       { task: { ...task, id: "t-3", spec: { ...task.spec, prompt: "\n  then this" } }, failure: null, sending: false },
     ];
     const view = deriveView(state({ relay: relay({ status: "retrying" }), held }), NOW);

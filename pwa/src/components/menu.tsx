@@ -193,7 +193,7 @@ export function MoreTrigger(props: { menu: MenuHandle<HTMLButtonElement>; label:
     <button
       ref={menu.anchor}
       type="button"
-      className="queue-more"
+      className="work-more"
       popovertarget={menu.id}
       aria-haspopup="menu"
       aria-expanded={menu.open}

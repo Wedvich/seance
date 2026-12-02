@@ -54,7 +54,7 @@ import {
 } from "@seance/shared";
 import { openDeepLink } from "../src/deep-link.ts";
 import { DEFAULT_FORM, HELD_MAX, HELD_MAX_AGE_MS, WORKTREE_REPOS_MAX, type HeldTask } from "../src/state.ts";
-import { deriveQueue } from "../src/queue-view.ts";
+import { deriveWork } from "../src/work-view.ts";
 import { deriveView } from "../src/view.ts";
 import { describeVerdict } from "../src/verdict-view.ts";
 import { PREVIEW_DEBOUNCE_MS, PREVIEW_RETRY_MS, QUEUE_POLL_MS, QUEUE_POLLS } from "../src/scheduler-store.ts";
@@ -277,16 +277,16 @@ describe("layers and history", () => {
     fake = fakeHistory();
     const store = new Store(idleClient());
 
-    store.openQueue();
+    store.openWork();
     store.openFleet();
-    store.openQueue();
+    store.openWork();
     store.openFleet();
     expect(fake.entries()).toMatchObject([null, { depth: 1 }]);
-    expect(store.getState()).toMatchObject({ queue: false, fleet: true });
+    expect(store.getState()).toMatchObject({ work: false, fleet: true });
 
     store.dismissLayer();
     fake.settle(store);
-    expect(store.getState()).toMatchObject({ queue: false, fleet: false });
+    expect(store.getState()).toMatchObject({ work: false, fleet: false });
     expect(fake.index()).toBe(0);
   });
 
@@ -303,19 +303,19 @@ describe("layers and history", () => {
 
     // A deep link while Settings holds unsaved credentials: Settings stays up, the screen switches beneath it.
     store.openSettings();
-    store.openQueue();
+    store.openWork();
     fake.settle(store);
-    expect(store.getState()).toMatchObject({ queue: true, fleet: false, settings: true });
+    expect(store.getState()).toMatchObject({ work: true, fleet: false, settings: true });
     expect(fake.index()).toBe(2);
 
     store.dismissLayer();
     fake.settle(store);
-    expect(store.getState()).toMatchObject({ queue: true, settings: false });
+    expect(store.getState()).toMatchObject({ work: true, settings: false });
     expect(fake.index()).toBe(1);
 
     store.dismissLayer();
     fake.settle(store);
-    expect(store.getState()).toMatchObject({ queue: false, settings: false });
+    expect(store.getState()).toMatchObject({ work: false, settings: false });
     expect(fake.index()).toBe(0);
   });
 
@@ -345,9 +345,9 @@ describe("layers and history", () => {
     store.openFleet();
     store.openAccountRename("acct-a");
     store.closeAccountRename();
-    store.openQueue();
+    store.openWork();
     fake.settle(store);
-    expect(store.getState()).toMatchObject({ queue: true, fleet: false, accounts: { renaming: null } });
+    expect(store.getState()).toMatchObject({ work: true, fleet: false, accounts: { renaming: null } });
     expect(fake.index()).toBe(1);
   });
 
@@ -388,14 +388,14 @@ describe("layers and history", () => {
     store.openFleet();
     store.openSettings();
     store.dismissLayer();
-    store.openQueue();
+    store.openWork();
     fake.settle(store);
-    expect(store.getState()).toMatchObject({ queue: true, fleet: false, settings: false });
+    expect(store.getState()).toMatchObject({ work: true, fleet: false, settings: false });
     expect(fake.index()).toBe(1);
 
     store.dismissLayer();
     fake.settle(store);
-    expect(store.getState()).toMatchObject({ queue: false, settings: false });
+    expect(store.getState()).toMatchObject({ work: false, settings: false });
     expect(fake.index()).toBe(0);
   });
 
@@ -404,7 +404,7 @@ describe("layers and history", () => {
     const { store } = await followedAndListed(new ScriptedClient());
     store.dismissLayer();
     fake.settle(store);
-    expect(store.getState()).toMatchObject({ queue: false });
+    expect(store.getState()).toMatchObject({ work: false });
     expect(store.getState().verdict).not.toBeNull();
     expect(fake.index()).toBe(1);
 
@@ -482,13 +482,13 @@ describe("layers and history", () => {
     const store = new Store(idleClient());
 
     store.focusTask("t-1");
-    store.openQueue();
+    store.openWork();
     store.openOlderSheet("repo");
     expect(fake.index()).toBe(2);
     store.openFleet();
     fake.settle(store);
     expect(store.getState()).toMatchObject({
-      queue: false,
+      work: false,
       fleet: true,
       focusedTask: null,
       older: { sheet: null },
@@ -502,11 +502,11 @@ describe("layers and history", () => {
 
     store.openFleet();
     store.openAccountRename("acct-a");
-    store.openQueue();
-    expect(store.getState()).toMatchObject({ queue: true, fleet: false, accounts: { renaming: null } });
+    store.openWork();
+    expect(store.getState()).toMatchObject({ work: true, fleet: false, accounts: { renaming: null } });
     fake.settle(store);
     expect(fake.index()).toBe(1);
-    expect(store.getState().queue).toBe(true);
+    expect(store.getState().work).toBe(true);
   });
 
   test("back from a Queue opened over a verdict returns to it; the menu's Prompt lands on the form", async () => {
@@ -516,13 +516,13 @@ describe("layers and history", () => {
 
     store.dismissLayer();
     fake.settle(store);
-    expect(store.getState().queue).toBe(false);
+    expect(store.getState().work).toBe(false);
     expect(store.getState().verdict).not.toBeNull();
 
-    store.openQueue();
+    store.openWork();
     store.showPrompt();
     fake.settle(store);
-    expect(store.getState()).toMatchObject({ queue: false, verdict: null });
+    expect(store.getState()).toMatchObject({ work: false, verdict: null });
     expect(fake.index()).toBe(0);
   });
 
@@ -1011,13 +1011,13 @@ function firstCreate(client: ScriptedClient): Task {
   return task;
 }
 
-/** A queued verdict on screen and the same task as a row on the open Queue screen. */
+/** A queued verdict on screen and the same task as a row on the open Work screen. */
 async function followedAndListed(client: ScriptedClient): Promise<{ store: Store; created: Task }> {
   const store = new Store(client, { ...DEFAULT_FORM, prompt: "fix it" });
   await store.spawn();
   const created = firstCreate(client);
   client.onQueue = async () => ({ tasks: [created], holds: [], at: 1 });
-  store.openQueue();
+  store.openWork();
   await until(() => store.getState().queueView?.kind === "ok", "the queue read");
   return { store, created };
 }
@@ -2211,8 +2211,8 @@ describe("start now", () => {
     if (verdict === null) throw new Error("verdict missing");
     const body = describeVerdict(verdict, [], {}, 1, null, store.getState().startNowRefusal).body;
     expect(body).toEndWith(`Couldn't start it at once: ${message}`);
-    // Nothing queues the Queue screen's notice for it: the verdict is where it was asked.
-    expect(store.getState().queueNotice).toBeNull();
+    // Nothing queues the Work screen's notice for it: the verdict is where it was asked.
+    expect(store.getState().workNotice).toBeNull();
 
     // A reservation that lapses back to ready must not bring the note back.
     await poll(client, reserved(created));
@@ -2265,20 +2265,20 @@ describe("start now", () => {
     client.onQueue = async () => ({ tasks: [{ ...created, state: "ready" }], at: 2 });
     timers.fire(QUEUE_POLL_MS);
     await until(() => client.runNows.length > 0, "the run-now");
-    await until(() => store.getState().queueNotice !== null, "the notice");
+    await until(() => store.getState().workNotice !== null, "the notice");
     expect(client.runNows).toEqual([created.id]);
-    expect(store.getState().queueNotice).toStartWith(`Couldn't start "fix it" at once:`);
-    expect(store.getState().queueNotice).toContain("see why it waits");
+    expect(store.getState().workNotice).toStartWith(`Couldn't start "fix it" at once:`);
+    expect(store.getState().workNotice).toContain("see why it waits");
     expect(store.getState().startNowRefusal).toBeNull();
 
-    // Opening the Queue screen reads it whole; that read must not take the note down before it is seen.
-    const notice = store.getState().queueNotice;
+    // Opening the Work screen reads it whole; that read must not take the note down before it is seen.
+    const notice = store.getState().workNotice;
     client.onQueue = async () => ({ tasks: [{ ...created, state: "ready" }], holds: [], at: 3 });
-    store.openQueue();
+    store.openWork();
     await until(() => store.getState().queueView?.kind === "ok", "the queue read");
-    expect(store.getState().queueNotice).toBe(notice);
+    expect(store.getState().workNotice).toBe(notice);
     await store.refreshQueue();
-    expect(store.getState().queueNotice).toBeNull();
+    expect(store.getState().workNotice).toBeNull();
   });
 
   test("an answer that comes after the verdict moved to another task shows nowhere", async () => {
@@ -2296,7 +2296,7 @@ describe("start now", () => {
     slow.resolve({ ok: false, code: "unplaceable", message: "held" });
     await drain();
     expect(store.getState().startNowRefusal).toBeNull();
-    expect(store.getState().queueNotice).toBeNull();
+    expect(store.getState().workNotice).toBeNull();
   });
 
   test("dispatching (a pass placing it) or finished (a cancel or end): no note, one read, and the follow goes on", async () => {
@@ -2319,7 +2319,7 @@ describe("start now", () => {
       await drain();
       // Before any read could show it reserved: the answer alone says nothing to the person.
       expect(store.getState().startNowRefusal).toBeNull();
-      expect(store.getState().queueNotice).toBeNull();
+      expect(store.getState().workNotice).toBeNull();
       expect(client.queueRequests.length).toBe(asked + 1);
       expect(timers.armed(QUEUE_POLL_MS)).toBe(armed);
 
@@ -2346,7 +2346,7 @@ describe("start now", () => {
     await poll(client, { ...created, state: "ready" });
     expect(client.runNows).toHaveLength(2);
     expect(store.getState().startNowRefusal).toBeNull();
-    expect(store.getState().queueNotice).toBeNull();
+    expect(store.getState().workNotice).toBeNull();
   });
 
   test("a long stretch with no leader spends no reads, and the ready after it still sends", async () => {
@@ -2389,7 +2389,7 @@ describe("start now", () => {
     client.nudge({ at: 3, tasks: [created.id] });
     await drain();
     expect(client.runNows).toEqual([]);
-    expect(store.getState().queueNotice).toBeNull();
+    expect(store.getState().workNotice).toBeNull();
   });
 
   test("a second Start now while one is waiting replaces it", async () => {
@@ -2629,7 +2629,7 @@ describe("start now", () => {
     await store.startNow();
     const created = firstCreate(client);
     client.onQueue = async () => ({ tasks: [created], holds: [], at: 1 });
-    store.openQueue();
+    store.openWork();
     await until(() => store.getState().queueView?.kind === "ok", "the queue read");
 
     const slowRun = Promise.withResolvers<TaskReply | null>();
@@ -2651,7 +2651,7 @@ describe("start now", () => {
   });
 });
 
-describe("the queue screen", () => {
+describe("the Work screen", () => {
   let timers: ReturnType<typeof captureTimers>;
   let fake: ReturnType<typeof fakeHistory>;
 
@@ -2671,7 +2671,7 @@ describe("the queue screen", () => {
   function loaded(client: ScriptedClient): Promise<Store> {
     client.onQueue = async () => ({ tasks: [waiting, running], holds: [], at: 1 });
     const store = new Store(client);
-    store.openQueue();
+    store.openWork();
     return until(() => store.getState().queueView?.kind === "ok", "the queue read").then(() => store);
   }
 
@@ -2679,7 +2679,7 @@ describe("the queue screen", () => {
     const client = new ScriptedClient();
     const store = await loaded(client);
     expect(client.queueRequests).toEqual([{}]);
-    expect(store.getState().queue).toBe(true);
+    expect(store.getState().work).toBe(true);
     expect(store.getState().queueView).toEqual({
       kind: "ok",
       tasks: [waiting, running],
@@ -2692,7 +2692,7 @@ describe("the queue screen", () => {
 
     store.dismissLayer();
     fake.settle(store);
-    expect(store.getState().queue).toBe(false);
+    expect(store.getState().work).toBe(false);
     expect(fake.index()).toBe(0);
   });
 
@@ -2710,7 +2710,7 @@ describe("the queue screen", () => {
         return view?.kind === "ok" && view.tasks.some((t) => t.id === outside.id);
       }, "the named task listed");
       expect(client.queueRequests).toEqual([{}, { tasks: [outside.id] }]);
-      expect(store.getState()).toMatchObject({ queue: true, focusedTask: outside.id });
+      expect(store.getState()).toMatchObject({ work: true, focusedTask: outside.id });
     });
 
     test("its focus outlives every read and re-render until the row is acted on, and closing the screen drops it", async () => {
@@ -2725,11 +2725,11 @@ describe("the queue screen", () => {
       store.openSettings();
       store.dismissLayer();
       fake.settle(store);
-      expect(store.getState()).toMatchObject({ queue: true, focusedTask: "ghost-1" });
+      expect(store.getState()).toMatchObject({ work: true, focusedTask: "ghost-1" });
 
       store.dismissLayer();
       fake.settle(store);
-      expect(store.getState()).toMatchObject({ queue: false, focusedTask: null });
+      expect(store.getState()).toMatchObject({ work: false, focusedTask: null });
     });
   });
 
@@ -2742,11 +2742,11 @@ describe("the queue screen", () => {
 
     // The verdict's queue button asks again rather than stacking an invisible layer.
     client.onQueue = async () => ({ ok: false, code: "not_ready", message: "taking over" });
-    store.openQueue();
-    expect(store.getState().queue).toBe(false);
+    store.openWork();
+    expect(store.getState().work).toBe(false);
     expect(fake.entries()).toHaveLength(1);
     // On screen, so the refusal is told — not dropped as a read nobody sees.
-    await until(() => store.getState().queueNotice !== null, "the refusal");
+    await until(() => store.getState().workNotice !== null, "the refusal");
     expect(client.queueRequests).toHaveLength(2);
   });
 
@@ -2754,7 +2754,7 @@ describe("the queue screen", () => {
     const client = new ScriptedClient();
     client.onQueue = async () => ({ ok: false, code: "not_ready", message: "taking over" });
     const store = new Store(client);
-    store.openQueue();
+    store.openWork();
     await until(() => store.getState().queueView?.kind === "failed", "the failure");
 
     const none = new ScriptedClient({ scheduler: { kind: "none" } });
@@ -2762,7 +2762,7 @@ describe("the queue screen", () => {
       throw new RequestFailure("no_leader", "no scheduler is leading");
     };
     const lone = new Store(none);
-    lone.openQueue();
+    lone.openWork();
     await until(() => lone.getState().queueView?.kind === "failed", "no leader");
     expect(lone.getState().queueView).toMatchObject({ message: expect.stringMatching(/no scheduler/iu) });
     // No fallback to listing the relay's store: nothing is asked of it.
@@ -2814,10 +2814,10 @@ describe("the queue screen", () => {
     client.onQueue = async () => ({ ok: false, code: "not_ready", message: "taking over" });
     await store.refreshQueue();
     expect(store.getState().queueView).toMatchObject({ kind: "ok" });
-    expect(store.getState().queueNotice).toContain("taking over");
+    expect(store.getState().workNotice).toContain("taking over");
     client.onQueue = async () => ({ tasks: [waiting], holds: [], at: 5 });
     await store.refreshQueue();
-    expect(store.getState().queueNotice).toBeNull();
+    expect(store.getState().workNotice).toBeNull();
   });
 
   test("dismissing the notice drops only the notice, and a later read leaves it gone", async () => {
@@ -2825,14 +2825,14 @@ describe("the queue screen", () => {
     const store = await loaded(client);
     client.onQueue = async () => ({ ok: false, code: "not_ready", message: "taking over" });
     await store.refreshQueue();
-    expect(store.getState().queueNotice).toContain("taking over");
+    expect(store.getState().workNotice).toContain("taking over");
 
-    store.dismissQueueNotice();
-    expect(store.getState().queueNotice).toBeNull();
+    store.dismissWorkNotice();
+    expect(store.getState().workNotice).toBeNull();
     expect(store.getState().queueView).toMatchObject({ kind: "ok" });
     client.onQueue = async () => ({ tasks: [waiting], holds: [], at: 5 });
     await store.refreshQueue();
-    expect(store.getState().queueNotice).toBeNull();
+    expect(store.getState().workNotice).toBeNull();
   });
 
   test("an ask made while a read is out waits for it, then reads once more: reads are single-flight", async () => {
@@ -2868,26 +2868,26 @@ describe("the queue screen", () => {
 
     client.onMarkDone = async () => ({ ok: false, code: "dispatching", message: "in flight" });
     await store.markDone("w-1");
-    expect(store.getState().queueNotice).toContain("starting");
+    expect(store.getState().workNotice).toContain("starting");
 
     client.onCancel = async () => {
       throw new RequestFailure("timeout", "cancel timed out");
     };
     await store.cancelTask("w-1");
-    expect(store.getState().queueNotice).toBe(
+    expect(store.getState().workNotice).toBe(
       "Cancel timed out — the machine may be asleep, or the request may have landed anyway. Refresh to see whether it did.",
     );
 
     client.onCancel = async () => ({ ok: false, code: "internal_error", message: "boom" });
     await store.cancelTask("w-1");
-    expect(store.getState().queueNotice).toBe(
+    expect(store.getState().workNotice).toBe(
       "The scheduler hit an error. It may have landed anyway. Refresh to see whether it did.",
     );
 
     // The next action clears the last one's notice.
     client.onCancel = async () => ({ task: { ...waiting, state: "cancelled" } });
     await store.cancelTask("w-1");
-    expect(store.getState().queueNotice).toBeNull();
+    expect(store.getState().workNotice).toBeNull();
   });
 
   test("run now asks the leader for that task and merges it as reserved; a refusal is the notice", async () => {
@@ -2901,7 +2901,7 @@ describe("the queue screen", () => {
 
     client.onRunNow = async () => ({ ok: false, code: "unplaceable", message: "held" });
     await store.runNow("w-1");
-    expect(store.getState().queueNotice).toBe(
+    expect(store.getState().workNotice).toBe(
       "Something besides the concurrency limit keeps it from every machine — see why it waits.",
     );
   });
@@ -2935,7 +2935,7 @@ describe("the queue screen", () => {
     async function withRunning(client: ScriptedClient): Promise<Store> {
       client.onQueue = async () => ({ tasks: [live], holds: [], at: 1 });
       const store = new Store(client);
-      store.openQueue();
+      store.openWork();
       await until(() => store.getState().queueView?.kind === "ok", "the queue read");
       return store;
     }
@@ -2950,7 +2950,7 @@ describe("the queue screen", () => {
       const store = await withRunning(client);
       await store.passTask("r-1");
       expect(client.passes).toEqual(["r-1"]);
-      expect(store.getState().queueNotice).toBeNull();
+      expect(store.getState().workNotice).toBeNull();
       expect(store.getState().taskAction).toBeNull();
       const view = store.getState().queueView;
       const listed = view?.kind === "ok" ? view.tasks : [];
@@ -2964,18 +2964,18 @@ describe("the queue screen", () => {
       const client = capable();
       const store = await withRunning(client);
       await store.passTask("gone");
-      expect(store.getState().queueNotice).toBe("That task is no longer listed.");
+      expect(store.getState().workNotice).toBe("That task is no longer listed.");
       const old = capable([]);
       const oldStore = await withRunning(old);
       await oldStore.passTask("r-1");
-      expect(oldStore.getState().queueNotice).toContain("No verified scheduler that can pass a task to a successor");
+      expect(oldStore.getState().workNotice).toContain("No verified scheduler that can pass a task to a successor");
       const asking = capable();
       asking.onQueue = async () => ({ tasks: [{ ...live, state: "needs-input" }], holds: [], at: 1 });
       const waitingStore = new Store(asking);
-      waitingStore.openQueue();
+      waitingStore.openWork();
       await until(() => waitingStore.getState().queueView?.kind === "ok", "the queue read");
       await waitingStore.passTask("r-1");
-      expect(waitingStore.getState().queueNotice).toContain("waiting for you");
+      expect(waitingStore.getState().workNotice).toContain("waiting for you");
       expect([client.passes, old.passes, asking.passes]).toEqual([[], [], []]);
     });
 
@@ -2984,19 +2984,19 @@ describe("the queue screen", () => {
       const store = await withRunning(client);
       client.onPass = async () => ({ ok: false, code: "dirty_worktree", message: "m" });
       await store.passTask("r-1");
-      expect(store.getState().queueNotice).toContain("uncommitted");
-      expect(store.getState().queueNotice).not.toContain("may have landed");
+      expect(store.getState().workNotice).toContain("uncommitted");
+      expect(store.getState().workNotice).not.toContain("may have landed");
       client.onPass = async () => null;
       await store.passTask("r-1");
-      expect(store.getState().queueNotice).toContain("It may have landed anyway.");
+      expect(store.getState().workNotice).toContain("It may have landed anyway.");
       client.onPass = async () => ({ ok: false, code: "too_large", message: "m" });
       await store.passTask("r-1");
-      expect(store.getState().queueNotice).toContain("It may have landed anyway.");
+      expect(store.getState().workNotice).toContain("It may have landed anyway.");
       client.onPass = async () => {
         throw new RequestFailure("timeout", "no reply");
       };
       await store.passTask("r-1");
-      expect(store.getState().queueNotice).toContain("Refresh to see whether it did.");
+      expect(store.getState().workNotice).toContain("Refresh to see whether it did.");
       expect(store.getState().taskAction).toBeNull();
     });
   });
@@ -3022,7 +3022,7 @@ describe("the queue screen", () => {
     async function withFailed(client: ScriptedClient): Promise<Store> {
       client.onQueue = async () => ({ tasks: [failed], holds: [], at: 1 });
       const store = new Store(client);
-      store.openQueue();
+      store.openWork();
       await until(() => store.getState().queueView?.kind === "ok", "the queue read");
       return store;
     }
@@ -3051,7 +3051,7 @@ describe("the queue screen", () => {
         client: "pwa",
       });
       expect(created?.state).toBe("queued");
-      expect(store.getState().queueNotice).toBeNull();
+      expect(store.getState().workNotice).toBeNull();
       expect(store.getState().taskAction).toBeNull();
       const view = store.getState().queueView;
       expect(view?.kind === "ok" ? view.tasks.map((t) => t.id) : []).toEqual([String(created?.id), "f-1"]);
@@ -3073,7 +3073,7 @@ describe("the queue screen", () => {
       };
       const open = async (client: ScriptedClient): Promise<Store> => {
         const store = new Store(client);
-        store.openQueue();
+        store.openWork();
         await until(() => store.getState().queueView?.kind === "ok", "the queue read");
         return store;
       };
@@ -3082,7 +3082,7 @@ describe("the queue screen", () => {
       const oldStore = await open(old);
       await oldStore.continueTask("f-1");
       expect(old.creates).toEqual([]);
-      expect(oldStore.getState().queueNotice).toContain("can't route on traits");
+      expect(oldStore.getState().workNotice).toContain("can't route on traits");
 
       const current = withTraits([CAPABILITIES.traits]);
       await (await open(current)).continueTask("f-1");
@@ -3094,13 +3094,13 @@ describe("the queue screen", () => {
       const store = await withFailed(client);
       client.onCreate = async () => null;
       await store.continueTask("f-1");
-      expect(store.getState().queueNotice).toContain("Couldn't read the relay's answer");
-      expect(store.getState().queueNotice).toContain("It may have landed anyway.");
+      expect(store.getState().workNotice).toContain("Couldn't read the relay's answer");
+      expect(store.getState().workNotice).toContain("It may have landed anyway.");
 
       client.onCreate = async () => ({ ok: false, code: "store_full", message: "full" });
       await store.continueTask("f-1");
-      expect(store.getState().queueNotice).not.toContain("may have landed");
-      expect(store.getState().queueNotice).toContain("full");
+      expect(store.getState().workNotice).not.toContain("may have landed");
+      expect(store.getState().workNotice).toContain("full");
       const view = store.getState().queueView;
       expect(view?.kind === "ok" && view.tasks).toEqual([failed]);
     });
@@ -3109,7 +3109,7 @@ describe("the queue screen", () => {
       const client = capable();
       const store = await withFailed(client);
       await store.continueTask("gone");
-      expect(store.getState().queueNotice).toBe("That task is no longer listed.");
+      expect(store.getState().workNotice).toBe("That task is no longer listed.");
 
       // dev-b leads and can, but the machine it ran on (dev-a) cannot.
       const detach = store.attach();
@@ -3122,7 +3122,7 @@ describe("the queue screen", () => {
       });
       await store.continueTask("f-1");
       detach();
-      expect(store.getState().queueNotice).toContain("can't continue a session yet");
+      expect(store.getState().workNotice).toContain("can't continue a session yet");
       expect(client.creates).toEqual([]);
     });
 
@@ -3139,11 +3139,11 @@ describe("the queue screen", () => {
         scheduler: { kind: "ready", deviceId: "dev-b", term: 2 },
       });
       await store.continueTask("f-1");
-      expect(store.getState().queueNotice).toContain("No verified scheduler");
+      expect(store.getState().workNotice).toContain("No verified scheduler");
       client.emit({ scheduler: { kind: "none" } });
       await store.continueTask("f-1");
       detach();
-      expect(store.getState().queueNotice).toContain("No verified scheduler");
+      expect(store.getState().workNotice).toContain("No verified scheduler");
       expect(client.creates).toEqual([]);
       expect(store.getState().taskAction).toBeNull();
     });
@@ -3158,10 +3158,10 @@ describe("the queue screen", () => {
       };
       client.onQueue = async () => ({ tasks: [failed, continuation], holds: [], at: 1 });
       const store = new Store(client);
-      store.openQueue();
+      store.openWork();
       await until(() => store.getState().queueView?.kind === "ok", "the queue read");
       await store.continueTask("f-1");
-      expect(store.getState().queueNotice).toContain("already underway");
+      expect(store.getState().workNotice).toContain("already underway");
       expect(client.creates).toEqual([]);
     });
 
@@ -3181,7 +3181,7 @@ describe("the queue screen", () => {
       async function withStuck(client: ScriptedClient, task: Task): Promise<Store> {
         client.onQueue = async () => ({ tasks: [task], holds: [], at: 1 });
         const store = new Store(client);
-        store.openQueue();
+        store.openWork();
         await until(() => store.getState().queueView?.kind === "ok", "the queue read");
         return store;
       }
@@ -3193,7 +3193,7 @@ describe("the queue screen", () => {
           continuedBy: { task: "c-0", createdAt: Date.now() - 500 },
         });
         await store.continueTask("w-1");
-        expect(store.getState().queueNotice).toBeNull();
+        expect(store.getState().workNotice).toBeNull();
         expect(client.creates).toHaveLength(1);
         const spec = client.creates[0]?.spec;
         expect(spec).toMatchObject({ mode: "continue", model: "opus", continues: { task: "c-0", at }, client: "pwa" });
@@ -3215,7 +3215,7 @@ describe("the queue screen", () => {
         const store = await withStuck(client, stuck());
         await store.continueTask("w-1");
         expect(client.creates).toEqual([]);
-        expect(store.getState().queueNotice).not.toBeNull();
+        expect(store.getState().workNotice).not.toBeNull();
       });
     });
 
@@ -3225,7 +3225,7 @@ describe("the queue screen", () => {
       await store.continueTask("f-1");
       await store.continueTask("f-1");
       expect(client.creates).toHaveLength(1);
-      expect(store.getState().queueNotice).toContain(`Already continuing as task ${client.creates[0]?.id}`);
+      expect(store.getState().workNotice).toContain(`Already continuing as task ${client.creates[0]?.id}`);
     });
   });
 
@@ -3254,7 +3254,7 @@ describe("the queue screen", () => {
 
     client.onPause = async () => ({ ok: false, code: "not_ready", message: "taking over" });
     await store.pauseQueue();
-    expect(store.getState().queueNotice).toContain("taking over");
+    expect(store.getState().workNotice).toContain("taking over");
   });
 
   test("an account's switch pauses or resumes that account, its failure on the card, not the queue's notice", async () => {
@@ -3290,7 +3290,7 @@ describe("the queue screen", () => {
     await store.setAccountOpen("acct", true);
     expect(resumed).toEqual([{ account: "acct" }]);
     expect(store.getState().accountOpen).toMatchObject({ kind: "failed", accountId: "acct" });
-    expect(store.getState().queueNotice).toBeNull();
+    expect(store.getState().workNotice).toBeNull();
   });
 
   test("setting the fleet limit shows the leader's answer at once; lifting it drops the denominator", async () => {
@@ -3299,7 +3299,7 @@ describe("the queue screen", () => {
     });
     client.onQueue = async () => ({ tasks: [], at: 1, limitsUnreadable: true });
     const store = new Store(client);
-    store.openQueue();
+    store.openWork();
     await until(() => store.getState().queueView?.kind === "ok", "the queue read");
     expect(store.getState().queueView).toMatchObject({ limitsUnreadable: true });
 
@@ -3317,7 +3317,7 @@ describe("the queue screen", () => {
 
     client.onSetLimits = async () => ({ ok: false, code: "conflict", message: "ask again" });
     await store.setFleetLimit(5);
-    expect(store.getState().queueNotice).not.toBeNull();
+    expect(store.getState().workNotice).not.toBeNull();
     expect(store.getState().queueView).not.toHaveProperty("globalMax");
   });
 
@@ -3326,7 +3326,7 @@ describe("the queue screen", () => {
     const store = await loaded(client);
     await store.setFleetLimit(3);
     expect(client.limitRequests).toEqual([]);
-    expect(store.getState().queueNotice).toContain("session limit");
+    expect(store.getState().workNotice).toContain("session limit");
   });
 
   test("a hold changing asks the preview again: at once for our own, after the quiet for a read's", async () => {
@@ -3390,7 +3390,7 @@ describe("the queue screen", () => {
     client.emit({ scheduler: { kind: "unverified", deviceId: "dev-a", term: 2 } });
     await drain();
     expect(client.queueRequests).toEqual([]);
-    expect(store.getState().queueNotice).toBeNull();
+    expect(store.getState().workNotice).toBeNull();
     client.emit({ scheduler: { kind: "ready", deviceId: "dev-a", term: 2 } });
     await until(() => client.queueRequests.length === 1, "the read under the verified term");
     detach();
@@ -3418,10 +3418,10 @@ describe("the queue screen", () => {
       throw new RequestFailure("leader_unverified", "unverified");
     };
     await store.refreshQueue(undefined, true);
-    expect(store.getState().queueNotice).toMatch(/does not open with this key/u);
+    expect(store.getState().workNotice).toMatch(/does not open with this key/u);
     client.onQueue = async () => ({ tasks: [waiting], holds: [], at: 8 });
     await store.refreshQueue(["w-1"], true);
-    expect(store.getState().queueNotice).toBeNull();
+    expect(store.getState().workNotice).toBeNull();
   });
 
   test("a nudge naming the followed task asks the leader once: the queue read it set off updates the verdict too", async () => {
@@ -3503,7 +3503,7 @@ describe("the queue screen", () => {
     const store = await loaded(client);
     client.onMarkDone = async () => ({ ok: false, code: "dispatching", message: "in flight" });
     await store.markDone("w-1");
-    expect(store.getState().queueNotice).toContain("starting");
+    expect(store.getState().workNotice).toContain("starting");
 
     const late = Promise.withResolvers<QueueReply | null>();
     client.onQueue = () => late.promise;
@@ -3512,15 +3512,15 @@ describe("the queue screen", () => {
     const person = store.refreshQueue();
     late.resolve({ tasks: [waiting], holds: [], at: 6 });
     await Promise.all([nudge, person]);
-    expect(store.getState().queueNotice).toContain("taking over");
+    expect(store.getState().workNotice).toContain("taking over");
 
     store.dismissLayer();
     await store.markDone("w-1");
     client.onQueue = async () => ({ tasks: [waiting], holds: [], at: 7 });
     await store.refreshQueue(["w-1"], true);
-    expect(store.getState().queueNotice).toContain("starting");
+    expect(store.getState().workNotice).toContain("starting");
     await store.refreshQueue();
-    expect(store.getState().queueNotice).toBeNull();
+    expect(store.getState().workNotice).toBeNull();
   });
 
   test("a read that fails with the screen closed leaves no loading view behind", async () => {
@@ -3529,11 +3529,11 @@ describe("the queue screen", () => {
       throw new RequestFailure("timeout", "queue timed out");
     };
     const store = new Store(client);
-    store.openQueue();
+    store.openWork();
     store.dismissLayer();
     fake.settle(store);
     await drain();
-    expect(store.getState().queue).toBe(false);
+    expect(store.getState().work).toBe(false);
     expect(store.getState().queueView?.kind).not.toBe("loading");
   });
 
@@ -3617,9 +3617,9 @@ describe("the queue screen", () => {
     const client = new ScriptedClient();
     client.onQueue = async () => ({ tasks: [waiting], holds: [], unreadable: [junk, old], at: 1 });
     const store = new Store(client);
-    store.openQueue();
+    store.openWork();
     await until(() => store.getState().queueView?.kind === "ok", "the queue read");
-    expect(deriveQueue(store.getState(), Date.now()).unreadable).toStartWith("2 unreadable records hold queue slots");
+    expect(deriveWork(store.getState(), Date.now()).unreadable).toStartWith("2 unreadable records hold queue slots");
 
     // One already gone by the time it is asked for is what was asked for.
     client.onDiscard = async ({ taskId }) =>
@@ -3631,23 +3631,23 @@ describe("the queue screen", () => {
       { taskId: "j-2", version: 4 },
     ]);
     expect(client.queueRequests.at(-1)).toEqual({});
-    expect(store.getState().queueNotice).toBeNull();
+    expect(store.getState().workNotice).toBeNull();
     expect(store.getState().discarding).toBe(false);
-    expect(deriveQueue(store.getState(), Date.now()).unreadable).toBeNull();
+    expect(deriveWork(store.getState(), Date.now()).unreadable).toBeNull();
   });
 
   test("a discard refused because the record changed stops there and says so; the re-read shows what is left", async () => {
     const client = new ScriptedClient();
     client.onQueue = async () => ({ tasks: [], holds: [], unreadable: [junk, old], at: 1 });
     const store = new Store(client);
-    store.openQueue();
+    store.openWork();
     await until(() => store.getState().queueView?.kind === "ok", "the queue read");
 
     client.onDiscard = async () => ({ ok: false, code: "conflict", message: "moved" });
     client.onQueue = async () => ({ tasks: [], holds: [], unreadable: [{ ...junk, version: 2 }, old], at: 2 });
     await store.discardUnreadable();
     expect(client.discards).toHaveLength(1);
-    expect(store.getState().queueNotice).toBe("The task changed while this was on its way; try again.");
+    expect(store.getState().workNotice).toBe("The task changed while this was on its way; try again.");
     expect(store.getState().queueView).toMatchObject({ unreadable: [{ taskId: "j-1", version: 2 }, old] });
   });
 
@@ -3665,9 +3665,9 @@ describe("the queue screen", () => {
     const store = await loaded(client);
     client.onQueue = async () => ({ ok: false, code: "not_ready", message: "taking over" });
     await store.refreshQueue(["w-1"], true);
-    expect(store.getState().queueNotice).toBeNull();
+    expect(store.getState().workNotice).toBeNull();
     await store.refreshQueue();
-    expect(store.getState().queueNotice).toContain("taking over");
+    expect(store.getState().workNotice).toContain("taking over");
   });
 
   test("with the screen closed a verified leader's nudge still keeps the Queue chip's attention dot current", async () => {
@@ -3677,12 +3677,12 @@ describe("the queue screen", () => {
     const store = new Store(client);
     const detach = store.attach();
     await until(() => store.getState().queueView?.kind === "ok", "the read on attach");
-    expect(store.getState().queue).toBe(false);
-    expect(deriveView(store.getState(), Date.now()).queueAttention).toBe(false);
+    expect(store.getState().work).toBe(false);
+    expect(deriveView(store.getState(), Date.now()).workAttention).toBe(false);
 
     client.onQueue = async () => ({ tasks: [stuck, running], holds: [], at: 2 });
     client.nudge({ at: 2, tasks: ["s-1"] });
-    await until(() => deriveView(store.getState(), Date.now()).queueAttention, "the dot");
+    await until(() => deriveView(store.getState(), Date.now()).workAttention, "the dot");
 
     // A failed background read says nothing on a screen nobody is looking at.
     client.onQueue = async () => {
@@ -3690,8 +3690,8 @@ describe("the queue screen", () => {
     };
     client.nudge({ at: 3 });
     await drain();
-    expect(store.getState().queueNotice).toBeNull();
-    expect(deriveView(store.getState(), Date.now()).queueAttention).toBe(true);
+    expect(store.getState().workNotice).toBeNull();
+    expect(deriveView(store.getState(), Date.now()).workAttention).toBe(true);
     detach();
   });
 
@@ -3726,7 +3726,7 @@ describe("the screen debounce's reveal", () => {
   async function open(client: ScriptedClient, tasks: readonly Task[], at: number): Promise<Store> {
     client.onQueue = async () => ({ tasks, holds: [], at });
     const store = new Store(client);
-    store.openQueue();
+    store.openWork();
     await until(() => store.getState().queueView?.kind === "ok", "the queue read");
     return store;
   }
@@ -3750,7 +3750,7 @@ describe("the screen debounce's reveal", () => {
     expect(after).toEqual(before);
     // The point of waking them: at that time the task is under Needs you, and a moment before it is not.
     const titlesAt = (now: number): string[] =>
-      deriveQueue(store.getState(), now).sections.map((section) => section.title);
+      deriveWork(store.getState(), now).sections.map((section) => section.title);
     expect(titlesAt(Date.now() + delay - 1_000)).toEqual(["Running"]);
     expect(titlesAt(Date.now() + delay)).toEqual(["Needs you"]);
   });
@@ -4155,13 +4155,13 @@ describe("authoring a task from the auto form", () => {
   test("following up from the queue closes it and its verdict, and lands on the auto form waiting on that task", async () => {
     const client = new ScriptedClient();
     const { store, created } = await followedAndListed(client);
-    expect(store.getState().queue).toBe(true);
+    expect(store.getState().work).toBe(true);
     expect(fake.index()).toBe(2);
 
     store.followUp("base");
     fake.settle(store);
     expect(fake.index()).toBe(0);
-    expect(store.getState()).toMatchObject({ queue: false, verdict: null, queueNotice: null });
+    expect(store.getState()).toMatchObject({ work: false, verdict: null, workNotice: null });
     expect(store.getState().form).toMatchObject({ after: [{ task: "base", after: "opened" }] });
     expect(created.id).not.toBe("base");
   });
@@ -4995,7 +4995,7 @@ describe("a closed machine's drain reads", () => {
   });
 });
 
-describe("the Queue screen's session reads", () => {
+describe("the Work screen's session reads", () => {
   let fake: ReturnType<typeof fakeHistory>;
   let restoreClock: () => void = () => {};
 
@@ -5039,7 +5039,7 @@ describe("the Queue screen's session reads", () => {
     await drain();
     expect(asked(client, "dev-b")).toBe(before.b);
 
-    store.openQueue();
+    store.openWork();
     await drain();
     expect(asked(client, "dev-a")).toBe(before.a + 1);
     expect(asked(client, "dev-b")).toBe(before.b + 1);
@@ -5054,7 +5054,7 @@ describe("the Queue screen's session reads", () => {
     const detach = store.attach();
     await drain();
     const { advance, timers } = fakeClock();
-    store.openQueue();
+    store.openWork();
     await drain();
     const base = asked(client, "dev-b");
 
@@ -5108,7 +5108,7 @@ describe("the Queue screen's session reads", () => {
     const detach = store.attach();
     await drain();
     const { advance } = fakeClock();
-    store.openQueue();
+    store.openWork();
     await drain();
     const base = { b: asked(client, "dev-b"), c: asked(client, "dev-c") };
 
@@ -5130,7 +5130,7 @@ describe("the Queue screen's session reads", () => {
     const detach = store.attach();
     await drain();
     const { advance, timers } = fakeClock();
-    store.openQueue();
+    store.openWork();
     await drain();
     const base = asked(client, "dev-b");
     advance(4_000);
@@ -5150,7 +5150,7 @@ describe("the Queue screen's session reads", () => {
     const detach = store.attach();
     await drain();
     await store.closeSession("dev-c", "%1");
-    expect(store.getState().queueNotice).toBe("That session's machine isn't connected");
+    expect(store.getState().workNotice).toBe("That session's machine isn't connected");
     expect(asked(client, "dev-c")).toBe(0);
     detach();
   });
@@ -5208,7 +5208,7 @@ describe("the Queue screen's session reads", () => {
     const detach = store.attach();
     await drain();
     const { advance } = fakeClock();
-    store.openQueue();
+    store.openWork();
     await drain();
     const base = asked(client, "dev-b");
     advance(11_000);
@@ -5593,7 +5593,7 @@ describe("history sources", () => {
   });
 });
 
-// DESIGN.md, Archivist, A34, A35, A36g–A36j: the Queue screen's Older section, read page by page from the archive.
+// DESIGN.md, Archivist, A34, A35, A36g–A36j: the Work screen's Older section, read page by page from the archive.
 describe("task history", () => {
   let fake: ReturnType<typeof fakeHistory>;
 
@@ -5621,7 +5621,7 @@ describe("task history", () => {
     const store = new Store(client);
     const detach = store.attach();
     try {
-      store.openQueue();
+      store.openWork();
       store.toggleOlder();
       // A negative assertion: a non-event cannot be polled.
       await Bun.sleep(20);
@@ -5645,7 +5645,7 @@ describe("task history", () => {
     const store = new Store(client);
     const detach = store.attach();
     try {
-      store.openQueue();
+      store.openWork();
       // A negative assertion: a non-event cannot be polled.
       await Bun.sleep(20);
       expect(client.archiveTaskAsks).toEqual([]);
@@ -5675,7 +5675,7 @@ describe("task history", () => {
     const store = new Store(client);
     const detach = store.attach();
     try {
-      store.openQueue();
+      store.openWork();
       store.toggleOlder();
       await pollUntil(() => client.archiveTaskAsks.length === 1, "page one");
       store.openOlderSheet("outcome");
@@ -5683,7 +5683,7 @@ describe("task history", () => {
       store.pickOlder({ outcome: "failed" });
       fake.settle(store);
       expect(store.getState().older.sheet).toBeNull();
-      expect(store.getState().queue).toBe(true);
+      expect(store.getState().work).toBe(true);
       await pollUntil(() => client.archiveTaskAsks.length === 2, "the filtered read");
       expect(client.archiveTaskAsks[1]).toEqual({ limit: 20, outcome: "failed" });
 
@@ -5717,7 +5717,7 @@ describe("task history", () => {
       return list === null || list.kind === "failed" ? list : list.machines;
     };
     try {
-      store.openQueue();
+      store.openWork();
       store.toggleOlder();
       await pollUntil(() => store.getState().older.list?.kind === "ok", "page one");
       store.pickOlder({ outcome: "failed" });
@@ -5737,7 +5737,7 @@ describe("task history", () => {
     const store = new Store(client);
     const detach = store.attach();
     try {
-      store.openQueue();
+      store.openWork();
       store.toggleOlder();
       await pollUntil(() => client.archiveTaskAsks.length === 1, "page one");
       store.searchOlder("de");
@@ -5772,7 +5772,7 @@ describe("task history", () => {
     const store = new Store(client);
     const detach = store.attach();
     try {
-      store.openQueue();
+      store.openWork();
       await pollUntil(() => store.getState().queueView?.kind === "ok", "the live queue");
       store.toggleOlder();
       await pollUntil(() => {
@@ -5792,7 +5792,7 @@ describe("task history", () => {
     const store = new Store(client);
     const detach = store.attach();
     try {
-      store.openQueue();
+      store.openWork();
       store.toggleOlder();
       await pollUntil(() => store.getState().older.list?.kind === "failed", "the failure");
       expect(store.getState().older.list).toEqual({
@@ -5834,7 +5834,7 @@ describe("task history", () => {
     const store = new Store(client);
     const detach = store.attach();
     try {
-      store.openQueue();
+      store.openWork();
       store.toggleOlder();
       await pollUntil(() => store.getState().older.list?.kind === "ok", "page one");
       store.openOlderSheet("dates");
@@ -5842,7 +5842,7 @@ describe("task history", () => {
       client.emit({ archivist: archivistEntry("arch-1", false) });
       fake.settle(store);
       expect(store.getState().older).toMatchObject({ open: false, list: null, sheet: null });
-      expect(store.getState().queue).toBe(true);
+      expect(store.getState().work).toBe(true);
 
       client.emit({ archivist: archivistEntry("arch-1") });
       // A negative assertion: a non-event cannot be polled.
@@ -5854,18 +5854,18 @@ describe("task history", () => {
     }
   });
 
-  test("closing the Queue screen closes Older", async () => {
+  test("closing the Work screen closes Older", async () => {
     fake = fakeHistory();
     const client = new ScriptedClient(ONLINE);
     const store = new Store(client);
     const detach = store.attach();
     try {
-      store.openQueue();
+      store.openWork();
       store.toggleOlder();
       await pollUntil(() => store.getState().older.list?.kind === "ok", "page one");
       store.dismissLayer();
       fake.settle(store);
-      expect(store.getState().queue).toBe(false);
+      expect(store.getState().work).toBe(false);
       expect(store.getState().older).toMatchObject({ open: false, list: null });
     } finally {
       detach();
@@ -5884,7 +5884,7 @@ describe("task history", () => {
     const store = new Store(client);
     const detach = store.attach();
     try {
-      store.openQueue();
+      store.openWork();
       store.toggleOlder();
       await pollUntil(() => held.length === 1, "page one");
       store.pickOlder({ outcome: "failed" });
@@ -5907,7 +5907,7 @@ describe("task history", () => {
     const store = new Store(client);
     const detach = store.attach();
     try {
-      store.openQueue();
+      store.openWork();
       store.toggleOlder();
       await pollUntil(() => store.getState().older.list?.kind === "ok", "page one");
       client.emit({ archivist: archivistEntry("arch-2") });
@@ -5924,7 +5924,7 @@ describe("task history", () => {
     const store = new Store(client);
     const detach = store.attach();
     try {
-      store.openQueue();
+      store.openWork();
       store.toggleOlder();
       await pollUntil(() => store.getState().older.list?.kind === "ok", "page one");
       client.emit({ status: "retrying" });
@@ -5945,7 +5945,7 @@ describe("task history", () => {
     const store = new Store(client);
     const detach = store.attach();
     try {
-      store.openQueue();
+      store.openWork();
       store.toggleOlder();
       await pollUntil(() => client.archiveTaskAsks.length === 1, "page one");
       store.searchOlder("fix");
@@ -5965,7 +5965,7 @@ describe("task history", () => {
     const store = new Store(client);
     const detach = store.attach();
     try {
-      store.openQueue();
+      store.openWork();
       store.toggleOlder();
       await pollUntil(() => client.archiveTaskAsks.length === 1, "page one");
       store.searchOlder("deploy");
@@ -5994,7 +5994,7 @@ describe("task history", () => {
     const store = new Store(client);
     const detach = store.attach();
     try {
-      store.openQueue();
+      store.openWork();
       await pollUntil(() => store.getState().queueView?.kind === "ok", "the live queue");
       store.toggleOlder();
       await pollUntil(() => {
@@ -6031,7 +6031,7 @@ describe("task history", () => {
     const store = new Store(client);
     const detach = store.attach();
     try {
-      store.openQueue();
+      store.openWork();
       await pollUntil(() => store.getState().queueView?.kind === "ok", "the live queue");
       store.toggleOlder();
       await pollUntil(() => store.getState().older.list?.kind === "ok", "the capped read");

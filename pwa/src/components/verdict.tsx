@@ -139,8 +139,8 @@ export function VerdictView(props: {
   /** Account aliases, for the queued verdict's pin line. */
   aliases: Readonly<Record<string, string>>;
   now: number;
-  /** The queued verdict's way to the Queue screen; absent where the queue is already on screen (wide). */
-  onQueue?: () => void;
+  /** The queued verdict's way to the Work screen; absent where the queue is already on screen (wide). */
+  onWork?: () => void;
   /** `deriveAutoAvailability`'s note: set while no verified scheduler would read a queued task. */
   waitingNote?: string | null;
   /** Why a Start now's `run-now` didn't place it; shown only on the verdict for that task. */
@@ -205,8 +205,8 @@ export function VerdictView(props: {
           <button ref={primaryRef} type="button" className="primary" onClick={onPrimary}>
             {content.primary.label}
           </button>
-          {verdict.kind === "queued" && props.onQueue !== undefined && (
-            <button type="button" className="quiet" onClick={props.onQueue}>
+          {verdict.kind === "queued" && props.onWork !== undefined && (
+            <button type="button" className="quiet" onClick={props.onWork}>
               See it on Work
             </button>
           )}

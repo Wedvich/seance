@@ -11624,7 +11624,7 @@ as the default.
   breakpoint Prompt, Queue and Fleet are peers under one fixed header that `app.tsx` renders outside
   the keyed screen body, so the pill never moves or re-mounts and any screen is two taps from any other;
   Queue and Fleet have no back button. Its left holds the screen's title block (`PromptHeading`,
-  `QueueHeading`, `FleetHeading`, which the desk's column headers render too); its right the pill
+  `WorkHeading`, `FleetHeading`, which the desk's column headers render too); its right the pill
   alone (the Queue's ↻ and the placement preview's went 2026-11-17: never used, since both re-read on their
   own). The raised face is a hamburger opening Prompt, Queue,
   Fleet and Settings, each with a feather-weight icon (pen, list, server, the cog); the current
@@ -12026,7 +12026,7 @@ as the default.
   each connected machine when it opens and, while it shows, on each `MachineStatus.sg` change for a machine advertising
   `CAPABILITIES.sessionLive` (else on the `sess` counts, the drain row's key), spaced at most once per ten seconds per
   machine with a trailing read, only while the document is visible; an asleep or offline machine keeps its last read.
-  Join (`deriveQueue`, `pwa/src/queue-view.ts`): a session whose `taskId` the queue lists folds into that task's row
+  Join (`deriveWork`, `pwa/src/work-view.ts`): a session whose `taskId` the queue lists folds into that task's row
   (its pane, Close, tags); one the capped list leaves out is a session row marked "Task not listed" (shown only once a
   list was read, since before one every tasked session would read unlisted; a failed queue's reason stays shown beside
   session rows), a second session
@@ -12042,10 +12042,17 @@ as the default.
   clock), oldest first, no `live` last. The summary's "N/max running" follows the leader's slot accounting and counts
   session rows apart ("· 2 sessions"), never against the cap. Close is on a tasked row too, after Cancel, asking twice:
   a direct request to the machine, so it works while no leader leads; the task ends with its session, not as a cancel.
-  The rename changed words only: `Screen` stays `"queue"` in code and history state, so deep links and persisted state
-  are unchanged, and the composer's Queue button (it queues a task) keeps its name. `live` reaches no log, audit line
+  The rename changed words only at first: `Screen` stayed `"queue"` in code until 2026-12-02 (below). The composer's
+  Queue button (it queues a task) keeps its name. `live` reaches no log, audit line
   or push, and Close is the existing owner despawn: no new act. No push alert for an untasked session waiting on you
   (WS5), and `live` stays off MCP (WS6). What follows describes the task rows.
+- **The Work screen is `work` in code too** (2026-12-02, TAXONOMY.md). "Queue" means the leader's list of tasks, so a
+  screen that also lists sessions under that name read as two things. `Screen` key and `AppState.work`, `WorkScreen`,
+  `work.tsx`, `work-view.ts`, `deriveWork`, `openWork`, `WorkRow`, `WorkCard` and the `work-*` classes follow the
+  word. Nothing persisted or linked carried the key (no `?screen=` link opens it, and history entries hold layer
+  depths, not screens), so no old value needs accepting. What names the leader's queue keeps "queue": `QueueState`,
+  `refreshQueue`, Pause queue, the composer's Queue button. Entries recording history before the rename keep the old
+  name.
 - **The Queue screen** (M3 item 6) is the app's view of the relay's queue, opened from the
   phone's header menu (an attention dot on it while a task is escalated). It reads `queue` from the leader
   and so shows nothing while none leads — it says why ("No scheduler is leading right now") and
@@ -12072,7 +12079,7 @@ as the default.
   to use Bash on …", "It's waiting for input on …"; an escalated row's body "May be waiting for
   permission to use Bash since …". Tasks group by what each needs from
   the owner: Needs you (escalated first, then `needs-input`, then `lost`), Running, Idle, Waiting,
-  Asleep (collapsed; below), Awaiting merge, Finished, in the leader's order within each (`queue-view.ts`), except Waiting, oldest first (FIFO, as the scheduler routes ready tasks; batch grouping and blocked tasks are not reflected); while the archivist is connected, Finished continues into a collapsed Older section read from the archive (Archivist, "The PWA's task history"). Idle holds the
+  Asleep (collapsed; below), Awaiting merge, Finished, in the leader's order within each (`work-view.ts`), except Waiting, oldest first (FIFO, as the scheduler routes ready tasks; batch grouping and blocked tasks are not reflected); while the archivist is connected, Finished continues into a collapsed Older section read from the archive (Archivist, "The PWA's task history"). Idle holds the
   `running` tasks the reply's `idle` lists (an entry for a task no longer running is ignored, so an
   action's own reply wins), each saying "Idle at its prompt since … — its slot is free", or, when
   its entry carries the turn's note (Session events, "Settings hooks"), "Idle, waiting on its
@@ -12086,7 +12093,7 @@ as the default.
   newest not read closed, "Several PRs") carries it as a chip linking out, leading the card's action row, `#123` where the URL names a
   number (GitHub's `/pull/`, GitLab's `/merge_requests/`), else `PR`; the URL is safe as an href
   because the parser admits only `https:`. Beside the chip the card shows one action inline, the
-  likeliest next step (`primaryAction` in `queue-view.ts`): **Continue**, else **Start now**, else
+  likeliest next step (`primaryAction` in `work-view.ts`): **Continue**, else **Start now**, else
   none; Follow up, Mark done and Cancel are never inline (2026-10-27) — Follow up starts another
   task rather than acting on this one, so it lives only in the menu. Every action the card allows sits
   behind a ⋯ in its head (the shared `Menu`, `menu.tsx`), the inline one included: Follow up (a right arrow), Start now,
@@ -12107,10 +12114,10 @@ as the default.
   has finished, `done` included): the form takes that task as its After edge at `opened`. See
   "Authoring from the auto form" below. A `ready` card whose latest decision turned some
   candidate down for `cap_reached` alone carries **Start now** inline too, single-tap (`heldByCapsOnly` in
-  `queue-view.ts`) while the verified leader advertises `runNow`; it sends `run-now` and merges
+  `work-view.ts`) while the verified leader advertises `runNow`; it sends `run-now` and merges
   the reply, the task as reserved. The leader routes again on the tap, so a stale card costs a
   refusal (its notice), never a placement the cap-free route would not make.
-  Every waiting card (`queued`, `blocked`, `ready`) also has **Start now** in its ⋯ menu, always shown (`QueueRow.startNow`),
+  Every waiting card (`queued`, `blocked`, `ready`) also has **Start now** in its ⋯ menu, always shown (`WorkRow.startNow`),
   worded and greyed by the Spawn screen's rules (`decisionStartNowItem` over the task's latest decision: greyed only when
   the decision has no winner and no candidate held by the caps alone — or by the caps and the whole-queue pause alone, under a leader advertising `runNowPaused` — or the leader lacks `runNow`). A `queued` or `blocked` one is
   greyed too, its line saying why ("Waiting for the scheduler", "Waiting on the tasks it depends on"): `run-now` takes only
@@ -12132,7 +12139,7 @@ as the default.
   writing, since either may have changed since the card was drawn, then writes the continuation spec with
   `client: "pwa"` through `createTask`, merged into the list as any enqueue is; a refused gate or offer or
   a store answer becomes the screen's notice. On an `awaiting-merge` card whose PR is blocked (2026-11-12,
-  "Continuing a session", "Blocked PR") the same button is the card's primary one (`QueueRow.inlinePrimary`),
+  "Continuing a session", "Blocked PR") the same button is the card's primary one (`WorkRow.inlinePrimary`),
   the tap passes the offer the clock (skew-corrected) and `deriveContinueHandoffAvailability`, and the spec
   is `offeredSpec`: the offer's session and brief, not the failed rules'. The continuation's card
   reads "Continues <old title>", falling back to "task <id prefix>". A `not_continuable` failure
@@ -12164,7 +12171,7 @@ as the default.
   "ASLEEP · 3" until tapped (in-memory state per mount, never stored: closed on each open on a phone, where the screen remounts; kept for the page's life on desktop, where the queue column stays mounted), ordered
   `needs-input`, then `running`/`reserved`, then `lost`: Needs you holds only what can be acted on
   now (amended 2026-10-26, after use). The summary's running count and the attention dot (both
-  `queueAttention` and the screen's) skip asleep tasks; row dots are unchanged, and `get_queue` marks them `away` (or `idle`, for a released session) without moving them.
+  `workAttention` and the screen's) skip asleep tasks; row dots are unchanged, and `get_queue` marks them `away` (or `idle`, for a released session) without moving them.
   Rejected: keeping them in Needs you ranked after live ones (built in #316) — a row on a sleeping
   machine still read as something to answer now, which it is not; the section moving rows as a
   lid opens was the cost #316 weighed, and collapsed it moves little the eye was on. Also rejected: a new task
@@ -16327,7 +16334,7 @@ that never acts"); its seat on the relay is Scheduler, "Leadership" ("The archiv
   other task titled from the live queue or the Older rows read, else its short id. A task that ran
   stacked (`Task.stack`; Scheduler, "Stacking") reads "Stacked on …", or "Started from the default branch:
   … had merged" / "… left nothing to stack on", titled the same way, on live and archived cards alike
-  (`stackedOnLine`, `pwa/src/queue-view.ts`); a task not yet dispatched has no stack, and its "After …" line
+  (`stackedOnLine`, `pwa/src/work-view.ts`); a task not yet dispatched has no stack, and its "After …" line
   says what it waits on. The line
   reveals the other card on tap when it is an Older row shown or a live task, opening a collapsed
   Asleep section first; live cards keep these lines as plain text, since their view cannot see
