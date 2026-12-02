@@ -987,7 +987,7 @@ export const START_POLL_MS = 2_000;
 export const START_POLLS = 15;
 
 /**
- * The Spawn screen's Start now for `spawn_session start` / `seance spawn --start`: the task just
+ * The Prompt screen's Start now for `spawn_session start` / `seance spawn --start`: the task just
  * created waits for the leader to admit it (`run-now` before `ready` is refused `not_waiting`),
  * so this reads the queue until it is `ready`, then sends `run-now` once. A task a pass placed
  * meanwhile needs nothing; a spent budget leaves it queued, which the answer says. Always `ok`:

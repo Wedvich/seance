@@ -1597,7 +1597,7 @@ of M4 has landed.
   - _Decided, Start now skips it (owner):_ `run-now` (`RouteInput.runNow`) leaves out the not-before
     check as it leaves out the cap and the whole-queue pause. It is one-shot like the rest: nothing is
     written to the record, so a takeover between the route and the write leaves the task waiting for
-    its time, and a person can tap again. The Spawn screen's Start now, `start_task`, `seance start`,
+    its time, and a person can tap again. The Prompt screen's Start now, `start_task`, `seance start`,
     `spawn_session`'s `start` and `seance spawn --start` all get it through that same op. A spawn
     asking for both `start` and a not-before time is refused by the client as contradictory.
   - _Decided, amendable (owner):_ `amend` gains `notBefore`, to set, move or clear (`null`) it. This
@@ -1617,7 +1617,7 @@ of M4 has landed.
       same flags, plus `--not-before none` to clear. The spawn's confirmation line repeats the
       resolved local time. The CLI has no queue listing to show it in.
     - Broker: a keyless enqueue and amend carry the field like any other spec field.
-    - PWA: the Spawn form gets an optional **Not before** control: quick choices (in 1 h, in 2 h,
+    - PWA: the Prompt form gets an optional **Not before** control: quick choices (in 1 h, in 2 h,
       tonight, tomorrow morning) and a date-time picker, showing the resolved local time under it. The
       Work screen shows a deferred task as waiting with "until Tue 18 Nov, 21:30" in the viewer's
       local time, in the tile and the task view. That visibility is the owner's condition for having no

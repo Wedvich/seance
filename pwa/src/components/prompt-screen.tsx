@@ -68,7 +68,7 @@ const WHEN_LABELS: Record<DepAfter, string> = { opened: "Opened", merged: "Merge
  * particular it, not a component, owns the history push each layer needs to
  * keep Android back symmetrical.
  */
-export interface SpawnActions {
+export interface PromptActions {
   readonly setPrompt: (prompt: string) => void;
   readonly clearPrompt: () => void;
   readonly undoClear: () => void;
@@ -481,7 +481,7 @@ function PromptAction(props: {
 }
 
 function ActiveSheet(props: {
-  actions: SpawnActions;
+  actions: PromptActions;
   view: ViewModel;
   kind: SheetKind;
   agent: FormAgent;
@@ -684,7 +684,7 @@ function ActiveSheet(props: {
 }
 
 function RefSheet(props: {
-  actions: SpawnActions;
+  actions: PromptActions;
   view: ViewModel;
   closing: boolean;
   onExited: () => void;
@@ -739,7 +739,7 @@ function localInputValue(at: number): string {
 }
 
 function NotBeforeSheet(props: {
-  actions: SpawnActions;
+  actions: PromptActions;
   view: ViewModel;
   choice: NotBeforeChoice | null;
   closing: boolean;
@@ -798,9 +798,9 @@ function RescanIcon(): JSX.Element {
   );
 }
 
-/** The filter text is component state; every open remounts the sheet (keyed by SpawnScreen), so it starts empty. */
+/** The filter text is component state; every open remounts the sheet (keyed by PromptScreen), so it starts empty. */
 function RepoSheet(props: {
-  actions: SpawnActions;
+  actions: PromptActions;
   view: ViewModel;
   worktree: boolean;
   closing: boolean;
@@ -868,7 +868,7 @@ function RepoSheet(props: {
  * stays selectable so it can be changed back.
  */
 function AfterSheet(props: {
-  actions: SpawnActions;
+  actions: PromptActions;
   view: ViewModel;
   sheet: AfterSheetView;
   until: TaskUntil;
@@ -1096,8 +1096,8 @@ export function PromptHeading(props: { meta: string }): JSX.Element {
   );
 }
 
-export function SpawnScreen(props: {
-  actions: SpawnActions;
+export function PromptScreen(props: {
+  actions: PromptActions;
   view: ViewModel;
   form: PersistedForm;
   autonomy: AutonomyLevel;

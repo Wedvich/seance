@@ -6,7 +6,7 @@ Spawn new Claude Code sessions on any of your machines, from your phone.
 
 <p align="center">
   <img src="docs/images/spawn-form.png" width="320"
-       alt="The Séance spawn form on a phone: a prompt, pickers for machine, repository, model and effort, a fresh-worktree toggle, and a Start button">
+       alt="The Séance prompt form on a phone: a prompt, pickers for machine, repository, model and effort, a fresh-worktree toggle, and a Start button">
 </p>
 
 - **Starts sessions — doesn't just continue them.** Claude Code Remote Control
@@ -48,7 +48,7 @@ including what this deliberately does not defend against.
 | --------- | ------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `relay/`  | Cloudflare Worker + Durable Object                                       | Routes opaque encrypted blobs phone↔daemon, persists the machine registry (presence = discovery) and the scheduler's sealed queue                                                                      |
 | `daemon/` | Each dev machine (Bun; launchd on macOS, systemd user unit on Linux/WSL) | Holds WebSocket to relay, scans repo roots, spawns `claude` in a named tmux session, reports load and quota every 30s and keeps its history; `seance mcp` serves the same reach to a local Claude Code |
-| `pwa/`    | Cloudflare Worker (static assets)                                        | Spawn form, machine and repo pickers, spawn verdicts, per-machine counts of running sessions; a Fleet screen with load, quota and history                                                              |
+| `pwa/`    | Cloudflare Worker (static assets)                                        | Prompt form, machine and repo pickers, spawn verdicts, per-machine counts of running sessions; a Fleet screen with load, quota and history                                                             |
 
 See [DESIGN.md](DESIGN.md) for the full architecture and every decision with
 its rationale.

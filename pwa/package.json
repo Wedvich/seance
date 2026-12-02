@@ -2,7 +2,7 @@
   "name": "@seance/pwa",
   "version": "0.0.0",
   "private": true,
-  "description": "Cloudflare Workers app — machine list, repo picker, spawn form, spawn verdict",
+  "description": "Cloudflare Workers app — machine list, repo picker, prompt form, spawn verdict",
   "license": "MIT",
   "type": "module",
   "scripts": {

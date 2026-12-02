@@ -46,7 +46,7 @@ is a bug, not a matter of style.
 | Tag                           | `tags`                                                                     | A namespaced label on a task or session (`owner.*`, `self.*`, `creator.*`)                                            | The UI says "Label…" (see **Open**)                                                     |
 | Mod                           | `claude-mods/`, `seance mod`                                               | A Claude Code plugin Séance installs (inbox, session-events)                                                          | "Plugin" is Claude Code's word for the format                                           |
 | Adapter                       | `adapter-*.ts`, `seance adapter`                                           | A process bridging an outside tool into session messages                                                              | Not ports-and-adapters (`leader-adapters.ts`, see **Open**)                             |
-| Prompt screen                 | `Screen` `"prompt"`                                                        | Where a task is written and queued                                                                                    | See **Open**: code says `SpawnScreen`                                                   |
+| Prompt screen                 | `Screen` `"prompt"`, `PromptScreen`, `prompt-screen.tsx`                   | Where a task is written and queued                                                                                    | Not the Spawn screen or spawn form (retired): "spawn" is a daemon starting a session    |
 | Work screen                   | `Screen` `"work"`, `WorkScreen`, `work-view.ts`, `WorkCard`                | Tasks and live sessions, by state (docs/work.md)                                                                      | Not "Queue screen" (retired)                                                            |
 | Fleet screen                  | `Screen` `"fleet"`, `FleetScreen`, `fleet-view.ts`                         | Machines, accounts and the archivist, with load, quota and history                                                    | Not "Machines" (retired)                                                                |
 | Machine card                  | `MachineCard`                                                              | One machine's card on the Fleet screen: gauges, sign-in rows, sessions, custodian                                     |                                                                                         |
@@ -77,7 +77,6 @@ current spelling and don't add a third.
 
 | Clash                         | Where                                                                                                                       | Candidate                                                      |
 | ----------------------------- | --------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
-| Prompt vs Spawn               | Menu "Prompt", `SpawnScreen` / `spawn-screen.tsx`, docs "Spawn screen", "spawn form"                                        | One name, in code and docs                                     |
 | Two `Fleet` interfaces        | `scheduler/src/ports.ts` (the scheduler's machines), `daemon/src/fleet.ts` (a CLI/MCP connection lease)                     | Rename the lease                                               |
 | Seat, three ways              | Claude Team seat tier (`seatTier`, `seats`), the custodian's seat, the archivist's relay seat                               | Keep the tier; rename the other two                            |
 | Open for work, two mechanisms | Machine `availability` vs account `pause`/`hold`; "Closed to new work until its quota resets" is a quota hold               | One name for the account's close, distinct from the quota hold |
@@ -94,23 +93,28 @@ current spelling and don't add a third.
 Old names a test refuses outside DESIGN.md (which keeps history) and this file. `Pattern` is matched
 literally, case-sensitive.
 
-| Retired         | Use          | Since      | Pattern                |
-| --------------- | ------------ | ---------- | ---------------------- |
-| Machines screen | Fleet screen | 2026-12-02 | `Machines screen`      |
-| Machines card   | machine card | 2026-12-02 | `Machines card`        |
-| Machines row    | machine card | 2026-12-02 | `Machines row`         |
-| machines screen | Fleet screen | 2026-12-02 | `machines screen`      |
-| MachinesScreen  | FleetScreen  | 2026-12-02 | `MachinesScreen`       |
-| MachinesView    | FleetView    | 2026-12-02 | `MachinesView`         |
-| machines-view   | fleet-view   | 2026-12-02 | `machines-view`        |
-| openMachines    | openFleet    | 2026-12-02 | `openMachines`         |
-| Queue screen    | Work screen  | 2026-12-02 | `Queue screen`         |
-| queue screen    | Work screen  | 2026-12-02 | `queue screen`         |
-| Queue card      | Work card    | 2026-12-02 | `Queue card`           |
-| QueueScreen     | WorkScreen   | 2026-12-02 | `QueueScreen`          |
-| QueueRow        | WorkRow      | 2026-12-02 | `QueueRow`             |
-| QueueCard       | WorkCard     | 2026-12-02 | `QueueCard`            |
-| deriveQueue     | deriveWork   | 2026-12-02 | `deriveQueue`          |
-| openQueue       | openWork     | 2026-12-02 | `openQueue`            |
-| queue-view      | work-view    | 2026-12-02 | `queue-view`           |
-| queue.tsx       | work.tsx     | 2026-12-02 | `components/queue.tsx` |
+| Retired         | Use           | Since      | Pattern                |
+| --------------- | ------------- | ---------- | ---------------------- |
+| Machines screen | Fleet screen  | 2026-12-02 | `Machines screen`      |
+| Machines card   | machine card  | 2026-12-02 | `Machines card`        |
+| Machines row    | machine card  | 2026-12-02 | `Machines row`         |
+| machines screen | Fleet screen  | 2026-12-02 | `machines screen`      |
+| MachinesScreen  | FleetScreen   | 2026-12-02 | `MachinesScreen`       |
+| MachinesView    | FleetView     | 2026-12-02 | `MachinesView`         |
+| machines-view   | fleet-view    | 2026-12-02 | `machines-view`        |
+| openMachines    | openFleet     | 2026-12-02 | `openMachines`         |
+| Queue screen    | Work screen   | 2026-12-02 | `Queue screen`         |
+| queue screen    | Work screen   | 2026-12-02 | `queue screen`         |
+| Queue card      | Work card     | 2026-12-02 | `Queue card`           |
+| QueueScreen     | WorkScreen    | 2026-12-02 | `QueueScreen`          |
+| QueueRow        | WorkRow       | 2026-12-02 | `QueueRow`             |
+| QueueCard       | WorkCard      | 2026-12-02 | `QueueCard`            |
+| deriveQueue     | deriveWork    | 2026-12-02 | `deriveQueue`          |
+| openQueue       | openWork      | 2026-12-02 | `openQueue`            |
+| queue-view      | work-view     | 2026-12-02 | `queue-view`           |
+| queue.tsx       | work.tsx      | 2026-12-02 | `components/queue.tsx` |
+| Spawn screen    | Prompt screen | 2026-12-02 | `Spawn screen`         |
+| spawn screen    | Prompt screen | 2026-12-02 | `spawn screen`         |
+| SpawnScreen     | PromptScreen  | 2026-12-02 | `SpawnScreen`          |
+| spawn-screen    | prompt-screen | 2026-12-02 | `spawn-screen`         |
+| SpawnActions    | PromptActions | 2026-12-02 | `SpawnActions`         |

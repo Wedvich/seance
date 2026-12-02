@@ -928,7 +928,7 @@ interface StatusHit {
 
 /**
  * Transport half of the app: one socket, envelope seal/open, and request
- * correlation. Deliberately knows nothing about the spawn form — that keeps it
+ * correlation. Deliberately knows nothing about the prompt form — that keeps it
  * testable against the real relay with no DOM in sight.
  */
 export class RelayClient {

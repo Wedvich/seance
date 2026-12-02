@@ -5,7 +5,7 @@ import { FleetHeading, FleetScreen } from "./components/fleet.tsx";
 import { WorkHeading, WorkScreen, type OlderActions } from "./components/work.tsx";
 import { RelaySettings } from "./components/relay-dot.tsx";
 import { Settings } from "./components/settings.tsx";
-import { PromptHeading, SpawnScreen, type SpawnActions } from "./components/spawn-screen.tsx";
+import { PromptHeading, PromptScreen, type PromptActions } from "./components/prompt-screen.tsx";
 import { VerdictView } from "./components/verdict.tsx";
 import type { PushClient } from "./push.ts";
 import { readRelayUrl } from "./relay/keys.ts";
@@ -22,7 +22,7 @@ export function App(props: { store: Store; push: PushClient }): JSX.Element {
   const { store, push } = props;
   const state = useStoreState(store);
   const { screen, settings: settingsOpen } = screenKey(state);
-  const actions = useSpawnActions(store);
+  const actions = usePromptActions(store);
   const olderActions = useOlderActions(store);
   const wide = useWide(store);
   // Here, not in the store: the header's count and the Work screen's banner both open it, and it holds nothing to keep.
@@ -63,7 +63,7 @@ export function App(props: { store: Store; push: PushClient }): JSX.Element {
         onBack={() => store.dismissLayer()}
       />
     ) : (
-      <SpawnScreen
+      <PromptScreen
         actions={actions}
         view={view}
         form={state.form}
@@ -339,7 +339,7 @@ function SettingsDialog(props: { wide: boolean; onDismiss: () => void; children:
  * screen's props stay referentially stable across the renders every keystroke
  * causes.
  */
-function useSpawnActions(store: Store): SpawnActions {
+function usePromptActions(store: Store): PromptActions {
   return useMemo(
     () => ({
       setPrompt: (prompt) => store.setPrompt(prompt),
@@ -375,7 +375,7 @@ function useSpawnActions(store: Store): SpawnActions {
   );
 }
 
-/** The Work screen's Older acts, wrapped and memoized as `useSpawnActions` is. */
+/** The Work screen's Older acts, wrapped and memoized as `usePromptActions` is. */
 function useOlderActions(store: Store): OlderActions {
   return useMemo(
     () => ({
