@@ -1,0 +1,1032 @@
+<meta name="dash-one-writer" />
+<meta name="dash-form" content="dashboard" />
+<style>
+  .fu {
+    display: grid;
+    gap: var(--cds-gap-lg);
+    font-family: var(--font-anthropic-sans);
+    color: var(--color-fg);
+  }
+  .fu-head {
+    display: grid;
+    gap: var(--cds-gap-xs);
+  }
+  .fu-title {
+    margin: 0;
+    font-family: var(--font-anthropic-serif);
+    font-weight: 400;
+    font-size: var(--cds-font-size-title);
+  }
+  .fu-lede {
+    margin: 0;
+    max-width: 60em;
+    font-size: var(--cds-font-size-body);
+  }
+  .fu-asof {
+    margin: 0;
+    color: var(--color-fg-muted);
+    font-size: var(--cds-font-size-caption);
+  }
+  .fu-controls {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--cds-gap-sm);
+    justify-content: space-between;
+    align-items: center;
+  }
+  .fu-seg {
+    display: inline-flex;
+    flex-wrap: wrap;
+    border: 1px solid var(--color-border-line);
+    border-radius: var(--cds-radius);
+    overflow: hidden;
+  }
+  .fu-seg button {
+    background-color: transparent;
+    border: 0;
+    padding: 6px 12px;
+    font: inherit;
+    font-size: var(--cds-font-size-body);
+    color: var(--color-fg-muted);
+    cursor: pointer;
+  }
+  .fu-seg button + button {
+    border-left: 1px solid var(--color-border-line);
+  }
+  .fu-seg button[aria-pressed="true"] {
+    background-color: var(--color-panel);
+    color: var(--color-fg);
+    font-weight: var(--cds-font-weight-medium);
+  }
+  .fu-kpis {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+    gap: var(--cds-gap-md);
+  }
+  .fu-card {
+    background: var(--color-panel);
+    border: 1px solid var(--color-border-line);
+    border-radius: var(--cds-radius);
+    padding: var(--cds-pad-lg);
+    min-width: 0;
+  }
+  .fu-card h2 {
+    margin: 0 0 var(--cds-gap-sm);
+    font-size: var(--cds-font-size-body);
+    font-weight: var(--cds-font-weight-medium);
+  }
+  .fu-kpi-label {
+    color: var(--color-fg-muted);
+    font-size: var(--cds-font-size-caption);
+  }
+  .fu-kpi-value {
+    font-family: var(--font-anthropic-serif);
+    font-weight: 400;
+    font-size: var(--cds-font-size-title);
+    font-variant-numeric: tabular-nums;
+    line-height: 1.2;
+    margin: var(--cds-gap-xs) 0;
+    min-height: 1.2em;
+  }
+  .fu-kpi-foot {
+    color: var(--color-fg-muted);
+    font-size: var(--cds-font-size-caption);
+  }
+  .fu-kpi-foot b {
+    font-weight: var(--cds-font-weight-medium);
+    color: var(--color-fg);
+    font-variant-numeric: tabular-nums;
+  }
+  .fu-chart-head {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--cds-gap-sm);
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: var(--cds-gap-sm);
+  }
+  .fu-chart-head h2 {
+    margin: 0;
+  }
+  .fu-unit {
+    color: var(--color-fg-muted);
+    font-size: var(--cds-font-size-caption);
+  }
+  .fu-chart {
+    position: relative;
+    min-height: 300px;
+  }
+  .fu-chart svg {
+    display: block;
+    width: 100%;
+    overflow: visible;
+  }
+  .fu-chart .tick text {
+    fill: var(--cds-text-secondary);
+    font-size: var(--cds-font-size-caption);
+    font-family: var(--font-anthropic-sans);
+  }
+  .fu-chart .domain {
+    stroke: var(--cds-chart-axis);
+  }
+  .fu-chart .tick line {
+    stroke: var(--cds-chart-grid);
+  }
+  .fu-legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px var(--cds-gap-md);
+    margin: 0 0 var(--cds-gap-sm);
+    padding: 0;
+    list-style: none;
+    font-size: var(--cds-font-size-caption);
+    color: var(--color-fg-muted);
+  }
+  .fu-legend li {
+    display: inline-flex;
+    gap: 6px;
+    align-items: center;
+    min-width: 0;
+  }
+  .fu-legend b {
+    color: var(--color-fg);
+    font-weight: var(--cds-font-weight-medium);
+    font-variant-numeric: tabular-nums;
+  }
+  .fu-sw {
+    width: 10px;
+    height: 10px;
+    border-radius: 2px;
+    flex: none;
+  }
+  .fu-tip {
+    position: absolute;
+    pointer-events: none;
+    z-index: 2;
+    min-width: 160px;
+    max-width: 280px;
+    background: var(--cds-surface-popover);
+    border: 1px solid var(--cds-border);
+    box-shadow: var(--cds-shadow-popover);
+    border-radius: var(--cds-radius);
+    padding: var(--cds-pad-sm) var(--cds-pad-md);
+    font-size: var(--cds-font-size-caption);
+  }
+  .fu-tip .fu-tip-day {
+    font-weight: var(--cds-font-weight-medium);
+    margin-bottom: 4px;
+  }
+  .fu-tip .fu-tip-row {
+    display: grid;
+    grid-template-columns: 10px minmax(0, 1fr) auto;
+    gap: 6px;
+    align-items: center;
+  }
+  .fu-tip .fu-tip-row span:nth-child(2) {
+    color: var(--cds-text-secondary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .fu-tip .fu-tip-row b {
+    font-weight: var(--cds-font-weight-medium);
+    font-variant-numeric: tabular-nums;
+  }
+  .fu-tip .fu-tip-total {
+    border-top: 1px solid var(--cds-border);
+    margin-top: 4px;
+    padding-top: 4px;
+    display: flex;
+    justify-content: space-between;
+  }
+  .fu-lists {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+    gap: var(--cds-gap-md);
+  }
+  .fu-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    gap: 4px;
+    min-height: 120px;
+  }
+  .fu-list li {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 72px 4.2em 3.4em;
+    gap: var(--cds-gap-sm);
+    align-items: center;
+    font-size: var(--cds-font-size-body);
+    padding: 2px 0;
+  }
+  .fu-list .fu-nm {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .fu-list .fu-val {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+  }
+  .fu-list .fu-pct {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+    color: var(--color-fg-muted);
+    font-size: var(--cds-font-size-caption);
+  }
+  .fu-list .fu-other .fu-nm {
+    color: var(--color-fg-muted);
+  }
+  .fu-list svg {
+    display: block;
+    width: 72px;
+    height: 20px;
+    overflow: visible;
+  }
+  .fu-note {
+    margin: var(--cds-gap-sm) 0 0;
+    color: var(--color-fg-muted);
+    font-size: var(--cds-font-size-caption);
+  }
+  .fu-about summary {
+    cursor: pointer;
+    font-weight: var(--cds-font-weight-medium);
+  }
+  .fu-about ul {
+    margin: var(--cds-gap-sm) 0 0;
+    padding-left: 1.2em;
+    display: grid;
+    gap: 6px;
+    color: var(--color-fg-muted);
+    font-size: var(--cds-font-size-body);
+    max-width: 60em;
+  }
+  @media print {
+    .fu-controls .fu-seg button:not([aria-pressed="true"]) {
+      display: none;
+    }
+    .fu-about[open] summary,
+    .fu-about summary {
+      list-style: none;
+    }
+  }
+</style>
+
+<div class="fu">
+  <header class="fu-head" id="summary">
+    <h1 class="fu-title">Fleet token usage</h1>
+    <p class="fu-lede" data-read lang="en">
+      <span data-draw="t-range">—</span>, your machines used
+      <b data-draw="t-tokens" data-source="kpi" data-field="tokens" data-row="0" class="dash-skeleton">—</b> tokens<span
+        data-when-change="up"
+        hidden
+        >, up <b data-draw="t-pct" data-source="kpi" data-field="tokens_change_size" data-row="0">—</b> on the period
+        before</span
+      ><span data-when-change="down" hidden
+        >, down <b data-draw="t-pct" data-source="kpi" data-field="tokens_change_size" data-row="0">—</b> on the period
+        before</span
+      ><span data-when-change="level" hidden>, about level with the period before</span
+      ><span data-when-change="none" hidden>, with no full record of the period before to compare</span>. Most went to
+      <b data-draw="t-top" data-dim="model">—</b>, and <b data-draw="t-top" data-dim="machine">—</b> was the busiest
+      machine.
+    </p>
+    <p class="fu-asof">
+      Claude Code and Codex transcripts from <span data-draw="machines">—</span>, through
+      <span data-draw="asof">—</span> (days in Oslo time).
+    </p>
+  </header>
+
+  <div class="fu-controls" id="controls">
+    <div class="fu-seg" role="group" aria-label="Period">
+      <button type="button" data-range="today">Today</button>
+      <button type="button" data-range="7d">7d</button>
+      <button type="button" data-range="30d">30d</button>
+      <button type="button" data-range="90d">90d</button>
+      <button type="button" data-range="6m">6m</button>
+    </div>
+    <div class="fu-seg" role="group" aria-label="Measure">
+      <button type="button" data-metric="tokens">Tokens</button>
+      <button type="button" data-metric="cost">Cost</button>
+    </div>
+  </div>
+
+  <section class="fu-kpis" id="kpis" aria-label="Totals for the period">
+    <div class="fu-card" id="kpi-tokens">
+      <div class="fu-kpi-label">Tokens</div>
+      <div class="fu-kpi-value dash-skeleton" data-draw="kpi-value" data-source="kpi" data-field="tokens" data-row="0">
+        —
+      </div>
+      <div class="fu-kpi-foot">
+        <b data-draw="kpi-change" data-source="kpi" data-field="tokens_change" data-row="0">—</b> vs
+        <span data-draw="t-prior">—</span>
+      </div>
+    </div>
+    <div class="fu-card" id="kpi-cost">
+      <div class="fu-kpi-label">Est. cost at API list prices</div>
+      <div class="fu-kpi-value dash-skeleton" data-draw="kpi-value" data-source="kpi" data-field="cost" data-row="0">
+        —
+      </div>
+      <div class="fu-kpi-foot">
+        <b data-draw="kpi-change" data-source="kpi" data-field="cost_change" data-row="0">—</b> vs
+        <span data-draw="t-prior">—</span> · Codex not priced
+      </div>
+    </div>
+    <div class="fu-card" id="kpi-sessions">
+      <div class="fu-kpi-label">Sessions started</div>
+      <div
+        class="fu-kpi-value dash-skeleton"
+        data-draw="kpi-value"
+        data-source="kpi"
+        data-field="sessions"
+        data-row="0"
+      >
+        —
+      </div>
+      <div class="fu-kpi-foot">
+        <b data-draw="kpi-change" data-source="kpi" data-field="sessions_change" data-row="0">—</b> vs
+        <span data-draw="t-prior">—</span>
+      </div>
+    </div>
+  </section>
+  <p class="fu-note" id="history-note" data-when-partial hidden>
+    Claude Code deletes transcripts after
+    <span data-draw="t-keep" data-source="kpi" data-field="keep_days" data-row="0">—</span> days, so days before
+    <span data-draw="t-complete">—</span> undercount, and a period reaching back past that shows no change.
+  </p>
+
+  <section class="fu-card" id="activity">
+    <div class="fu-chart-head">
+      <h2>
+        <span data-when-metric="tokens">Token activity</span><span data-when-metric="cost" hidden>Cost activity</span>
+        <span class="fu-unit" data-when-metric="tokens">· tokens per day</span
+        ><span class="fu-unit" data-when-metric="cost" hidden>· USD per day at list prices</span>
+      </h2>
+      <div class="fu-seg" role="group" aria-label="Split by">
+        <button type="button" data-by="machine">Device</button>
+        <button type="button" data-by="model">Model</button>
+        <button type="button" data-by="project">Project</button>
+        <button type="button" data-by="provider">Provider</button>
+        <button type="button" data-by="harness">Harness</button>
+        <button type="button" data-by="account">Account</button>
+      </div>
+    </div>
+    <div class="fu-chart dash-skeleton" data-draw="activity" data-source="costed kpi"></div>
+    <p class="fu-note" data-when-metric="cost" hidden>Cost leaves out Codex, which has no list price here.</p>
+  </section>
+
+  <section class="fu-lists" id="breakdowns" aria-label="Breakdowns">
+    <div class="fu-card" id="by-model">
+      <h2>Models</h2>
+      <ol class="fu-list dash-skeleton" data-draw="list" data-dim="model" data-source="breakdown costed"></ol>
+    </div>
+    <div class="fu-card" id="by-project">
+      <h2>Projects</h2>
+      <ol class="fu-list dash-skeleton" data-draw="list" data-dim="project" data-source="breakdown costed"></ol>
+    </div>
+    <div class="fu-card" id="by-machine">
+      <h2>Devices</h2>
+      <ol class="fu-list dash-skeleton" data-draw="list" data-dim="machine" data-source="breakdown costed"></ol>
+    </div>
+    <div class="fu-card" id="by-account">
+      <h2>Accounts</h2>
+      <ol class="fu-list dash-skeleton" data-draw="list" data-dim="account" data-source="breakdown costed"></ol>
+    </div>
+    <div class="fu-card" id="by-harness">
+      <h2>Harnesses</h2>
+      <ol class="fu-list dash-skeleton" data-draw="list" data-dim="harness" data-source="breakdown costed"></ol>
+    </div>
+  </section>
+
+  <details class="fu-about" id="about">
+    <summary>What the numbers count, and what they leave out</summary>
+    <ul data-read lang="en">
+      <li>
+        <b>Tokens</b> are input, output, cache writes and cache reads together, read from every Claude Code transcript
+        under each account's config folder and every Codex session log on each machine. Each API request counts once,
+        even where a resumed session copied it into a second transcript. Cache reads are most of the total.
+      </li>
+      <li>
+        <b>Est. cost</b> is what the same tokens would cost on the Claude API at list prices (the Pricing source), not
+        what the subscriptions bill. Codex models have no price here and are left out of cost. Haiku 5.5 is priced at
+        its rate for prompts up to 100K tokens. Fast mode costs twice as much but the transcripts don't record it, so it
+        is priced at the standard rate.
+      </li>
+      <li><b>Sessions</b> count once, on the day each started, under its most-used model.</li>
+      <li>
+        <b>History</b> is only what transcripts still on disk hold. Claude Code deletes a transcript once it has gone
+        untouched for its retention period (the Transcript retention source), so days before the dashed line undercount,
+        and no change is shown for a period that reaches back past it. Raising <code>cleanupPeriodDays</code> in each
+        account's settings keeps more history for later reports.
+      </li>
+      <li>
+        <b>Projects</b> are the GitHub repo a session worked in, with worktrees folded into their repo.
+        <i>(séance custodian)</i> is Séance's own custodian rounds, and other names in parentheses are folders that are
+        not a repo. A worktree deleted since is matched to its repo by name, or kept as its folder path.
+      </li>
+      <li>
+        <b>Not counted:</b> SNAPSHOT_OTHERS chats on claude.ai and in the Claude apps, which leave no transcript on
+        these machines. Claude Code sessions started from the desktop app are counted, under the harness Claude Desktop.
+      </li>
+      <li>
+        <b>Snapshot:</b> collected SNAPSHOT_AT. This is a fixed copy; ask Claude to collect it again for newer days.
+      </li>
+    </ul>
+  </details>
+</div>
+
+<script>
+  dash.calc("costed", {
+    title: "Usage with tokens and list-price cost",
+    description:
+      "Each usage row with its total tokens and what it would cost at the model’s API list price (empty for models with no price).",
+    inputs: ["usage", "pricing"],
+    fn: (usage, pricing) => {
+      const price = new Map(pricing.map((p) => [p.model, p]));
+      return usage.map((r) => {
+        const n = (v) => Number(v) || 0;
+        const p = price.get(r.model);
+        const tokens = n(r.input) + n(r.output) + n(r.cache_write_5m) + n(r.cache_write_1h) + n(r.cache_read);
+        const cost = p
+          ? (n(r.input) * n(p.input) +
+              n(r.output) * n(p.output) +
+              n(r.cache_write_5m) * n(p.cache_write_5m) +
+              n(r.cache_write_1h) * n(p.cache_write_1h) +
+              n(r.cache_read) * n(p.cache_read)) /
+            1e6
+          : null;
+        return {
+          day: r.day,
+          machine: r.machine,
+          harness: r.harness,
+          account: r.account,
+          provider: r.provider,
+          model: r.model,
+          project: r.project,
+          tokens,
+          cost,
+          sessions: n(r.sessions),
+        };
+      });
+    },
+  });
+
+  dash.calc("kpi", {
+    title: "Totals for the chosen period",
+    description:
+      "Tokens, list-price cost and sessions in the chosen period ending on the last day of data, and the percent change on the period of the same length before it, only where transcripts for that whole earlier period were still kept.",
+    inputs: ["costed", "retention"],
+    fn: (costed, retention) => {
+      const days = { today: 1, "7d": 7, "30d": 30, "90d": 90, "6m": 182 }[dash.params().range] ?? 30;
+      const end = d3.max(costed, (r) => r.day);
+      if (!end) return [];
+      const parse = d3.utcParse("%Y-%m-%d");
+      const fmt = d3.utcFormat("%Y-%m-%d");
+      const last = parse(end);
+      const start = fmt(d3.utcDay.offset(last, -(days - 1)));
+      const priorEnd = fmt(d3.utcDay.offset(last, -days));
+      const priorStart = fmt(d3.utcDay.offset(last, -(2 * days - 1)));
+      const completeFrom = d3.max(retention, (r) => r.complete_from) ?? start;
+      const comparable = priorStart >= completeFrom;
+      const sum = (lo, hi, key) => d3.sum(costed, (r) => (r.day >= lo && r.day <= hi ? (r[key] ?? 0) : 0));
+      const change = (now, before) =>
+        comparable && before > 0 ? Math.round(((now - before) / before) * 1000) / 10 : null;
+      const row = {
+        start,
+        end,
+        prior_start: priorStart,
+        prior_end: priorEnd,
+        days,
+        complete_from: completeFrom,
+        keep_days: d3.min(retention, (r) => Number(r.keep_days)) ?? null,
+        comparable,
+        partial: start < completeFrom,
+      };
+      for (const key of ["tokens", "cost", "sessions"]) {
+        row[key] = sum(start, end, key);
+        row[`${key}_prior`] = sum(priorStart, priorEnd, key);
+        row[`${key}_change`] = change(row[key], row[`${key}_prior`]);
+      }
+      row.tokens_change_size = row.tokens_change == null ? null : Math.abs(row.tokens_change);
+      return [row];
+    },
+  });
+
+  dash.calc("breakdown", {
+    title: "Breakdown by device, model, project, account, harness and provider",
+    description:
+      "For each dimension, the top ten in the chosen period by the chosen measure (tokens or list-price cost), the rest summed as Other, and each one’s share of the total.",
+    inputs: ["costed", "kpi"],
+    fn: (costed, kpi) => {
+      const w = kpi[0];
+      if (!w) return [];
+      const metric = dash.params().metric === "cost" ? "cost" : "tokens";
+      const inWindow = costed.filter((r) => r.day >= w.start && r.day <= w.end);
+      const out = [];
+      for (const dim of ["machine", "model", "project", "account", "harness", "provider"]) {
+        const groups = d3
+          .rollups(
+            inWindow,
+            (rs) => ({
+              tokens: d3.sum(rs, (r) => r.tokens),
+              cost: rs.some((r) => r.cost != null) ? d3.sum(rs, (r) => r.cost ?? 0) : null,
+              sessions: d3.sum(rs, (r) => r.sessions),
+            }),
+            (r) => r[dim],
+          )
+          .map(([name, v]) => ({ dim, name, ...v, value: v[metric] }));
+        groups.sort((a, b) => (b.value ?? -1) - (a.value ?? -1));
+        const total = d3.sum(groups, (g) => g.value ?? 0);
+        const top = groups.slice(0, 10);
+        const rest = groups.slice(10);
+        if (rest.length) {
+          const cost = rest.some((g) => g.cost != null) ? d3.sum(rest, (g) => g.cost ?? 0) : null;
+          const v = { tokens: d3.sum(rest, (g) => g.tokens), cost, sessions: d3.sum(rest, (g) => g.sessions) };
+          top.push({ dim, name: `Other (${rest.length})`, ...v, value: v[metric], other: true });
+        }
+        top.forEach((g, i) =>
+          out.push({
+            dim,
+            name: g.name,
+            rank: i + 1,
+            value: g.value,
+            share: g.value != null && total > 0 ? Math.round((g.value / total) * 1000) / 10 : null,
+            tokens: g.tokens,
+            cost: g.cost,
+            sessions: g.sessions,
+            other: Boolean(g.other),
+          }),
+        );
+      }
+      return out;
+    },
+  });
+</script>
+
+<script>
+  window.FU = (() => {
+    const short = (v) => d3.format(".3~s")(v).replace("G", "B").replace("k", "K");
+    const tokens = (v) => (v == null ? "—" : v < 1000 ? String(Math.round(v)) : short(v));
+    const cost = (v) => (v == null ? "n/a" : v >= 1000 ? `$${short(v)}` : `$${d3.format(",.2f")(v)}`);
+    const metric = () => (dash.params().metric === "cost" ? "cost" : "tokens");
+    const value = (v) => (metric() === "cost" ? cost(v) : tokens(v));
+    const change = (v) => (v == null ? "n/a" : `${v > 0 ? "+" : ""}${d3.format(".1f")(v)}%`);
+    const parse = d3.utcParse("%Y-%m-%d");
+    const day = (s) => d3.utcFormat("%-d %b")(parse(s));
+    const longDay = (s) => d3.utcFormat("%-d %b %Y")(parse(s));
+    const days = (w) =>
+      d3.utcDay.range(parse(w.start), d3.utcDay.offset(parse(w.end), 1)).map(d3.utcFormat("%Y-%m-%d"));
+    const RANGE = {
+      today: (w) => [`On ${day(w.end)}, up to the snapshot`, `all of ${day(w.prior_end)}`],
+      "7d": () => ["Over the last 7 days", "the 7 days before"],
+      "30d": () => ["Over the last 30 days", "the 30 days before"],
+      "90d": () => ["Over the last 90 days", "the 90 days before"],
+      "6m": () => ["Over the last 6 months", "the 6 months before"],
+    };
+    const range = (w) => (RANGE[dash.params().range] ?? RANGE["30d"])(w);
+    const enc = (s) => String(s).replace(/%/g, "%25").replace(/&/g, "%26").replace(/=/g, "%3D");
+    const ready = (el, ...ids) => {
+      const states = ids.map((id) => dash.data(id).status);
+      if (states.every((s) => s === "ok")) {
+        el.classList.remove("dash-skeleton");
+        return true;
+      }
+      if (!states.includes("loading")) el.classList.remove("dash-skeleton");
+      return false;
+    };
+    const failed = (...ids) => ids.some((id) => dash.data(id).status === "error");
+    return { tokens, cost, value, change, day, longDay, days, range, enc, ready, failed, metric };
+  })();
+
+  for (const b of document.querySelectorAll("[data-range]"))
+    b.addEventListener("click", () => dash.setParams({ range: b.dataset.range }));
+  for (const b of document.querySelectorAll("[data-metric]"))
+    b.addEventListener("click", () => dash.setParams({ metric: b.dataset.metric }));
+  for (const b of document.querySelectorAll("[data-by]"))
+    b.addEventListener("click", () => dash.setParams({ by: b.dataset.by }));
+
+  dash.onData(() => {
+    const p = dash.params();
+    const range = p.range ?? "30d";
+    const metric = p.metric === "cost" ? "cost" : "tokens";
+    const by = p.by ?? "machine";
+    for (const b of document.querySelectorAll("[data-range]"))
+      b.setAttribute("aria-pressed", String(b.dataset.range === range));
+    for (const b of document.querySelectorAll("[data-metric]"))
+      b.setAttribute("aria-pressed", String(b.dataset.metric === metric));
+    for (const b of document.querySelectorAll("[data-by]")) b.setAttribute("aria-pressed", String(b.dataset.by === by));
+    for (const e of document.querySelectorAll("[data-when-metric]")) e.hidden = e.dataset.whenMetric !== metric;
+    const k = dash.data("kpi");
+    const row = k.status === "ok" ? k.data[0] : null;
+    const c = row?.tokens_change;
+    const change = !row ? "" : c == null ? "none" : Math.abs(c) < 1 ? "level" : c > 0 ? "up" : "down";
+    for (const e of document.querySelectorAll("[data-when-change]")) e.hidden = e.dataset.whenChange !== change;
+    for (const e of document.querySelectorAll("[data-when-partial]"))
+      e.hidden = !row || (!row.partial && row.comparable);
+  });
+</script>
+
+<script>
+  const kpiRow = () => {
+    const k = dash.data("kpi");
+    return k.status === "ok" ? k.data[0] : null;
+  };
+
+  dash.draw("t-range", (el) => {
+    const row = kpiRow();
+    el.textContent = row ? FU.range(row)[0] : "—";
+  });
+  dash.draw("t-prior", (el) => {
+    const row = kpiRow();
+    el.textContent = row ? FU.range(row)[1] : "—";
+  });
+
+  dash.draw("kpi-value", (el) => {
+    const row = FU.ready(el, "kpi") ? kpiRow() : null;
+    const f = el.dataset.field;
+    if (!row) {
+      el.textContent = FU.failed("kpi") ? "Didn’t load" : "—";
+      return;
+    }
+    el.textContent =
+      f === "cost" ? FU.cost(row.cost) : f === "sessions" ? d3.format(",")(row.sessions) : FU.tokens(row.tokens);
+  });
+
+  dash.draw("kpi-change", (el) => {
+    const row = kpiRow();
+    el.textContent = row ? FU.change(row[el.dataset.field]) : "—";
+  });
+
+  dash.draw("t-tokens", (el) => {
+    const row = FU.ready(el, "kpi") ? kpiRow() : null;
+    el.textContent = row ? FU.tokens(row.tokens) : "—";
+  });
+
+  dash.draw("t-pct", (el) => {
+    const row = kpiRow();
+    el.textContent = row?.tokens_change_size != null ? `${d3.format(".1f")(row.tokens_change_size)}%` : "—";
+  });
+
+  dash.draw("t-keep", (el) => {
+    const row = kpiRow();
+    el.textContent = row?.keep_days != null ? String(row.keep_days) : "—";
+  });
+
+  dash.draw("t-complete", (el) => {
+    const row = kpiRow();
+    el.textContent = row ? FU.longDay(row.complete_from) : "—";
+  });
+
+  dash.draw("t-top", (el) => {
+    const b = dash.data("breakdown");
+    if (b.status !== "ok") {
+      el.textContent = "—";
+      return;
+    }
+    const dim = el.dataset.dim;
+    const top = b.data.filter((r) => r.dim === dim && !r.other).sort((x, y) => y.tokens - x.tokens)[0];
+    if (!top) {
+      el.textContent = "—";
+      return;
+    }
+    const s = document.createElement("span");
+    s.dataset.source = "breakdown";
+    s.dataset.field = "name";
+    s.dataset.where = `dim=${FU.enc(dim)}&name=${FU.enc(top.name)}`;
+    s.textContent = top.name;
+    el.replaceChildren(s);
+  });
+
+  dash.draw("machines", (el) => {
+    const u = dash.data("costed");
+    if (u.status !== "ok") {
+      el.textContent = "—";
+      return;
+    }
+    el.textContent = new Intl.ListFormat("en", { type: "conjunction" }).format(
+      [...new Set(u.data.map((r) => r.machine))].sort(),
+    );
+  });
+
+  dash.draw("asof", (el) => {
+    const row = kpiRow();
+    el.textContent = row ? FU.longDay(row.end) : "—";
+  });
+</script>
+
+<script>
+  const DIM_LABEL = {
+    machine: "device",
+    model: "model",
+    project: "project",
+    provider: "provider",
+    harness: "harness",
+    account: "account",
+  };
+
+  dash.draw("activity", (el) => {
+    if (!FU.ready(el, "costed", "kpi")) {
+      el.replaceChildren(
+        document.createTextNode(FU.failed("costed", "kpi") ? "The usage data didn’t load, so there is no chart." : ""),
+      );
+      return;
+    }
+    const w = dash.data("kpi").data[0];
+    if (!w) {
+      el.replaceChildren(document.createTextNode("No usage in this period."));
+      return;
+    }
+    const metric = FU.metric();
+    const by = DIM_LABEL[dash.params().by] ? dash.params().by : "machine";
+    const days = FU.days(w);
+    const rows = dash.data("costed").data.filter((r) => r.day >= w.start && r.day <= w.end && r[metric] != null);
+
+    const totals = d3
+      .rollups(
+        rows,
+        (rs) => d3.sum(rs, (r) => r[metric]),
+        (r) => r[by],
+      )
+      .sort((a, b) => b[1] - a[1]);
+    const top = totals.slice(0, 7).map(([k]) => k);
+    const keys = totals.length > 7 ? [...top, "Other"] : top;
+    const keyOf = (r) => (top.includes(r[by]) ? r[by] : "Other");
+    const color = (k, i) => (k === "Other" ? "var(--cds-chart-muted)" : dash.colors[i % dash.colors.length]);
+    const byDay = new Map(days.map((d) => [d, Object.fromEntries(keys.map((k) => [k, 0]))]));
+    for (const r of rows) byDay.get(r.day)[keyOf(r)] += r[metric];
+    const series = days.map((d) => ({ day: d, ...byDay.get(d) }));
+    const stacked = d3.stack().keys(keys)(series);
+    const keyTotal = new Map(keys.map((k) => [k, d3.sum(series, (s) => s[k])]));
+
+    const legend = document.createElement("ul");
+    legend.className = "fu-legend";
+    keys.forEach((k, i) => {
+      const li = document.createElement("li");
+      const sw = document.createElement("span");
+      sw.className = "fu-sw";
+      sw.style.background = color(k, i);
+      const name = document.createElement("span");
+      name.textContent = k;
+      const val = document.createElement("b");
+      val.textContent = FU.value(keyTotal.get(k));
+      li.append(sw, name, val);
+      legend.append(li);
+    });
+
+    const width = Math.max(240, el.clientWidth);
+    const height = 240;
+    const m = { top: 8, right: 4, bottom: 24, left: 40 };
+    const svg = d3
+      .create("svg")
+      .attr("viewBox", `0 0 ${width} ${height}`)
+      .attr("height", height)
+      .attr("role", "img")
+      .attr(
+        "aria-label",
+        `${metric === "cost" ? "Cost" : "Tokens"} per day from ${FU.longDay(w.start)} to ${FU.longDay(w.end)}, stacked by ${DIM_LABEL[by]}`,
+      );
+    el.replaceChildren(legend, svg.node());
+
+    const yMax = d3.max(series, (s) => d3.sum(keys, (k) => s[k])) || 1;
+    const y = d3
+      .scaleLinear()
+      .domain([0, yMax])
+      .nice()
+      .range([height - m.bottom, m.top]);
+    const yg = svg.append("g").call(
+      d3
+        .axisLeft(y)
+        .ticks(4)
+        .tickFormat((v) => FU.value(v))
+        .tickSizeOuter(0),
+    );
+    let wide = 0;
+    yg.selectAll("text").each(function () {
+      wide = Math.max(wide, this.getComputedTextLength());
+    });
+    m.left = Math.ceil(wide) + 12;
+    yg.attr("transform", `translate(${m.left},0)`);
+    yg.call((g) => g.select(".domain").remove());
+    yg.selectAll(".tick line")
+      .attr("x2", width - m.left - m.right)
+      .style("stroke", "var(--cds-chart-grid)");
+
+    const x = d3
+      .scaleBand()
+      .domain(days)
+      .range([m.left, width - m.right])
+      .padding(days.length > 60 ? 0.05 : 0.18);
+    const every = Math.max(1, Math.ceil(days.length / Math.max(2, Math.floor((width - m.left) / 72))));
+    const xg = svg
+      .append("g")
+      .attr("transform", `translate(0,${height - m.bottom})`)
+      .call(
+        d3
+          .axisBottom(x)
+          .tickValues(days.filter((_, i) => i % every === 0))
+          .tickFormat(FU.day)
+          .tickSizeOuter(0),
+      );
+    xg.selectAll(".tick line").remove();
+
+    svg
+      .append("g")
+      .selectAll("g")
+      .data(stacked)
+      .join("g")
+      .style("fill", (s, i) => color(s.key, i))
+      .selectAll("rect")
+      .data((s) => s)
+      .join("rect")
+      .attr("x", (d) => x(d.data.day))
+      .attr("width", x.bandwidth())
+      .attr("y", (d) => y(d[1]))
+      .attr("height", (d) => Math.max(0, y(d[0]) - y(d[1])));
+
+    if (w.complete_from > w.start && w.complete_from <= w.end) {
+      const cx = x(w.complete_from) - (x.step() - x.bandwidth()) / 2;
+      const ref = svg.append("g").attr("pointer-events", "none");
+      ref
+        .append("line")
+        .attr("x1", cx)
+        .attr("x2", cx)
+        .attr("y1", m.top)
+        .attr("y2", height - m.bottom)
+        .attr("stroke-dasharray", "3 3")
+        .style("stroke", "var(--cds-chart-reference)");
+      const flip = cx > (width * 2) / 3;
+      ref
+        .append("text")
+        .attr("x", flip ? cx - 6 : cx + 6)
+        .attr("y", m.top + 10)
+        .attr("text-anchor", flip ? "end" : "start")
+        .style("fill", "var(--cds-text-secondary)")
+        .style("font-size", "var(--cds-font-size-caption)")
+        .text(flip ? `← earlier days undercount` : `full history from ${FU.day(w.complete_from)} →`);
+    }
+
+    const tip = document.createElement("div");
+    tip.className = "fu-tip";
+    tip.hidden = true;
+    el.append(tip);
+    const hl = svg
+      .append("rect")
+      .attr("fill", "currentColor")
+      .attr("opacity", 0.06)
+      .attr("y", m.top)
+      .attr("height", height - m.top - m.bottom)
+      .attr("width", x.step())
+      .attr("visibility", "hidden")
+      .attr("pointer-events", "none");
+    const show = (event) => {
+      const [mx] = d3.pointer(event, svg.node());
+      const scale = svg.node().getBoundingClientRect().width / width;
+      const i = Math.floor((mx - m.left) / x.step());
+      if (i < 0 || i >= days.length) {
+        tip.hidden = true;
+        hl.attr("visibility", "hidden");
+        return;
+      }
+      const s = series[i];
+      hl.attr("x", x(s.day) - (x.step() - x.bandwidth()) / 2).attr("visibility", "visible");
+      const head = document.createElement("div");
+      head.className = "fu-tip-day";
+      head.textContent = FU.longDay(s.day);
+      const lines = keys
+        .map((k, j) => [k, j])
+        .filter(([k]) => s[k] > 0)
+        .reverse()
+        .map(([k, j]) => {
+          const row = document.createElement("div");
+          row.className = "fu-tip-row";
+          const sw = document.createElement("span");
+          sw.className = "fu-sw";
+          sw.style.background = color(k, j);
+          const nm = document.createElement("span");
+          nm.textContent = k;
+          const v = document.createElement("b");
+          v.textContent = FU.value(s[k]);
+          row.append(sw, nm, v);
+          return row;
+        });
+      const tot = document.createElement("div");
+      tot.className = "fu-tip-total";
+      const tl = document.createElement("span");
+      tl.textContent = "Total";
+      const tv = document.createElement("b");
+      tv.textContent = FU.value(d3.sum(keys, (k) => s[k]));
+      tot.append(tl, tv);
+      tip.replaceChildren(head, ...(lines.length ? lines : [document.createTextNode("Nothing logged")]), tot);
+      tip.hidden = false;
+      const box = el.getBoundingClientRect();
+      const svgTop = svg.node().getBoundingClientRect().top - box.top;
+      const px = (x(s.day) + x.bandwidth() / 2) * scale;
+      const tw = tip.offsetWidth;
+      tip.style.left = `${Math.max(0, Math.min(box.width - tw, px + 12 > box.width - tw ? px - tw - 12 : px + 12))}px`;
+      tip.style.top = `${svgTop + m.top * scale}px`;
+    };
+    const hide = () => {
+      tip.hidden = true;
+      hl.attr("visibility", "hidden");
+    };
+    svg
+      .append("rect")
+      .attr("x", m.left)
+      .attr("y", m.top)
+      .attr("width", width - m.left - m.right)
+      .attr("height", height - m.top - m.bottom)
+      .attr("fill", "transparent")
+      .on("pointermove", show)
+      .on("pointerdown", show)
+      .on("pointerleave", hide);
+  });
+
+  dash.draw("list", (el) => {
+    if (!FU.ready(el, "breakdown", "costed", "kpi")) {
+      el.replaceChildren();
+      if (FU.failed("breakdown", "costed", "kpi")) {
+        const li = document.createElement("li");
+        li.textContent = "Didn’t load.";
+        el.append(li);
+      }
+      return;
+    }
+    const dim = el.dataset.dim;
+    const w = dash.data("kpi").data[0];
+    const metric = FU.metric();
+    const rows = dash.data("breakdown").data.filter((r) => r.dim === dim);
+    if (!w || !rows.length) {
+      const li = document.createElement("li");
+      li.textContent = "No usage in this period.";
+      el.replaceChildren(li);
+      return;
+    }
+    const days = FU.days(w);
+    const named = new Set(rows.filter((r) => !r.other).map((r) => r.name));
+    const perDay = new Map();
+    for (const r of dash.data("costed").data) {
+      if (r.day < w.start || r.day > w.end || r[metric] == null) continue;
+      const name = named.has(r[dim]) ? r[dim] : "\u0000other";
+      const key = `${name}\u0001${r.day}`;
+      perDay.set(key, (perDay.get(key) ?? 0) + r[metric]);
+    }
+    const items = rows.map((r) => {
+      const li = document.createElement("li");
+      if (r.other) li.className = "fu-other";
+      const where = `dim=${FU.enc(dim)}&name=${FU.enc(r.name)}`;
+      const nm = document.createElement("span");
+      nm.className = "fu-nm";
+      nm.textContent = r.name;
+      nm.dataset.source = "breakdown";
+      nm.dataset.field = "name";
+      nm.dataset.where = where;
+      const vals = days.map((d) => perDay.get(`${r.other ? "\u0000other" : r.name}\u0001${d}`) ?? 0);
+      const sx = d3
+        .scaleLinear()
+        .domain([0, Math.max(1, days.length - 1)])
+        .range([1, 71]);
+      const sy = d3
+        .scaleLinear()
+        .domain([0, d3.max(vals) || 1])
+        .range([18, 2]);
+      const spark = d3
+        .create("svg")
+        .attr("viewBox", "0 0 72 20")
+        .attr("role", "img")
+        .attr("aria-label", `${r.name}, daily ${metric === "cost" ? "cost" : "tokens"}`);
+      if (r.value != null) {
+        if (vals.length === 1) {
+          spark.append("circle").attr("cx", 36).attr("cy", sy(vals[0])).attr("r", 2.5).style("fill", dash.colors[0]);
+        } else {
+          spark
+            .append("path")
+            .attr(
+              "d",
+              d3
+                .line()
+                .x((_, i) => sx(i))
+                .y((v) => sy(v))(vals),
+            )
+            .attr("fill", "none")
+            .attr("stroke-width", 1.5)
+            .style("stroke", r.other ? "var(--cds-chart-muted)" : dash.colors[0]);
+        }
+      }
+      const val = document.createElement("span");
+      val.className = "fu-val";
+      val.dataset.source = "breakdown";
+      val.dataset.field = "value";
+      val.dataset.where = where;
+      val.textContent = r.value == null ? "n/a" : FU.value(r.value);
+      const pct = document.createElement("span");
+      pct.className = "fu-pct";
+      pct.dataset.source = "breakdown";
+      pct.dataset.field = "share";
+      pct.dataset.where = where;
+      pct.textContent = r.share == null ? "—" : `${d3.format(".1f")(r.share)}%`;
+      li.append(nm, spark.node(), val, pct);
+      return li;
+    });
+    el.replaceChildren(...items);
+  });
+</script>
