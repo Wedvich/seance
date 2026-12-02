@@ -58,11 +58,12 @@ export class UploadQueue {
    * no create follows.
    */
   onRelay(socketBack: boolean): void {
-    if (attachmentsWithdrawn(this.#getState().relay))
-      for (const controller of this.#aborts.values()) controller.abort();
-    if (socketBack) {
-      // The network that failed an upload is likely back with the socket. The file that met it goes
-      // again with the rest: left failed, only a Queue press would send it, and that also queues.
+    const { relay } = this.#getState();
+    if (attachmentsWithdrawn(relay)) for (const controller of this.#aborts.values()) controller.abort();
+    if (socketBack || socketDown(relay)) {
+      // A file that met no network waits for it, pending, rather than standing failed: nothing starts
+      // while disconnected, and the socket's return sends it with the rest. Left failed, only a Queue
+      // press would send it, and that also queues.
       if (this.#halted === "unreachable") this.#halted = null;
       this.#requeue((code) => code === "unreachable");
     }
@@ -208,6 +209,8 @@ export class UploadQueue {
       if (reply.ok) this.#set(key, { kind: "stored", id: reply.id, hash: reply.hash, at: Date.now() });
       // A removed file's outcome is dropped by #set; one still on the form goes back in line.
       else if (reply.code === "aborted") this.#set(key, { kind: "waiting" });
+      // Its socket already gone too: pending until the socket is back, as `onRelay` would put it.
+      else if (reply.code === "unreachable" && socketDown(this.#getState().relay)) this.#set(key, { kind: "waiting" });
       else {
         if (isHalt(reply.code)) this.#halted = reply.code;
         this.#set(key, {
@@ -238,6 +241,11 @@ export class UploadQueue {
       return;
     this.#patch({ attachments: withUpload(attachments, (f) => f.key === key, upload) });
   }
+}
+
+/** Down but coming back: under a rejected token no socket returns to send a pending file, so it stands failed. */
+function socketDown(relay: AppState["relay"]): boolean {
+  return relay.status !== "open" && relay.rejection === null;
 }
 
 /** `files` with `upload` set on those `pick` accepts; the rest are the same objects, so their chips don't re-render. */

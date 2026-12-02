@@ -159,9 +159,9 @@ export interface AttachmentChip {
   readonly failed: boolean;
 }
 
-/** The form's files: offered only while the verified leader takes them. */
+/** The form's files: offered while the verified leader takes them, or while disconnected (they wait to upload). */
 export interface AttachmentsView {
-  /** The attach button, paste and drop work. */
+  /** The attach button shows. Paste and drop always admit; the status line says when files can't go. */
   readonly offered: boolean;
   readonly files: readonly AttachmentChip[];
   /** "3 files · 4.2 MB"; null with none. */
@@ -385,6 +385,12 @@ function deriveRelayLine(relay: RelayState): string {
   if (relay.rejection === "unauthorized") return "bearer token rejected";
   if (relay.rejection === "bad-request") return "no bearer token";
   if (relay.status === "open") return "connected";
+  return downLine(relay);
+}
+
+/** Why the socket isn't open, as the header says it. */
+function downLine(relay: RelayState): string {
+  if (relay.status === "offline") return "offline · waiting for network";
   return relay.settling ? "connecting…" : "relay unreachable · retrying";
 }
 
@@ -392,7 +398,7 @@ function deriveMeta(state: AppState): string {
   const { relay } = state;
   if (relay.rejection === "unauthorized") return "bearer token rejected";
   if (relay.rejection === "bad-request") return "no bearer token";
-  if (relay.status !== "open") return relay.settling ? "connecting…" : "relay unreachable · retrying";
+  if (relay.status !== "open") return downLine(relay);
 
   const connected = relay.machines.filter((machine) => machine.connected);
   const asleep = relay.machines.length - connected.length;
@@ -664,8 +670,9 @@ export const ATTACHMENTS_UNAVAILABLE =
 /** Files wait on a leader not yet verified (a re-dial) rather than being told it lacks attachments. */
 export const ATTACHMENTS_VERIFYING = "Checking that the scheduler's leader takes attachments…";
 
-// Files upload only while a leader verified to take them leads, so a held task carries none.
-export const ATTACHMENTS_NOT_HELD = "Files go only while connected. Remove them to keep the task on this phone";
+// Files upload only while a leader verified to take them leads, so a held task carries none: they wait on the form.
+export const ATTACHMENTS_NOT_HELD =
+  "Files upload once connected. Queue then, or remove them to keep the task on this phone";
 
 /** A press or retry that outlasted the check: nothing says the leader lacks attachments, only that it isn't verified. */
 export const ATTACHMENTS_UNVERIFIED =
@@ -696,11 +703,12 @@ export function attachmentsRefusal(relay: RelayState): string {
   }
 }
 
-function chipStatus(file: PickedFile, ext: string | null): string {
+/** `uploading`: whether a waiting file is in line behind another, or pending until attaching is offered again. */
+function chipStatus(file: PickedFile, ext: string | null, uploading: boolean): string {
   const size = formatBytes(file.size);
   switch (file.upload.kind) {
     case "waiting":
-      return `${size} · waiting`;
+      return `${size} · ${uploading ? "waiting" : "pending"}`;
     case "uploading":
       return `${size} · ${file.upload.percent}%`;
     case "failed":
@@ -710,26 +718,28 @@ function chipStatus(file: PickedFile, ext: string | null): string {
   }
 }
 
-function attachmentChip(file: PickedFile): AttachmentChip {
+function attachmentChip(file: PickedFile, uploading: boolean): AttachmentChip {
   const ext = typeLabel(file.name);
   return {
     key: file.key,
     name: file.name,
     image: file.type.startsWith("image/") ? file.file : null,
     ext,
-    status: chipStatus(file, ext),
+    status: chipStatus(file, ext, uploading),
     percent: file.upload.kind === "uploading" ? file.upload.percent : null,
     failed: file.upload.kind === "failed",
   };
 }
 
 function deriveAttachments(state: AppState): AttachmentsView {
-  const offered = deriveAttachmentsAvailability(state.relay);
+  const { relay } = state;
+  const uploading = deriveAttachmentsAvailability(relay);
   const files = state.attachments;
   const total = files.reduce((sum, f) => sum + f.size, 0);
   return {
-    offered,
-    files: files.map(attachmentChip),
+    // Disconnected says nothing about the leader: a pick waits on the form, pending, and uploads once it's verified.
+    offered: uploading || (relay.status !== "open" && relay.rejection === null),
+    files: files.map((file) => attachmentChip(file, uploading)),
     summary:
       files.length === 0 ? null : `${files.length} ${files.length === 1 ? "file" : "files"} · ${formatBytes(total)}`,
     notice: state.attachNotice,
@@ -1032,6 +1042,16 @@ function deriveBanner(state: AppState): Banner | null {
   }
   if (relay.status !== "open") {
     if (relay.settling) return null;
+    if (relay.status === "offline") {
+      return {
+        title: "Offline",
+        body: canHold(relay)
+          ? "This phone has no network. The app reconnects as soon as it's back, and a task you queue now is kept here and sent then."
+          : "This phone has no network. The app connects as soon as it's back. Your prompt is kept.",
+        tone: "err",
+        opensSettings: false,
+      };
+    }
     return {
       title: "Relay unreachable",
       body: canHold(relay)
@@ -1112,7 +1132,8 @@ function deriveFormStatus(state: AppState, machine: Machine | null, problem: Pin
   if (holding && state.held.length >= HELD_MAX)
     return `${HELD_MAX} tasks are held already. Discard one to hold another`;
   // The settle window is a resume's re-dial: a task held in it goes out within a second, so it isn't news.
-  if (holding && !state.relay.settling) return "Not connected — a task you queue waits on this phone";
+  if (holding && !state.relay.settling)
+    return `${state.relay.status === "offline" ? "Offline" : "Not connected"} — a task you queue waits on this phone`;
   // The tile says "Unknown machine" here, so the status line must not claim the scheduler picks.
   if (state.form.machine !== null && machine === null) return "The pinned machine isn't listed";
   if (machine !== null && !machine.connected) return `${machine.name} is offline — the task waits for it`;
@@ -1134,6 +1155,7 @@ function deriveButton(
 
   if (relay.rejection !== null) return blocked("Bearer token rejected");
   const holding = canHold(relay);
+  if (relay.status === "offline" && !holding) return blocked("Waiting for network");
   if (relay.status !== "open" && !holding) return blocked(relay.settling ? "Connecting…" : "Waiting for the relay");
   if (relay.registrySize === 0) return blocked("No machines registered");
   if (relay.machines.length === 0) {
@@ -1156,7 +1178,9 @@ function deriveButton(
   const codex = deriveCodexProblem(state);
   if (codex !== null) return blocked(codex.label);
   if (state.attachments.length > 0 && !deriveAttachmentsAvailability(relay)) {
-    return blocked(attachmentsBlock(relay) === "verifying" ? "Checking leader…" : "Can't attach files");
+    const block = attachmentsBlock(relay);
+    if (block === "not_held") return blocked("Files wait to upload");
+    return blocked(block === "verifying" ? "Checking leader…" : "Can't attach files");
   }
   if (repo === null) return blocked("No repo to run");
   if (holding && state.held.length >= HELD_MAX) return blocked("Too many held");

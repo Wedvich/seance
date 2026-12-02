@@ -166,6 +166,26 @@ describe("banner and button", () => {
     expect(view.reportedAvailable).toBe(true);
   });
 
+  // Not "unreachable · retrying": nothing is dialled until the phone has a network again.
+  test("an offline phone says so, and still holds a task once it has seen a registry", () => {
+    const cold = relay({ status: "offline", settling: false, machines: [], registrySize: 0, registrySettled: false });
+    const coldView = deriveView(state({ relay: cold }), NOW);
+    expect(coldView.button).toEqual({ label: "Waiting for network", enabled: false, busy: false });
+    expect(coldView.banner?.title).toBe("Offline");
+    expect(coldView.banner?.body).toContain("Your prompt is kept");
+
+    const view = deriveView(
+      state({ relay: relay({ status: "offline", settling: false, registrySettled: false }) }),
+      NOW,
+    );
+    expect(view.meta).toBe("offline · waiting for network");
+    expect(view.relayLine).toBe("offline · waiting for network");
+    expect(view.relayState).toBe("offline");
+    expect(view.banner?.body).toContain("kept here and sent then");
+    expect(view.button).toEqual({ label: "Queue when connected", enabled: true, busy: false });
+    expect(view.formStatus).toBe("Offline — a task you queue waits on this phone");
+  });
+
   test("a full hold blocks another, and the footer says what to do", () => {
     const task = {
       id: "t-held",

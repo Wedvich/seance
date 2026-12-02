@@ -130,7 +130,18 @@ import {
   type AccountEntry,
 } from "./account-record.ts";
 
-export type RelayStatus = "connecting" | "open" | "retrying" | "rejected";
+/** `offline`: the device reports no network (`NetworkSignal`), so nothing is dialled until it reports one. */
+export type RelayStatus = "connecting" | "open" | "retrying" | "offline" | "rejected";
+
+/**
+ * Whether the device has a network at all: a browser's `navigator.onLine` and its `online`/`offline`
+ * events. Only a "no" is acted on: "online" means an interface is up, not that the relay answers, so
+ * the socket stays the judge of that. `subscribe` returns its own disposer.
+ */
+export interface NetworkSignal {
+  readonly online: () => boolean;
+  readonly subscribe: (onChange: () => void) => () => void;
+}
 
 /**
  * What the scheduler leader's leg hands an envelope `to: SCHEDULER_ID` that
@@ -1036,6 +1047,8 @@ export class RelayClient {
   /** The ping count `#pongDeadline` was armed at. */
   #pongNeeds = 0;
   #stopped = false;
+  readonly #network: NetworkSignal | null;
+  #stopNetwork: (() => void) | null = null;
 
   readonly #timeouts: Partial<Record<RequestOp, number>>;
   readonly #storeTimeoutMs: number | undefined;
@@ -1080,6 +1093,12 @@ export class RelayClient {
     /** Override for STRANDED_AWAY_MS. */
     readonly strandedAwayMs?: number;
     /**
+     * The device's network, where it can say (the PWA's `navigator`). While it reports none the
+     * client dials nothing and reports `offline`; when it reports one again it dials at once,
+     * skipping any backoff. Absent, every dial is tried, as on a daemon.
+     */
+    readonly network?: NetworkSignal;
+    /**
      * Read the fleet quota record (`refreshFleetQuota`) on every open and then
      * this often while the socket stays up (`FLEET_QUOTA_INTERVAL_MS` in
      * production). Off by default: a client that folds no quota — MCP, Raycast,
@@ -1122,6 +1141,7 @@ export class RelayClient {
     this.#strandedGraceMs = opts.strandedGraceMs ?? STRANDED_GRACE_MS;
     this.#strandedAwayMs = opts.strandedAwayMs ?? STRANDED_AWAY_MS;
     this.#fleetQuotaRefreshMs = opts.fleetQuotaRefreshMs ?? null;
+    this.#network = opts.network ?? null;
     this.#log = opts.log ?? ((line) => console.log(line));
     this.#term = opts.scheduler?.term ?? null;
     this.#onEvent = opts.scheduler?.onEvent ?? null;
@@ -1263,11 +1283,14 @@ export class RelayClient {
 
   start(): void {
     this.#stopped = false;
+    this.#stopNetwork ??= this.#network?.subscribe(() => this.#onNetwork()) ?? null;
     this.#connect();
   }
 
   stop(): void {
     this.#stopped = true;
+    this.#stopNetwork?.();
+    this.#stopNetwork = null;
     if (this.#retryTimer !== null) clearTimeout(this.#retryTimer);
     this.#retryTimer = null;
     this.#clearSettle();
@@ -1281,8 +1304,16 @@ export class RelayClient {
     this.#failAllPending(new RequestFailure("dropped", "client stopped", "relay"));
   }
 
-  /** Reconnects now, skipping any pending backoff. */
+  /**
+   * Reconnects now, skipping any pending backoff. Dials even while the network signal reports none:
+   * a caller's explicit ask (Settings' Reconnect) is the only way past a wrong "no network".
+   */
   reconnect(): void {
+    this.#redial(true);
+  }
+
+  /** `force`: dial past the network signal's "no"; internal re-dials (resume, heartbeat, probe) honour it. */
+  #redial(force: boolean): void {
     if (this.#retryTimer !== null) clearTimeout(this.#retryTimer);
     this.#retryTimer = null;
     this.#attempt = 0;
@@ -1299,7 +1330,9 @@ export class RelayClient {
     }
     previous?.close();
     this.#stopped = false;
-    this.#connect();
+    // A reconnect after `stop()` would otherwise go offline with nothing listening for the network's return.
+    this.#stopNetwork ??= this.#network?.subscribe(() => this.#onNetwork()) ?? null;
+    this.#connect(force);
   }
 
   /**
@@ -1320,7 +1353,7 @@ export class RelayClient {
       hiddenMs >= this.#pingIntervalMs && Date.now() - this.#lastFrameAt > this.#pingIntervalMs + this.#pongTimeoutMs;
     if (socket === null || socket.readyState !== WebSocket.OPEN || frozen) {
       // Settles a probe still out "redialed" through the heartbeat teardown.
-      this.reconnect();
+      this.#redial(false);
       return Promise.resolve("redialed");
     }
     if (this.#probe !== null) return this.#probe.done;
@@ -1332,7 +1365,7 @@ export class RelayClient {
       if (this.#probe?.socket !== socket) return;
       this.#wireLog("heartbeat", `no pong within ${this.#resumeProbeMs}ms of a resume`);
       // Settles the probe "redialed" through the heartbeat teardown.
-      this.reconnect();
+      this.#redial(false);
     }, this.#resumeProbeMs);
     this.#probe = { socket, done, settle: probe.settle, needs: this.#pingsSent + 1, timer };
     this.#ping(socket);
@@ -1603,8 +1636,47 @@ export class RelayClient {
     }
   }
 
-  #connect(): void {
+  /**
+   * The network came or went. Gone: an open socket is probed as on a resume rather than closed, since
+   * a wrong "no network" (or a socket that still works through it) must not cost a live connection;
+   * one that doesn't answer is re-dialled, which `#connect` turns into `offline`. Back: a client
+   * with no socket dials now, past any backoff.
+   */
+  #onNetwork(): void {
     if (this.#stopped) return;
+    if (this.#network?.online() !== false) {
+      if (this.#socket === null) this.#redial(false);
+      return;
+    }
+    if (this.#socket?.readyState === WebSocket.OPEN) {
+      void this.reconnectIfStale(0);
+      return;
+    }
+    // A dial in flight fails on its own and lands in `#onClose`; a pending retry is dropped here.
+    if (this.#socket === null) this.#goOffline();
+  }
+
+  /**
+   * Shown at once, not held for the settle window: no re-dial is coming to excuse it. Requests still
+   * out on a socket a re-dial just replaced are failed here: no new socket's close will fail them, so
+   * they would otherwise ride out their whole timeouts.
+   */
+  #goOffline(): void {
+    if (this.#retryTimer !== null) clearTimeout(this.#retryTimer);
+    this.#retryTimer = null;
+    this.#attempt = 0;
+    this.#clearSettle();
+    this.#clearRegistrySettle();
+    this.#failAllPending(new RequestFailure("dropped", "the device has no network", "relay"));
+    this.#patch({ status: "offline", settling: false, registrySettled: false });
+  }
+
+  #connect(force = false): void {
+    if (this.#stopped) return;
+    if (!force && this.#network?.online() === false) {
+      this.#goOffline();
+      return;
+    }
     this.#pingsSent = 0;
     this.#pongsSeen = 0;
     // The previous socket's last frame is no evidence about this one: frozen check and timeout blame read it.
@@ -1666,6 +1738,10 @@ export class RelayClient {
       return;
     }
     if (this.#stopped) return;
+    if (this.#network?.online() === false) {
+      this.#goOffline();
+      return;
+    }
     const delay = Math.min(BACKOFF_CAP_MS, BACKOFF_BASE_MS * 2 ** this.#attempt);
     this.#attempt += 1;
     this.#patchDown("retrying");
@@ -1726,7 +1802,7 @@ export class RelayClient {
         // reconnect() rather than close(): closing a dead peer waits out the
         // closing handshake, and pending requests can still complete over the
         // new socket — replies fan out to every open app socket.
-        this.reconnect();
+        this.#redial(false);
       }, this.#pongTimeoutMs);
     });
   }

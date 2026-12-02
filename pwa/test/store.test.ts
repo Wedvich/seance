@@ -4583,7 +4583,7 @@ describe("attachments", () => {
     detach();
   });
 
-  test("a socket that stays down past the wait ends the press, saying files go only while connected", async () => {
+  test("a socket that stays down past the wait ends the press, saying files upload once connected", async () => {
     const client = capable();
     const release = heldUploads(client);
     const store = new Store(client, { ...DEFAULT_FORM, prompt: "go" });
@@ -4609,7 +4609,7 @@ describe("attachments", () => {
     expect(client.creates).toEqual([]);
     expect(store.getState().spawning).toBe(false);
     const verdict = store.getState().verdict;
-    expect(verdict?.kind === "unqueued" ? verdict.message : "").toContain("Files go only while connected");
+    expect(verdict?.kind === "unqueued" ? verdict.message : "").toContain("Files upload once connected");
     detach();
   });
 
@@ -4654,7 +4654,7 @@ describe("attachments", () => {
     store.addFiles([file("a.txt", "first")]);
     await settled(() => client.uploads.length === 1, "the upload");
     client.emit(incapable);
-    await settled(() => statuses(store)[0] === "5 B · waiting", "back in line");
+    await settled(() => statuses(store)[0] === "5 B · pending", "back in line");
     expect(client.uploads).toHaveLength(1);
     client.emit({
       machines: [autoMachine("dev-a", { capabilities: [CAPABILITIES.attachments] }), autoMachine("dev-b")],
@@ -4851,7 +4851,7 @@ describe("attachments", () => {
     expect(waiting.attachments.files.map((f) => f.name)).toEqual(["a.txt", "b.txt"]);
     expect(waiting.button).toMatchObject({ label: "Checking leader…", enabled: false });
     expect(waiting.formStatus).not.toContain("doesn't take attachments yet");
-    expect(statuses(store)).toEqual(["5 B · waiting", "6 B · waiting"]);
+    expect(statuses(store)).toEqual(["5 B · pending", "6 B · pending"]);
     await drain();
     expect(client.uploads).toEqual([]);
     client.emit({ scheduler: term });
@@ -4901,8 +4901,10 @@ describe("attachments", () => {
     store.addFiles([file("a.txt", "first")]);
     client.emit({ status: "retrying", registrySettled: false });
     const view = deriveView(store.getState(), 0);
-    expect(view.button).toMatchObject({ label: "Can't attach files", enabled: false });
-    expect(view.formStatus).toBe("Files go only while connected. Remove them to keep the task on this phone");
+    expect(view.button).toMatchObject({ label: "Files wait to upload", enabled: false });
+    expect(view.formStatus).toBe(
+      "Files upload once connected. Queue then, or remove them to keep the task on this phone",
+    );
     await store.spawn();
     expect(store.getState().held).toEqual([]);
     expect(store.getState().form.prompt).toBe("go");
@@ -4910,6 +4912,75 @@ describe("attachments", () => {
     store.removeFile(store.getState().attachments[0]?.key ?? "");
     await store.spawn();
     expect(store.getState().held.map(({ task }) => task.spec.attachments)).toEqual([undefined]);
+    detach();
+  });
+
+  // Nothing about the leader is known while disconnected, so a pick waits rather than being refused.
+  test("picked while offline, files stay pending with their local preview, and upload once the leader is back", async () => {
+    const client = capable();
+    const store = new Store(client, { ...DEFAULT_FORM, prompt: "go" });
+    const detach = store.attach();
+    client.emit({ status: "offline", settling: false, registrySettled: false });
+    expect(deriveView(store.getState(), 0).attachments.offered).toBe(true);
+    const shot = file("shot.png", "image", "image/png");
+    store.addFiles([shot]);
+    const view = deriveView(store.getState(), 0);
+    expect(view.attachments.files[0]?.image).toBe(shot);
+    expect(statuses(store)).toEqual(["5 B · pending"]);
+    expect(view.meta).toBe("offline · waiting for network");
+    await drain();
+    expect(client.uploads).toEqual([]);
+    client.emit({ status: "open", registrySettled: true });
+    await settled(() => statuses(store)[0] === "PNG · 5 B", "stored once back");
+    expect(client.uploads.map(decode)).toEqual(["image"]);
+    detach();
+  });
+
+  test("an upload the network drops under shows pending, not failed, and goes again once the socket is back", async () => {
+    const client = capable();
+    let online = true;
+    client.onUpload = async () => {
+      if (online) return stored();
+      // The socket notices first, as the browser's `offline` event makes it.
+      client.emit({ status: "offline", settling: false, registrySettled: false });
+      return { ok: false, code: "unreachable" };
+    };
+    const store = new Store(client, { ...DEFAULT_FORM, prompt: "go" });
+    const detach = store.attach();
+    online = false;
+    store.addFiles([file("a.txt", "first")]);
+    await settled(() => client.uploads.length === 1, "the upload");
+    await drain();
+    expect(statuses(store)).toEqual(["5 B · pending"]);
+    online = true;
+    client.emit({ status: "open", registrySettled: true });
+    await settled(() => statuses(store)[0] === "TXT · 5 B", "stored once back");
+    expect(client.uploads).toHaveLength(2);
+    detach();
+  });
+
+  test("a file failed as unreachable while connected turns pending when the socket then drops", async () => {
+    const client = capable();
+    client.onUpload = async () => ({ ok: false, code: "unreachable" });
+    const store = new Store(client, { ...DEFAULT_FORM, prompt: "go" });
+    const detach = store.attach();
+    store.addFiles([file("a.txt", "first")]);
+    await settled(() => statuses(store)[0] === "Failed: unreachable", "the upload fails");
+    client.emit({ status: "retrying", settling: false, registrySettled: false });
+    expect(statuses(store)).toEqual(["5 B · pending"]);
+    detach();
+  });
+
+  // No socket comes back under a rejected token, so "pending" would wait forever.
+  test("under a rejected token, a file failed as unreachable stays failed", async () => {
+    const client = capable();
+    client.onUpload = async () => ({ ok: false, code: "unreachable" });
+    const store = new Store(client, { ...DEFAULT_FORM, prompt: "go" });
+    const detach = store.attach();
+    store.addFiles([file("a.txt", "first")]);
+    await settled(() => statuses(store)[0] === "Failed: unreachable", "the upload fails");
+    client.emit({ status: "rejected", rejection: "unauthorized", settling: false, registrySettled: false });
+    expect(statuses(store)).toEqual(["Failed: unreachable"]);
     detach();
   });
 });
