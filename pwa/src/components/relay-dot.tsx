@@ -2,8 +2,8 @@ import type { JSX } from "preact";
 import type { ConnectionState } from "../view.ts";
 
 /**
- * The live relay indicator, shared by the header pills and the screen headers'
- * status lines so the same state never reads two ways. Connecting keeps a
+ * The live relay indicator, shared by the header pills and Settings' status
+ * line so the same state never reads two ways. Connecting keeps a
  * steady dot and puts the sonar ring behind it: the ring precedes the dot in
  * the DOM, so it paints under rather than washing it out.
  */

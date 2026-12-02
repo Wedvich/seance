@@ -27,7 +27,6 @@ import type { Timed } from "../timed.ts";
 import { canDrainNow, type CloseKind, type ConnectionState } from "../view.ts";
 import { AgentLogo, StrokeIcon } from "./icons.tsx";
 import { Menu, MenuDivider, MenuGroup, MenuItem, MenuSwitchItem, MoreTrigger, useMenu } from "./menu.tsx";
-import { RelayDot } from "./relay-dot.tsx";
 import { Seg } from "./seg.tsx";
 import { Sheet } from "./sheet.tsx";
 import { TimedText } from "./timed.tsx";
@@ -52,9 +51,9 @@ export function FleetHeading(props: {
   return (
     <div>
       <h1 className="header-title">Fleet</h1>
-      <p className="header-meta header-status">
-        <RelayDot state={relayState} />
-        {/* One text node: the flex gap would otherwise split the " · ". Unsettled, the scheduler is still its initial "none"; offline, it is stale. */}
+      {/* No dot of its own: the settings pill beside it carries the relay's. */}
+      <p className="header-meta">
+        {/* Unsettled, the scheduler is still its initial "none"; offline, it is stale. */}
         {settled && relayState === "connected" ? `${relayLine} · ${scheduler}` : relayLine}
       </p>
     </div>
