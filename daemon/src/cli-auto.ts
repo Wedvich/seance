@@ -53,7 +53,7 @@ import type { PskStore } from "./psk-store.ts";
 // `seance spawn`: queue the spawn for the scheduler as an app-role
 // client, as `seance mcp`'s `spawn_session` does — a sealed task `store-put` at
 // `expect: 0`, so it queues with no leader up. A shell that can read the PSK
-// dials the relay itself; one that cannot (a credential-delivered box, where
+// dials the relay itself; one that cannot (a credential-delivered machine, where
 // only the service sees the key) asks the daemon's broker, which seals and
 // sends it. `seance spawn --now` stays relay-free.
 
@@ -63,7 +63,7 @@ export interface AutoFleetOpts {
   readonly connectTimeoutMs?: number;
   /** Where the broker's socket is, for a shell with no key; tests point it at a double. */
   readonly broker?: BrokerCallOpts;
-  /** This box's deviceId, for the broker's traits gate (`brokerFleet`); tests pin it rather than read state.json. */
+  /** This machine's deviceId, for the broker's traits gate (`brokerFleet`); tests pin it rather than read state.json. */
   readonly self?: () => Promise<string | null>;
 }
 
@@ -91,11 +91,11 @@ const failed = (text: string): AutoEnqueued => ({ ok: false, text });
 
 const CLI_PLACEMENT_NAMES: PlacementNames = { machine: "--machine", account: "--account", avoid: "--not" };
 
-/** The word `--machine` and `--not` take for this box, resolved to its deviceId. */
+/** The word `--machine` and `--not` take for this machine, resolved to its deviceId. */
 const HERE = "here";
 
 /**
- * `here` as this box's deviceId — the registry's own key for it, so a name
+ * `here` as this machine's deviceId — the registry's own key for it, so a name
  * another machine shares cannot misdirect it. Any other ref passes as given.
  */
 async function hereResolved(
@@ -355,7 +355,7 @@ export async function cmdAmendAuto(draft: AmendDraft): Promise<void> {
   process.exit(0);
 }
 
-/** `seance close` / `seance open`: always through the relay as app-role (`setMachineOpen`), so a keyless box refuses. */
+/** `seance close` / `seance open`: always through the relay as app-role (`setMachineOpen`), so a keyless machine refuses. */
 export async function availabilityViaFleet(
   machine: string | null,
   open: boolean,
@@ -396,7 +396,7 @@ export async function availabilityViaFleet(
   }
 }
 
-/** `seance close|open --account`: over the relay as app-role (`setAccountOpen`), so a keyless box refuses. */
+/** `seance close|open --account`: over the relay as app-role (`setAccountOpen`), so a keyless machine refuses. */
 export async function accountAvailabilityViaFleet(account: string, open: boolean, fleet: Fleet): Promise<AutoEnqueued> {
   let lease: FleetLease;
   try {

@@ -16,7 +16,7 @@ import { makeConfigTrigger } from "./fixtures.ts";
  * `CREDENTIALS_DIRECTORY`, and the daemon must not lose it by handing it out.
  * The second is the one with teeth — `loadPsk` runs again on every config
  * reload (supervise.ts), so a scrub that mutated `process.env` instead of a
- * copy would take a credential-delivered box offline at the first reload after
+ * copy would take a credential-delivered machine offline at the first reload after
  * any spawn, which is to say after roughly anything.
  */
 

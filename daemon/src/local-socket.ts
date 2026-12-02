@@ -19,7 +19,7 @@ import { EMPTY, flush, sendLine } from "./socket-lines.ts";
 import { isWatchFrameKind, type WatchReply } from "./watch-frame.ts";
 
 /**
- * The daemon's local op surface: semantic ops from another process on this box,
+ * The daemon's local op surface: semantic ops from another process on this machine,
  * with no relay, no envelope and no PSK. It exists so `seance mcp`'s
  * `get_sessions` and `despawn_session` aimed at the machine it runs on skip a
  * round trip to Cloudflare and back down the daemon's own websocket. (`spawn`
@@ -76,9 +76,9 @@ import { isWatchFrameKind, type WatchReply } from "./watch-frame.ts";
 
 /**
  * Ops reachable from the socket. `despawn` is here for the reason `spawn` is:
- * an MCP session ending a session on its own box must not need the relay, which
+ * an MCP session ending a session on its own machine must not need the relay, which
  * on a credential-delivered machine is unreachable by construction — and it is
- * the same kind of op, an action on this box's own tmux, audited `origin=local`.
+ * the same kind of op, an action on this machine's own tmux, audited `origin=local`.
  * `rescan` is here so `seance scan` can refresh a running daemon's set rather
  * than scan beside it: no payload, the daemon's own roots, one scan at a time,
  * nothing a same-uid process could not get by `seance restart`.
@@ -185,7 +185,7 @@ async function dispatchBroker(
   }
   let reply: BrokerReply;
   if (broker === undefined) {
-    // Info, not warn: a keyless MCP on a non-credential box is a normal state, and asks on every remote call.
+    // Info, not warn: a keyless MCP on a non-credential machine is a normal state, and asks on every remote call.
     log.info(`local socket: refused a broker frame id=${quote(id)} — this daemon does not broker`);
     reply = brokerFail(
       id,
@@ -413,7 +413,7 @@ async function prepareRunDir(dir: string, enforceMode: boolean): Promise<string 
 
 /**
  * Binds the local op socket, or reports why it could not and lets the daemon run
- * on. A box with no local surface still relays, exactly as a box with an
+ * on. A machine with no local surface still relays, exactly as a machine with an
  * unwritable audit log still serves — degrading loudly beats refusing to start.
  */
 export async function startLocalSocket(opts: LocalSocketOpts): Promise<LocalSocketHandle> {

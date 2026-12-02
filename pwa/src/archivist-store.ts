@@ -16,7 +16,7 @@ export const ARCHIVE_STATUS_REFRESH_MS = 60_000;
 /**
  * The Fleet screen's archivist counts, apart from `Store`: read when the
  * screen is on screen in a visible tab and the archivist is connected, again every minute while
- * it stays so, and dropped when the seat moves to another device or goes
+ * it stays so, and dropped when the seat moves to another machine or goes
  * offline. Refreshing only while someone looks keeps the archivist from
  * answering for nobody. A failed or unanswered read leaves no counts — the
  * card shows without rows — and never throws.

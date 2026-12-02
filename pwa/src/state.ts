@@ -578,7 +578,7 @@ export type HistoryResult =
   | { readonly kind: "ok"; readonly series: readonly MetricsSeries[] }
   | { readonly kind: "failed"; readonly message: string };
 
-/** The one chart open on the machines screen; its window is fixed when asked, in unix seconds. */
+/** The one chart open on the Fleet screen; its window is fixed when asked, in unix seconds. */
 export interface HistoryView {
   readonly target: HistoryTarget;
   readonly range: HistoryRange;

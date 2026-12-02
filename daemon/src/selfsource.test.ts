@@ -61,7 +61,7 @@ describe("readSource", () => {
 const SHA = "ca651d97c793b0d1f2e3a4b5c6d7e8f901234567";
 
 describe("describeCheckout", () => {
-  test("names the clone it runs from, home-relative, so two clones on one box tell apart", () => {
+  test("names the clone it runs from, home-relative, so two clones on one machine tell apart", () => {
     const source = { sha: SHA, commitTs: 0, branch: "main" };
     expect(describeCheckout(source, "/Users/martin/repos/seance/", "/Users/martin")).toBe(
       "ca651d97c793 on main (~/repos/seance)",

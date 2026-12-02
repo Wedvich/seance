@@ -151,7 +151,7 @@ describe("daemon ↔ relay ↔ app", () => {
       expect(status.mem).toBeGreaterThanOrEqual(0);
       expect(status.mem).toBeLessThanOrEqual(100);
       expect(status.sess?.length).toBeGreaterThan(0);
-      // The machines screen renders pressure and the exclave rows from that push alone.
+      // The Fleet screen renders pressure and the exclave rows from that push alone.
       const card = deriveFleet(state.relay.machines, Date.now(), state.relay.scheduler).cards.find(
         (c) => c.deviceId === stack.deviceId,
       );

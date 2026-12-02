@@ -137,7 +137,7 @@ import { unwatchGithub, watchGithub, type WatchGate } from "./watch-github.ts";
 import { readState } from "./state.ts";
 
 /**
- * What this box is, and how to reach its daemon without the relay.
+ * What this machine is, and how to reach its daemon without the relay.
  *
  * Resolved from `config.json` and `state.json` rather than from the registry, so
  * recognising a target as local never depends on the relay being up — which is
@@ -169,7 +169,7 @@ export interface LocalMachine {
 }
 
 /**
- * Whether a tool's `machine` argument names this box. Same precedence as
+ * Whether a tool's `machine` argument names this machine. Same precedence as
  * `resolveMachine`: a deviceId matches exactly, a name case-insensitively.
  *
  * Local wins over a remote machine of the same name, deliberately — the point of
@@ -336,7 +336,7 @@ async function accountNames(
 /**
  * What each closed machine's drain has done (`drainView`), read only while a machine is closed and only
  * under a leader that advertises `drainPass`: one queue read and one `sessions` read per closed, connected
- * machine. This box's own sessions come from its local daemon (a brokered request aimed at the broker's own
+ * machine. This machine's own sessions come from its local daemon (a brokered request aimed at the broker's own
  * machine is refused `self_target`). A queue read that fails yields nothing, never a guessed view; sessions
  * that cannot be read leave `empty` null.
  */
@@ -440,7 +440,7 @@ function describeMachine(
           })),
         }),
     // Named so the model knows which target costs nothing to reach; get_sessions
-    // and despawn_session there go straight to the daemon on this box.
+    // and despawn_session there go straight to the daemon on this machine.
     local: local !== null && machine.deviceId === local.deviceId,
     // When a person closed it to new scheduled work, from its newest status; null while open.
     closed: closedMs === null ? null : new Date(closedMs).toISOString(),
@@ -566,7 +566,7 @@ function failureText(op: string, err: unknown): string {
   return `${op} failed: ${detail}`;
 }
 
-/** Why the fleet could not be opened at all. A keyless box's reason is self-explanatory; a direct failure is the relay's. */
+/** Why the fleet could not be opened at all. A keyless machine's reason is self-explanatory; a direct failure is the relay's. */
 function openFailureText(err: unknown): string {
   return err instanceof FleetUnreachable ? err.message : failureText("connecting to the relay", err);
 }
@@ -701,7 +701,7 @@ type SchedulerTool =
   | SchedulerCall;
 
 /**
- * A keyless box's daemon brokers the scheduler (DESIGN.md "Fleet broker"), so a
+ * A keyless machine's daemon brokers the scheduler (DESIGN.md "Fleet broker"), so a
  * lease with no scheduler leg means that daemon predates it, or was restarting.
  */
 function olderDaemonText(op: SchedulerTool): string {
@@ -1140,9 +1140,9 @@ function renderCancelled(task: Task, machines: readonly Machine[]): ToolResult {
  * this process seals it or the daemon's broker does (`fleet.ts`).
  *
  * `local` is what makes a self-targeted call skip the relay: the per-machine
- * ops go straight to this box's daemon over its op socket, which is the same
+ * ops go straight to this machine's daemon over its op socket, which is the same
  * handler the relay leg reaches and so the same backend, repo set, machineTag
- * and audit trail — only tagged `origin=local`. Null on a box with no daemon
+ * and audit trail — only tagged `origin=local`. Null on a machine with no daemon
  * state, where every target is remote by definition.
  *
  * `audit` takes the `origin=mcp` enqueue line (`enqueueAudit`): this process
@@ -1188,7 +1188,7 @@ export function buildMcpServer(
     {
       title: "List machines",
       description:
-        "List the dev machines registered with the Séance relay: name, platform, connectivity, and the repos each one can spawn a Claude Code session in. `exclaves` are its exclaves (the accounts' homes): each one's id, and the accountId and email of the Claude account signed in there, if any, plus `account`, the name every Séance client shows for it (its alias where one is set, else the email, else a short id; tagged where two accounts would read alike; no alias on a box whose daemon brokers for it, with no readable PSK) — a display name only, never a value for pin.account — and `alias` where one is set: a spawn's pin.account takes the `accountId`, the `email` or the `alias`, not `account`; a machine with the field absent or empty reports none, so the scheduler cannot place there until its daemon updates. Each signed-in exclave's `auth` is `expired` (its login needs /login; the scheduler does not place there), `expiring` (within 3 days, with `loginExpiresAt`; still placed), `ok`, or `unknown` (not read, or the machine is asleep or its daemon older; still placed). `logins` are the machine's agent logins beside its exclaves (today one Codex sign-in to ChatGPT, which no task runs on yet): each one's `agent`, the `accountId` (`codex:<account>:<user>`) and `email` once identified, `account` and `alias` named as an exclave's are, `version` (its `codex --version`), `paired` (true when its Codex home is paired with the owner's phone, so one Codex session there at a time can be driven from the ChatGPT app), and `auth`: `ok`, `expired` (its login needs `seance codex login` on that machine), `blocked` (signed in, but its included usage is refused), `unknown` (not read yet, or the machine is asleep), `signed_out` (with `ownerHome: true` when the owner signed in a plain `codex` on that machine, in `~/.codex`, which Séance never uses: `seance codex login` still signs Séance in), or `unidentified` (signed in with no account id). Offline machines are listed with their last-seen time: `lastSeen` is when the machine was last heard from (its last register or status beat, whichever is later). `closed` is when a person closed the machine to new scheduled work (null when open). On a closed machine, under a leader that drains closed machines, `drain` says how that is going: `draining` false for a soft close, whose drain has not been started (nothing is moved: `running` tasks still working there, `idle` ones idle at their prompt, which never finish on their own and are what a drain is for (the leader counts one idle 10 minutes after its turn ended), and `waitingOnYou` ones waiting on a person), true once it has (`moving` tasks still being passed to other machines, `waitingOnYou` of them waiting on a person); then `moved` successors created, `stuck` what the drain cannot move or was refused, each with a reason (a session that is not a task also has its `window` and `pane`, the id despawn_session takes), and `empty`, whether no session is left on it (null when its sessions could not be read). `source` is the build a machine's daemon runs (sha, commit time, branch) and `lastUpdate` its last reported self-update attempt, with when it ran (a skipped_* or *_failed outcome is replaced by `current` once a later check finds the machine up to date). `scheduler: \"leader\"` marks the verified scheduler leader that every spawn goes through; `\"unverified\"` marks a nominee that has not proven it holds this fleet's key, so get_queue, cancel_task, start_task and pass_task refuse to ask it; no mark on any entry means no verified leader, or that this machine's daemon could not say (older, or restarting).",
+        "List the dev machines registered with the Séance relay: name, platform, connectivity, and the repos each one can spawn a Claude Code session in. `exclaves` are its exclaves (the accounts' homes): each one's id, and the accountId and email of the Claude account signed in there, if any, plus `account`, the name every Séance client shows for it (its alias where one is set, else the email, else a short id; tagged where two accounts would read alike; no alias on a machine whose daemon brokers for it, with no readable PSK) — a display name only, never a value for pin.account — and `alias` where one is set: a spawn's pin.account takes the `accountId`, the `email` or the `alias`, not `account`; a machine with the field absent or empty reports none, so the scheduler cannot place there until its daemon updates. Each signed-in exclave's `auth` is `expired` (its login needs /login; the scheduler does not place there), `expiring` (within 3 days, with `loginExpiresAt`; still placed), `ok`, or `unknown` (not read, or the machine is asleep or its daemon older; still placed). `logins` are the machine's agent logins beside its exclaves (today one Codex sign-in to ChatGPT, which no task runs on yet): each one's `agent`, the `accountId` (`codex:<account>:<user>`) and `email` once identified, `account` and `alias` named as an exclave's are, `version` (its `codex --version`), `paired` (true when its Codex home is paired with the owner's phone, so one Codex session there at a time can be driven from the ChatGPT app), and `auth`: `ok`, `expired` (its login needs `seance codex login` on that machine), `blocked` (signed in, but its included usage is refused), `unknown` (not read yet, or the machine is asleep), `signed_out` (with `ownerHome: true` when the owner signed in a plain `codex` on that machine, in `~/.codex`, which Séance never uses: `seance codex login` still signs Séance in), or `unidentified` (signed in with no account id). Offline machines are listed with their last-seen time: `lastSeen` is when the machine was last heard from (its last register or status beat, whichever is later). `closed` is when a person closed the machine to new scheduled work (null when open). On a closed machine, under a leader that drains closed machines, `drain` says how that is going: `draining` false for a soft close, whose drain has not been started (nothing is moved: `running` tasks still working there, `idle` ones idle at their prompt, which never finish on their own and are what a drain is for (the leader counts one idle 10 minutes after its turn ended), and `waitingOnYou` ones waiting on a person), true once it has (`moving` tasks still being passed to other machines, `waitingOnYou` of them waiting on a person); then `moved` successors created, `stuck` what the drain cannot move or was refused, each with a reason (a session that is not a task also has its `window` and `pane`, the id despawn_session takes), and `empty`, whether no session is left on it (null when its sessions could not be read). `source` is the build a machine's daemon runs (sha, commit time, branch) and `lastUpdate` its last reported self-update attempt, with when it ran (a skipped_* or *_failed outcome is replaced by `current` once a later check finds the machine up to date). `scheduler: \"leader\"` marks the verified scheduler leader that every spawn goes through; `\"unverified\"` marks a nominee that has not proven it holds this fleet's key, so get_queue, cancel_task, start_task and pass_task refuse to ask it; no mark on any entry means no verified leader, or that this machine's daemon could not say (older, or restarting).",
       inputSchema: NO_INPUT,
       annotations: { readOnlyHint: true },
     },
@@ -1197,7 +1197,7 @@ export function buildMcpServer(
       try {
         lease = await fleet.open();
       } catch (err) {
-        // The fleet needs the relay, but this box does not. Answering with the
+        // The fleet needs the relay, but this machine does not. Answering with the
         // local machine alone beats answering with nothing: a model that cannot
         // see any machine cannot spawn on the one it is sitting on either.
         if (local === null) return errorResult(openFailureText(err));
@@ -1257,7 +1257,7 @@ export function buildMcpServer(
     "get_queue",
     {
       title: "List the scheduler's queue",
-      description: `List the scheduler's queue — the tasks spawn_session and queue_batch queued, and other clients' (the app, the CLI), and what holds dispatch (a paused queue, or an account named as a pin names it) — with each one's state, its pin (whichever of machine and account it pins: the machine by name where known, plus its deviceId; the account by its alias where one is set (none on a box whose daemon brokers for it), else the email a machine reports, else a short id, plus its accountId; an email or short id two accounts share, case aside, gains a tag telling them apart: the org's short id, or more of it where that still collides; pinned and held accounts no machine reports count as accounts too), the machines it avoids, its autonomy level where it is not the default checkpoint, its agent where it is not Claude Code (codex), where it was placed, and why the latest routing decision chose or rejected each machine. At most ${QUEUE_MAX_TASKS} tasks, unfinished first (a task waiting on a person leads); an awaiting-merge task whose open PR is stuck carries \`prBlocked\` — \`checks\` (a required check failed), \`conflict\`, \`behind\` (its branch is behind its base) or \`unarmed\` (its required checks passed but nothing will merge it: no auto-merge, no review requested); a task that ran stacked carries \`stackedOn\` — the task whose work its worktree started from (after any pass, the successor holding it) and \`base\`: \`branch\` (that task's pushed branch), \`merged\` (the default branch, since that task's PR had merged) or \`nothing\` (the default branch, since that task finished with nothing pushed); prompts are cut to a preview, and a finished task's is not kept (a task that ran has its transcript on its machine; one that never ran has no copy). A task marked away (its machine not connected) holds no concurrency slot once its machine has been gone about 2 minutes, and one marked idle (its session idle at its prompt 10+ minutes) holds none either; both count again when they resume, so the fleet can sit briefly over its cap. ${AUTO_LIMITS}`,
+      description: `List the scheduler's queue — the tasks spawn_session and queue_batch queued, and other clients' (the app, the CLI), and what holds dispatch (a paused queue, or an account named as a pin names it) — with each one's state, its pin (whichever of machine and account it pins: the machine by name where known, plus its deviceId; the account by its alias where one is set (none on a machine whose daemon brokers for it), else the email a machine reports, else a short id, plus its accountId; an email or short id two accounts share, case aside, gains a tag telling them apart: the org's short id, or more of it where that still collides; pinned and held accounts no machine reports count as accounts too), the machines it avoids, its autonomy level where it is not the default checkpoint, its agent where it is not Claude Code (codex), where it was placed, and why the latest routing decision chose or rejected each machine. At most ${QUEUE_MAX_TASKS} tasks, unfinished first (a task waiting on a person leads); an awaiting-merge task whose open PR is stuck carries \`prBlocked\` — \`checks\` (a required check failed), \`conflict\`, \`behind\` (its branch is behind its base) or \`unarmed\` (its required checks passed but nothing will merge it: no auto-merge, no review requested); a task that ran stacked carries \`stackedOn\` — the task whose work its worktree started from (after any pass, the successor holding it) and \`base\`: \`branch\` (that task's pushed branch), \`merged\` (the default branch, since that task's PR had merged) or \`nothing\` (the default branch, since that task finished with nothing pushed); prompts are cut to a preview, and a finished task's is not kept (a task that ran has its transcript on its machine; one that never ran has no copy). A task marked away (its machine not connected) holds no concurrency slot once its machine has been gone about 2 minutes, and one marked idle (its session idle at its prompt 10+ minutes) holds none either; both count again when they resume, so the fleet can sit briefly over its cap. ${AUTO_LIMITS}`,
       inputSchema: NO_INPUT,
       annotations: { readOnlyHint: true },
     },
@@ -1919,7 +1919,7 @@ export function buildMcpServer(
     {
       title: "Close or reopen a machine",
       description:
-        "Close a machine to new scheduled work, or reopen it. A closed machine takes no task from the scheduler (auto, pinned, run-now, continuations), and a direct spawn still runs. Where the machine and the scheduler's leader support it the close is soft: its running tasks keep going until they finish, and nothing is interrupted or moved until you drain it (`drain`, also on a machine already closed). A drain (or any close elsewhere) asks each running session, on a daemon that supports it, to commit and pass itself at its next pause, interrupting a turn still running after 5 minutes, and has the leader pass what is left to other machines after 10 minutes unless it is reopened (pushing each one's branch and ending its session; a task run in place, a session that isn't a task, or a pass refused is left, and list_machines' drain field shows them). `now` (a machine advertising drain-now; implies `drain`) interrupts its sessions at once instead of after 5 minutes, and a session waiting on the person has its question dismissed. Closing needs the scheduler's leader to support it. Closing the machine that leads the queue is allowed and the reply says so: the queue runs only while that machine is up. Goes over the relay as an app-role client, this machine included, so a box whose key is service-delivered cannot send it: use the PWA's Fleet screen there.",
+        "Close a machine to new scheduled work, or reopen it. A closed machine takes no task from the scheduler (auto, pinned, run-now, continuations), and a direct spawn still runs. Where the machine and the scheduler's leader support it the close is soft: its running tasks keep going until they finish, and nothing is interrupted or moved until you drain it (`drain`, also on a machine already closed). A drain (or any close elsewhere) asks each running session, on a daemon that supports it, to commit and pass itself at its next pause, interrupting a turn still running after 5 minutes, and has the leader pass what is left to other machines after 10 minutes unless it is reopened (pushing each one's branch and ending its session; a task run in place, a session that isn't a task, or a pass refused is left, and list_machines' drain field shows them). `now` (a machine advertising drain-now; implies `drain`) interrupts its sessions at once instead of after 5 minutes, and a session waiting on the person has its question dismissed. Closing needs the scheduler's leader to support it. Closing the machine that leads the queue is allowed and the reply says so: the queue runs only while that machine is up. Goes over the relay as an app-role client, this machine included, so a machine whose key is service-delivered cannot send it: use the PWA's Fleet screen there.",
       inputSchema: z.strictObject({
         machine: z.string().describe("Machine name (or deviceId) from list_machines"),
         open: z.boolean().describe("false closes it to new scheduled work; true reopens it"),
@@ -1957,7 +1957,7 @@ export function buildMcpServer(
     {
       title: "Close or reopen an account",
       description:
-        "Close a Claude account to new scheduled work, or reopen it: the PWA's account Open for work switch. A closed account takes no new task from the scheduler on any machine: auto tasks are placed on the fleet's other accounts, and a task pinned to it waits until it reopens. Nothing running is touched: its sessions keep going, and a direct spawn still runs. Reopening also lifts a hold until the account's quota resets. Goes over the relay as an app-role client, so a box whose key is service-delivered cannot send it: use the PWA's Fleet screen there. Needs a verified scheduler leader.",
+        "Close a Claude account to new scheduled work, or reopen it: the PWA's account Open for work switch. A closed account takes no new task from the scheduler on any machine: auto tasks are placed on the fleet's other accounts, and a task pinned to it waits until it reopens. Nothing running is touched: its sessions keep going, and a direct spawn still runs. Reopening also lifts a hold until the account's quota resets. Goes over the relay as an app-role client, so a machine whose key is service-delivered cannot send it: use the PWA's Fleet screen there. Needs a verified scheduler leader.",
       inputSchema: z.strictObject({
         account: z.string().describe("The account's alias, email or accountId, as list_machines names it"),
         open: z.boolean().describe("false closes it to new scheduled work; true reopens it"),
@@ -2303,7 +2303,7 @@ function sessionPassRefusalText(code: string): string {
 }
 
 /**
- * This box, as the tools see it, or null when no daemon state exists here — a
+ * This machine, as the tools see it, or null when no daemon state exists here — a
  * checkout that has never run `seanced` has no deviceId, and `readState` will
  * not invent one just to answer the question.
  */

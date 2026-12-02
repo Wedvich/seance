@@ -9,9 +9,9 @@ import type { DrainEmptyWatch } from "./drain-empty.ts";
  * who else is listed: that is the relay's `SCHEDULER_LEADERS`, which it never exposes.
  *
  * Once per `cl`: set the first time a read sees no pane under a close, it holds until `cl` changes (a reopen, or a
- * reopen and a new close), even if a pane appears again meanwhile, so a box that flickers between empty and not
+ * reopen and a new close), even if a pane appears again meanwhile, so a machine that flickers between empty and not
  * never moves the term back and forth. Memory only: a restart while closed claims plain `scheduler` until its
- * first read sees the box empty again.
+ * first read sees the machine empty again.
  */
 export interface LeadFallback extends DrainEmptyWatch {
   /** Read at every register: whether it signs `fallback`. */

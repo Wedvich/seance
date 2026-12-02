@@ -78,7 +78,7 @@ type ReachSpec = Pick<TaskSpec, "requires" | "pin" | "avoid">;
 
 /**
  * The exclaves a task could ever be placed on, whatever is online or free: every exclave
- * of every machine (offline included), narrowed by the device pin and the account pin,
+ * of every machine (offline included), narrowed by the machine pin and the account pin,
  * with avoided machines left out. A spec has no exclave pin to narrow by.
  */
 function reachableExclaves(spec: ReachSpec, machines: readonly Machine[]): readonly ExclaveInfo[] {

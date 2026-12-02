@@ -12,7 +12,7 @@ export interface ExecResult {
  * *it*. `Bun.spawn` inherits `process.env`, and under a
  * `LoadCredentialEncrypted=` unit that names the tmpfs holding the PSK — which
  * the daemon would hand to the tmux server it may cold-boot, and through it to
- * every Claude session on the box. DESIGN.md's "MCP on a credential-delivered
+ * every Claude session on the machine. DESIGN.md's "MCP on a credential-delivered
  * box is unsupported" and psk.md's "the plaintext exists only in the service's
  * tmpfs and the daemon's memory" are both true only while this holds, so this
  * is an invariant, not a precaution.

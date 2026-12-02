@@ -53,7 +53,7 @@ describe("exec signal", () => {
 
 describe("exec environment", () => {
   // The tmux server the daemon may cold-boot inherits this env, and every
-  // Claude session on the box inherits it from there — so a leak here is a leak
+  // Claude session on the machine inherits it from there — so a leak here is a leak
   // to semi-trusted sessions, not just to one child.
   test("strips the delivered credential path, keeping the rest of the environment", async () => {
     process.env["CREDENTIALS_DIRECTORY"] = "/run/credentials/seanced.service";

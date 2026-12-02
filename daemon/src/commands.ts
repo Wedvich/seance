@@ -237,7 +237,7 @@ export const COMMAND_SPECS: Readonly<Record<CommandName, CommandSpec>> = {
       "machines after 10 minutes; --drain or --now on a soft-closed machine starts its drain",
       "--account <alias|email|id> closes that account on every machine instead: nothing new is placed on it, its",
       "running sessions keep going and a task pinned to it waits; it takes no other word or flag",
-      "over the relay, so needs a PSK this shell can read — a keyless box uses the PWA",
+      "over the relay, so needs a PSK this shell can read — a keyless machine uses the PWA",
     ],
     flags: [
       ACCOUNT_FLAG,

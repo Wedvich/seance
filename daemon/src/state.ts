@@ -146,7 +146,7 @@ export type AvailabilityOutcome = "closed" | "reopened" | "drain_started" | "unc
 
 /**
  * The state an `availability` request leads to. A close while open sets `drainAt` once (`null` for a soft close);
- * a drain request on a soft-closed box starts the drain and keeps `at`; anything else on a closed box changes nothing.
+ * a drain request on a soft-closed machine starts the drain and keeps `at`; anything else on a closed machine changes nothing.
  */
 export function availabilityChange(
   state: State,
@@ -203,7 +203,7 @@ export function withoutClosed(state: State): State {
 
 /**
  * A `closed` that is present but unreadable loads as closed now, and draining as before soft close existed: a
- * damaged close must not quietly put the box back in rotation, and clients before the soft surfaces read every close
+ * damaged close must not quietly put the machine back in rotation, and clients before the soft surfaces read every close
  * as draining. A readable `closed` whose `drainAt` is not loads as closed, not draining: failing toward a drain would
  * interrupt and move work on a damaged file. Only here, never in `readState`, which stays log-free.
  */
@@ -223,7 +223,7 @@ function failClosed(state: State, path: string): State {
  * State as it is on disk, or null — the probe for a reader that only wants to
  * know who this machine is. Two things it deliberately does not do, both of
  * which `loadOrInitState` does: it never mints a `deviceId`, so asking the
- * question on a box that has never run the daemon does not answer it by
+ * question on a machine that has never run the daemon does not answer it by
  * inventing an identity; and it never logs, because `log.ts` writes to stdout
  * and `seance mcp` — the caller this exists for — carries JSON-RPC frames
  * there.

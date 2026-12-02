@@ -49,7 +49,7 @@ import { readState } from "./state.ts";
  *   app, exactly as the PWA does. macOS, WSL and any Linux whose store this
  *   user can read.
  * - **broker**: it could not, so it asks the running daemon, which holds the key
- *   (`broker.ts`). A credential-delivered box, where only the unit sees the key.
+ *   (`broker.ts`). A credential-delivered machine, where only the unit sees the key.
  *
  * Self-targeted ops never come through here — the local op socket serves them
  * on every platform, relay or no relay.
@@ -95,7 +95,7 @@ export interface SchedulerLeg {
   readonly accounts: (options?: { readonly label?: boolean }) => Promise<readonly AccountRecord[] | null>;
   /**
    * `pause` and `resume`, which the broker does not carry (`BROKER_OPS` is not widened for them, as for
-   * `availability`): present only on a leg with a key of its own, so a keyless box has no way to send one.
+   * `availability`): present only on a leg with a key of its own, so a keyless machine has no way to send one.
    */
   readonly holds?: {
     readonly pause: (request: PauseRequest) => Promise<PauseReply | null>;
@@ -161,7 +161,7 @@ export function relayFleet(relay: LazyRelay): Fleet {
 }
 
 /**
- * Why a keyless box has no `auto`, in one place for MCP and the CLI. Not "the
+ * Why a keyless machine has no `auto`, in one place for MCP and the CLI. Not "the
  * daemon is old": a `daemon_closed` fallback during a daemon restart lands here
  * too, so the text names both.
  */
@@ -297,7 +297,7 @@ export function brokerScheduler(
  * lease falls back to `machines` with no scheduler (`SCHEDULER_NEEDS_NEWER_DAEMON`).
  */
 export function brokerFleet(opts: BrokerCallOpts = {}, self: () => Promise<string | null> = ownDeviceId): Fleet {
-  // A box's deviceId never changes once it exists, so a hit is kept and only a miss (no state yet) asks again.
+  // A machine's deviceId never changes once it exists, so a hit is kept and only a miss (no state yet) asks again.
   let known: string | null = null;
   const selfOnce = async (): Promise<string | null> => (known ??= await self());
   return {
@@ -329,7 +329,7 @@ const MALFORMED_SPEC = "malformed task spec";
 export const UNCONFIRMED_DAEMON_TRAITS =
   "this machine is not in the fleet registry yet, so its daemon cannot be confirmed to carry traits: start seanced, or restart it (seance update)";
 
-/** This box's deviceId from its state file; null before the daemon's first run. */
+/** This machine's deviceId from its state file; null before the daemon's first run. */
 export async function ownDeviceId(): Promise<string | null> {
   return (await readState())?.deviceId ?? null;
 }
@@ -485,7 +485,7 @@ export async function mcpFleetChecks(keyReadable: boolean, opts: BrokerCallOpts 
 }
 
 /**
- * Long enough that a keyless box does not re-run a refused TPM unseal on every
+ * Long enough that a keyless machine does not re-run a refused TPM unseal on every
  * tool call; short enough that a keychain unlocked mid-session is picked up.
  */
 const KEY_RETRY_MS = 60_000;

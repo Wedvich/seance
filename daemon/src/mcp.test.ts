@@ -609,7 +609,7 @@ describe("the local short circuit", () => {
     }
   });
 
-  test("list_machines marks which entry is this box", async () => {
+  test("list_machines marks which entry is this machine", async () => {
     const remote = machine({ deviceId: "device-2", name: "Linux Box" });
     const lazy = new LazyRelay({ create: () => fakeRelay([machine(), remote]) });
     const client = await connectedClient(lazy, fakeLocal());
@@ -624,7 +624,7 @@ describe("the local short circuit", () => {
     lazy.stop();
   });
 
-  test("an unreachable relay still lists this machine, so a keyless box is not blind", async () => {
+  test("an unreachable relay still lists this machine, so a keyless machine is not blind", async () => {
     const lazy = new LazyRelay({ create: () => fakeRelay([], () => ({}), "rejected") });
     const client = await connectedClient(lazy, fakeLocal());
     const result = await client.callTool({ name: "list_machines", arguments: {} });
@@ -650,7 +650,7 @@ describe("the local short circuit", () => {
   });
 
   test("no PSK and no daemon: every op fails, and nothing claims local ones still work", async () => {
-    // A credential-delivered box whose daemon is down. The broker and the local
+    // A credential-delivered machine whose daemon is down. The broker and the local
     // op path share one socket, so neither answers — and the advice must not send
     // the model off to spawn locally, which fails for the same reason.
     const local = fakeLocal(undefined, {
@@ -776,7 +776,7 @@ describe("despawn_session", () => {
     lazy.stop();
   });
 
-  test("a self-targeted despawn goes to the daemon on this box and never dials the relay", async () => {
+  test("a self-targeted despawn goes to the daemon on this machine and never dials the relay", async () => {
     const fake = fakeRelay([machine()]);
     const local = fakeLocal(() => ({ ok: true, window: "task", outcome: "killed", sessions: [] }));
     const lazy = new LazyRelay({ create: () => fake });
@@ -849,7 +849,7 @@ describe("set_account_open", () => {
     expect(refused.text).toStartWith("close failed (conflict)");
   });
 
-  test("a keyless box (the broker) refuses, points to the PWA, and sends nothing", async () => {
+  test("a keyless machine (the broker) refuses, points to the PWA, and sends nothing", async () => {
     const double = await startBrokerDouble((raw, id) =>
       isRecord(raw) && raw["action"] === "fleet"
         ? brokerOk(id, { machines: [HOST], scheduler: LEADS })
@@ -1111,7 +1111,7 @@ describe("set_machine_open", () => {
     expect(text).toContain("close failed (unsupported): cannot");
   });
 
-  test("a keyless box (the broker) refuses, points to the PWA, and sends nothing", async () => {
+  test("a keyless machine (the broker) refuses, points to the PWA, and sends nothing", async () => {
     const double = await startBrokerDouble((raw, id) =>
       isRecord(raw) && raw["action"] === "fleet"
         ? brokerOk(id, { machines: [LEADER, TARGET], scheduler: LEADING })
@@ -1360,7 +1360,7 @@ describe("spawn_session on auto", () => {
       expect(fake.creates).toHaveLength(1);
       const [created] = fake.creates;
       expect(text).toStartWith(`task ${created?.id}: queued`);
-      // The box's own record of an enqueue no daemon saw; never the prompt.
+      // The machine's own record of an enqueue no daemon saw; never the prompt.
       expect(audited).toEqual([
         `audit enqueue origin=mcp client=mcp task="${created?.id}" createdAt=${created?.createdAt} queued`,
       ]);
@@ -3993,7 +3993,7 @@ describe("pass_task", () => {
     assignment: { ...AT, window: "fix-it" },
   });
 
-  /** The leader (device-1) and the task's box (device-2), each advertising `successor` unless held back. */
+  /** The leader (device-1) and the task's machine (device-2), each advertising `successor` unless held back. */
   function passingMachines(opts: { readonly leader?: boolean; readonly box?: boolean } = {}): Machine[] {
     const [leader, box] = autoMachines();
     return [
@@ -4055,7 +4055,7 @@ describe("pass_task", () => {
         { machines: passingMachines({ leader: false }) },
         "its daemon needs `seance update`",
       ],
-      ["a box that predates it", { machines: passingMachines({ box: false }) }, "can't push for a successor yet"],
+      ["a machine that predates it", { machines: passingMachines({ box: false }) }, "can't push for a successor yet"],
       ["a task waiting on a person", { tasks: [{ ...passing, state: "needs-input" }] }, "waiting for you"],
       ["a task that is not running", { tasks: [{ ...passing, state: "ready" }] }, "only a running task"],
       ["a task not in the list", { tasks: [] }, "is not in the leader's list"],
@@ -4642,7 +4642,7 @@ describe("continue_task", () => {
     expect(malformed.fake.requests).toEqual([]);
   });
 
-  test("a keyless box whose daemon predates the broker is told to update, as every scheduler tool is", async () => {
+  test("a keyless machine whose daemon predates the broker is told to update, as every scheduler tool is", async () => {
     const double = await startBrokerDouble((raw, id) =>
       isRecord(raw) && raw["action"] === "machines"
         ? brokerOk(id, autoMachines())
@@ -4719,7 +4719,7 @@ describe("continue_task", () => {
     lazy.stop();
   });
 
-  test("a cancelled task with an assignment is continued only on a box advertising continueCancelled", async () => {
+  test("a cancelled task with an assignment is continued only on a machine advertising continueCancelled", async () => {
     const cancelled = task({ ...failedTask, state: "cancelled", failure: undefined });
     const queued = await callContinue([cancelled], continuingMachines({ cancelled: true }));
     expect(queued.error).toBe(false);

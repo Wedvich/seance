@@ -24,7 +24,7 @@ import { socketPath } from "./paths.ts";
 
 /**
  * The peer side of the fleet broker — what a keyless `seance mcp` uses to reach
- * other machines through the daemon on its own box. Nothing here logs: this runs
+ * other machines through the daemon on its own machine. Nothing here logs: this runs
  * inside the MCP server, whose stdout is JSON-RPC.
  */
 

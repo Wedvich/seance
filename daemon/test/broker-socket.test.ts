@@ -122,7 +122,7 @@ describe("the fleet broker on the local op socket", () => {
     ]);
     expect(a).toMatchObject({ op: "sessions" });
     expect(b).toMatchObject({ op: "spawn", payload: { repo: "seance", mode: "here", client: "mcp" } });
-    // Broker frames never reach the op handler — nothing here touched this box's tmux.
+    // Broker frames never reach the op handler — nothing here touched this machine's tmux.
     expect(handled).toHaveLength(0);
     expect(audit.join("\n")).not.toContain("origin=local ");
   });

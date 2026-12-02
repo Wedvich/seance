@@ -3,7 +3,7 @@
 // `process.env.PATH` and `Bun.which` all answer for *root*, and every one of
 // those values is written into the unit literally — a unit that outlives the
 // install. So nothing here reads the ambient environment except through an
-// argument, which also makes it testable without a second user on the box.
+// argument, which also makes it testable without a second user on the machine.
 
 import { constants, existsSync, type Stats } from "node:fs";
 import { access, chown, lstat, mkdir, readdir, readlink } from "node:fs/promises";

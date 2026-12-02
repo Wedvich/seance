@@ -136,7 +136,7 @@ entry, which already keeps that process's last state, `reason` and `agent` claim
 }>` (`doing` alone in PR 1), cleared when the entry's `taskId` changes (D1.4). It already runs for every pane bound to a
 `claude` process (O4), with or without a custodian seat, and prunes at its `sweep` (each `sessions` op, and the
 listings it already hooks); `pane-activity.ts` and its screen sampler stay the custodian's, `ours` only, and untouched.
-Retention, not an act: every custodian verb, the drain ask and the handoff still require `ours` and a launch-ledger
+Retention, not an act: every custodian verb, the drain ask and the hand-off still require `ours` and a launch-ledger
 task, so a hand-started pane's line is read only by the `sessions` op and the PWA. `SessionEntry.tags` gains the entry
 through #543's `withTags`, at scope `process`.
 

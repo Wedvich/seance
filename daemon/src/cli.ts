@@ -368,7 +368,7 @@ export function parseSpawnArgs(argv: readonly string[]): SpawnCliArgs {
  */
 export async function cmdSpawn(argv: readonly string[]): Promise<void> {
   const args = parseSpawnArgs(argv);
-  // Queued unless `--now`; everything below is the relay-free direct path, kept for a leaderless fleet, a keyless box and SSH debugging.
+  // Queued unless `--now`; everything below is the relay-free direct path, kept for a leaderless fleet, a keyless machine and SSH debugging.
   if (args.now !== true) return cmdSpawnAuto(args);
   const config = await loadConfig();
   const state = await loadOrInitState();
@@ -862,7 +862,7 @@ export async function cmdDoctor(): Promise<void> {
     const resolved = await loadPsk(config);
     keyReadable = resolved !== null;
     // Doctor runs in a shell; a delivered key exists only inside the unit. Ask
-    // the unit whether it delivers one before condemning the box for holding none.
+    // the unit whether it delivers one before condemning the machine for holding none.
     const pskDelivered = resolved === null && (await serviceDeliversPsk());
     const problems = runnableProblems(config, resolved?.psk ?? null, { pskDelivered });
     for (const problem of problems) fail(problem);
@@ -1058,11 +1058,11 @@ async function cmdInstallSystem(args: InstallCliArgs): Promise<void> {
 
 /**
  * Removes this machine from the relay's registry on the way out, so the app
- * stops listing a box that no longer runs a daemon. Never fatal: the service is
+ * stops listing a machine that no longer runs a daemon. Never fatal: the service is
  * already gone by the time this runs, and an unreachable relay or a config
  * cleared ahead of the uninstall must not make `uninstall` look like it failed.
  * `readState`, not `loadOrInitState` — asking who this machine was must not
- * answer by minting an identity on a box that never ran the daemon.
+ * answer by minting an identity on a machine that never ran the daemon.
  */
 async function deregisterFromRelay(): Promise<void> {
   const state = await readState();

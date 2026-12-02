@@ -23,7 +23,7 @@ describe("install --system refusals", () => {
     expect(daemonUserRefusal("martin", null, true)).toMatch(/seanced user unit/u);
   });
 
-  test("a user of its own passes, beside a daemon or on a box with none", () => {
+  test("a user of its own passes, beside a daemon or on a machine with none", () => {
     expect(daemonUserRefusal("archivist", SEANCED_UNIT, false)).toBeNull();
     expect(daemonUserRefusal("archivist", null, false)).toBeNull();
   });

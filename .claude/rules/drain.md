@@ -14,7 +14,7 @@ CLAUDE.md's recurring rules hold throughout.
 
 ## Closing a machine is the owner's sealed act
 
-- `availability` is answered under the owner's-sealed-act rule (`parseAvailabilityRequest`; a keyless box
+- `availability` is answered under the owner's-sealed-act rule (`parseAvailabilityRequest`; a keyless machine
   refuses `seance close` and points to the PWA).
 - A `closed` it cannot read in `state.json` loads as closed — in `loadOrInitState` only, `readState`
   stays log-free. `MachineStatus.cl` is never trimmed by `fitStatus`.

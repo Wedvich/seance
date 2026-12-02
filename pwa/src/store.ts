@@ -290,7 +290,7 @@ export function custodianRefusalText(reply: CustodianResponse | null, name: stri
     case "unconfigured":
       return `${name} has no custodian configured`;
     case "host_failed":
-      return `${name}'s custodian can't run a round: its host checks failed`;
+      return `${name}'s custodian can't run a round: the machine's checks failed`;
     case "running":
       return "A round is already running";
     case "too_soon":
@@ -361,7 +361,7 @@ export class Store {
   #sessReadAt = new Map<string, number>();
   /** deviceId -> the one trailing read for changes dropped inside its spacing, so the last is never lost. */
   #sessTimers = new Map<string, ReturnType<typeof setTimeout>>();
-  /** When a queue nudge last re-read the closed machines' sessions: a box parked closed for days must not cost a read per nudge. */
+  /** When a queue nudge last re-read the closed machines' sessions: a machine parked closed for days must not cost a read per nudge. */
   #nudgeReadAt = 0;
   /** The one trailing read for nudges dropped inside the spacing, so the last of a burst is never lost. */
   #nudgeTimer: ReturnType<typeof setTimeout> | null = null;
@@ -1193,7 +1193,7 @@ export class Store {
    * time: a connected machine's own daemon for the ranges it keeps; the archive
    * for an account (merged across machines), past 30 days, and for a machine
    * not connected. With no archivist, exactly as before it: a machine's daemon,
-   * an account's host.
+   * an account's machine.
    */
   async #fetchHistory(target: HistoryTarget, window: HistoryWindow): Promise<HistoryResult> {
     const daemonStep = METRICS_STEPS.find((step) => step === window.step);
@@ -1201,7 +1201,7 @@ export class Store {
     if (this.#archiveServes(target) && (target.kind === "account" || daemonStep === undefined || !connected)) {
       return this.#fetchArchived(target, window);
     }
-    // No archive and no daemon step: an account chart opened with every host asleep (`deviceId: null`) and
+    // No archive and no daemon step: an account chart opened with every machine asleep (`deviceId: null`) and
     // re-asked after the archivist left. A long range never reaches here, `showHistory` clamps it first.
     if (daemonStep === undefined || target.deviceId === null) return { kind: "failed", message: ARCHIVE_NO_ANSWER };
     const { from, to, names } = window;

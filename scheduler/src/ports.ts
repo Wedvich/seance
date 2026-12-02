@@ -21,7 +21,7 @@ import type { Task } from "./task.ts";
 /**
  * The two seams the host supplies (docs/scheduler.md, "Scheduler"). The
  * library never learns whether they are the relay's store ops and the
- * leader's app-role leg, or SQLite and a client on a fixed box — that is
+ * leader's app-role leg, or SQLite and a client on a fixed machine — that is
  * what keeps the placement reversible.
  */
 

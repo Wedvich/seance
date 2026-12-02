@@ -3,7 +3,7 @@ import type { AppRelay } from "./app-relay.ts";
 
 /**
  * The relay's bucket is DO-wide, not per socket: `LIST_BURST` (16) lists, refilling one per
- * `LIST_REFILL_MS` (8 s) — relay/src/store.ts. Every `seance mcp` process on every box lists on
+ * `LIST_REFILL_MS` (8 s) — relay/src/store.ts. Every `seance mcp` process on every machine lists on
  * its first labelled call, so a refusal (empty bucket) or a loss says the bucket is spent or the
  * relay is slow; asking again at once from each tool call spends what the PWA needs. 60 s is
  * about 7 refills: by then asking is likely to succeed. Neither a reopen nor a `store-changed`

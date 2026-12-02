@@ -124,7 +124,7 @@ describe("mcp ↔ relay ↔ daemon", () => {
 
     // The proof that no relay is involved: creating the client throws, so any
     // code path that reaches for the relay fails the test loudly. This is also
-    // the credential-delivered box, where the PSK cannot be resolved at all.
+    // the credential-delivered machine, where the PSK cannot be resolved at all.
     const dead = new LazyRelay({
       create: () => {
         throw new Error("the relay must not be touched by a local op");
@@ -157,7 +157,7 @@ describe("mcp ↔ relay ↔ daemon", () => {
       expect(refused.isError).toBe(true);
       expect(await listWindows()).toEqual(windowsBefore);
 
-      // And the fleet view still needs the relay, so it degrades to this box.
+      // And the fleet view still needs the relay, so it degrades to this machine.
       const listed = JSON.parse(await text("list_machines", {})) as {
         machines: { name: string; local: boolean }[];
       };
@@ -182,7 +182,7 @@ describe("keyless mcp ↔ local daemon's broker ↔ relay ↔ remote daemon", ()
 
     // Machine A is this suite's daemon; the MCP server below is the keyless
     // process beside it. `key` answering null is the credential-delivered
-    // box: nothing this process can read holds the PSK, so the only way out
+    // machine: nothing this process can read holds the PSK, so the only way out
     // is A's op socket. `direct` throws, so a stray direct dial fails loudly.
     let local: LocalMachine | null = null;
     await pollUntil(async () => {
@@ -246,7 +246,7 @@ describe("keyless mcp ↔ local daemon's broker ↔ relay ↔ remote daemon", ()
         async () =>
           `last list_machines: ${lastListing}\nRemoteBox log tail:\n${(await Bun.file(remoteLog).text()).slice(-4_000)}`,
       );
-      // The whole fleet, not just this box — A as `local`, B beside it.
+      // The whole fleet, not just this machine — A as `local`, B beside it.
       expect(listed.find((entry) => entry.name === "TestMac")?.local).toBe(true);
       expect(listed.find((entry) => entry.name === "RemoteBox")?.local).toBe(false);
 

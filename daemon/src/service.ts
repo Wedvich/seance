@@ -9,7 +9,7 @@ import type { SystemInstallOptions } from "./systemd.ts";
 // and a future platform is a new module here, not edits across the CLI. Linux
 // means systemd.ts on WSL and plain distros alike — WSL's extras are gated
 // inside it, and systemd.ts's entry points all self-guard on systemdRunning(),
-// so a systemd-less box gets its WSL-aware message rather than a raw spawn
+// so a systemd-less machine gets its WSL-aware message rather than a raw spawn
 // error. Both modules satisfy ServiceManager, which is what keeps them from
 // drifting into return shapes this file would have to adapt.
 

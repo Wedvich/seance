@@ -36,7 +36,7 @@ import type { WatchReplyCode } from "./watch-frame.ts";
 /**
  * The first question when a line looks unfamiliar. `cli` at 2pm is the human at
  * the keyboard; `relay` at 3am with the phone in a drawer is not. `local` is
- * neither: something on this box drove the daemon over its op socket without
+ * neither: something on this machine drove the daemon over its op socket without
  * touching the relay — in practice a Claude session holding the MCP server, so
  * the `client` tag beside it is the rest of the answer. `leader` is this
  * daemon's own scheduler loop dispatching to this machine, which it reaches in
@@ -495,9 +495,9 @@ export type EnqueueAuditLine = (
 ) => Promise<void>;
 
 /**
- * An app-role process on this box enqueuing on `auto` with the key itself
+ * An app-role process on this machine enqueuing on `auto` with the key itself
  * (`relayFleet`): a store write that reaches no daemon, so this line, under its
- * surface's origin, is the enqueuing box's only record of it; the leader's
+ * surface's origin, is the enqueuing machine's only record of it; the leader's
  * `op=admit` is the other end. A keyless peer's enqueue leaves two: its
  * surface's, and the daemon's under `local-broker`, whose `createdAt` is the
  * daemon's stamp. Never the prompt.
@@ -551,10 +551,10 @@ export function traitRefusalAudit(
 }
 
 /**
- * Something on this box asked the daemon to reach *another* machine, or the
+ * Something on this machine asked the daemon to reach *another* machine, or the
  * scheduler, for it over the op socket — a keyless `seance mcp` or `seance
  * spawn`. Its own origin, never `local`: a
- * `local` line means this box's tmux was touched, and a brokered spawn touches
+ * `local` line means this machine's tmux was touched, and a brokered spawn touches
  * someone else's. The target daemon audits the spawn itself as `origin=relay`.
  */
 export type BrokerOrigin = "local-broker";

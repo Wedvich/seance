@@ -93,7 +93,7 @@ function deferred(): Deferred {
 /**
  * How long a call that may be sent again waits for a restarting daemon to listen again: systemd's
  * `RestartSec=5` plus a cold start, or launchd holding a job that ran under 10 s
- * (`ThrottleInterval`) — a self-update shortly after a start — with room on a slow box.
+ * (`ThrottleInterval`) — a self-update shortly after a start — with room on a slow machine.
  */
 export const RESTART_GRACE_MS = 20_000;
 

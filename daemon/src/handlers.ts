@@ -864,7 +864,7 @@ async function handleWatchEvent(
 
 /**
  * `availability`: close this machine to new scheduled work, or reopen it. Only an app may say so, on the
- * relay leg: never the scheduler (a leader must not close a box), never the local socket. It writes the
+ * relay leg: never the scheduler (a leader must not close a machine), never the local socket. It writes the
  * machine's own sticky `closed` and refreshes `status`. A plain close starts the drain; `soft` closes without one (a later
  * plain close then starts it, outcome `drain_started`); `now` moves the drain ask's interrupt deadline to now. Both are ignored on an open.
  */

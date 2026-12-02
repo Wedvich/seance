@@ -67,7 +67,7 @@ export async function readTpmPsk(path: string = tpmPskPath()): Promise<string | 
   // Existing and readable are different questions: a blob only PID 1 needs to
   // open can be root-owned 0600 in a directory this process can traverse, and
   // an EACCES escaping here would take `loadPsk` and `doctor` down on exactly
-  // the credential-delivered box they are meant to report on.
+  // the credential-delivered machine they are meant to report on.
   const text = await file.text().catch(() => null);
   if (text === null) return null;
   const blob = text.trim();

@@ -164,7 +164,7 @@ export function leadsQueue(machine: Pick<Machine, "deviceId">, scheduler: Schedu
 /**
  * The close's leader note, shared by the close sheet, `seance close` and `set_machine_open`. No client can
  * see whether another nominee could take over (the relay keeps the signed roles and its allowlist), so it
- * claims neither way; and it is about the box going down while it leads, not about the drain.
+ * claims neither way; and it is about the machine going down while it leads, not about the drain.
  */
 export function leaderCloseNote(name: string): string {
   return `${name} runs the queue: while it is down, the queue stops unless another machine can take over.`;

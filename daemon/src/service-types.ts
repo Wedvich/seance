@@ -19,7 +19,7 @@ export const NO_SERVICE_MANAGER = "(no service manager)";
  * drifting apart under the dispatcher, which they had already started to do.
  */
 export interface ServiceManager {
-  /** Where the unit or plist lives, or `NO_SERVICE_MANAGER` when this box has no supervisor. */
+  /** Where the unit or plist lives, or `NO_SERVICE_MANAGER` when this machine has no supervisor. */
   readonly servicePath: () => string;
   /** Installs and starts the service; notes carry any step the user must finish by hand. */
   readonly installService: () => Promise<InstallResult>;

@@ -75,7 +75,7 @@ export function expiry(
   if (task.state === "ready" && task.spec.continues !== undefined) {
     if (now - waitingSince <= config.continueExpiryMs) return null;
     const { at } = task.spec.continues;
-    // Exact target only: the device's other exclaves are rejected `continue_elsewhere`, which says nothing of why this one never took it.
+    // Exact target only: the machine's other exclaves are rejected `continue_elsewhere`, which says nothing of why this one never took it.
     const exact = (decision?.candidates ?? []).filter((c) => c.deviceId === at.deviceId && c.exclave === at.exclave);
     const reasons = [...new Set(exact.flatMap((c) => c.rejected.map(reasonText)))];
     // A fleet-wide hold (pause, version floor, caps, quota) also keeps it `ready`, and the clock does not stop for it.
@@ -112,7 +112,7 @@ function pinWhy(pin: NonNullable<TaskSpec["pin"]>, decision: Decision | undefine
   const matching = onDevice.filter((c) => !c.rejected.some((r) => r.code === "pin_mismatch"));
   if (matching.length === 0) {
     if (!whole) return unknown;
-    // Another machine may report the account; it was rejected on the device pin alone.
+    // Another machine may report the account; it was rejected on the machine pin alone.
     return pin.deviceId === undefined ? "no machine reports its account" : "its machine does not report its account";
   }
   const reasons = [...new Set(matching.flatMap((c) => c.rejected.map(reasonText)))];

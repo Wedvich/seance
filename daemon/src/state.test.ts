@@ -83,7 +83,7 @@ describe("closed", () => {
     expect(closedOf(await loadOrInitState(path))).toBeNull();
   });
 
-  test("a closed field it cannot read loads as closed now, with a warning: a damaged close must not reopen the box", async () => {
+  test("a closed field it cannot read loads as closed now, with a warning: a damaged close must not reopen the machine", async () => {
     const fresh = await loadOrInitState(path);
     const warn = spyOn(log, "warn").mockImplementation(() => {});
     try {
@@ -184,7 +184,7 @@ describe("availabilityChange", () => {
     }
   });
 
-  test("a reopen clears both fields; reopening an open box changes nothing", () => {
+  test("a reopen clears both fields; reopening an open machine changes nothing", () => {
     for (const closed of [soft, draining]) {
       const { next, outcome } = availabilityChange(closed, true, "soft", 9);
       expect(outcome).toBe("reopened");

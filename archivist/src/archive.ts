@@ -15,7 +15,7 @@ import {
  * A21, A23, A24). Append-only by construction — no statement here removes a row
  * (archivist/test/layering.test.ts holds that, and pins migration 2's one rebuild
  * drop, which moves rows), none lowers a task's version or
- * rewrites an event; a purge is SQL on the box. Times are ms since the epoch, as
+ * rewrites an event; a purge is SQL on the machine. Times are ms since the epoch, as
  * the task record's own.
  */
 

@@ -269,7 +269,7 @@ describe("auto: app ↔ relay ↔ leader ↔ the machine it chose", () => {
     }
   }, 60_000);
 
-  // The credential-delivered box: this process holds no key (`key` answers null), so
+  // The credential-delivered machine: this process holds no key (`key` answers null), so
   // `auto` reaches the scheduler only through the daemon's broker, over its real op
   // socket. The daemon seals the task; `avoid` keeps it queued so cancel has one to end.
   test("a keyless MCP auto spawn queues through the daemon's broker; get_queue shows it and cancel_task cancels it", async () => {

@@ -2,7 +2,7 @@ import { appRelayUrl, TOKEN_PARAM, type AppFrame } from "@seance/shared";
 import type { Config } from "./config.ts";
 
 /**
- * Deletes this machine's registry entry as it is uninstalled, so a box that is
+ * Deletes this machine's registry entry as it is uninstalled, so a machine that is
  * gone stops sitting in the picker with a stale last-seen. Sent as an app-role
  * client on `/app` — the same verb the PWA's bin sends, authorized by the same
  * bearer token — rather than as a frame on the daemon leg: the leg that could

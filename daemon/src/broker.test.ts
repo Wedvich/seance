@@ -49,7 +49,7 @@ function rig(
     readonly now?: () => number;
     readonly scheduler?: SchedulerAvailability;
     readonly accounts?: readonly AccountRecord[];
-    /** What this box's registry entry advertises: the leader's, in a test that makes it the leader. */
+    /** What this machine's registry entry advertises: the leader's, in a test that makes it the leader. */
     readonly capabilities?: readonly Capability[];
   } = {},
 ): Rig {
@@ -143,7 +143,7 @@ describe("parseBrokerRequest refuses everything off the allowlist", () => {
     ["a newer protocol version", request({ v: 2 }), "unsupported"],
     ["remote rescan", request({ remoteOp: "rescan" }), "op_not_allowed"],
     [
-      "remote availability (a keyless box closes nothing)",
+      "remote availability (a keyless machine closes nothing)",
       request({ remoteOp: "availability", payload: { open: false } }),
       "op_not_allowed",
     ],
@@ -1235,7 +1235,7 @@ describe("the broker protocol", () => {
 describe("key handling", () => {
   test("nothing on the broker path can resolve a PSK of its own", async () => {
     // The broker must run on the key `startDaemon` imported — on a
-    // credential-delivered box nothing else can read it, and a second lookup is
+    // credential-delivered machine nothing else can read it, and a second lookup is
     // a second TPM touch. Structural, like raycast's layering test: the modules
     // the broker is made of never reach for the stores.
     for (const file of ["broker.ts", "broker-protocol.ts", "broker-client.ts", "app-relay.ts", "account-cache.ts"]) {

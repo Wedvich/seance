@@ -6,7 +6,7 @@ import { describe, expect, test } from "bun:test";
  * The placement decision is reversible only while the adapter boundary holds
  * (docs/scheduler.md, Risks): the library may not reach into the daemon, and
  * the daemon may reach the library only through the leader's modules, which
- * host it. Either import makes moving the scheduler to a fixed box the rewrite
+ * host it. Either import makes moving the scheduler to a fixed machine the rewrite
  * the design exists to avoid, so it fails here rather than in review.
  */
 const ROOT = resolve(import.meta.dir, "../..");
