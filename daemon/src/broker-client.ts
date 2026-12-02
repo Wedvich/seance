@@ -181,7 +181,8 @@ export type SchedulerCall =
   | { readonly schedulerOp: "enqueue"; readonly taskId: string; readonly spec: EnqueueSpecOut }
   | { readonly schedulerOp: "cancel" | "run-now" | "pass"; readonly taskId: string }
   | { readonly schedulerOp: "amend"; readonly amend: AmendDraft }
-  | { readonly schedulerOp: "queue" | "accounts" };
+  | { readonly schedulerOp: "queue"; readonly tasks?: readonly string[] }
+  | { readonly schedulerOp: "accounts" };
 
 /** Repeats that change nothing: reads, and an enqueue, whose second create of the same task id reads `landedEarlier`. */
 const RESENDABLE_SCHEDULER_OPS: ReadonlySet<SchedulerCall["schedulerOp"]> = new Set(["enqueue", "queue", "accounts"]);

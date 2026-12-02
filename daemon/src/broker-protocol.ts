@@ -91,7 +91,13 @@ export type BrokerRequest =
       /** Without `basis`, the daemon reads the task for it (`sendAmend`): the peer holds no key to. */
       readonly amend: AmendDraft;
     })
-  | (BrokerFrame & { readonly action: "scheduler"; readonly schedulerOp: "queue" | "accounts" })
+  | (BrokerFrame & {
+      readonly action: "scheduler";
+      readonly schedulerOp: "queue";
+      /** Narrows the reply to those ids, as the leader's own `queue` request does (`QueueRequest.tasks`). */
+      readonly tasks?: readonly string[];
+    })
+  | (BrokerFrame & { readonly action: "scheduler"; readonly schedulerOp: "accounts" })
   | {
       readonly v: typeof BROKER_VERSION;
       readonly kind: "broker";

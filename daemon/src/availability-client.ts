@@ -8,7 +8,6 @@ import {
   drainView,
   isTransportError,
   parseAvailabilityResponse,
-  QUEUE_MAX_TASKS,
   RequestFailure,
   failureReasonText,
   knownAccounts,
@@ -24,6 +23,7 @@ import {
 import { advertises, resolveAccount, resolveMachine, type AutoEnqueued } from "./auto.ts";
 import { SCHEDULER_NEEDS_NEWER_DAEMON, type FleetConnection, type FleetLease, type SchedulerLeg } from "./fleet.ts";
 import { RESTART_GRACE_MS } from "./local-client.ts";
+import { missingTasks } from "./queue-read.ts";
 
 /**
  * Closing and reopening a machine as an app-role client does it, apart from the MCP SDK so `seance
@@ -221,28 +221,21 @@ export interface DrainWaitOutcome {
 }
 
 /**
- * The queue's tasks, plus the ones a capped reply left out that a pane carries (asked by id: the reply
- * keeps the newest unfinished first, so a long-running task on a closed machine falls out under a backlog).
- * The broker's leg carries no request (`queueByIdUnsupported`), so through it those stay unknown and a reader
- * counts them as moving (DESIGN.md, "Closing a machine").
+ * The queue's tasks, plus the ones a capped reply left out that a pane carries (`missingTasks`): a long-running
+ * task on a closed machine falls out under a backlog. One the by-id read cannot find stays unknown, and a reader
+ * counts it as moving (DESIGN.md, "Closing a machine").
  * `idle` is the reply's `QueueResponse.idle` ids (complete whatever the cap), what `drainView` reads a task idle at
  * its prompt by. Null when the queue could not be read.
  */
 export async function queueTasksFor(
-  leg: Pick<SchedulerLeg, "queue" | "queueByIdUnsupported">,
+  leg: Pick<SchedulerLeg, "queue">,
   paneTaskIds: readonly string[],
 ): Promise<DrainQueue | null> {
   const reply = await leg.queue().catch(() => null);
   if (reply === null || !("tasks" in reply)) return null;
   const idle = (reply.idle ?? []).map((ref) => ref.taskId);
-  const known = new Set(reply.tasks.map((t) => t.id));
-  const missing = [...new Set(paneTaskIds.filter((id) => !known.has(id)))].slice(0, QUEUE_MAX_TASKS);
-  if (missing.length === 0 || leg.queueByIdUnsupported === true) return { tasks: reply.tasks, idle };
-  const more = await leg.queue({ tasks: missing }).catch(() => null);
-  if (more === null || !("tasks" in more)) return { tasks: reply.tasks, idle };
-  // A leader that predates the filter answers its newest again: keep only what was asked for and what we lack.
-  const asked = new Set(missing);
-  return { tasks: [...reply.tasks, ...more.tasks.filter((t) => asked.has(t.id) && !known.has(t.id))], idle };
+  const more = await missingTasks(leg, reply, paneTaskIds).catch(() => []);
+  return { tasks: [...reply.tasks, ...more], idle };
 }
 
 export interface DrainQueue {

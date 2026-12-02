@@ -8,6 +8,7 @@ import {
   isTaskId,
   MACHINES_ID,
   parseAmendDraft,
+  parseQueueRequest,
   parseTaskRef,
   sendAmend,
   parseTaskSpec,
@@ -167,7 +168,8 @@ function cleanDespawn(p: DespawnRequest): DespawnRequest {
  * continue a task (`mode: "continue"` with `continues`, paired by the parser), and defer one (`notBefore`, carried as the parser keeps it). Never
  * `pwa`, `raycast` or `scheduler`. `cancel`, `run-now` and `pass` take a task id alone (a leader
  * without `runNow` or `successor` refuses that op as unknown, so it needs no gate here), `amend` a
- * draft held to the leader's own checks (`parseAmendDraft`), `queue` and `accounts` no payload, and
+ * draft held to the leader's own checks (`parseAmendDraft`), `queue` an optional `tasks` filter
+ * (`parseQueueRequest`), `accounts` no payload, and
  * whatever else the frame carries is never forwarded.
  */
 function parseSchedulerRequest(raw: Record<string, unknown>, id: string): Parsed {
@@ -176,7 +178,14 @@ function parseSchedulerRequest(raw: Record<string, unknown>, id: string): Parsed
     return { code: "op_not_allowed", message: `scheduler op ${quote(String(schedulerOp))} is not brokered` };
   }
   const head = { v: BROKER_VERSION, kind: "broker", id, action: "scheduler" } as const;
-  if (schedulerOp === "queue" || schedulerOp === "accounts") return { request: { ...head, schedulerOp } };
+  if (schedulerOp === "accounts") return { request: { ...head, schedulerOp } };
+  if (schedulerOp === "queue") {
+    // The leader's own parser, so the filter is bounded as the leader bounds it: an unreadable one is refused,
+    // never read as "everything".
+    const filter = parseQueueRequest({ tasks: raw["tasks"] });
+    if (filter === null) return { code: "invalid_request", message: "tasks is not a list of task ids" };
+    return { request: { ...head, schedulerOp, ...filter } };
+  }
   const { taskId } = raw;
   if (schedulerOp === "cancel" || schedulerOp === "run-now" || schedulerOp === "pass") {
     const ref = parseTaskRef({ taskId });
@@ -441,7 +450,7 @@ export function createBroker(opts: BrokerOpts): Broker {
       }
       const data =
         request.schedulerOp === "queue"
-          ? await client.queue()
+          ? await client.queue(request.tasks === undefined ? {} : { tasks: request.tasks })
           : request.schedulerOp === "cancel"
             ? await client.cancel(request.taskId)
             : request.schedulerOp === "run-now"

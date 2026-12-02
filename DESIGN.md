@@ -10197,11 +10197,9 @@ keeps item 1's behaviour. `CAPABILITIES.drainAsk` is item 3's (below).
   and `seance close --wait` share. It reads a queue reply's tasks and the machine's `sessions` and
   returns `moving`, `moved`, `stuck` (`here`, `untasked`, `unplaced`, `refused`) and `empty`. A pane
   whose task the (capped) queue reply does not list counts as moving; the CLI's `--wait` and MCP ask
-  for it by id (`queueTasksFor`). Through the fleet broker the by-id read is dropped (its `queue` leg
-  carries no request; `SchedulerLeg.queueByIdUnsupported`), so there a task missing from the reply
-  counts as moving: a long-running task on a closed machine can fall out of a capped reply under a backlog,
-  and `--wait` then waits on it until the queue shrinks. Kept: a broker request carrying `tasks` is a
-  wire change to a deliberately narrow frame. A successor still waiting for a machine is counted once,
+  for it by id (`queueTasksFor`), through the fleet broker too since 2026-12-02 (its `queue` frame carries
+  `tasks`, "Fleet broker"). A task the by-id read cannot find, or that a daemon predating the field leaves out,
+  still counts as moving. A successor still waiting for a machine is counted once,
   as stuck `unplaced`, never also as moved.
   **Soft or draining.** `DrainView.draining` is `drainStart(machine) !== null`, or the caller's word that it just
   started one (`opts.draining`: the CLI and MCP right after a drain, the close sheet's prospective list). On a soft
@@ -14351,7 +14349,13 @@ scheduler's port).
   name, `"app"`, `"machines"`, or the daemon's own id, which belongs on the local op path)
   and `scheduler` (`schedulerOp` ∈ `enqueue`/`queue`/`cancel`/`run-now`/`pass`/`amend`/`accounts`); `availability` is in neither list (2026-11-13, owner decision: a keyless machine refuses `seance close` and points to the PWA). The payload is
   validated with the handler's own checks and rebuilt from the validated fields, so nothing
-  else a peer adds reaches the wire. For `request`, `client` is stamped `"mcp"` by the
+  else a peer adds reaches the wire. A `queue` may carry `tasks`, the leader's own by-id filter, held by its
+  parser (`parseQueueRequest`: at most `QUEUE_MAX_TASKS` task ids, an unreadable list refused, never read as
+  "everything"). Added 2026-12-02: the reply keeps the `QUEUE_MAX_TASKS` most relevant tasks, unfinished first, so
+  under a backlog an op on one task — continue, pass, start, a drain's wait — read a task it left out as unknown, and
+  `continue_task` refused every failed task (`queueWithTask`, `daemon/src/queue-read.ts`, now asks for the missing
+  one). It adds no act, and widens the peer's read only to tasks whose ids it already holds. A daemon predating the
+  field drops it and answers its newest, of which the caller keeps only what it asked for. For `request`, `client` is stamped `"mcp"` by the
   broker, never copied from the peer, so the target audits the spawn as
   `origin=relay client="mcp"` exactly as a direct MCP spawn — and a same-uid process cannot
   pass as the PWA. Since M4 (2026-10-25) a current `seance mcp` never sends `request` `spawn`;

@@ -84,6 +84,7 @@ import {
 import { appRelayClient, importAppKeys, LazyRelay, type AppKeys } from "./app-relay.ts";
 import { cliSink, traitRefusalAudit, type AuditSink } from "./audit.ts";
 import { queueTasksFor, setAccountOpen, setMachineOpen } from "./availability-client.ts";
+import { queueWithTask } from "./queue-read.ts";
 import {
   continueAuto,
   enqueueAuto,
@@ -2224,7 +2225,7 @@ async function passVerdict(
   for (;;) {
     try {
       // oxlint-disable-next-line no-await-in-loop -- one read at a time, the leader's confirmation being what is waited for
-      const queue = await scheduler.queue();
+      const queue = await queueWithTask(scheduler, taskId);
       if (queue !== null && !("ok" in queue)) {
         const task = queue.tasks.find((t) => t.id === taskId);
         if (task?.successor !== undefined) return { kind: "passed", successor: task.successor };
