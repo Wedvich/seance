@@ -1,5 +1,4 @@
 import {
-  AGENT_NAMES,
   ARCHIVE_TASK_OUTCOMES,
   ARCHIVE_TASKS_PAGE,
   autonomyOf,
@@ -16,7 +15,7 @@ import {
   type KnownAccount,
   type Task,
 } from "@seance/shared";
-import { accountDisplayName } from "./machines-view.ts";
+import { accountDisplayName, agentMark } from "./machines-view.ts";
 import { taskTagLines } from "./task-tags.ts";
 import { carriesOnLine, FLAG_LABELS, passedToLine, prNames, stackedOnLine, type QueueRow } from "./queue-view.ts";
 import {
@@ -227,7 +226,10 @@ function archivedRow(
     carriesOn: carriesOnLine(task, chain.titles, chain.revealable),
     passedTo: passedToLine(task, chain.titles, chain.revealable),
     stackedOn: stackedOnLine(task, chain.titles, chain.revealable),
-    placement: [originLabel(task.spec.repo), ...(account === null ? [] : [account])].join(" · "),
+    placement:
+      account === null
+        ? [originLabel(task.spec.repo)]
+        : timed`${originLabel(task.spec.repo)} · ${{ text: account, agent: agentMark(task.spec.agent ?? null) }}`,
     batch: null,
     busy: false,
     pr: archivedPr(task),
@@ -235,7 +237,6 @@ function archivedRow(
     session: null,
     answer: null,
     autonomy: autonomy === DEFAULT_AUTONOMY ? null : AUTONOMY_LABELS[autonomy],
-    agent: task.spec.agent === undefined ? null : AGENT_NAMES[task.spec.agent],
     // The reason only: the archive keeps no note. What stays on a finished record is the daemon's kept-worktree flag,
     // which is the point of keeping it (work sits in a worktree), so the card says so.
     flag: task.flag === undefined ? null : { label: FLAG_LABELS[task.flag.reason], note: null },

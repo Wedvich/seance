@@ -3454,8 +3454,18 @@
   overflow-wrap: anywhere;
 }
 
-/* The agent and autonomy chips: the same small fact beside the age, one after the other. */
-.queue-agent,
+/* An account in a line, after its agent's logo (`AccountPart`): the logo says which agent's login it is. */
+.timed-account {
+  white-space: nowrap;
+}
+
+.timed-account-logo {
+  margin-right: 0.3em;
+  vertical-align: -0.1em;
+  opacity: 0.6;
+}
+
+/* The autonomy chip: a small fact beside the age. */
 .queue-autonomy {
   display: inline-block;
   margin-left: 6px;

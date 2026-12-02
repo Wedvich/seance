@@ -1,3 +1,5 @@
+import type { AgentMark } from "./machines-view.ts";
+
 /** A relative time as printed ("6m ago", "resets in 2h") beside the instant it stands for, epoch ms. */
 export interface Moment {
   readonly text: string;
@@ -9,16 +11,28 @@ export interface Moment {
  * component can show the timestamp on hover. A view model that flattened them
  * into a string would leave the component nothing to recover it from.
  */
-export type Timed = readonly (string | Moment)[];
+export type Timed = readonly TimedPart[];
 
-function isTimed(value: string | Moment | Timed): value is Timed {
+/** An account as a line names it, shown after the logo of the agent whose login it is. */
+export interface AccountPart {
+  readonly text: string;
+  readonly agent: AgentMark;
+}
+
+export type TimedPart = string | Moment | AccountPart;
+
+function isTimed(value: TimedPart | Timed): value is Timed {
   return Array.isArray(value);
 }
 
+export function isMoment(part: Moment | AccountPart): part is Moment {
+  return "at" in part;
+}
+
 /** Tag for a `Timed` line: interpolate strings, moments and other lines alike. */
-export function timed(strings: TemplateStringsArray, ...values: readonly (string | Moment | Timed)[]): Timed {
-  const parts: (string | Moment)[] = [];
-  const push = (part: string | Moment): void => {
+export function timed(strings: TemplateStringsArray, ...values: readonly (TimedPart | Timed)[]): Timed {
+  const parts: TimedPart[] = [];
+  const push = (part: TimedPart): void => {
     const last = parts.at(-1);
     if (part === "") return;
     if (typeof part === "string" && typeof last === "string") parts[parts.length - 1] = last + part;

@@ -630,7 +630,7 @@ nothing.
    `run.sh` writes to the run dir.
 8. **Built 2026-11-24** (DESIGN.md, Scheduler, "Codex tasks", "Clients"). **Clients** (after 4): the PWA's model
    picker grouped by agent (picking a GPT model sets `agent`), effort per agent, an agent badge on the Queue and the
-   task view; MCP `spawn_session` and `queue_batch` take `agent`; `seance spawn --agent codex`. _Corrected at build:_
+   task view (the Queue's badge since replaced by the agent's logo before the account a row bills: DESIGN.md, "Clients"); MCP `spawn_session` and `queue_batch` take `agent`; `seance spawn --agent codex`. _Corrected at build:_
    a brokered enqueue sends `AGENT_DEP_SENTINEL` ahead, since an older broker daemon's parser would drop `agent` and
    queue Claude; `--now` refuses `--agent codex`. An amend to effort `max` on a Codex task is refused before a write,
    by `sendAmend` and again by the leader (`codexAmendRefusal`; DESIGN.md, "Amending a waiting task").

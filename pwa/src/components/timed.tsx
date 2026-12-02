@@ -1,6 +1,7 @@
 import type { JSX } from "preact";
 import { useEffect, useRef } from "preact/hooks";
-import { formatStamp, type Moment, type Timed } from "../timed.ts";
+import { formatStamp, isMoment, type Moment, type Timed } from "../timed.ts";
+import { AgentLogo } from "./icons.tsx";
 import { hideTip, showTip } from "../tooltip.ts";
 
 /** A relative time that shows its full timestamp on hover. */
@@ -31,5 +32,18 @@ export function Time(props: { moment: Moment }): JSX.Element {
 }
 
 export function TimedText(props: { line: Timed }): JSX.Element {
-  return <>{props.line.map((part) => (typeof part === "string" ? part : <Time key={part.at} moment={part} />))}</>;
+  return (
+    <>
+      {props.line.map((part) => {
+        if (typeof part === "string") return part;
+        if (isMoment(part)) return <Time key={part.at} moment={part} />;
+        return (
+          <span key={`account:${part.text}`} className="timed-account">
+            <AgentLogo kind={part.agent.kind} name={part.agent.name} size={11} className="timed-account-logo" />
+            {part.text}
+          </span>
+        );
+      })}
+    </>
+  );
 }

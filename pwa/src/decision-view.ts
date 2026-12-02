@@ -1,4 +1,5 @@
 import {
+  AGENT_NAMES,
   accountNameIn,
   fleetTraits,
   formatNotBefore,
@@ -8,6 +9,7 @@ import {
   sessionExit,
   taskFailureText,
   traitHealthByMachine,
+  type AgentLoginKind,
   type Candidate,
   type Decision,
   type Machine,
@@ -17,8 +19,9 @@ import {
   type Task,
 } from "@seance/shared";
 import { sleepingMachine } from "./asleep.ts";
+import { agentMark } from "./machines-view.ts";
 import type { PreviewState } from "./state.ts";
-import { timed, type Moment, type Timed } from "./timed.ts";
+import { isMoment, timed, type AccountPart, type Moment, type Timed } from "./timed.ts";
 import { failedBody, seen } from "./view.ts";
 
 /**
@@ -57,7 +60,9 @@ function sameTimed(a: Timed | null, b: Timed | null): boolean {
     a.length === b.length &&
     a.every((part, i) => {
       const other = b[i];
-      return typeof part === "string" || typeof other === "string" ? part === other : sameMoment(part, other);
+      if (typeof part === "string" || typeof other === "string" || other === undefined) return part === other;
+      if (isMoment(part) || isMoment(other)) return isMoment(part) && isMoment(other) && sameMoment(part, other);
+      return part.text === other.text && part.agent.kind === other.agent.kind;
     })
   );
 }
@@ -355,11 +360,28 @@ export function notBeforeLine(task: Task, leaderNow: number): string | null {
   return `until ${formatNotBefore(at)}`;
 }
 
-/** An exclave by its account's alias, else its own id: never the email, too long for a headline. */
-function exclaveName(machine: Machine | undefined, exclave: string, aliases: Readonly<Record<string, string>>): string {
-  const accountId = machine?.exclaves?.find((e) => e.id === exclave)?.accountId;
-  if (accountId === null || accountId === undefined || !Object.hasOwn(aliases, accountId)) return exclave;
-  return aliases[accountId] ?? exclave;
+/**
+ * The account a placed task bills, as the scheduler's `accountOf` reads it: a Claude task its exclave's login, any
+ * other agent the machine's own login of that agent, whatever exclave supplies the clone. Named by the account's
+ * alias, else the exclave's id or the agent's name, as its account card is titled: never the email, too long for a
+ * headline.
+ */
+function accountPart(
+  machine: Machine | undefined,
+  exclave: string,
+  agent: AgentLoginKind | undefined,
+  aliases: Readonly<Record<string, string>>,
+): AccountPart {
+  const aliased = (accountId: string | null | undefined, fallback: string): string =>
+    accountId === null || accountId === undefined || !Object.hasOwn(aliases, accountId)
+      ? fallback
+      : (aliases[accountId] ?? fallback);
+  if (agent === undefined) {
+    const accountId = machine?.exclaves?.find((e) => e.id === exclave)?.accountId;
+    return { text: aliased(accountId, exclave), agent: agentMark(null) };
+  }
+  const accountId = machine?.logins?.find((l) => l.agent === agent)?.accountId;
+  return { text: aliased(accountId, AGENT_NAMES[agent]), agent: agentMark(agent) };
 }
 
 function headlineOf(
@@ -371,7 +393,10 @@ function headlineOf(
   const at = task.assignment ?? task.reservation;
   const listed = at === undefined ? undefined : machines.find((m) => m.deviceId === at.deviceId);
   const machine = at === undefined ? undefined : (listed?.name ?? at.deviceId);
-  const place = at === undefined ? "" : ` on ${machine ?? ""} · ${exclaveName(listed, at.exclave, aliases)}`;
+  const place =
+    at === undefined
+      ? timed``
+      : timed` on ${machine ?? ""} · ${accountPart(listed, at.exclave, task.spec.agent, aliases)}`;
   const asleep = sleepingMachine(task, machines);
   const slept = asleep === undefined ? timed`` : timed` — its machine went to sleep ${seen(lastHeardAt(asleep), now)}`;
   switch (task.state) {
@@ -382,7 +407,7 @@ function headlineOf(
     case "ready":
       return "Queued — waiting for a machine.";
     case "reserved":
-      return asleep === undefined ? `Starting${place}…` : timed`Starting${place}${slept}.`;
+      return asleep === undefined ? timed`Starting${place}…` : timed`Starting${place}${slept}.`;
     case "running":
       return timed`It's running${place}${slept}.`;
     case "needs-input":
@@ -390,50 +415,54 @@ function headlineOf(
     case "lost":
       // The leader's `lost` is the sleep itself; "Lost" stays for a machine back or gone.
       if (asleep !== undefined) return timed`Asleep${place}${slept}.`;
-      if (listed !== undefined) return `Lost${place} — its machine is back but hasn't answered for it yet.`;
+      if (listed !== undefined) return timed`Lost${place} — its machine is back but hasn't answered for it yet.`;
       return task.absentSince === undefined
-        ? `Lost${place} — its machine stopped answering.`
+        ? timed`Lost${place} — its machine stopped answering.`
         : timed`Lost${place} — its machine went away ${seen(task.absentSince, now)}.`;
     case "awaiting-merge":
       // A leader since 2026-11-30 settles this `done` by `merged`; an older one leaves it waiting on a report its
       // ended session can no longer send, which only mark-done ends.
-      if (task.merged === true) return `Merged${place} — its session ended without reporting done.`;
-      return `Its session ended${place} — waiting for the PR to merge.`;
+      if (task.merged === true) return timed`Merged${place} — its session ended without reporting done.`;
+      return timed`Its session ended${place} — waiting for the PR to merge.`;
     case "done":
       // `leftRunning` is "marked by hand" only for `manual`: the leader settles a merged PR whose session it never stopped.
       if (task.doneBy === "merged") {
         return task.leftRunning === true
-          ? `Its PR merged — its session may still be running${place}.`
-          : `Its PR merged${place}.`;
+          ? timed`Its PR merged — its session may still be running${place}.`
+          : timed`Its PR merged${place}.`;
       }
-      if (task.leftRunning === true) return `Marked done — its session may still be running${place}.`;
+      if (task.leftRunning === true) return timed`Marked done — its session may still be running${place}.`;
       // Marked by hand: nothing saw it finish, so "finished" would claim too much.
-      if (task.doneBy === "linear") return `Its Linear issue was closed${place}.`;
-      if (task.doneBy === "reported") return `It reported done${place}.`;
-      return task.doneBy === "manual" ? `Marked done${place}.` : `It finished${place}.`;
+      if (task.doneBy === "linear") return timed`Its Linear issue was closed${place}.`;
+      if (task.doneBy === "reported") return timed`It reported done${place}.`;
+      return task.doneBy === "manual" ? timed`Marked done${place}.` : timed`It finished${place}.`;
     case "failed":
-      if (task.failure?.code === "dispatch_unconfirmed") return `Never confirmed${place} — it may have started there.`;
-      if (task.failure?.code === "lost_expired") return `Given up${place} — its session may still be running there.`;
+      if (task.failure?.code === "dispatch_unconfirmed") {
+        return timed`Never confirmed${place} — it may have started there.`;
+      }
+      if (task.failure?.code === "lost_expired") {
+        return timed`Given up${place} — its session may still be running there.`;
+      }
       if (task.failure?.code === "merge_expired") return "No merge seen for its PR — the scheduler gave up waiting.";
       if (task.failure?.code === "session_failed") {
         // No `exit` from an older leader: how it ended is unknown, and `sessionExit` says so.
         const { clause, hint } = sessionExit(task.failure.exit, task.failure.oomKill);
         const lacked = task.spec.until === "reported" ? "with no done report" : "with no PR";
-        return `Its session ${clause}${place}${hint === undefined ? "" : `, ${hint}`}, ${lacked}.`;
+        return timed`Its session ${clause}${place}${hint === undefined ? "" : `, ${hint}`}, ${lacked}.`;
       }
       if (task.failure?.code === "session_closed") {
         const lacked = task.spec.until === "reported" ? "with no done report" : "with no PR";
-        return `Its window was closed${place} before its session ended, ${lacked}.`;
+        return timed`Its window was closed${place} before its session ended, ${lacked}.`;
       }
       // A scheduler-set failure never reached a machine; only a daemon refusal "didn't take" there.
       return task.failure !== undefined && taskFailureText(task.failure.code) !== null
         ? "It won't run."
-        : `It didn't take${place}.`;
+        : timed`It didn't take${place}.`;
     case "cancelled":
-      return task.leftRunning === true ? `Cancelled — its session may still be running${place}.` : "Cancelled.";
+      return task.leftRunning === true ? timed`Cancelled — its session may still be running${place}.` : "Cancelled.";
     case "superseded":
       return task.leftRunning === true
-        ? `Passed to a successor — its session may still be running${place}.`
+        ? timed`Passed to a successor — its session may still be running${place}.`
         : "Passed to a successor.";
   }
 }

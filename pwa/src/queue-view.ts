@@ -1,5 +1,4 @@
 import {
-  AGENT_NAMES,
   autonomyOf,
   DEFAULT_AUTONOMY,
   PR_STATUS_STALE_MS,
@@ -199,7 +198,7 @@ export interface QueueRow {
    */
   readonly continuing: LineageLine | null;
   /** Its pin and avoid list, one line in the verdict's wording; null when it has neither. */
-  readonly placement: string | null;
+  readonly placement: Timed | null;
   /** Its place in a batch, one line; null outside one. */
   readonly batch: string | null;
   readonly busy: boolean;
@@ -231,8 +230,6 @@ export interface QueueRow {
   readonly answer: string | null;
   /** Its autonomy level for the meta line's chip; null at `checkpoint`, the default, as `describeTask` leaves it out. */
   readonly autonomy: string | null;
-  /** The agent that runs it, for the meta line's chip; null for Claude Code, the default a record leaves out. */
-  readonly agent: string | null;
   /**
    * The custodian's flag on the task: a fixed label for its reason, and the note it wrote. Display-only: the note is
    * model-written from pane text, shown as text and never used to act, sort or section. Null when it has none.
@@ -711,14 +708,14 @@ function batchLine(task: Task): string | null {
   return batch === undefined ? null : `Batch #${batch.index}`;
 }
 
-function placementLine(task: Task, state: AppState, now: number): string | null {
+function placementLine(task: Task, state: AppState, now: number): Timed | null {
   const { machines } = state.relay;
   const parts = [
     pinLine(task, machines, state.accounts.aliases),
     avoidLine(task, machines),
     requiresLine(task, machines, now),
   ].filter((part): part is string => part !== null);
-  return parts.length === 0 ? null : parts.join(". ");
+  return parts.length === 0 ? null : [parts.join(". ")];
 }
 
 function rowOf(
@@ -801,7 +798,6 @@ function rowOf(
     // `needs-input` only: a `lost` task keeps `needsInputSince` too, but its machine is not there to take an answer.
     answer: task.state === "needs-input" ? session : null,
     autonomy: autonomy === DEFAULT_AUTONOMY ? null : AUTONOMY_LABELS[autonomy],
-    agent: task.spec.agent === undefined ? null : AGENT_NAMES[task.spec.agent],
     flag: task.flag === undefined ? null : { label: FLAG_LABELS[task.flag.reason], note: task.flag.note ?? null },
     close: read === undefined ? null : closeOf(read, state.relay.status === "open"),
     sessionTags: read === undefined ? [] : (sessionRows([read.entry], tasks, false, now)[0]?.tags ?? []),
