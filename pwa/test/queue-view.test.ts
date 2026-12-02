@@ -255,6 +255,12 @@ describe("deriveQueue", () => {
     });
     const needs = view.sections.find((s) => s.title === "Needs you")?.rows ?? [];
     expect(needs.map((r) => r.body)).not.toContain(settles);
+    // A running card names its machine (its id when unlisted) and account, no sentence; asleep, it keeps the sentence.
+    const running = view.sections.find((s) => s.title === "Running")?.rows ?? [];
+    expect(running.map((r) => lineText(r.headline))).toEqual(["Mac · default", "dev-gone · default"]);
+    expect(lineText(rows[2]?.headline ?? [])).toBe(
+      "It's running on MacBook · default — its machine went to sleep 10m ago",
+    );
     // Dots are the leader's verdict, unchanged by the derived sleep.
     expect(rows[0]?.dot).toBe("err");
   });
@@ -1635,7 +1641,7 @@ describe("the screen debounce on needs-input", () => {
     const v = view(waiting({ remoteSession: "session_01TuECqfR7Twko9QJm98sWAw" }));
     expect(titles(v)).toEqual(["Running"]);
     expect(v.sections[0]?.rows[0]).toMatchObject({
-      headline: [expect.stringMatching(/^It's running/u), expect.objectContaining({ text: "default" })],
+      headline: ["Mac · ", expect.objectContaining({ text: "default" })],
       answer: null,
       dot: "ok",
     });
@@ -1693,7 +1699,7 @@ describe("the screen debounce on needs-input", () => {
     expect(lineText(view(t, skew).sections[0]?.rows[0]?.body ?? [])).toBe("Waiting for input since 31m ago");
   });
 
-  test("the After sheet headlines a settling task as the Queue screen does", () => {
+  test("the After sheet headlines a settling task as running", () => {
     const sheet = deriveAfterSheet(state(ok([waiting({ inputReason: "permission", inputTool: "Bash" })])), NOW);
     expect(sheet.options[0]?.headline).toMatch(/^It's running/u);
   });
