@@ -70,6 +70,8 @@ a **Status** line (built, spec, draft); trust it over memory.
 - **docs/work.md** — the Work screen (once Queue), listing every live session beside the tasks by its live state;
   built, keeps WS1–WS7 and an index into DESIGN.md. Read before touching the session list, `sessions`' reply or the
   Work screen's sections.
+- **docs/usage.md** — spec, nothing built: token usage in séance, its gaps and owner decisions; the interim report
+  and its runbook are `scripts/usage-report/`. Read before reading transcript usage or adding a usage op or screen.
 
 Like DESIGN.md, the docs/ files are part of the record: a change that alters behavior they describe
 updates them in the same commit. They are not auto-discovered — this list is how sessions find them.
