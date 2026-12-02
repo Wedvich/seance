@@ -19,7 +19,9 @@ a **Status** line (built, spec, draft); trust it over memory.
   alternative. A change to decided behavior updates it. Protocol work starts at "The map: one spawn,
   end to end" (which module owns each frame); `shared/src/types.ts` is the schema of record, so a frame
   change touches both. "Archivist" holds A1–A37: read it before touching history, retention, registry
-  roles or the Machines screen's charts.
+  roles or the Fleet screen's charts.
+- **TAXONOMY.md** — one name per concept, the same in UI, docs and code, and how the concepts relate. Read
+  before naming anything a person sees or a new module, type or field; a retired name fails a test.
 - **docs/development.md** — commands, local dev, deploy mechanics, test layering and the reasons behind
   the Testing rules below. Read before running the suite, local dev or deploying.
 - **docs/psk.md** — where the PSK lives per platform and how import keeps it off argv; the only prose
@@ -45,7 +47,7 @@ a **Status** line (built, spec, draft); trust it over memory.
 - **docs/codex.md** — Codex as a first-class account; every question decided by the owner. Built so far: item 1
   (the daemon's login: `codex` block, home, probe, `logins`/`lq`, `seance codex`, DESIGN.md "Codex login"), item 2
   (the fleet's readers: quota fold, `knownAccounts`, `loginHealth`, archive series, MCP, the login alert), item 3 (the
-  PWA: the account card's agent logo, windows and credits, the Machines card's login row), item 4 (the task field
+  PWA: the account card's agent logo, windows and credits, the machine card's login row), item 4 (the task field
   `agent` and its routing, `AGENT_DEP_SENTINEL`, V1 refusals, `CODEX_MODELS`, DESIGN.md "Codex tasks"), item 5 (the
   driver seam: `AgentDriver`, `daemon/src/agents/`, DESIGN.md "Agent drivers"), item 6 (the Codex launch:
   `agents/codex.ts`, `codex/client.ts`, run dir, thread id in the ledger; DESIGN.md "Codex sessions"), item 7 (the
