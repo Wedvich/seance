@@ -700,6 +700,41 @@ async function systemMainPid(unit: string): Promise<number | null> {
 /** RestartSec plus a cold start, with room to spare on a slow machine. */
 const RELAUNCH_TIMEOUT_MS = 30_000;
 
+/**
+ * The user manager's standing with the OOM killer (docs/platform-notes.md, "Sessions under the user manager"). systemd
+ * runs `user@<uid>.service` at `oom_score_adj` 100, which outranks any process under about a tenth of memory, so on a
+ * machine at its limit the kernel kills the manager and systemd then kills every session under it. Under either unit:
+ * a system unit's panes land there too once a login shell started the tmux server. Null when the manager is not
+ * running or its value could not be read: nothing to say.
+ */
+export function userManagerOomCheck(adj: number | null, uid: number): Check | null {
+  if (adj === null) return null;
+  const unit = `user@${uid}.service`;
+  if (adj <= 0)
+    return {
+      level: "ok",
+      message: `${unit} at oom_score_adj ${adj} — an OOM kill takes one process, not every session`,
+    };
+  return {
+    level: "warn",
+    message:
+      `${unit} runs at oom_score_adj ${adj}: out of memory, the kernel kills it and every session goes with it — ` +
+      `give it an OOMScoreAdjust=0 drop-in (docs/platform-notes.md, "Sessions under the user manager")`,
+  };
+}
+
+/** The running manager's own value, which a drop-in changes only from its next start. */
+async function userManagerOomScoreAdj(uid: number): Promise<number | null> {
+  const pid = await systemMainPid(`user@${uid}.service`);
+  if (pid === null) return null;
+  const text = await Bun.file(`/proc/${pid}/oom_score_adj`)
+    .text()
+    .catch(() => null);
+  if (text === null || text.trim() === "") return null;
+  const adj = Number(text.trim());
+  return Number.isInteger(adj) ? adj : null;
+}
+
 export interface RestartWording {
   /** Who runs as the unit's user, for the messages. */
   readonly who: string;
@@ -915,6 +950,9 @@ export async function doctorServiceChecks(): Promise<readonly Check[]> {
       blobPath: existsSync(blobPath) ? blobPath : null,
     })),
   ];
+  const { uid } = userInfo();
+  const oom = userManagerOomCheck(await userManagerOomScoreAdj(uid), uid);
+  if (oom !== null) checks.push(oom);
   // Linger is a user-manager concept: a system unit starts at boot with no login
   // session involved, so probing it there reported a healthy machine as broken.
   if (scope === "system") {

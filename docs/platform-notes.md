@@ -22,9 +22,10 @@ shell rather than the daemon started the server. `systemctl --user list-units
 daemon too — die with `user@<uid>.service`, and systemd runs the manager at
 `oom_score_adj` 100, which outranks any process under about a tenth of memory. On a machine
 at its memory limit, where each claude is a small slice of it, the manager is the OOM
-killer's pick, and one kill ends every session. Take it out of line with a drop-in; it
-applies from the manager's next start, so set the running one by hand rather than
-restart it (that would end every session too):
+killer's pick, and one kill ends every session (Thad on 2026-10-23, WSL on 2026-12-02).
+`seance doctor` warns while the running manager sits above 0. Take it out of line with a
+drop-in; it applies from the manager's next start, so set the running one by hand rather
+than restart it (that would end every session too):
 
 ```sh
 sudo mkdir -p /etc/systemd/system/user@<uid>.service.d
