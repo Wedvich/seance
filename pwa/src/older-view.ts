@@ -75,7 +75,7 @@ export interface OlderView {
   readonly open: boolean;
   /** The search field's text, as typed. */
   readonly search: string;
-  /** Repo, Outcome, Machine, Account, Dates: the spawn form's grid. */
+  /** Repo, Outcome, Machine, Account, Dates: the prompt form's grid. */
   readonly tiles: readonly { readonly sheet: OlderSheet; readonly tile: Tile }[];
   /** Archived cards: every action off, so the card has no ⋯ menu and no inline button (A36i). */
   readonly rows: readonly WorkRow[];

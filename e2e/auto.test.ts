@@ -1647,7 +1647,7 @@ describe("auto: app ↔ relay ↔ leader ↔ the machine it chose", () => {
 
   // The seat's blob opens under the PSK and lists the fixture clone, so only
   // the relay's flag keeps it from every Machine reader: the app (the PWA's
-  // screens and spawn form) and MCP's list_machines, which read the same
+  // screens and prompt form) and MCP's list_machines, which read the same
   // RelayClient list the leader's candidates do. Each absence is asserted only
   // after that reader listed a machine registered after the seat; the same
   // blob without the role then lists, so the absence was the skip.

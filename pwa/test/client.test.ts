@@ -2963,7 +2963,7 @@ describe("malformed frames", () => {
   });
 
   // A blob that opens but is not shaped like a MachineInfo used to reach the
-  // spawn screen, where `machine.repos.map` runs on every render. It counts as
+  // Prompt screen, where `machine.repos.map` runs on every render. It counts as
   // skew, not as ignored: "check the pre-shared key" is the wrong advice for a
   // blob this key just opened.
   test("counts a blob that opens but is not a MachineInfo as skewed, not as a machine", async () => {

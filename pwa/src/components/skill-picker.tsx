@@ -9,7 +9,7 @@ export function skillOptionId(listId: string, index: number): string {
 /**
  * The `/` picker under the prompt. Inline in the card rather than an overlay so
  * the on-screen keyboard can never cover it; the textarea keeps focus and owns
- * the keys (`spawn-screen.tsx`), so this only renders and takes taps.
+ * the keys (`prompt-screen.tsx`), so this only renders and takes taps.
  */
 /** The typed text in bold where it sits in the name, so a substring hit reads as one. */
 function MatchedName(props: { name: string; query: string }): JSX.Element {

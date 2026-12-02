@@ -549,7 +549,7 @@ const MAX_INSTANCE_LENGTH = 64;
  * The decrypted register blob. Inside the PSK boundary, so this is skew
  * tolerance rather than defence: a daemon a version ahead or behind must cost
  * one machine tile, not the render — `machine.repos.map(…)` runs on every frame
- * of the spawn screen. A projection of the fields the app reads.
+ * of the Prompt screen. A projection of the fields the app reads.
  */
 export function parseMachineInfo(value: unknown): MachineInfo | null {
   if (!isRecord(value)) return null;

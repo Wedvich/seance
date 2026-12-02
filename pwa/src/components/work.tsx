@@ -276,7 +276,7 @@ export function WorkScreen(props: {
     readonly row: SessionWorkRow;
     readonly rename: NonNullable<SessionRow["rename"]>;
   } | null>(null);
-  // Memory only: persist.ts keeps the spawn form's record, no place for a view's open/closed.
+  // Memory only: persist.ts keeps the prompt form's record, no place for a view's open/closed.
   const [asleepOpen, setAsleepOpen] = useState(false);
   const list = useRef<HTMLDivElement>(null);
   const pause = useRef<HTMLButtonElement>(null);
@@ -603,7 +603,7 @@ const PASS_CONFIRM = "Pushes its branch and ends this session; a new task picks 
 /**
  * Older (DESIGN.md, Archivist, A36g–A36j): the Asleep section's toggle, closed by
  * default and with no count, since the archive is paged; open, the title search
- * in the rename field's style, the spawn form's tile grid, and archived cards.
+ * in the rename field's style, the prompt form's tile grid, and archived cards.
  */
 function OlderSection(props: {
   older: OlderView;
@@ -658,7 +658,7 @@ function OlderSection(props: {
   );
 }
 
-/** One of Older's filter sheets, kept mounted through its exit like the spawn form's. */
+/** One of Older's filter sheets, kept mounted through its exit like the prompt form's. */
 function OlderFilterSheet(props: { sheet: OlderSheetView | null; actions: OlderActions }): JSX.Element | null {
   const { sheet, actions } = props;
   // The view drops the sheet as it closes; its last options stay on screen for the exit animation.
