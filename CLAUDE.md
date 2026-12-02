@@ -75,6 +75,9 @@ a **Status** line (built, spec, draft); trust it over memory.
 - **docs/usage.md** — token usage: collection and the snapshot import built (DESIGN.md, "Token usage", A38), the query
   op and screen a spec; the interim report is `scripts/usage-report/`. Read before touching transcript reads, the
   usage ops or screen.
+- **docs/t3-borrows.md** — index of the T3 Code borrows: the owner's decisions and eight draft specs (Work lifecycle,
+  session events and view, PWA reply, orchestrator input, repeat and hooks, variants, watch comments). Only repeat is
+  cleared to build. Read before touching any of those areas.
 
 Like DESIGN.md, the docs/ files are part of the record: a change that alters behavior they describe
 updates them in the same commit. They are not auto-discovered — this list is how sessions find them.
