@@ -325,13 +325,13 @@ export interface RetainedPane {
 export function retainFrame<P extends RetainedPane>(deps: {
   /** The pane's retained state so far (`PaneActivityTracker.activity`). */
   readonly activity: (paneId: string) => Pick<PaneActivity, "state"> | null;
-  readonly observe: (pane: P, state: TrackedState, turnEnded: boolean) => void;
+  readonly observe: (pane: P, state: TrackedState, turnEnded: boolean, asks: boolean) => void;
   /** Lifts the flag of a pane whose turn is new; undefined while no seat holds the flag store. */
   readonly onNewTurn: () => ((pane: P) => void) | undefined;
-}): (pane: P, state: TrackedState, turnEnded: boolean) => void {
-  return (pane, state, turnEnded) => {
+}): (pane: P, state: TrackedState, turnEnded: boolean, asks: boolean) => void {
+  return (pane, state, turnEnded, asks) => {
     const before = pane.ours ? deps.activity(pane.id) : null;
-    deps.observe(pane, state, turnEnded);
+    deps.observe(pane, state, turnEnded, asks);
     const lift = deps.onNewTurn();
     if (!pane.ours || lift === undefined || !isNewTurn(before, state)) return;
     lift(pane);

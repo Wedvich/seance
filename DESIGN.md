@@ -4382,6 +4382,13 @@ it through the store: an app's `store-put` create, read by the leader on `store-
   escalates it. `inputClock` also carries the stay's `inputReason`/`inputTool` (the wait reason,
   Session events): written by the event through `sessionChange`, cleared with the clock, kept into
   `lost`; display-only, nothing alerts or routes on them (`permission` lifts no debounce).
+  **A turn that ends asking** (2026-12-02; Session events, "A turn that ends asking") is alerted the
+  same way, with `question: true`, though the task stays `running`: an `idle` from the task's own
+  machine whose note carries `asks`, when the stay's last idle did not (`#idleClock`), raises it at
+  once, `since` the idle clock's start. Memory only, like the clock: nothing is written, so a new
+  leader taking over mid-stay stays quiet for it, and a `busy` ends the stay. No escalation follows,
+  since an idle task is no needs-input stay; its slot is released after `idleReleaseAfterMs` as any
+  idle's.
 - **PR blocked** (2026-11-12; `prBlockedAlert` in `scheduler/src/alerts.ts`, `Scheduler.onPrStatus`).
   An `awaiting-merge` task whose PR reading names a reason (`taskPrBlock`: `checks`, `conflict`,
   `behind` or `unarmed`, "PR status") alerts once, in the same `#update` as the reading's own write,
@@ -10876,7 +10883,7 @@ decision is recorded here.
   `pane-activity.ts` keeps: some `ours` pane has stood `idle` since its turn ended for `everyMinutes`; the
   last round ended at least that long ago; none is running; the daemon is not restarting (`EndedTasks.draining`).
   **Narrowed from the spec to the panes C7 lets the custodian act on:** a pane whose last state is `needs-input`,
-  or that carries a hand-off or pass mark or has a close under way (`SessionEvents.marked`) or has a live entry
+  or whose turn ended asking its owner something (`asks`, Session events, "A turn that ends asking"; 2026-12-02), or that carries a hand-off or pass mark or has a close under way (`SessionEvents.marked`) or has a live entry
   in the drain's ask (`DrainAsk.holds`: waiting for the turn's end or the deadline, or mid-typing; `marked` alone
   is what the ask _reads_, and does not say an entry is live; once the prompt is typed, the pane skipped or dropped
   or its session ended, the pane is the custodian's again, so a pane the ask gave up on is not shut out for as long
@@ -14552,7 +14559,7 @@ local daemon, and the daemon forwards task sessions' states to the leader. This 
 a third frame kind on the op socket, and a widening of what the socket takes in.
 
 - **Its own frame kind, never a `Plain` or an `OpName`.** `{v, kind: "session-event",
-  state?, prUrl?, remoteSession?, agent?, pane?, turnEnded?, reason?}` (`agent` alone too, below), or `{v, kind, handoff: true, pane?}` alone (below), or `{v, kind, pass: true, record, pane?}` alone ("`pass`", below), or `{v, kind, stop, agent?, pane?}` ("Settings hooks", below), routed on `kind` before the `Plain` check, as
+  state?, prUrl?, remoteSession?, agent?, pane?, turnEnded?, asks?, reason?}` (`agent` alone too, below), or `{v, kind, handoff: true, pane?}` alone (below), or `{v, kind, pass: true, record, pane?}` alone ("`pass`", below), or `{v, kind, stop, agent?, pane?}` ("Settings hooks", below), routed on `kind` before the `Plain` check, as
   broker frames are. A frame with `rateLimits` and no state, from a mod that predates
   2026-10-20 (below), is still taken as activity; its numbers go unread. It has no `op`, `id` or `ts`, so it cannot arrive from the relay
   and no op rides in as one. A daemon that predates it drops it as malformed. The mod
@@ -14872,9 +14879,11 @@ a third frame kind on the op socket, and a widening of what the socket takes in.
   daemon writes so a restart can take them back (below):
   - **The last state.** Every bound frame carrying a state, untasked panes' included (before this they were
     dropped after the `/usage` poke), is handed to the tracker (`retain`) before the untasked return and before
-    any reply is chosen: the state, when the current run of it began, and whether the frame was an `idle`
-    carrying `turnEnded`. A run is the pair: a turn-ended idle after a plain one starts a new run, so C24's
-    grace counts from the turn's end; a later plain idle (a respawn) makes `turnEnded` false again. **`done` is
+    any reply is chosen: the state, when the current run of it began, whether the frame was an `idle`
+    carrying `turnEnded`, and (2026-12-02) whether that turn's end carried `asks` (Session events, "A turn that ends
+    asking": kept only beside an `idle` with `turnEnded`, false otherwise). A run is the three: a turn-ended idle
+    after a plain one starts a new run, so C24's grace counts from the turn's end; a later plain idle (a respawn)
+    makes `turnEnded` false again, and an asking turn end after a plain one (or the reverse) starts a run too. **`done` is
     never retained**, tasked or not: it is a report the session sends mid-turn, not a state it rests in, and an
     untasked one is refused `untasked` anyway. Hand-off and pass frames carry no state and are not retained.
     Nothing is retained once ingest has stopped. The tracker is one per process, like `endedTasksFor`: a config
@@ -14913,7 +14922,8 @@ a third frame kind on the op socket, and a widening of what the socket takes in.
     read `unobserved` until its next turn, which a finished one never takes: a day of fleet auto-updates left
     finished, merged sessions piling up that no round could close. The daemon, not the round (sandboxed and
     read-only), writes each entry that has a state and a screen hash: pane id, the pane process's pid **and start
-    time** (`processStart`), state, `stateSince`, `turnEnded`, the normalised screen's hash and `screenSince`; never
+    time** (`processStart`), state, `stateSince`, `turnEnded`, `asks` (absent, read as false, in a file a daemon
+    before 2026-12-02 wrote; any other value drops the entry), the normalised screen's hash and `screenSince`; never
     screen text. One write at a time, 0600 in the 0700 `custodian/` dir through `writeAtomic`, debounced
     (`SAVE_DELAY_MS`) after a frame or a pass changes them; a seat's stop writes at once what was waiting and the
     daemon's `stop` waits for it, as it does for state.json's (#525). The file is read once per process, at the
@@ -14934,11 +14944,11 @@ a third frame kind on the op socket, and a widening of what the socket takes in.
     reloaded state outright (a turn missed in the gap would read as rest, and `close` would end a session that just
     did work); having the `session-events` mod re-announce its state when the daemon reconnects (a possible later
     cross-check; it needs a mod change in every exclave, where this needs none).
-  - **Read API:** `activity(paneId)` → `{state, stateSince, turnEnded, screenSince, sampledAt}`, or null for a
+  - **Read API:** `activity(paneId)` → `{state, stateSince, turnEnded, asks, screenSince, sampledAt}`, or null for a
     pane not tracked (foreign, gone, or neither sampled nor heard from). Its readers are the seat's due check
     (`roundDue`) and, from custodian 4, the `sessions` and `close` verbs (the same facts, through the seat's tracker).
   - **Threat model: retention, not an act.** It gives the frame no new act: the pane is the kernel's answer
-    (the frame names nothing, except on a host with no peer pid, where its `pane` decides, as above), only the state and `turnEnded` are kept, nothing is run, sent, forwarded or
+    (the frame names nothing, except on a host with no peer pid, where its `pane` decides, as above), only the state, `turnEnded` and `asks` are kept, nothing is run, sent, forwarded or
     persisted, and no reply, forward, coalescing, hand-off, pass or drain behaviour depends on it (`onState`
     still sees tasked frames only). The sampler's subprocesses are fixed-argv tmux reads with a validated `%n`
     target. The screen's text is never kept, written, logged or sent; what stays is a 64-bit hash and timestamps,
@@ -15174,6 +15184,53 @@ a third frame kind on the op socket, and a widening of what the socket takes in.
   push up to 2 minutes early for a task already in needs-input on its machine, which it could
   cause anyway by holding a dialog open, and, on a closed machine, an Escape of its own pane that
   the deadline would send within 5 minutes anyway.
+- **A turn that ends asking** (added 2026-12-02, at the owner's request; mod 0.7.0). Sessions often
+  end a turn on a question in prose ("Want me to commit and open a PR?"), which read as a plain idle
+  turn end: no alert, and the Work screen showed it under Idle. Now the mod classifies the main loop's
+  final answer and the idle carries `asks: true` when it asks the person something.
+  - **In the mod, on Haiku.** At a main-loop `turn.complete` with `reason: "answer"` and a non-empty
+    answer, inside tmux, the mod calls `$.model.complete` (`haiku`, effort `low`, 16 tokens, a 5 s
+    timeout) on the answer's last 2,000 characters, fenced as data under a fixed system prompt that
+    asks for one word, `ASKS` or `DONE`. `readsAsAsking` reads the reply; anything else, a refused
+    call, an API error or the timeout is plain idle, as before. The call runs on the session's own
+    account through the engine, and the text never leaves the session: only the bit rides the frame.
+    Rejected: a regex (the phrasing varies too much, and a question mark also ends rhetorical and
+    quoted text, where a false positive costs a push) and a classifier in the daemon (the text would
+    have to cross the socket, which carries no prompt or answer text, or be read back from the
+    transcript, and the daemon holds no API credential of its own). Cost: one small call per answered
+    main-loop turn.
+  - **The idle waits on the verdict.** The mod holds that turn's idle report until the verdict lands
+    (at most the 5 s timeout; the session reads busy meanwhile), so the daemon sees one turn-end idle,
+    as before. A turn begun meanwhile drops the verdict; a `session.end` drops it too, after
+    reporting the turn's end plain at once for a `/clear` or `/resume`, so nothing follows `ended`.
+  - **Idle with a flag, not `needs-input`.** Every reader of a turn's end but the custodian reads it
+    unchanged: the hand-off's and pass's closes (a `needs-input` clears a pass close's `turnEnded`), the drain
+    ask (a question Escapes at once and never types its prompt) and the idle slot release.
+    `asks` is kept only beside `idle` with `turnEnded`, at ingest (`parseSessionEventFrame`), on
+    `SessionEvent`, `IdleNote` (`parseIdleNote`) and `SessionLive`; a settings hook's `stop` note
+    never carries it (`stopNoteOf`). The daemon's `idleNow` keeps it, so an idle re-sent with a late
+    `Stop` note asks still; the leader keeps it beside its idle clock and alerts the stay once
+    (Scheduler, "Needs input"); the conversation table carries it to an app's `sessions`
+    (`SessionLive.asks`), where the PWA places the row under Needs you, worded "Waiting on you: a
+    question", with its Answer link (docs/work.md, WS9). Version skew degrades to plain idle: an
+    older daemon, leader or PWA drops the key, and an older mod never sends it.
+  - **The custodian reads it as a wait on the owner** (added 2026-12-02, at the owner's request). A turn's
+    end with `asks` is C7's, like a `needs-input`: retention keeps it beside `turnEnded` ("Per-pane retention
+    and the screen sampler"), `sessions` shows it, `close` answers `waiting` however long the session has
+    stood, `nudge` answers `waiting` (`waitsOnOwner`, also at its read after the count), and the due check
+    counts no round for it ("When a round is due"). `interrupt` is untouched: it acts only on `busy`. The
+    round's instructions (`daemon/custodian/agent.md`) tell it to leave such a pane and not flag it for that
+    wait alone, since the owner was already pushed. Before this, a finished session that offered a next step
+    was closed after `closeAfterMinutes`, its question unanswered. A misread `ASKS` keeps a finished session
+    open until its owner answers or closes it, as a session can already do by opening a dialog; a misread
+    `DONE` is today's behaviour.
+  - **Threat model.** The answer's tail goes to the API the session already talks to, on its own
+    account, fenced and told not to follow it, and comes back reduced to one bit. A session, or text it
+    quotes, that makes the classifier say `ASKS` gets its own row under Needs you and one push per
+    stay, which it can already get by opening an AskUserQuestion. Nothing binds, routes, moves,
+    settles, releases or closes on it; the custodian only refrains, as it does for a dialog the session can
+    equally open. A Codex session has no classifier yet (docs/codex.md,
+    "Questions read as idle").
 - **Forwarded only for task sessions, at most one per session per 5 s.** An event
   for a pane with no task id goes nowhere; like every bound event, it still pokes the refresh. The first event in a
   window leaves at once. A burst after it folds into one trailing send, carrying the
@@ -15418,7 +15475,8 @@ read a screen through `tmux capture-pane` and a PR through `gh`, both of which n
   guard (4b) stops a main the masks hide, instead of letting bun re-exec it without limit.
 - **`sessions` (C23)** answers per pane, from `listPanes` (every pane in the tmux server bar the round's own),
   one `CustodianPaneView`: id, window name, cwd, `ours` or `foreign`, the pane's classification, the retained last
-  state and the whole minutes it has held, `turnEnded`, whole minutes of unchanged screen, task id, PR URL
+  state and the whole minutes it has held, `turnEnded`, `asks` (2026-12-02: that turn's end asks its owner something),
+  whole minutes of unchanged screen, task id, PR URL
   (`EndedTasks.prUrl`, the one lookup hand-off and pass share), the ledger's worktree path, whether a hand-off, pass
   or drain mark holds it, **the open flag's reason and time** (`flag`: never its note, which is model-written from
   pane text and is not fed back to a later round; null for none) and **the verdict `close` would reach right now**
@@ -15463,7 +15521,8 @@ read a screen through `tmux capture-pane` and a PR through `gh`, both of which n
   `shell` or `starting` pane is `unobserved`; a `background-prompt` is `waiting`; an `exit-prompt` is despawned
   (someone already asked, and the despawn's Keep answers it); a `live` pane is `unobserved` with no retained state
   or an `ended` one, `waiting` on `needs-input`, `busy` on `busy`, `unobserved` on an `idle` that is not a turn's
-  own end, `busy` when that turn's settings `Stop` note left background work or a cron pending (`awaitsWake`,
+  own end, `waiting` on a turn's end that asks its owner something (`asks`, 2026-12-02: the leader pushed it to them
+  as a question, so it is theirs as a dialog is; checked before `awaitsWake` and the grace), `busy` when that turn's settings `Stop` note left background work or a cron pending (`awaitsWake`,
   "Settings hooks"), `too_soon` before it has stood `closeAfterMinutes`, and otherwise despawned through the graceful path
   (`despawnSession`, `force: false`, audited `origin=custodian`). The pane is **re-read at the moment of the act**
   (`paneInfo`, then the classification), never trusted from an earlier `sessions`, and a pane id the frame names
@@ -15530,7 +15589,7 @@ read a screen through `tmux capture-pane` and a PR through `gh`, both of which n
   `round_done`; `too_long` (over `MESSAGE_PUSH_MAX`, 8 KiB of UTF-8, the request cap: a request is always pushed);
   `invalid` (blank); `marked` (a nudge, close or interrupt of that pane in flight, the round's own pane, a round pane,
   or a hand-off, pass or drain mark); `gone` (not there, dead, or no pid); `foreign`; `waiting` (last state
-  `needs-input`, or the screen is the background-work dialog or an exit prompt: C7, the alert's, the same screens
+  `needs-input` or an idle whose turn ended asking its owner (`asks`, `waitsOnOwner`, 2026-12-02), or the screen is the background-work dialog or an exit prompt: C7, the alert's, the same screens
   `close` leaves to the owner; any other pane that is not `live` is `unobserved`); `untasked` (no task, or one this machine's launch ledger holds no launch of:
   messaging addresses tasks only, its D3); `limit` (the session has had `maxNudges`); `once_per_round` (it was
   nudged in this round); `marked` also for two live `ours` panes under one task id (the counts hold one pid a task,

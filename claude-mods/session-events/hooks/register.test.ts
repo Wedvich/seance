@@ -1,7 +1,7 @@
 import { describe, expect, test } from "claude-code/testing";
 import type { Engine } from "claude-code/testing";
-import type { On, SessionEndReason, ToolCheckDecision } from "claude-code";
-import { daemonMain, prUrlFrom } from "./register.ts";
+import type { ModelCompleteInput, ModelCompleteResult, On, SessionEndReason, ToolCheckDecision } from "claude-code";
+import { daemonMain, prUrlFrom, readsAsAsking } from "./register.ts";
 
 /** `agent` apart from the rest: every report carries it, and only the tests about it read it. */
 type Sent = { readonly argv: readonly string[]; readonly report: unknown; readonly agent: unknown }[];
@@ -16,10 +16,14 @@ function parseSent(stdin: string | undefined): { readonly report: unknown; reado
   return { report, agent };
 }
 
+const NO_USAGE = { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 };
+
 /**
  * Records every `session-event` run the mod makes, answering as the CLI does: silently.
  * `env` is the session's: in a tmux pane unless a test says otherwise. Read at each `$.env.get`,
  * not once, since the engine sets the bridge's id on its own process mid-session.
+ * The turn-end classifier's model call is answered by `verdict` (a plain report unless a test asks), and
+ * each call's input is kept in `asked`.
  */
 function record(
   on: On,
@@ -28,6 +32,8 @@ function record(
     env = { TMUX_PANE: "%7" },
     gate,
     session = () => SESSION,
+    verdict = () => Promise.resolve({ isAnswered: true, text: "DONE", usage: NO_USAGE }),
+    asked = [],
   }: {
     readonly fail?: boolean;
     readonly env?: Readonly<Record<string, string>>;
@@ -35,10 +41,17 @@ function record(
     readonly session?: (() => string) | null;
     /** Holds every run (as a wedged daemon would) until it resolves. */
     readonly gate?: Promise<void>;
+    /** What the classifier's model call resolves to, asked at each call; a rejection is a call the engine refused. */
+    readonly verdict?: () => Promise<ModelCompleteResult>;
+    readonly asked?: ModelCompleteInput[];
   } = {},
 ): Sent {
   const sent: Sent = [];
   on("env.get", (_$, e) => ({ value: env[e.name] }));
+  on("model.complete", async (_$, e) => {
+    asked.push(e);
+    return { value: await verdict() };
+  });
   on("session.id", () => {
     if (session === null) throw new Error("no session id");
     return { value: session() };
@@ -137,6 +150,18 @@ describe("prUrlFrom", () => {
     expect(prUrlFrom("gh pr view 12", "https://github.com/a/b/pull/12")).toBeNull();
     expect(prUrlFrom("gh pr create", "http://github.com/acme/app/pull/12")).toBeNull();
     expect(prUrlFrom("gh pr create", "no url here")).toBeNull();
+  });
+});
+
+describe("readsAsAsking", () => {
+  test("takes the ASKS label however the model dressed it, and nothing else", () => {
+    expect(readsAsAsking("ASKS")).toBe(true);
+    expect(readsAsAsking("**ASKS**")).toBe(true);
+    expect(readsAsAsking(" ASKS.")).toBe(true);
+    expect(readsAsAsking("DONE")).toBe(false);
+    expect(readsAsAsking("asks")).toBe(false);
+    expect(readsAsAsking("ASKSX")).toBe(false);
+    expect(readsAsAsking("")).toBe(false);
   });
 });
 
@@ -747,6 +772,113 @@ describe("reports", () => {
     // A non-event cannot be polled for: wait as long as a send takes to land above.
     await settled(sent, 3);
     expect(sent.map((s) => s.report)).toEqual([{ state: "busy" }, { state: "ended" }]);
+  });
+
+  test("a turn ending on a question to the person reports its idle with asks, and only that bit of the text", async ($, on) => {
+    const asked: ModelCompleteInput[] = [];
+    const sent = record(on, {
+      asked,
+      verdict: () => Promise.resolve({ isAnswered: true, text: "ASKS", usage: NO_USAGE }),
+    });
+    const answer = `${"x".repeat(3_000)}All tests pass. Want me to commit and open a PR?`;
+    await $.turn.start({ ...turn, text: "hi" });
+    await $.turn.complete({ ...answered, answer });
+    await settled(sent, 2);
+    expect(sent.map((s) => s.report)).toEqual([{ state: "busy" }, { state: "idle", turnEnded: true, asks: true }]);
+    // The answer's tail only, to the small model, and none of it to the daemon.
+    expect(asked.map((e) => e.model)).toEqual(["haiku"]);
+    expect(asked[0]?.prompt).toContain("Want me to commit and open a PR?");
+    expect(asked[0]?.prompt.length).toBeLessThan(answer.length);
+    expect(JSON.stringify(sent)).not.toContain("open a PR");
+    // The next turn takes it back.
+    await $.turn.start({ ...turn, text: "yes" });
+    await settled(sent, 3);
+    expect(sent[2]?.report).toEqual({ state: "busy" });
+  });
+
+  test("a turn's end is plain idle when its answer asks nothing, the call fails or is refused, or it did not answer", async ($, on) => {
+    const asked: ModelCompleteInput[] = [];
+    const verdicts: (() => Promise<ModelCompleteResult>)[] = [
+      () => Promise.resolve({ isAnswered: true, text: "DONE", usage: NO_USAGE }),
+      () =>
+        Promise.resolve({ isAnswered: false, reason: "api-error", status: 529, error: "overloaded", usage: NO_USAGE }),
+      () => Promise.reject(new Error("model not allowed")),
+    ];
+    const sent = record(on, {
+      asked,
+      verdict: () => (verdicts.shift() ?? (() => Promise.reject(new Error("no more"))))(),
+    });
+    for (const [i, answer] of ["Done: the fix is in.", "Done.", "Done!"].entries()) {
+      // oxlint-disable-next-line no-await-in-loop -- one turn after another
+      await $.turn.start({ ...turn, text: "go" });
+      // oxlint-disable-next-line no-await-in-loop -- one turn after another
+      await $.turn.complete({ ...answered, answer });
+      // oxlint-disable-next-line no-await-in-loop -- one turn after another
+      await settled(sent, 2 * (i + 1));
+    }
+    // An interrupt, an error and a silent answer never reach the model.
+    await $.turn.start({ ...turn, text: "go" });
+    await $.turn.complete({ ...answered, reason: "aborted", isAborted: true, answer: "Should I go on?" });
+    await settled(sent, 8);
+    await $.turn.start({ ...turn, text: "go" });
+    await $.turn.complete({ ...answered, answer: "  " });
+    await settled(sent, 10);
+    expect(asked).toHaveLength(3);
+    expect(sent.map((s) => s.report)).toEqual(
+      Array.from({ length: 5 }, () => [{ state: "busy" }, { state: "idle", turnEnded: true }]).flat(),
+    );
+  });
+
+  test("the idle waits for the verdict, and a turn begun meanwhile drops it", async ($, on) => {
+    const model = latch();
+    let first = true;
+    const sent = record(on, {
+      verdict: async () => {
+        if (first) {
+          first = false;
+          await model.held;
+        }
+        return { isAnswered: true, text: "ASKS", usage: NO_USAGE };
+      },
+    });
+    await $.turn.start({ ...turn, text: "hi" });
+    await $.turn.complete({ ...answered, answer: "Shall I go on?" });
+    await settled(sent, 1);
+    // Still busy while the verdict is out: no idle without it, so no second turn end for the daemon.
+    expect(sent.map((s) => s.report)).toEqual([{ state: "busy" }]);
+    await $.turn.start({ ...turn, text: "never mind, go on" });
+    model.release();
+    await $.turn.complete({ ...answered, answer: "Which of the two do you want?" });
+    await settled(sent, 2);
+    expect(sent.map((s) => s.report)).toEqual([{ state: "busy" }, { state: "idle", turnEnded: true, asks: true }]);
+  });
+
+  test("a /clear while the verdict is out reports the turn's end plain, at once", async ($, on) => {
+    const model = latch();
+    const sent = record(on, {
+      verdict: async () => {
+        await model.held;
+        return { isAnswered: true, text: "ASKS", usage: NO_USAGE };
+      },
+    });
+    await $.turn.start({ ...turn, text: "hi" });
+    await $.turn.complete({ ...answered, answer: "Shall I go on?" });
+    await end($, "clear");
+    await settled(sent, 2);
+    model.release();
+    // A non-event cannot be polled for: wait as long as a send takes to land above.
+    await settled(sent, 3);
+    expect(sent.map((s) => s.report)).toEqual([{ state: "busy" }, { state: "idle", turnEnded: true }]);
+  });
+
+  test("outside a tmux pane the classifier is never asked: its verdict could go nowhere", async ($, on) => {
+    const asked: ModelCompleteInput[] = [];
+    const sent = record(on, { env: {}, asked });
+    await $.turn.start({ ...turn, text: "hi" });
+    await $.turn.complete({ ...answered, answer: "Want me to open a PR?" });
+    await settled(sent, 1);
+    expect(asked).toEqual([]);
+    expect(sent).toEqual([]);
   });
 
   test("a /clear or a /resume is not an end", async ($, on) => {

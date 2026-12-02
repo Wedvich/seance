@@ -969,6 +969,8 @@ describe("a session idle past idleReleaseAfterMs", () => {
 
     await idleWith({ stopError: "overloaded" });
     expect(scheduler.idle()).toEqual([{ taskId: first.id, since: NOW, stopError: "overloaded" }]);
+    await idleWith({ asks: true });
+    expect(scheduler.idle()).toEqual([{ taskId: first.id, since: NOW, asks: true }]);
     await idleWith();
     expect(scheduler.idle()).toEqual([{ taskId: first.id, since: NOW }]);
     expect(JSON.stringify(scheduler.task(first.id))).not.toContain("overloaded");

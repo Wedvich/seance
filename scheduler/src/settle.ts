@@ -41,7 +41,8 @@ type SessionsAnswer = Extract<TaskSessionsReply, { readonly ok: true }>;
  * with the `tool` of a permission prompt): read by `questionAlert` and written
  * onto the record as display-only wording, only where the event is the task's
  * own machine's. Beside an `idle`, its `note` (what the turn end left running,
- * or the error that ended it): held beside the idle clock, never on the record.
+ * the error that ended it, or that its final text asks the person something):
+ * held beside the idle clock, never on the record.
  */
 export interface SessionSource {
   readonly deviceId: string;
@@ -54,10 +55,11 @@ export interface SessionSource {
 
 /** `event`'s source as sealed by `deviceId`. */
 export function sourceOf(deviceId: string, event: SessionEvent): SessionSource {
-  const { session: pane, remoteSession, reason, tool, background, stopError } = event;
+  const { session: pane, remoteSession, reason, tool, background, stopError, asks } = event;
   const note: IdleNote = {
     ...(background === undefined ? {} : { background }),
     ...(stopError === undefined ? {} : { stopError }),
+    ...(asks === undefined ? {} : { asks }),
   };
   return {
     deviceId,

@@ -1565,13 +1565,19 @@ describe("scheduler ops", () => {
   });
 
   test("an idle task's note rides its entry; a malformed part is dropped alone, the entry kept", () => {
-    const noted = { taskId: "t-1", since: 4, background: { shell: 2, wakeup: 1 }, stopError: "rate_limit" } as const;
+    const noted = {
+      taskId: "t-1",
+      since: 4,
+      background: { shell: 2, wakeup: 1 },
+      stopError: "rate_limit",
+      asks: true,
+    } as const;
     expect(parseQueueReply({ tasks: [], at: 5, idle: [noted] })).toEqual({ tasks: [], at: 5, idle: [noted] });
     expect(
       parseQueueReply({
         tasks: [],
         at: 5,
-        idle: [{ ...noted, background: { shell: 1, teleport: 1 }, stopError: "x" }],
+        idle: [{ ...noted, background: { shell: 1, teleport: 1 }, stopError: "x", asks: "yes" }],
       }),
     ).toEqual({ tasks: [], at: 5, idle: [{ taskId: "t-1", since: 4 }] });
   });
@@ -1683,6 +1689,9 @@ describe("parseSessionEvent", () => {
       expect(parseSessionEvent({ ...idle, background })).toEqual(idle);
     }
     expect(parseSessionEvent({ ...idle, stopError: "on_fire" })).toEqual(idle);
+    expect(parseSessionEvent({ ...idle, asks: true })).toEqual({ ...idle, asks: true });
+    expect(parseSessionEvent({ ...idle, asks: 1 })).toEqual(idle);
+    expect(parseSessionEvent({ ...event, asks: true })).toEqual(event);
   });
 
   test("a permission reason carries its tool only when it is a tool name; a bad tool is dropped, reason and event kept", () => {
@@ -2801,6 +2810,23 @@ describe("M4 shapes", () => {
     });
     expect(parseSessionLive({ state: "idle", since: 5, turnEnded: false })).toEqual({ state: "idle", since: 5 });
     expect(parseSessionLive({ state: "needs-input", since: 5, reason: "telepathy" })).toEqual({
+      state: "needs-input",
+      since: 5,
+    });
+    // `asks` only beside a turn's end: an idle that is not one asked nothing.
+    expect(parseSessionLive({ state: "idle", since: 5, turnEnded: true, asks: true })).toEqual({
+      state: "idle",
+      since: 5,
+      turnEnded: true,
+      asks: true,
+    });
+    expect(parseSessionLive({ state: "idle", since: 5, asks: true })).toEqual({ state: "idle", since: 5 });
+    expect(parseSessionLive({ state: "idle", since: 5, turnEnded: true, asks: "yes" })).toEqual({
+      state: "idle",
+      since: 5,
+      turnEnded: true,
+    });
+    expect(parseSessionLive({ state: "needs-input", since: 5, asks: true })).toEqual({
       state: "needs-input",
       since: 5,
     });

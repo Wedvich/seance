@@ -18,6 +18,7 @@ const processView = (state: ProcessView["state"], extra: Partial<ProcessView> = 
   taskId: null,
   state,
   turnEnded: false,
+  asks: false,
   since: 1_000,
   reason: null,
   remote: null,
@@ -38,10 +39,10 @@ function table() {
 }
 
 describe("appSessionView", () => {
-  test("joins each pane's tags and live state, turnEnded and reason only beside their own state", () => {
+  test("joins each pane's tags and live state, turnEnded, asks and reason only beside their own state", () => {
     const t = table();
-    t.views.set("%1", processView("idle", { turnEnded: true, reason: "question" }));
-    t.views.set("%2", processView("needs-input", { turnEnded: true, reason: "question", since: 7 }));
+    t.views.set("%1", processView("idle", { turnEnded: true, asks: true, reason: "question" }));
+    t.views.set("%2", processView("needs-input", { turnEnded: true, asks: true, reason: "question", since: 7 }));
     t.views.set("%3", processView(null));
     t.tags.set("%3", { "agent.kind": { value: "claude", at: 1, scope: "conversation" } });
     const joined = appSessionView(t.source, [
@@ -52,7 +53,7 @@ describe("appSessionView", () => {
       { ...pane("x"), id: undefined },
     ]);
     expect(joined.map((entry) => entry.live)).toEqual([
-      { state: "idle", since: 1_000, turnEnded: true },
+      { state: "idle", since: 1_000, turnEnded: true, asks: true },
       { state: "needs-input", since: 7, reason: "question" },
       undefined,
       undefined,

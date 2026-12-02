@@ -91,7 +91,8 @@ export class LaunchRefused extends Error {
  * request (`seance custodian round`, `requested`) skips the interval, the last round's age, the quiet condition and
  * the pause, never a running round or a drain. A pane counts only when a built verb
  * could act on it, else it would keep a round due every `everyMinutes` that closes nothing (DESIGN.md records the
- * narrowing): C7's exclusions (a last state of `needs-input`, or a drain, hand-off or pass mark: `untouchable`), a
+ * narrowing): C7's exclusions (a last state of `needs-input` or an idle whose turn ended asking the owner (`asks`), or
+ * a drain, hand-off or pass mark: `untouchable`), a
  * pane no frame has given a state (`close` answers `unobserved`), and an `idle` without `turnEnded` (`close` answers
  * that `unobserved` too, and a mod's `session.start` on a reload or respawn sends exactly that for a finished session).
  * A `busy` pane counts once its screen has stood still for `everyMs` and the verbs' own `reach` says one could act on
@@ -123,7 +124,9 @@ export function roundDue(o: {
  */
 function actionable(pane: TrackedActivity, now: number, everyMs: number): boolean {
   if (pane.state === "busy") return pane.screenSince !== null && now - pane.screenSince >= everyMs;
-  return pane.state === "idle" && pane.turnEnded && pane.stateSince !== null && now - pane.stateSince >= everyMs;
+  // One that ended asking its owner is theirs, as a needs-input is: `close` and `nudge` answer it `waiting`.
+  if (pane.state !== "idle" || !pane.turnEnded || pane.asks) return false;
+  return pane.stateSince !== null && now - pane.stateSince >= everyMs;
 }
 
 /** Why an exclave cannot host a round before its round dir is looked at, null when it might. */

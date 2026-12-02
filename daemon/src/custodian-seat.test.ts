@@ -33,6 +33,7 @@ const pane = (over: Partial<TrackedActivity> = {}): TrackedActivity => ({
   state: "busy",
   stateSince: NOW - MIN,
   turnEnded: false,
+  asks: false,
   screenSince: NOW - MIN,
   sampledAt: NOW,
   ...over,
@@ -95,6 +96,11 @@ describe("roundDue", () => {
         panes: [pane({ state: "needs-input", stateSince: NOW - EVERY, screenSince: NOW - EVERY })],
       }),
     ).toBe(false);
+  });
+
+  test("a pane whose turn ended asking its owner is not due, however long it has stood: it is theirs", () => {
+    const asking = pane({ state: "idle", stateSince: NOW - 10 * EVERY, turnEnded: true, asks: true });
+    expect(roundDue({ ...baseDue, panes: [asking] })).toBe(false);
   });
 
   test("a needs-input pane with a moving screen is not due", () => {

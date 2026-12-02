@@ -451,7 +451,7 @@ const sessionEvents: DaemonCapability = (ctx) => {
     ...(drainAsk === undefined ? {} : { onState: drainAsk.observe, drainMark: (): boolean => ctx.closed() !== null }),
     retain: retainFrame({
       activity: (paneId) => paneActivity.activity(paneId),
-      observe: (pane, state, turnEnded) => paneRetention.observe(pane, state, turnEnded),
+      observe: (pane, state, turnEnded, asks) => paneRetention.observe(pane, state, turnEnded, asks),
       onNewTurn: () => {
         const flags = flagsOf.get(ctx);
         if (flags === undefined) return undefined;

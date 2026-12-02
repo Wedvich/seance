@@ -419,11 +419,15 @@ const BACKGROUND_NOUNS: Record<BackgroundKind, readonly [string, string]> = {
   wakeup: ["scheduled wake-up", "scheduled wake-ups"],
 };
 
+/** A turn that ended asking the person something, in the words a question's wait reads ("Waiting on you: a question"). */
+const ASKS_CLAUSE = "Waiting on you: a question";
+
 /**
- * What an idle session's last turn end left behind, as the clause before "since": its own background work (a CI
- * watch), the API error that ended the turn, or plain idle. Exported for tests.
+ * What an idle session's last turn end left behind, as the clause before "since": a question to the person, its own
+ * background work (a CI watch), the API error that ended the turn, or plain idle. Exported for tests.
  */
 export function idleClause(idle: IdleTaskRef): string {
+  if (idle.asks === true) return ASKS_CLAUSE;
   const work = BACKGROUND_KINDS.flatMap((kind) => {
     const count = idle.background?.[kind];
     if (count === undefined) return [];
@@ -611,6 +615,7 @@ export function sessionStateLine(live: SessionLive | null, now: number): Timed {
   if (live.state === "needs-input") {
     return timed`Waiting on you${live.reason === undefined ? "" : `: ${REASON_WORDS[live.reason]}`} since ${since}`;
   }
+  if (live.state === "idle" && live.asks === true) return timed`${ASKS_CLAUSE} since ${since}`;
   return live.state === "idle" ? timed`Idle since ${since}` : timed`Working since ${since}`;
 }
 
@@ -733,6 +738,7 @@ function rowOf(
   const live = ctx.live.get(task.id);
   // The leader's idle line says its slot is free: kept beside a live idle, dropped where `live` says it is not idle.
   const idleRef = live === undefined || live.state === "idle" ? ctx.idle.get(task.id) : undefined;
+  const asks = task.state === "running" && asksYou(task, ctx);
   const actionable = phase !== "dispatching" && phase !== "finished";
   const canFollowUp = phase !== "finished";
   const context = {
@@ -761,7 +767,8 @@ function rowOf(
     state.relay.machines,
     now,
     skew,
-    idleRef === undefined ? undefined : { ...idleRef, since: idleRef.since - skew },
+    // `asks` as the live read has it, which an older leader's note lacks.
+    idleRef === undefined ? undefined : { ...idleRef, since: idleRef.since - skew, ...(asks ? { asks } : {}) },
   );
   return {
     id: task.id,
@@ -797,7 +804,7 @@ function rowOf(
     pr: prOf(task, now, skew),
     session,
     // `needs-input` only: a `lost` task keeps `needsInputSince` too, but its machine is not there to take an answer.
-    answer: task.state === "needs-input" ? session : null,
+    answer: task.state === "needs-input" || asks ? session : null,
     autonomy: autonomy === DEFAULT_AUTONOMY ? null : AUTONOMY_LABELS[autonomy],
     flag: task.flag === undefined ? null : { label: FLAG_LABELS[task.flag.reason], note: task.flag.note ?? null },
     close: read === undefined ? null : closeOf(read, state.relay.status === "open"),
@@ -826,10 +833,10 @@ type SectionPick = (task: Task, ctx: PickContext) => number | null;
  * Escalated (past the leader's patience) first, then the rest of needs-input (a running task whose session says it
  * waits on you among them), then lost — a lost task whose machine is back or gone, since one asleep is in Asleep.
  */
-const needsYou: SectionPick = (t, { machines, live }) => {
-  if (machineAsleep(t, machines)) return null;
+const needsYou: SectionPick = (t, ctx) => {
+  if (machineAsleep(t, ctx.machines)) return null;
   if (t.state === "lost") return 2;
-  if (t.state === "running") return live.get(t.id)?.state === "needs-input" ? 1 : null;
+  if (t.state === "running") return runningPlace(t, ctx) === "needs-input" ? 1 : null;
   if (t.state !== "needs-input") return null;
   return t.escalated === true ? 0 : 1;
 };
@@ -844,9 +851,20 @@ const asleep: SectionPick = (t, { machines }) => {
   return t.state === "lost" ? 2 : 1;
 };
 
-/** A running task's place by its session's `live` where read (WS4: idle the moment its turn ends), else the leader's idle list. */
-function runningPlace(t: Task, { idle, live }: PickContext): "busy" | "idle" | "needs-input" {
-  return live.get(t.id)?.state ?? (idle.has(t.id) ? "idle" : "busy");
+/**
+ * A running task's place by its session's `live` where read (WS4: idle the moment its turn ends), else the leader's idle
+ * list. An idle whose turn ended asking the person something waits on them as a question does.
+ */
+function runningPlace(t: Task, ctx: PickContext): "busy" | "idle" | "needs-input" {
+  if (asksYou(t, ctx)) return "needs-input";
+  return ctx.live.get(t.id)?.state ?? (ctx.idle.has(t.id) ? "idle" : "busy");
+}
+
+/** Its session's last turn ended asking the person something: by `live` where read, else by the leader's idle note. */
+function asksYou(t: Task, { idle, live }: PickContext): boolean {
+  const read = live.get(t.id);
+  if (read !== undefined) return read.state === "idle" && read.asks === true;
+  return idle.get(t.id)?.asks === true;
 }
 
 /** The one section the screen renders collapsed until tapped. */
@@ -886,7 +904,7 @@ const SECTIONS: readonly { readonly title: string; readonly pick: SectionPick; r
 /** A session row's section by its `live` (WS2): no `live` is never idle, so Running, marked unknown. */
 function sessionSection(read: ReadSession): string {
   if (!read.machine.connected) return ASLEEP_SECTION;
-  if (read.live?.state === "needs-input") return NEEDS_YOU_SECTION;
+  if (read.live?.state === "needs-input" || read.live?.asks === true) return NEEDS_YOU_SECTION;
   return read.live?.state === "idle" ? IDLE_SECTION : RUNNING_SECTION;
 }
 

@@ -1175,6 +1175,12 @@ of M4 has landed.
     alert in the write that applies it, pushed as "A task is asking you a question". The
     30-minute escalation and every other needs-input's 2-minute alert stand. The record is
     DESIGN.md's "Session events" ("The wait reason") and "Needs input".
+  - **Done** (2026-12-02): a turn ending on a plain-text question reaches the phone too. The mod
+    classifies the main loop's final answer on Haiku and marks its idle `asks`; the leader pushes "A
+    task is asking you a question" once per stay and the Work screen lists it under Needs you. The
+    task stays `running` and idle for everything else but the custodian, which leaves it to its owner
+    as it leaves a dialog. The record is DESIGN.md's "Session events" ("A
+    turn that ends asking") and "Needs input".
   - _Not built,_ and only if a re-cut of the transcripts shows that confirmations survive the preamble: a mod that,
     at `checkpoint` or `auto`, answers a turn ending on a plain-text "shall I proceed?" with one
     nudge to proceed or ask it properly. First check that an engine hook can continue a turn.

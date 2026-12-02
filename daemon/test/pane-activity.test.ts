@@ -66,6 +66,7 @@ test("an ours pane is sampled and a hand-started one is not; a screen change mov
     state: null,
     stateSince: null,
     turnEnded: false,
+    asks: false,
     screenSince: 1_000,
     sampledAt: 1_000,
   });

@@ -146,6 +146,7 @@ function seatOver(record: SeatRecord = {}, given?: { now: number }, weakerNested
       state: "idle",
       stateSince: clock.now - EVERY,
       turnEnded: true,
+      asks: false,
       screenSince: clock.now - EVERY,
       sampledAt: clock.now,
     },
@@ -844,7 +845,14 @@ describe("the verbs, over the round's own socket, from the round's own pane", ()
       roundPanePids: listRoundPanePids,
       activity: (pane) =>
         panes.includes(pane)
-          ? { state: "idle", stateSince: turnEnded, turnEnded: true, screenSince: turnEnded, sampledAt: turnEnded }
+          ? {
+              state: "idle",
+              stateSince: turnEnded,
+              turnEnded: true,
+              asks: false,
+              screenSince: turnEnded,
+              sampledAt: turnEnded,
+            }
           : null,
       retainedSince: () => turnEnded - closeAfter,
       untouchable: () => false,

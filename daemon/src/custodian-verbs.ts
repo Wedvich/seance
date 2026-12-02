@@ -112,12 +112,23 @@ export function closeVerdict(o: CloseVerdictInput): CloseAct | CloseRefusal {
       if (seen === "needs-input") return "waiting";
       if (seen === "busy") return "busy";
       if (!activity?.turnEnded) return "unobserved";
+      // Its turn ended asking the owner something: as much theirs as a needs-input, and the leader pushed it to them.
+      if (activity.asks) return "waiting";
       // At rest only until its background work or cron wakes it: busy, as far as a close goes.
       if (o.awaitsWake) return "busy";
       if (o.now - (activity.stateSince ?? o.now) < o.closeAfterMs) return "too_soon";
       return "despawn";
     }
   }
+}
+
+/**
+ * C7: the session waits on its owner, so no verb answers for them: a dialog open (`needs-input`), or its turn ended on
+ * text that asks them something (`asks`, which the leader pushes as a question).
+ */
+function waitsOnOwner(activity: PaneActivity | null): boolean {
+  if (activity === null) return false;
+  return activity.state === "needs-input" || (activity.state === "idle" && activity.turnEnded && activity.asks);
 }
 
 /**
@@ -492,6 +503,7 @@ export function createCustodianVerbs(deps: CustodianVerbDeps): CustodianVerbs {
         state: seen?.state ?? null,
         stateMinutes: minutesSince(now, seen?.stateSince ?? null),
         turnEnded: seen?.turnEnded ?? false,
+        asks: seen?.asks ?? false,
         screenMinutes: minutesSince(now, seen?.screenSince ?? null),
         taskId: info.taskId,
         prUrl: info.taskId === null ? null : (deps.tasks.prUrl(info.taskId) ?? null),
@@ -768,7 +780,7 @@ export function createCustodianVerbs(deps: CustodianVerbDeps): CustodianVerbs {
   const nudgeStillOk = async (again: PaneInfo, first: PaneInfo): Promise<CustodianReplyCode | null> => {
     if (again.dead || again.pid !== first.pid || again.taskId !== first.taskId || !again.ours) return "gone";
     if (again.custodian || again.paneId === deps.roundPane() || deps.untouchable(again.paneId)) return "marked";
-    if (deps.activity(again.paneId)?.state === "needs-input") return "waiting";
+    if (waitsOnOwner(deps.activity(again.paneId))) return "waiting";
     const state = await classify(again);
     if (state === "background-prompt" || state === "exit-prompt") return "waiting";
     return state === "live" ? null : "unobserved";
@@ -797,8 +809,8 @@ export function createCustodianVerbs(deps: CustodianVerbDeps): CustodianVerbs {
       if (info.custodian || pane === deps.roundPane()) return await refuse("marked", taskId);
       if (!info.ours) return await refuse("foreign", taskId);
       if (deps.untouchable(pane)) return await refuse("marked", taskId);
-      // C7: a session waiting on the owner is the needs-input alert's.
-      if (deps.activity(pane)?.state === "needs-input") return await refuse("waiting", taskId);
+      // C7: a session waiting on the owner is the needs-input alert's, and a turn that ended asking them the same.
+      if (waitsOnOwner(deps.activity(pane))) return await refuse("waiting", taskId);
       // The same screens `close` leaves to the owner: a request submitted in front of a dialog is not messaging's case.
       const state = await classify(info);
       if (state === "background-prompt" || state === "exit-prompt") return await refuse("waiting", taskId);

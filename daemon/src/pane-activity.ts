@@ -26,6 +26,8 @@ export interface PaneActivity {
   readonly stateSince: number | null;
   /** The last frame was an `idle` carrying `turnEnded`: the turn's own end, never a hooks-worker respawn's. */
   readonly turnEnded: boolean;
+  /** Only beside `turnEnded`: that turn's final text asks the owner something (the frame's `asks`), so it waits on them. */
+  readonly asks: boolean;
   /**
    * When the sampled screen last differed from the sample before; the first sample of the pane counts as a
    * change, so this is how long it has been unchanged *as far as this process has seen*, never longer. Null
@@ -68,8 +70,11 @@ export interface PaneActivityDeps {
 }
 
 export interface PaneActivityTracker {
-  /** Session-event ingest's `retain`: a bound frame's state. A pane not `ours`, or dead, is ignored. */
-  readonly observe: (pane: TrackedPane, state: TrackedState, turnEnded: boolean) => void;
+  /**
+   * Session-event ingest's `retain`: a bound frame's state, and `asks` beside a turn's end (kept only there). A pane not
+   * `ours`, or dead, is ignored.
+   */
+  readonly observe: (pane: TrackedPane, state: TrackedState, turnEnded: boolean, asks?: boolean) => void;
   /** The clock `sampledAt`, `screenSince` and `stateSince` are stamped with. */
   readonly now: () => number;
   /** One sampling pass; a call while one runs joins it, so a slow tmux never stacks passes. */
@@ -153,6 +158,7 @@ interface Entry {
   state: TrackedState | null;
   stateSince: number | null;
   turnEnded: boolean;
+  asks: boolean;
   hash: string | null;
   screenSince: number | null;
   sampledAt: number | null;
@@ -184,6 +190,7 @@ export function createPaneActivity(deps: PaneActivityDeps): PaneActivityTracker 
           state: each.state,
           stateSince: each.stateSince,
           turnEnded: each.turnEnded,
+          asks: each.asks,
           hash: each.hash,
           screenSince: each.screenSince,
           sampledAt: null,
@@ -205,6 +212,7 @@ export function createPaneActivity(deps: PaneActivityDeps): PaneActivityTracker 
               state: e.state,
               stateSince: e.stateSince,
               turnEnded: e.turnEnded,
+              asks: e.asks,
               hash: e.hash,
               screenSince: e.screenSince,
             },
@@ -247,6 +255,7 @@ export function createPaneActivity(deps: PaneActivityDeps): PaneActivityTracker 
       state: null,
       stateSince: null,
       turnEnded: false,
+      asks: false,
       hash: null,
       screenSince: null,
       sampledAt: null,
@@ -316,13 +325,15 @@ export function createPaneActivity(deps: PaneActivityDeps): PaneActivityTracker 
   };
 
   return {
-    observe: (pane, state, turnEnded): void => {
+    observe: (pane, state, turnEnded, asks = false): void => {
       if (!pane.ours || pane.dead) return;
       const at = now();
       const entry = entryFor(pane, at);
-      if (entry.state !== state || entry.turnEnded !== turnEnded) entry.stateSince = at;
+      const asking = state === "idle" && turnEnded && asks;
+      if (entry.state !== state || entry.turnEnded !== turnEnded || entry.asks !== asking) entry.stateSince = at;
       entry.state = state;
       entry.turnEnded = turnEnded;
+      entry.asks = asking;
       changed();
     },
     now,
@@ -334,6 +345,7 @@ export function createPaneActivity(deps: PaneActivityDeps): PaneActivityTracker 
         state: entry.state,
         stateSince: entry.stateSince,
         turnEnded: entry.turnEnded,
+        asks: entry.asks,
         screenSince: entry.screenSince,
         sampledAt: entry.sampledAt,
       };
@@ -348,6 +360,7 @@ export function createPaneActivity(deps: PaneActivityDeps): PaneActivityTracker 
                 state: entry.state,
                 stateSince: entry.stateSince,
                 turnEnded: entry.turnEnded,
+                asks: entry.asks,
                 screenSince: entry.screenSince,
                 sampledAt: entry.sampledAt,
               },
@@ -360,6 +373,7 @@ export function createPaneActivity(deps: PaneActivityDeps): PaneActivityTracker 
         entry.state = null;
         entry.stateSince = null;
         entry.turnEnded = false;
+        entry.asks = false;
       }
       changed();
     },
@@ -408,8 +422,8 @@ export interface PaneRetention {
 export function createPaneRetention(tracker: PaneActivityTracker): PaneRetention {
   let holders = 0;
   return {
-    observe: (pane, state, turnEnded): void => {
-      if (holders > 0) tracker.observe(pane, state, turnEnded);
+    observe: (pane, state, turnEnded, asks): void => {
+      if (holders > 0) tracker.observe(pane, state, turnEnded, asks);
     },
     acquire: (): (() => void) => {
       if (holders === 0) tracker.forgetStates();

@@ -107,6 +107,12 @@ export interface SessionEventFrame {
    * `session.start` (a hooks-worker respawn mid-turn too) reads idle without it. Only a hand-off reads it.
    */
   readonly turnEnded?: true;
+  /**
+   * Only beside `idle` with `turnEnded`: the mod's classifier read the turn's final text as asking the person
+   * something. Display-only, and the leader's alert (`IdleNote.asks`): it never binds, routes, moves, settles or
+   * closes anything, and the turn's end it rides on is the one every other reader already takes.
+   */
+  readonly asks?: true;
   /** Only beside `needs-input`. `question` (an AskUserQuestion is open) lifts the leader's alert debounce for the stay; `permission` is display-only. */
   readonly reason?: NeedsInputReason;
   /** Only beside `reason: "permission"`: the prompt's tool, kept only as `isToolName` passes it. Display-only. */
@@ -164,7 +170,8 @@ export function parseAgentClaim(raw: unknown): AgentClaim | undefined {
  */
 export function parseSessionEventFrame(raw: unknown): SessionEventFrame | null {
   if (!isRecord(raw) || raw["v"] !== SESSION_EVENT_VERSION || raw["kind"] !== SESSION_EVENT_KIND) return null;
-  const { state, prUrl, remoteSession, rateLimits, pane, handoff, pass, record, turnEnded, reason, tool, stop } = raw;
+  const { state, prUrl, remoteSession, rateLimits, pane, handoff, pass, record, turnEnded, asks, reason, tool, stop } =
+    raw;
   const agent = parseAgentClaim(raw["agent"]);
   if (pane !== undefined && (typeof pane !== "string" || pane.length > MAX_FIELD)) return null;
   if (stop !== undefined) {
@@ -173,7 +180,7 @@ export function parseSessionEventFrame(raw: unknown): SessionEventFrame | null {
     return {
       v: SESSION_EVENT_VERSION,
       kind: SESSION_EVENT_KIND,
-      stop: parseIdleNote(stop),
+      stop: stopNoteOf(stop),
       ...(pane === undefined ? {} : { pane }),
       ...(agent === undefined ? {} : { agent }),
     };
@@ -214,9 +221,16 @@ export function parseSessionEventFrame(raw: unknown): SessionEventFrame | null {
     ...(agent === undefined ? {} : { agent }),
     ...(pane === undefined ? {} : { pane }),
     ...(turnEnded === true ? { turnEnded } : {}),
+    ...(turnEnded === true && asks === true ? { asks } : {}),
     ...(state === "needs-input" && isNeedsInputReason(reason) ? { reason } : {}),
     ...(state === "needs-input" && reason === "permission" && isToolName(tool) ? { tool } : {}),
   };
+}
+
+/** A `stop` frame's note: what `Stop`/`StopFailure` say. Never `asks`, which only the session's own turn-end idle carries. */
+function stopNoteOf(raw: Record<string, unknown>): IdleNote {
+  const { asks: _asks, ...note } = parseIdleNote(raw);
+  return note;
 }
 
 /** A pane as the binding needs it: its process, liveness, task, whether séance started it, and where it sits. */
@@ -1058,7 +1072,7 @@ export interface SessionEventDeps {
    * rests in): retention for the custodian (`pane-activity.ts`), never an act. It sees the kernel-bound pane and
    * the state alone, and runs before any reply is chosen, so no reply depends on it.
    */
-  readonly retain?: (pane: BoundPane, state: TrackedState, turnEnded: boolean) => void;
+  readonly retain?: (pane: BoundPane, state: TrackedState, turnEnded: boolean, asks: boolean) => void;
   /**
    * Session identity and the process and conversation tags (`conversations.ts`): every bound report's state and
    * `agent` claims, retained against the peer's `claude` process. Retention, never an act; not awaited, so no reply
@@ -1164,8 +1178,11 @@ export function createSessionEvents(deps: SessionEventDeps): SessionEvents {
     if (held === undefined) return null;
     return taskId === undefined || held.taskId === taskId ? held.note : null;
   };
-  /** Pane → the task whose idle it last forwarded, until any other state: a note landing then re-sends that idle. */
-  const idleNow = new Map<string, string>();
+  /**
+   * Pane → the task whose idle it last forwarded, and whether that idle `asks`, until any other state: a note landing
+   * then re-sends that idle, `asks` and all.
+   */
+  const idleNow = new Map<string, { readonly taskId: string; readonly asks: boolean }>();
   const noteOf = (pane: string, taskId: string): IdleNote => heldNote(pane, taskId) ?? {};
   /**
    * Ingest, not an act: held for the pane's own process and task, forwarded only on a tasked idle, which the leader's
@@ -1174,8 +1191,17 @@ export function createSessionEvents(deps: SessionEventDeps): SessionEvents {
   const takeNote = (pane: BoundPane, exclave: string, note: IdleNote, at: number): SessionEventReply => {
     if (stopped) return { ok: true };
     setNewest(notes, pane.id, { pid: pane.pid, taskId: pane.taskId, note });
-    if (pane.taskId !== null && idleNow.get(pane.id) === pane.taskId) {
-      enqueue({ session: pane.id, taskId: pane.taskId, exclave, state: "idle", at, ...note });
+    const idle = idleNow.get(pane.id);
+    if (pane.taskId !== null && idle?.taskId === pane.taskId) {
+      enqueue({
+        session: pane.id,
+        taskId: pane.taskId,
+        exclave,
+        state: "idle",
+        at,
+        ...note,
+        ...(idle.asks ? { asks: true } : {}),
+      });
     }
     return { ok: true };
   };
@@ -1370,6 +1396,7 @@ export function createSessionEvents(deps: SessionEventDeps): SessionEvents {
       await table.report(pane, process, below === null, {
         ...(state === undefined ? {} : { state }),
         ...(frame.turnEnded === true ? { turnEnded: true } : {}),
+        ...(frame.asks === true ? { asks: true } : {}),
         ...(frame.reason === undefined ? {} : { reason: frame.reason }),
         ...(agent === undefined ? {} : { agent }),
       });
@@ -1390,7 +1417,8 @@ export function createSessionEvents(deps: SessionEventDeps): SessionEvents {
     if (frame.stop !== undefined) return takeNote(pane, exclave, frame.stop, at);
     // Before the untasked return: an untasked pane's state is retained too, and goes nowhere else.
     if (!stopped && frame.state !== undefined && frame.state !== "done") {
-      deps.retain?.(pane, frame.state, frame.state === "idle" && frame.turnEnded === true);
+      const turnEnded = frame.state === "idle" && frame.turnEnded === true;
+      deps.retain?.(pane, frame.state, turnEnded, turnEnded && frame.asks === true);
     }
     // Any state but an idle is a turn the note was not for; before the untasked return, since `awaitsWake` reads those too.
     if (frame.state !== undefined && frame.state !== "idle") notes.delete(pane.id);
@@ -1427,12 +1455,13 @@ export function createSessionEvents(deps: SessionEventDeps): SessionEvents {
       log.warn(`local socket: session-event pane=${quote(pane.id)} carried a malformed remote session id — dropped it`);
     }
     // A pane killed without its `ended` never clears its entry: the cap is what bounds that.
-    if (frame.state === "idle") setNewest(idleNow, pane.id, pane.taskId);
+    if (frame.state === "idle") setNewest(idleNow, pane.id, { taskId: pane.taskId, asks: frame.asks === true });
     else idleNow.delete(pane.id);
     // The ledger already held a report: it was forwarded then, and a repeat only re-sends what a lost frame is recovered by on the next sweep.
     if (reported !== "same") {
       enqueue({
         ...(frame.state === "idle" ? noteOf(pane.id, pane.taskId) : {}),
+        ...(frame.asks === true ? { asks: true } : {}),
         session: pane.id,
         taskId: pane.taskId,
         exclave,
