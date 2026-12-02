@@ -2421,15 +2421,15 @@ describe("store", () => {
       await store.closeSession(seated, "%3");
       expect(despawned).toEqual([{ id: "%3", client: "pwa" }]);
       expect(reads).toBe(beforeClose + 1);
-      expect(store.getState().queueNotice).toBeNull();
+      expect(store.getState().workNotice).toBeNull();
       despawnCode = "session_not_found";
       await store.closeSession(seated, "%3");
-      expect(store.getState().queueNotice).toBe("That session had already ended");
+      expect(store.getState().workNotice).toBe("That session had already ended");
       expect(reads).toBe(beforeClose + 2);
       // Never sent to a machine that is not connected.
       await store.closeSession(plain, "%3");
       expect(despawned).toHaveLength(2);
-      expect(store.getState().queueNotice).toBe("That session's machine isn't connected");
+      expect(store.getState().workNotice).toBe("That session's machine isn't connected");
     } finally {
       stop();
       daemon.close();

@@ -37,7 +37,7 @@ function failureText(err: unknown): string {
 type Ok = Extract<OlderList, { kind: "ok" }>;
 
 /**
- * The Queue screen's Older section (DESIGN.md, Archivist, A34, A35, A36g–A36j),
+ * The Work screen's Older section (DESIGN.md, Archivist, A34, A35, A36g–A36j),
  * apart from `Store`: reads the archive page by page only while the section is
  * open, and only while the registry shows a connected archivist. Like
  * `ArchiveStore`, every read is generation-guarded, so an answer for filters or
@@ -87,7 +87,7 @@ export class OlderStore {
       this.#drop();
       this.#set({ list: null, deviceId: null });
     }
-    const shown = state.queue || state.wide;
+    const shown = state.work || state.wide;
     if (!this.#older.open) return;
     // Here, not only on open: the registry may settle, or an account sign in, while Older stays open.
     void this.#keyAccounts();
@@ -133,7 +133,7 @@ export class OlderStore {
     void this.#page(this.#generation, { ...this.#base, before: list.next }, list);
   }
 
-  /** The Queue screen closed: Older starts closed and empty next time, as the Asleep toggle does. */
+  /** The Work screen closed: Older starts closed and empty next time, as the Asleep toggle does. */
   close(): void {
     const { older } = this.#getState();
     if (!older.open && older.list === null) return;

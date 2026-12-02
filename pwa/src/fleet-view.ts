@@ -249,7 +249,7 @@ function sessionTagsJoined(entry: SessionEntry, task: Task | undefined): Readonl
 }
 
 /**
- * A session's row on the Work screen (`SessionQueueRow.id`): `session:<deviceId>:<pane>`, the window for a daemon too
+ * A session's row on the Work screen (`SessionWorkRow.id`): `session:<deviceId>:<pane>`, the window for a daemon too
  * old to send the pane. Never a task id, so no task act can name it; the drain row's link focuses it (WS7).
  */
 export function sessionRowId(deviceId: string, entry: Pick<SessionEntry, "id" | "window">): string {

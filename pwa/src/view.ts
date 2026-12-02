@@ -252,7 +252,7 @@ export interface ViewModel {
   /** The preview asks a leader to route the form, which drops a pin: it is shown with both pickers on auto only. */
   readonly previewShown: boolean;
   /** A task escalated for input is waiting: the phone's header menu says so. */
-  readonly queueAttention: boolean;
+  readonly workAttention: boolean;
   readonly attachments: AttachmentsView;
 }
 
@@ -269,7 +269,7 @@ export interface AppState {
   readonly notBefore: NotBeforeChoice | null;
   /** The next task's ref (`creator.ref` and its URL); transient as `autonomy` is. */
   readonly ref: RefDraft;
-  /** The task whose label dialog is open on the Queue screen, a layer; null when none. */
+  /** The task whose label dialog is open on the Work screen, a layer; null when none. */
   readonly labelling: LabellingState | null;
   /**
    * Text a CLEAR took away, offered back for six seconds. Deliberately outside
@@ -299,8 +299,8 @@ export interface AppState {
   readonly preview: PreviewState | null;
   /** By deviceId; "unknown" once a fetch failed or timed out. */
   readonly sessions: Readonly<Record<string, SessionsView | "unknown">>;
-  /** The Queue screen, a layer like settings. */
-  readonly queue: boolean;
+  /** The Work screen, a layer like settings. */
+  readonly work: boolean;
   /** Desktop layout: the Queue and Fleet screens sit beside the form, so they are always on screen. */
   readonly wide: boolean;
   /** What the screen last read; null until it was opened. */
@@ -313,7 +313,7 @@ export interface AppState {
   /** The cancel or mark-done in flight, if any. */
   readonly taskAction: TaskAction | null;
   /** The last queue action's refusal or failure, as a sentence; cleared by the next action or refresh. */
-  readonly queueNotice: string | null;
+  readonly workNotice: string | null;
   readonly startNowRefusal: StartNowRefusal | null;
   /** A pause or resume in flight. */
   readonly pausing: boolean;
@@ -329,7 +329,7 @@ export interface AppState {
    * null until one lands, and dropped when the seat moves or the archivist is offline.
    */
   readonly archiveStatus: { readonly deviceId: string; readonly reply: ArchiveStatusResponse } | null;
-  /** The Queue screen's Older section, read from the archive; closed and empty while no archivist is online. */
+  /** The Work screen's Older section, read from the archive; closed and empty while no archivist is online. */
   readonly older: OlderState;
   /** Files on the form. Not in `form`: a `File` can't be persisted, and a reload drops them. */
   readonly attachments: readonly PickedFile[];
@@ -1355,7 +1355,7 @@ export function deriveView(state: AppState, now: number): ViewModel {
     repoRescan: deriveRepoRescan(state),
     accountChoices: deriveAccountChoices(state),
     previewShown: previewAsked(form, state.notBefore),
-    queueAttention: state.queueView?.kind === "ok" && needsAttention(state.queueView.tasks, state.relay.machines),
+    workAttention: state.queueView?.kind === "ok" && needsAttention(state.queueView.tasks, state.relay.machines),
     attachments: deriveAttachments(state),
   };
 }

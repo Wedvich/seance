@@ -8,7 +8,7 @@ threat model are recorded in DESIGN.md (index below); what stays here is the own
 
 ## Owner's decisions (2026-11-23)
 
-- **WS1. One list.** The Queue screen lists every live session a machine reports beside the queue's tasks: a session
+- **WS1. One list.** The Work screen lists every live session a machine reports beside the queue's tasks: a session
   carrying a task folds into that task's row, one carrying none is a row of its own.
 - **WS2. Placed by live state.** An untasked row sits in Needs you, Running or Idle by its session's live state, marked
   as not a task, never in a section of its own. This needs the state on the wire; a stateless "Sessions" section was
@@ -38,8 +38,8 @@ threat model are recorded in DESIGN.md (index below); what stays here is the own
   table above it ("PWA (Work, task details)", "`sessions` op to an app").
 - The reversed rejection of a per-pane state on `sessions`: DESIGN.md, "The drain's outside pass", "Soft or draining".
 - The screen (step 2 and the rename): what a session that is not a task is, the reads, the join, the row kinds, the
-  sections, the order within one, Close on a tasked row, and the `Screen` key kept `"queue"`: DESIGN.md, PWA, "The
-  Work screen" (the bullet before "The Queue screen", which still describes the task rows).
+  sections, the order within one, Close on a tasked row, and the `Screen` key, `"work"` since 2026-12-02: DESIGN.md, PWA, "The
+  Work screen" (the bullet before "The Work screen", which still describes the task rows).
 - The drain row's links (WS7), `seance close --wait`'s naming and `list_machines`' `window` and `pane`: DESIGN.md,
   "The drain's outside pass", "Surfaces".
 - Close as the graceful despawn: DESIGN.md, Daemon, "Despawn".

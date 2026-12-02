@@ -332,7 +332,7 @@ export function useSheetExit<K>(sheet: K | null): [K | null, boolean, () => void
   return [rendered, closing, () => setRendered(null)];
 }
 
-/** A tile of the spawn form's grid, which opens a sheet; the Queue screen's Older filters reuse it. */
+/** A tile of the spawn form's grid, which opens a sheet; the Work screen's Older filters reuse it. */
 export function TileButton(props: { tile: Tile; offline?: boolean; onClick: () => void }): JSX.Element {
   const { tile, offline = false, onClick } = props;
   const valueClass = tile.mono ? "tile-value tile-value-mono" : "tile-value";

@@ -118,7 +118,7 @@ export const OFFERED_EFFORTS_BY_AGENT: Record<FormAgent, readonly OfferedEffort[
   codex: OFFERED_EFFORTS,
 };
 
-/** Short enough for a tile and the Queue card's chip. */
+/** Short enough for a tile and the Work card's chip. */
 export const AUTONOMY_LABELS: Record<AutonomyLevel, string> = {
   steer: "Steer",
   checkpoint: "Checkpoint",
@@ -477,7 +477,7 @@ export type OlderList =
       readonly moreError: string | null;
     };
 
-/** The Queue screen's Older section (A34, A36g–A36j). Memory only, like the Asleep toggle. */
+/** The Work screen's Older section (A34, A36g–A36j). Memory only, like the Asleep toggle. */
 export interface OlderState {
   readonly open: boolean;
   readonly filters: OlderFilters;
@@ -507,7 +507,7 @@ export type PreviewState =
   | { readonly kind: "ok"; readonly repo: string; readonly decision: Decision }
   | { readonly kind: "failed"; readonly repo: string; readonly message: string };
 
-/** The Queue screen's read of the leader's `queue`: the tasks it keeps in view and what holds dispatch. */
+/** The Work screen's read of the leader's `queue`: the tasks it keeps in view and what holds dispatch. */
 export type QueueState =
   | { readonly kind: "loading" }
   | {
@@ -558,7 +558,7 @@ export interface RefDraft {
 
 export const EMPTY_REF: RefDraft = { ref: "", url: "" };
 
-/** The label dialog on the Queue screen: a layer, so back closes it. */
+/** The label dialog on the Work screen: a layer, so back closes it. */
 export interface LabellingState {
   readonly taskId: string;
   /** The `amend` is in flight. */

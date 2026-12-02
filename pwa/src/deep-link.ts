@@ -31,7 +31,7 @@ export function openDeepLink(store: Store, link: DeepLink): void {
     return;
   }
   store.focusTask(link.taskId);
-  store.openQueue();
+  store.openWork();
   // The default listing is the newest tasks: one outside it (an older alert's) is read by name and merged in.
   void store.refreshQueue([link.taskId]);
 }

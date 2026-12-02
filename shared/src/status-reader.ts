@@ -282,7 +282,7 @@ const SLEEP_AWARE: ReadonlySet<Task["state"]> = new Set(["reserved", "running", 
 /**
  * The task's machine when it is listed and not `connected` as this client sees
  * it — the signal the machine card's "asleep" reads, never the relay flag alone
- * (DESIGN.md, "The Queue screen"). A derived view: the leader's state is unchanged.
+ * (DESIGN.md, "The Work screen"). A derived view: the leader's state is unchanged.
  */
 export function sleepingMachine(task: Task, machines: readonly Machine[]): Machine | undefined {
   if (!SLEEP_AWARE.has(task.state)) return undefined;

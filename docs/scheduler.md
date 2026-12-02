@@ -310,14 +310,14 @@ finishes without anyone watching. Landed by item ("M3 item N" in commits and cod
 | Split | `leader.ts` split into adapters, requests and the term lifecycle                                          | #174       |
 | 5     | Caps, `pause`/`resume`, `needs-input` escalation, credits-spill alerts                                    | #177       |
 | 3     | The `QueueStore` adapter on the relay store, takeover over sealed records; expiry and the leader-kill e2e | #179, #180 |
-| 6     | The PWA's Queue screen, enqueue by `store-put` from the PWA and MCP, M2's `submit` removed                | #183       |
+| 6     | The PWA's Work screen, enqueue by `store-put` from the PWA and MCP, M2's `submit` removed                 | #183       |
 
 After it: MCP's `cancel_task` wording (#181), the leader and builds in `list_machines` and the
 PWA (#184), the relay logging only failures for scheduler traffic (#186), and the leader in the PWA's
 Machines header (#188). Recorded in
 DESIGN.md _Scheduler_ ("Leadership", "The store", "Task records and the app's store leg", "The
 queue store", "The leader", "The library": states, deps, batches, caps, pause, done detection,
-expiry, "Branch state"), _Wire protocol_ (the store frames, Layer 2's scheduler ops), _PWA_ ("The Queue screen"), _MCP server_, _Security model_ and _Threat model_ (the
+expiry, "Branch state"), _Wire protocol_ (the store frames, Layer 2's scheduler ops), _PWA_ ("The Work screen"), _MCP server_, _Security model_ and _Threat model_ (the
 leader allowlist, the bearer token's store acts, prompts at rest, the term fence that is not a
 PSK check, rollback closed by version binding and tombstones against token holders, not the
 relay).
@@ -405,7 +405,7 @@ of M4 has landed.
 | 1     | Fleet quota record — **Done**                                      | store rules v2                                                         | M                        |
 | 1     | CLI `auto` — **Done**                                              | MCP's enqueue split out                                                | S–M                      |
 | 1     | `failed` from exit status (new) — **Done**                         | —                                                                      | S–M                      |
-| 1     | Asleep machines on the Queue screen (new) — **Done**               | —                                                                      | S                        |
+| 1     | Asleep machines on the Work screen (new) — **Done**                | —                                                                      | S                        |
 | 2     | Spawn defaults to the scheduler (**Done**)                         | account pins (PR #303); keyless `auto` for MCP (**Done**)              | M–L                      |
 | 2     | Stacking — **Done**                                                | authoring surface; #28                                                 | L                        |
 | 2     | Auth health — **Done**                                             | Web Push (built); spiked 2026-11-12                                    | M                        |
@@ -604,11 +604,11 @@ of M4 has landed.
     `continueSession`.
   - _As built:_ DESIGN.md, _Daemon_, "Continuing a session", records it and what was rejected.
 
-- **Asleep machines on the Queue screen (new, 2026-10-26) — Done.** A task placed on a MacBook whose
+- **Asleep machines on the Work screen (new, 2026-10-26) — Done.** A task placed on a MacBook whose
   lid closes keeps reading "It's waiting for input on MacBook M4 Pro · default" until
   `lostAfterMs`, then "Lost on … — its machine went away 16m ago" under _Needs you_, though
   nothing is lost and nothing can be answered: the machine is asleep. Decided with the design
-  session of 2026-10-26; lands as one PWA PR, and DESIGN.md _PWA_, "The Queue screen", takes it
+  session of 2026-10-26; lands as one PWA PR, and DESIGN.md _PWA_, "The Work screen", takes it
   over.
   - _Decided, a derived view, not a state:_ the leader's states stay as they are (`lost` after
     15 min, Settled defaults 10). The PWA derives "asleep" per row from the task's machine: a
@@ -645,7 +645,7 @@ of M4 has landed.
     PWA.
   - _Decided, "since":_ when the machine was last heard from — `lastHeardAt(machine)`, the later
     of `lastSeen` and the kept `status.at` (`shared/src/status-reader.ts`, beside `liveStatus`),
-    shared by the Queue card, the machine card's "asleep · last seen" and the machine picker's
+    shared by the Work card, the machine card's "asleep · last seen" and the machine picker's
     "offline · last seen". The sweep stamps `lastSeen` with the last heartbeat, so once the
     socket is closed it is within one beat of the sleep; but while the relay still lists a slept
     socket — the window a proven-offline mark exists for — `lastSeen` is the register's time,
@@ -668,9 +668,9 @@ of M4 has landed.
 
   _As built (2026-10-26):_ **Done**, in two PWA changes: #316 built `lastHeardAt` beside
   `liveStatus`, `machineAsleep` and the headlines in `pwa/src/decision-view.ts`, the body and
-  ranks in `pwa/src/queue-view.ts`; the follow-up replaced the ranks with the collapsed Asleep
-  section (`queue-view.ts`, `components/queue.tsx`) and `needsAttention`. DESIGN.md _PWA_,
-  "Asleep machines on the Queue screen", is the record.
+  ranks in `pwa/src/work-view.ts`; the follow-up replaced the ranks with the collapsed Asleep
+  section (`work-view.ts`, `components/work.tsx`) and `needsAttention`. DESIGN.md _PWA_,
+  "Asleep machines on the Work screen", is the record.
 
 - **"Last seen" off the PWA (new, 2026-10-26) — Done.** Raycast's cached-list age and every
   `seance mcp` "last seen" (`list_machines`' `lastSeen`, the despawn not-connected refusal,
@@ -1042,7 +1042,7 @@ of M4 has landed.
 
 - **Spawn defaults to the scheduler** — **Done** (owner, 2026-10-25; PRs #309, #310 and #311): every
   spawn is a task, a machine or an account is a pin on it, and a task's pin and `avoid` show on
-  its queue card. DESIGN.md is the record ("CLI spawn", "MCP server", "PWA", "Fleet broker").
+  its Work card. DESIGN.md is the record ("CLI spawn", "MCP server", "PWA", "Fleet broker").
   - _Follow-up:_ `route-preview` takes a pin. It drops one today (`parseTaskRequest`), so the
     PWA's placement preview is shown with both pickers on `auto` only.
   - _Follow-up:_ drop `spawn` from `LOCAL_OPS` and `BROKER_OPS` once no pre-PR-1 `seance mcp` can
@@ -1121,7 +1121,7 @@ of M4 has landed.
      alerts again; the chain's finished links are kept from pruning while the root awaits its merge.
   5. **PWA**: Continue as the primary action on a blocked `awaiting-merge` card, and the chip names the
      reason — **Done** 2026-11-12 (the chip: a word beside the CI dot, and in its title; MCP's
-     `get_queue` carries `prBlocked` the same way; the button: `QueueRow.inlinePrimary`).
+     `get_queue` carries `prBlocked` the same way; the button: `WorkRow.inlinePrimary`).
   - _Later:_ a hand-off whose close fails. The session was told `ok`, so it ended its turn and waits
     at its prompt; the failure is audited (`origin=handoff`, the `DespawnFailure` code) but nothing
     retries or tells anyone, and the task sits `running` until someone closes the window. Retry once
@@ -1619,7 +1619,7 @@ of M4 has landed.
     - Broker: a keyless enqueue and amend carry the field like any other spec field.
     - PWA: the Spawn form gets an optional **Not before** control: quick choices (in 1 h, in 2 h,
       tonight, tomorrow morning) and a date-time picker, showing the resolved local time under it. The
-      Queue screen shows a deferred task as waiting with "until Tue 18 Nov, 21:30" in the viewer's
+      Work screen shows a deferred task as waiting with "until Tue 18 Nov, 21:30" in the viewer's
       local time, in the tile and the task view. That visibility is the owner's condition for having no
       horizon. Start now stays offered for it. Changing the time from the PWA: none in V1 (owner,
       2026-11-17), MCP and the CLI are enough, as for amend's other fields.
@@ -1819,7 +1819,7 @@ same PR, with the reason.
   (tombstones and the 30-day admit rule, M3 item 0). Accepted: what is lost is a
   pointer to work, never the work or the repo it lives in; the remedy is the one that already
   exists (rotate) — which stops new junk but clears none: junk stays until removed by hand, and
-  a full `task:` refuses every enqueue until a person clears the unreadable records from the Queue screen (`discard`; DESIGN.md Threat model, item 3, M3 review S2). DESIGN.md's "destroys nothing that exists" paragraph has this caveat since
+  a full `task:` refuses every enqueue until a person clears the unreadable records from the Work screen (`discard`; DESIGN.md Threat model, item 3, M3 review S2). DESIGN.md's "destroys nothing that exists" paragraph has this caveat since
   M3 item 1 landed (2026-10-17): the token cannot delete a task, only add junk within the caps.
   M4's account records add a smaller one: being app-writable, a token holder can overwrite an
   alias with junk that readers skip — but not read or forge one, and not delete it, since

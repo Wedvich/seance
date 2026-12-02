@@ -28,4 +28,4 @@ record's `attachments` field and its sentinel are task-records.md.
 - The PWA writes a task carrying `attachments` only to a verified leader advertising
   `CAPABILITIES.attachments`, only once every file in it answered `201 stored`, uploads only through
   `RelayClient.uploadAttachment` with the token in the `Authorization` header, and shows names only on the
-  form, never on the Queue screen or verdict (`pwa/src/store.ts`).
+  form, never on the Work screen or verdict (`pwa/src/store.ts`).

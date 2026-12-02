@@ -13,16 +13,15 @@ import { CogIcon, RelayDot } from "./relay-dot.tsx";
 export function HeaderMenu(props: {
   state: ConnectionState;
   current: Screen;
-  queueAttention: boolean;
+  workAttention: boolean;
   onPrompt: () => void;
-  onQueue: () => void;
+  onWork: () => void;
   onFleet: () => void;
   onSettings: () => void;
 }): JSX.Element {
   const { state, current } = props;
-  // The Work screen shows what needs you; a dot pointing at it would point at the page itself. Its `Screen` key stays
-  // "queue" (docs/work.md WS3): only the words changed.
-  const queueAttention = props.queueAttention && current !== "queue";
+  // The Work screen shows what needs you; a dot pointing at it would point at the page itself.
+  const workAttention = props.workAttention && current !== "work";
   const menu = useMenu();
   const go = (screen: Screen, open: () => void): (() => void) | undefined => (screen === current ? undefined : open);
 
@@ -35,7 +34,7 @@ export function HeaderMenu(props: {
         popovertarget={menu.id}
         aria-haspopup="menu"
         aria-expanded={menu.open}
-        aria-label={queueAttention ? "Menu, a queued task needs you" : "Menu"}
+        aria-label={workAttention ? "Menu, a queued task needs you" : "Menu"}
         title={`Relay: ${state}`}
       >
         <span className="relay-status">
@@ -43,7 +42,7 @@ export function HeaderMenu(props: {
         </span>
         <span className="relay-cog" aria-hidden="true">
           <MenuIcon />
-          {queueAttention && <span className="menu-badge dot dot-err" />}
+          {workAttention && <span className="menu-badge dot dot-err" />}
         </span>
       </button>
       <Menu menu={menu} label="Menu">
@@ -55,10 +54,10 @@ export function HeaderMenu(props: {
         />
         <MenuItem
           label="Work"
-          icon={<QueueIcon />}
-          current={current === "queue"}
-          onClick={go("queue", props.onQueue)}
-          attention={queueAttention}
+          icon={<WorkIcon />}
+          current={current === "work"}
+          onClick={go("work", props.onWork)}
+          attention={workAttention}
         />
         <MenuItem
           label="Fleet"
@@ -112,7 +111,7 @@ function PromptIcon(): JSX.Element {
 }
 
 /** A list with bullets: the tasks and sessions the Work screen lists. */
-function QueueIcon(): JSX.Element {
+function WorkIcon(): JSX.Element {
   return (
     <Icon size={18}>
       <path d="M9 6h11" />

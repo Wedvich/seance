@@ -54,12 +54,12 @@ function state(overrides: Partial<AppState> = {}): AppState {
     held: [],
     preview: null,
     sessions: {},
-    queue: false,
+    work: false,
     wide: false,
     queueView: null,
     focusedTask: null,
     taskAction: null,
-    queueNotice: null,
+    workNotice: null,
     startNowRefusal: null,
     pausing: false,
     accountOpen: null,
@@ -89,18 +89,18 @@ const kind = (from: Partial<AppState>, to: Partial<AppState>): string | null =>
 
 describe("transitionKind", () => {
   test("on a phone Settings is pushed over any screen and popped back to it", () => {
-    for (const screen of [{}, { queue: true }, { fleet: true }, { verdict: OK }]) {
+    for (const screen of [{}, { work: true }, { fleet: true }, { verdict: OK }]) {
       expect(kind(screen, { ...screen, settings: true })).toBe("push");
       expect(kind({ ...screen, settings: true }, screen)).toBe("pop");
     }
   });
 
   test("moving between the phone's prompt, Queue and Fleet is a switch, either way", () => {
-    expect(kind({}, { queue: true })).toBe("switch");
-    expect(kind({ queue: true }, {})).toBe("switch");
-    expect(kind({ queue: true }, { fleet: true })).toBe("switch");
-    expect(kind({ fleet: true }, { queue: true })).toBe("switch");
-    expect(kind({ verdict: OK }, { verdict: OK, queue: true })).toBe("switch");
+    expect(kind({}, { work: true })).toBe("switch");
+    expect(kind({ work: true }, {})).toBe("switch");
+    expect(kind({ work: true }, { fleet: true })).toBe("switch");
+    expect(kind({ fleet: true }, { work: true })).toBe("switch");
+    expect(kind({ verdict: OK }, { verdict: OK, work: true })).toBe("switch");
   });
 
   test("a screen opened over Settings, which closes it, is a pop", () => {
@@ -128,7 +128,7 @@ describe("transitionKind", () => {
   test("content and sheets are not screen changes", () => {
     expect(kind({}, { spawning: true, form: { ...DEFAULT_FORM, prompt: "hi" } })).toBeNull();
     expect(kind({}, { sheet: "repo" })).toBeNull();
-    expect(kind({ queue: true }, { queue: true, queueNotice: "refused" })).toBeNull();
+    expect(kind({ work: true }, { work: true, workNotice: "refused" })).toBeNull();
   });
 
   test("a layout flip is never animated", () => {
@@ -139,18 +139,18 @@ describe("transitionKind", () => {
   test("on a desk Settings is a modal and the columns do not move", () => {
     expect(kind({ wide: true }, { wide: true, settings: true })).toBe("modal-in");
     expect(kind({ wide: true, settings: true }, { wide: true })).toBe("modal-out");
-    expect(kind({ wide: true }, { wide: true, queue: true })).toBeNull();
+    expect(kind({ wide: true }, { wide: true, work: true })).toBeNull();
     expect(kind({ wide: true, fleet: true }, { wide: true })).toBeNull();
     expect(kind({ wide: true, fleet: true }, { wide: true, fleet: true, verdict: OK })).toBe("verdict-in");
   });
 
   test("closing the Queue and the verdict in one popstate is one switch", () => {
-    expect(kind({ queue: true, verdict: OK }, {})).toBe("switch");
-    expect(kind({ queue: true, verdict: OK }, { verdict: OK })).toBe("switch");
+    expect(kind({ work: true, verdict: OK }, {})).toBe("switch");
+    expect(kind({ work: true, verdict: OK }, { verdict: OK })).toBe("switch");
   });
 
   test("a verdict landing under a phone layer is not animated", () => {
-    expect(kind({ queue: true }, { queue: true, verdict: OK })).toBeNull();
+    expect(kind({ work: true }, { work: true, verdict: OK })).toBeNull();
   });
 });
 
@@ -195,7 +195,7 @@ function fake(
 }
 
 const FORM = screenKey(state());
-const QUEUE = screenKey(state({ queue: true }));
+const QUEUE = screenKey(state({ work: true }));
 const FLEET = screenKey(state({ fleet: true }));
 const VERDICT = screenKey(state({ verdict: OK }));
 
@@ -203,8 +203,8 @@ describe("TransitionRunner", () => {
   test("unsupported, reduced motion or a hidden page applies at once and starts nothing", () => {
     for (const options of [{ supported: false }, { reduced: true }, { hidden: true }]) {
       const f = fake(options);
-      new TransitionRunner(FORM, f.deps).offer("queue", QUEUE);
-      expect(f.applied).toEqual(["queue"]);
+      new TransitionRunner(FORM, f.deps).offer("work", QUEUE);
+      expect(f.applied).toEqual(["work"]);
       expect(f.starts).toHaveLength(0);
     }
   });
@@ -218,11 +218,11 @@ describe("TransitionRunner", () => {
 
   test("a screen change waits for the update callback, whose promise is the commit", async () => {
     const f = fake();
-    new TransitionRunner(FORM, f.deps).offer("queue", QUEUE);
+    new TransitionRunner(FORM, f.deps).offer("work", QUEUE);
     expect(f.starts.map((s) => s.types)).toEqual([["switch"]]);
     expect(f.applied).toEqual([]);
     await f.starts[0]?.update();
-    expect(f.applied).toEqual(["queue"]);
+    expect(f.applied).toEqual(["work"]);
   });
 
   test("offers before the callback collapse into one apply of the latest", async () => {
@@ -240,7 +240,7 @@ describe("TransitionRunner", () => {
   test("update returns the promise apply returned, so the commit is awaitable", async () => {
     const gate = Promise.withResolvers<void>();
     const f = fake({ applyResult: gate.promise });
-    new TransitionRunner(FORM, f.deps).offer("queue", QUEUE);
+    new TransitionRunner(FORM, f.deps).offer("work", QUEUE);
     let settled = false;
     const done = (async (): Promise<void> => {
       await f.starts[0]?.update();
@@ -257,7 +257,7 @@ describe("TransitionRunner", () => {
   test("a collapse into a different screen change skips the transition and still lands the latest", async () => {
     const f = fake();
     const runner = new TransitionRunner(FORM, f.deps);
-    runner.offer("queue", QUEUE);
+    runner.offer("work", QUEUE);
     runner.offer("form", FORM);
     expect(f.skipped).toEqual([0]);
     await f.starts[0]?.update();
@@ -278,21 +278,21 @@ describe("TransitionRunner", () => {
   test("an offer after the callback starts a fresh transition and leaves the first's state alone", async () => {
     const f = fake();
     const runner = new TransitionRunner(FORM, f.deps);
-    runner.offer("queue", QUEUE);
+    runner.offer("work", QUEUE);
     await f.starts[0]?.update();
     runner.offer("form", FORM);
     expect(f.starts.map((s) => s.types)).toEqual([["switch"], ["switch"]]);
     await f.starts[1]?.update();
-    expect(f.applied).toEqual(["queue", "form"]);
+    expect(f.applied).toEqual(["work", "form"]);
     // The first's callback running again (or late) has nothing left to apply.
     await f.starts[0]?.update();
-    expect(f.applied).toEqual(["queue", "form"]);
+    expect(f.applied).toEqual(["work", "form"]);
   });
 
   test("a transition that never ran its callback still lands its latest state", async () => {
     const f = fake();
     const runner = new TransitionRunner(FORM, f.deps);
-    runner.offer("queue", QUEUE);
+    runner.offer("work", QUEUE);
     runner.offer("fleet", FLEET);
     f.reject(0);
     await Promise.resolve();
@@ -302,12 +302,12 @@ describe("TransitionRunner", () => {
   test("a late rejection does not flush a newer transition's state before its capture", async () => {
     const f = fake();
     const runner = new TransitionRunner(FORM, f.deps);
-    runner.offer("queue", QUEUE);
+    runner.offer("work", QUEUE);
     await f.starts[0]?.update();
     runner.offer("form", FORM);
     f.reject(0);
     await Promise.resolve();
-    expect(f.applied).toEqual(["queue"]);
+    expect(f.applied).toEqual(["work"]);
   });
 
   test("a start that throws applies at once", () => {
@@ -323,8 +323,8 @@ describe("TransitionRunner", () => {
         return Promise.resolve();
       },
     });
-    runner.offer("queue", QUEUE);
-    expect(applied).toEqual(["queue"]);
+    runner.offer("work", QUEUE);
+    expect(applied).toEqual(["work"]);
   });
 });
 
@@ -382,8 +382,8 @@ describe("the view-transition stylesheet", () => {
 
 describe("visibleFocus", () => {
   test("a phone holds the focus back while Settings covers the Queue, and gives it once it closes", () => {
-    expect(visibleFocus(state({ queue: true, focusedTask: "t-1", settings: true, wide: false }))).toBeNull();
-    expect(visibleFocus(state({ queue: true, focusedTask: "t-1", settings: false, wide: false }))).toBe("t-1");
+    expect(visibleFocus(state({ work: true, focusedTask: "t-1", settings: true, wide: false }))).toBeNull();
+    expect(visibleFocus(state({ work: true, focusedTask: "t-1", settings: false, wide: false }))).toBe("t-1");
   });
 
   test("a desk's columns stay visible behind Settings, so the focus applies at once", () => {

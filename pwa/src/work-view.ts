@@ -76,22 +76,22 @@ import {
 } from "./view.ts";
 
 /**
- * The Queue screen as data: sections, rows and the hold lines, derived in one
+ * The Work screen as data: sections, rows and the hold lines, derived in one
  * pure pass like `deriveView`, so what a row says and may do is testable
  * without a DOM.
  */
 
-export type QueueDot = "ok" | "auto" | "err";
+export type WorkDot = "ok" | "auto" | "err";
 
 /** The one action a card shows inline; the rest sit behind its ⋯ menu. */
-export type QueueInlineAction = "continue";
+export type WorkInlineAction = "continue";
 
 /**
  * The likeliest next step that acts on the task itself. Follow up, Start now, Mark done and Cancel
  * are never inline: Follow up starts another task, and Start now jumps the queue, so both live only
  * in the menu.
  */
-export function primaryAction(row: Pick<QueueRow, "canContinue">): QueueInlineAction | null {
+export function primaryAction(row: Pick<WorkRow, "canContinue">): WorkInlineAction | null {
   return row.canContinue ? "continue" : null;
 }
 
@@ -103,7 +103,7 @@ export function armKey(op: ArmOp, rowId: string): string {
 }
 
 /** A session row has no task, so neither flag: only its Close arms. */
-export type ArmRow = Pick<QueueRow, "id"> & Partial<Pick<QueueRow, "cancelEndsSession" | "markDoneEndsSession">>;
+export type ArmRow = Pick<WorkRow, "id"> & Partial<Pick<WorkRow, "cancelEndsSession" | "markDoneEndsSession">>;
 
 /**
  * An act that ends a session asks twice: a first tap only arms (`fire` false, and the menu stays
@@ -137,7 +137,7 @@ function withoutPeriod(line: Timed): Timed {
   return [...line.slice(0, -1), last.slice(0, -1)].filter((part) => part !== "");
 }
 
-export interface QueueRow {
+export interface WorkRow {
   readonly id: string;
   /** The task's own title: the Label dialog shows it, so a label never hides it for good. */
   readonly title: string;
@@ -145,7 +145,7 @@ export interface QueueRow {
   readonly name: string;
   readonly headline: Timed;
   readonly body: Timed | null;
-  readonly dot: QueueDot | null;
+  readonly dot: WorkDot | null;
   readonly age: Moment;
   readonly canCancel: boolean;
   readonly canMarkDone: boolean;
@@ -181,7 +181,7 @@ export interface QueueRow {
   /** A waiting task's Start now menu item: always shown, greyed (`enabled`) by the split button's rules and until it is `ready`; null once it is no longer waiting. */
   readonly startNow: StartNowItem | null;
   /** `primaryAction` of the flags above: the card's one inline button. */
-  readonly inline: QueueInlineAction | null;
+  readonly inline: WorkInlineAction | null;
   /** What it waits on, one line; null when it waits on nothing. */
   readonly deps: string | null;
   /** The earlier session it continues, one line; null for any other task. */
@@ -252,7 +252,7 @@ export interface CloseTarget {
  * A live session the queue's list carries no row for (docs/work.md, WS1): one running no task, or one whose task the
  * capped list leaves out. It has no record to act on, so it offers only what acts on the session itself.
  */
-export interface SessionQueueRow {
+export interface SessionWorkRow {
   /** `sessionRowId`: never a task id, so no task act can name it; the drain row's link focuses it (WS7). */
   readonly id: string;
   readonly deviceId: string;
@@ -284,15 +284,15 @@ export const FLAG_LABELS: Record<FlagReason, string> = {
   unpushed: "Custodian: kept its worktree (unpushed commits)",
 };
 
-export interface QueueSection {
+export interface WorkSection {
   readonly title: string;
-  readonly rows: readonly QueueRow[];
+  readonly rows: readonly WorkRow[];
   /** The sessions it places beside its tasks, after them; only Needs you, Running, Idle and Asleep hold any. */
-  readonly sessions: readonly SessionQueueRow[];
+  readonly sessions: readonly SessionWorkRow[];
 }
 
 /** The section holding a row, a task's or a session's (the focus a link names); undefined while none lists it. */
-export function sectionOf(sections: readonly QueueSection[], rowId: string): string | undefined {
+export function sectionOf(sections: readonly WorkSection[], rowId: string): string | undefined {
   return sections.find((s) => s.rows.some((r) => r.id === rowId) || s.sessions.some((r) => r.id === rowId))?.title;
 }
 
@@ -321,7 +321,7 @@ export function parseLimitDraft(draft: string): number | null | undefined {
   return fleet >= 1 && fleet <= FLEET_LIMIT_MAX ? fleet : undefined;
 }
 
-export interface QueueScreenView {
+export interface WorkScreenView {
   /**
    * The header's meta line, "2 running · 1 waiting · 3 sessions", or "2/8 running" under a limit; null until a list has
    * been read. Sessions running no task are counted apart, since the fleet cap counts tasks only.
@@ -346,7 +346,7 @@ export interface QueueScreenView {
    * line the screen offers to clear them under, or null when there are none.
    */
   readonly unreadable: string | null;
-  readonly sections: readonly QueueSection[];
+  readonly sections: readonly WorkSection[];
   /** Shown in place of the list when there is nothing to list. */
   readonly empty: string | null;
   /** A task escalated for input is waiting. */
@@ -383,7 +383,7 @@ function holdRow(hold: PauseHold, state: AppState, known: readonly KnownAccount[
   };
 }
 
-function dotOf(task: Task): QueueDot | null {
+function dotOf(task: Task): WorkDot | null {
   if (task.state === "failed" || task.escalated === true) return "err";
   const phase = TASK_PHASES[task.state];
   if (phase === "placed") return "ok";
@@ -503,7 +503,7 @@ export function prNames(prUrl: string): { readonly label: string; readonly noun:
  * leader's clock minus this device's (`QueueState.skew`): `pr.at` is the leader's, so ageing it
  * against this device's clock alone would grey a chip, or keep one live, by the clocks' difference.
  */
-function prOf(task: Task, now: number, skew: number): QueueRow["pr"] {
+function prOf(task: Task, now: number, skew: number): WorkRow["pr"] {
   if (task.prUrl === undefined) return null;
   const { label, noun, name } = prNames(task.prUrl);
   const { pr } = task;
@@ -693,7 +693,7 @@ export function stackedOnLine(
 // Live cards link nothing: the other end may sit in collapsed Asleep or in Older, which this view cannot see.
 const NO_REVEAL: ReadonlySet<string> = new Set();
 
-function continuingOf(task: Task, tasks: readonly Task[]): QueueRow["continuing"] {
+function continuingOf(task: Task, tasks: readonly Task[]): WorkRow["continuing"] {
   // A task whose continuation landed (`continuedBy`) is continued by whatever waits on that link, not on itself.
   const link = task.continuedBy === undefined ? undefined : tasks.find((other) => other.id === task.continuedBy?.task);
   const waiting = waitingContinuation(link ?? task, tasks);
@@ -728,7 +728,7 @@ function rowOf(
   tasks: readonly Task[],
   ctx: PickContext,
   read: ReadSession | undefined,
-): QueueRow {
+): WorkRow {
   const phase = TASK_PHASES[task.state];
   const live = ctx.live.get(task.id);
   // The leader's idle line says its slot is free: kept beside a live idle, dropped where `live` says it is not idle.
@@ -836,7 +836,7 @@ const needsYou: SectionPick = (t, { machines, live }) => {
 
 /**
  * Nothing on a sleeping machine can be acted on from the phone, so it leaves Needs you and
- * Running for a section of its own (DESIGN.md, "Asleep machines on the Queue screen").
+ * Running for a section of its own (DESIGN.md, "Asleep machines on the Work screen").
  */
 const asleep: SectionPick = (t, { machines }) => {
   if (!machineAsleep(t, machines)) return null;
@@ -896,7 +896,7 @@ function sessionRowOf(
   relayOpen: boolean,
   now: number,
   listed: boolean,
-): SessionQueueRow {
+): SessionWorkRow {
   const { machine, entry } = read;
   const renameable = relayOpen && machine.connected && machine.capabilities?.includes(CAPABILITIES.sessionTag) === true;
   // One entry in, one row out: the per-namespace view's model, kept for this surface.
@@ -923,7 +923,7 @@ function unreadableLine(count: number): string | null {
   return `${count} unreadable ${count === 1 ? "record holds a queue slot" : "records hold queue slots"} — junk, or sealed under an earlier key`;
 }
 
-export function deriveQueue(state: AppState, now: number): QueueScreenView {
+export function deriveWork(state: AppState, now: number): WorkScreenView {
   const { text, available } = statusLine(state);
   const view = state.queueView;
   const ok = view?.kind === "ok" ? view : null;
@@ -950,7 +950,7 @@ export function deriveQueue(state: AppState, now: number): QueueScreenView {
     .filter((read) => read.entry.taskId === undefined || (ok !== null && joined.get(read.entry.taskId) !== read))
     // Longest in its state first; no `live` last.
     .toSorted((a, b) => (a.live?.since ?? Infinity) - (b.live?.since ?? Infinity));
-  const placed = new Map<string, SessionQueueRow[]>();
+  const placed = new Map<string, SessionWorkRow[]>();
   for (const read of unjoined) {
     const title = sessionSection(read);
     const listed = read.entry.taskId !== undefined && byId.has(read.entry.taskId);

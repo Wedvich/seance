@@ -322,7 +322,7 @@ nothing asks a daemon for it.
 3. **Closed lid on an external display** should read capabilities 15. Confirm on a real clamshell
    setup before `dw` gates routing.
 4. **"Interrupted": a task state or a non-cascading failure code?** A new state is a wider change
-   (every leader and PWA parser, the Queue screen); a failure code that holds dependents bends the
+   (every leader and PWA parser, the Work screen); a failure code that holds dependents bends the
    rule that a failure fails them. Settle with the scheduler owner.
 5. **Are the 45 s `wifibt` DarkWakes caused by the relay itself?** They may be inbound relay traffic
    (status pushes, heartbeats) through the TCPKeepAlive offload. If so, the maintenance state treats

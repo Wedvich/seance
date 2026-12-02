@@ -17,7 +17,7 @@ import {
 } from "@seance/shared";
 import { accountDisplayName, agentMark } from "./fleet-view.ts";
 import { taskTagLines } from "./task-tags.ts";
-import { carriesOnLine, FLAG_LABELS, passedToLine, prNames, stackedOnLine, type QueueRow } from "./queue-view.ts";
+import { carriesOnLine, FLAG_LABELS, passedToLine, prNames, stackedOnLine, type WorkRow } from "./work-view.ts";
 import {
   AUTONOMY_LABELS,
   NO_OLDER_FILTERS,
@@ -33,9 +33,9 @@ import { timed } from "./timed.ts";
 import { formatSeen, scopedRepos, type AppState, type Dot, type Tile } from "./view.ts";
 
 /**
- * The Queue screen's Older section as data (DESIGN.md, Archivist, A34, A35,
+ * The Work screen's Older section as data (DESIGN.md, Archivist, A34, A35,
  * A36g–A36j): the archive's finished tasks past the live list, with its search,
- * filter tiles and sheets, derived in one pure pass like `deriveQueue`.
+ * filter tiles and sheets, derived in one pure pass like `deriveWork`.
  */
 
 export const OLDER_TITLE = "Older";
@@ -78,7 +78,7 @@ export interface OlderView {
   /** Repo, Outcome, Machine, Account, Dates: the spawn form's grid. */
   readonly tiles: readonly { readonly sheet: OlderSheet; readonly tile: Tile }[];
   /** Archived cards: every action off, so the card has no ⋯ menu and no inline button (A36i). */
-  readonly rows: readonly QueueRow[];
+  readonly rows: readonly WorkRow[];
   /** Under the filters: "Loading…", a failure, or why nothing is listed; null with rows to show. */
   readonly status: string | null;
   /** "Clear search and filters" is offered: a narrowed read found nothing. */
@@ -165,7 +165,7 @@ function outcomePhrase(task: Task): string {
 }
 
 /** The chip as it last read when archived: no checks icon, never greyed for age, no live block (A36i). */
-function archivedPr(task: Task): QueueRow["pr"] {
+function archivedPr(task: Task): WorkRow["pr"] {
   if (task.prUrl === undefined) return null;
   const { label, noun, name } = prNames(task.prUrl);
   const state = task.pr?.state ?? null;
@@ -189,7 +189,7 @@ function archivedRow(
   known: readonly KnownAccount[],
   ids: ReadonlyMap<string, string>,
   chain: Chain,
-): QueueRow {
+): WorkRow {
   const { task } = row;
   const machine = machineName(row, state);
   const account = row.account === null ? null : accountName(row.account, row.alias, state, known, ids);
@@ -255,7 +255,7 @@ function chainOf(state: AppState, shown: readonly ArchivedTask[]): Chain {
   const view = state.queueView;
   const live = view?.kind === "ok" ? view.tasks : [];
   const titles = new Map([...live, ...shown.map((row) => row.task)].map((task) => [task.id, taskTitle(task)]));
-  // Every live card is reachable: the Queue screen opens a collapsed Asleep section before revealing into it.
+  // Every live card is reachable: the Work screen opens a collapsed Asleep section before revealing into it.
   return { titles, revealable: new Set(titles.keys()) };
 }
 

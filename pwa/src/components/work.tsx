@@ -13,10 +13,10 @@ import {
   type CloseTarget,
   type LimitView,
   type LineageLine,
-  type QueueRow,
-  type QueueScreenView,
-  type SessionQueueRow,
-} from "../queue-view.ts";
+  type WorkRow,
+  type WorkScreenView,
+  type SessionWorkRow,
+} from "../work-view.ts";
 import { OLDER_TITLE, type OlderSheetView, type OlderView } from "../older-view.ts";
 import { centeredScrollTop } from "../scroll.ts";
 import type { LabellingState, OlderPick, OlderSheet } from "../state.ts";
@@ -47,7 +47,7 @@ const FOCUS_WAIT_MS = 10_000;
 const MARK_MS = 3_000;
 
 /** The Work screen's title block (named Queue until WS3); the app puts it in a header (the phone's or the desk column's). */
-export function QueueHeading(props: {
+export function WorkHeading(props: {
   summary: string | null;
   /** Opens the Limits sheet; null while there is no limit to change, and the line is then plain text. */
   onLimits: (() => void) | null;
@@ -217,10 +217,10 @@ function LimitsSheet(props: {
 /**
  * Reached from the phone's header menu, or a desk column: what the scheduler holds, by what each
  * task needs from the person, with a way to cancel, mark done, or hold the
- * whole queue. Everything it shows is `deriveQueue`'s; this lays it out.
+ * whole queue. Everything it shows is `deriveWork`'s; this lays it out.
  */
-export function QueueScreen(props: {
-  view: QueueScreenView;
+export function WorkScreen(props: {
+  view: WorkScreenView;
   /** The last action's refusal or failure, as a sentence. */
   notice: string | null;
   onDismissNotice: () => void;
@@ -273,7 +273,7 @@ export function QueueScreen(props: {
   const [closing, setClosing] = useState<string | null>(null);
   // The open session rename: a dialog local to this screen, as the machine card's was.
   const [sessionRename, setSessionRename] = useState<{
-    readonly row: SessionQueueRow;
+    readonly row: SessionWorkRow;
     readonly rename: NonNullable<SessionRow["rename"]>;
   } | null>(null);
   // Memory only: persist.ts keeps the spawn form's record, no place for a view's open/closed.
@@ -363,7 +363,7 @@ export function QueueScreen(props: {
     return () => clearTimeout(timer);
   }, [armed]);
 
-  const act = (row: QueueRow, op: ArmOp): void => {
+  const act = (row: WorkRow, op: ArmOp): void => {
     const tap = armTap(row, op, armed);
     setArmed(tap.armed);
     if (!tap.fire) return;
@@ -384,7 +384,7 @@ export function QueueScreen(props: {
   };
 
   // Functional: the popover's toggle lands after a second tap's own update.
-  // Stable: QueueCard's unmount cleanup depends on it, and a changing one would disarm every render.
+  // Stable: WorkCard's unmount cleanup depends on it, and a changing one would disarm every render.
   const onMenuClosed = useCallback((rowId: string): void => setArmed((current) => disarmRow(rowId, current)), []);
 
   // Deleting records can't be taken back: the button asks twice, as an act that ends a session does.
@@ -461,12 +461,12 @@ export function QueueScreen(props: {
           const tasks = `${section.rows.length} ${section.rows.length === 1 ? "task" : "tasks"}`;
           const sessions = `${section.sessions.length} ${section.sessions.length === 1 ? "session" : "sessions"}`;
           return (
-            <section key={section.title} className="queue-section">
+            <section key={section.title} className="work-section">
               {collapsible ? (
                 <h2 className="label fleet-heading">
                   <button
                     type="button"
-                    className="queue-section-toggle"
+                    className="work-section-toggle"
                     aria-expanded={asleepOpen}
                     aria-label={`${section.title}, ${section.sessions.length === 0 ? tasks : `${tasks} and ${sessions}`}`}
                     onClick={() => setAsleepOpen((open) => !open)}
@@ -482,7 +482,7 @@ export function QueueScreen(props: {
               )}
               {shown &&
                 section.rows.map((row) => (
-                  <QueueCard
+                  <WorkCard
                     key={row.id}
                     row={row}
                     marked={marked === row.id}
@@ -522,7 +522,7 @@ export function QueueScreen(props: {
             older={props.older}
             actions={props.olderActions}
             renderCard={(row) => (
-              <QueueCard
+              <WorkCard
                 key={row.id}
                 row={row}
                 marked={false}
@@ -612,9 +612,9 @@ function OlderSection(props: {
 }): JSX.Element {
   const { older, actions } = props;
   return (
-    <section className="queue-section">
+    <section className="work-section">
       <h2 className="label fleet-heading">
-        <button type="button" className="queue-section-toggle" aria-expanded={older.open} onClick={actions.toggle}>
+        <button type="button" className="work-section-toggle" aria-expanded={older.open} onClick={actions.toggle}>
           <span className="disclosure-chevron" aria-hidden="true">
             ▶
           </span>
@@ -684,7 +684,7 @@ function OlderFilterSheet(props: { sheet: OlderSheetView | null; actions: OlderA
   );
 }
 
-const INLINE_LABEL: Record<NonNullable<QueueRow["inline"]>, string> = {
+const INLINE_LABEL: Record<NonNullable<WorkRow["inline"]>, string> = {
   continue: "Continue",
 };
 
@@ -693,11 +693,11 @@ const INLINE_LABEL: Record<NonNullable<QueueRow["inline"]>, string> = {
  * allows behind ⋯ — the inline one too, so the menu alone is complete. Its own component because
  * `useMenu` is one per menu.
  */
-function QueueCard(props: {
-  row: QueueRow;
+function WorkCard(props: {
+  row: WorkRow;
   available: boolean;
   armed: string | null;
-  onAct: (row: QueueRow, op: ArmOp) => void;
+  onAct: (row: WorkRow, op: ArmOp) => void;
   onMenuClosed: (rowId: string) => void;
   onRunNow: (taskId: string) => void;
   onContinue: (taskId: string) => void;
@@ -711,7 +711,7 @@ function QueueCard(props: {
   /** Its session's close is out. */
   closing: boolean;
   /** Close session: arms, then despawns its pane. */
-  onClose: (row: QueueRow) => void;
+  onClose: (row: WorkRow) => void;
 }): JSX.Element {
   const { row, armed, onAct } = props;
   const { inline, continuing } = row;
@@ -736,7 +736,7 @@ function QueueCard(props: {
     if (!hasMenu) return;
     return () => onMenuClosed(row.id);
   }, [hasMenu, row.id, onMenuClosed]);
-  const run: Record<NonNullable<QueueRow["inline"]>, (taskId: string) => void> = {
+  const run: Record<NonNullable<WorkRow["inline"]>, (taskId: string) => void> = {
     continue: props.onContinue,
   };
   const armItem = (
@@ -772,7 +772,7 @@ function QueueCard(props: {
               row.name
             ) : (
               <a
-                className="queue-session"
+                className="work-session"
                 href={row.session}
                 target="_blank"
                 rel="noopener noreferrer"
@@ -785,7 +785,7 @@ function QueueCard(props: {
           <p className="fleet-meta">
             <TimedText line={row.headline} /> · <Time moment={row.age} />
             {row.autonomy !== null && (
-              <span className="fleet-badge queue-autonomy" title={`Autonomy: ${row.autonomy}`}>
+              <span className="fleet-badge work-autonomy" title={`Autonomy: ${row.autonomy}`}>
                 {row.autonomy}
               </span>
             )}
@@ -840,14 +840,14 @@ function QueueCard(props: {
         )}
       </div>
       {row.ref !== null && (
-        <p className="fleet-card-body queue-tags">
+        <p className="fleet-card-body work-tags">
           {row.ref.url === null ? (
-            <span className="fleet-badge queue-ref" title="What it is for">
+            <span className="fleet-badge work-ref" title="What it is for">
               {row.ref.text}
             </span>
           ) : (
             <a
-              className="fleet-badge queue-ref"
+              className="fleet-badge work-ref"
               href={row.ref.url}
               target="_blank"
               rel="noopener noreferrer"
@@ -883,10 +883,10 @@ function QueueCard(props: {
       )}
       {row.sessionTags.length > 0 && <SessionTags groups={row.sessionTags} />}
       {(row.pr !== null || inline !== null || row.answer !== null) && (
-        <div className="queue-actions">
+        <div className="work-actions">
           {row.pr !== null && (
             <a
-              className={`fleet-badge queue-pr${row.pr.state === null ? "" : ` queue-pr-${row.pr.state}`}${row.pr.stale ? " queue-pr-stale" : ""}`}
+              className={`fleet-badge work-pr${row.pr.state === null ? "" : ` work-pr-${row.pr.state}`}${row.pr.stale ? " work-pr-stale" : ""}`}
               href={row.pr.url}
               target="_blank"
               rel="noopener noreferrer"
@@ -896,7 +896,7 @@ function QueueCard(props: {
               <PrStateIcon state={row.pr.state} />
               {row.pr.label}
               {row.pr.checks !== null && <PrChecksIcon checks={row.pr.checks} />}
-              {row.pr.blocked !== null && <span className="queue-pr-blocked">{row.pr.blocked}</span>}
+              {row.pr.blocked !== null && <span className="work-pr-blocked">{row.pr.blocked}</span>}
             </a>
           )}
           {inline !== null && (
@@ -952,12 +952,12 @@ function CloseItem(props: {
  * doing. It has no record, so its menu holds only acts on the session itself: never Continue, Pass, Mark done or Cancel.
  */
 function SessionCard(props: {
-  row: SessionQueueRow;
+  row: SessionWorkRow;
   /** The row the drain row's link opened: marked while it fades, as a notification's task is. */
   marked: boolean;
   armed: string | null;
   closing: boolean;
-  onClose: (row: SessionQueueRow) => void;
+  onClose: (row: SessionWorkRow) => void;
   onRename: (rename: NonNullable<SessionRow["rename"]>) => void;
   onMenuClosed: (rowId: string) => void;
 }): JSX.Element {
@@ -973,7 +973,7 @@ function SessionCard(props: {
   };
   const opens = rename !== null || row.session !== null;
   const hasMenu = opens || row.close !== null;
-  // As QueueCard: an unmount fires no `toggle`, so the arm would outlive the card.
+  // As WorkCard: an unmount fires no `toggle`, so the arm would outlive the card.
   useEffect(() => {
     if (!hasMenu) return;
     return () => onMenuClosed(row.id);
@@ -994,7 +994,7 @@ function SessionCard(props: {
               row.name
             ) : (
               <a
-                className="queue-session"
+                className="work-session"
                 href={row.session}
                 target="_blank"
                 rel="noopener noreferrer"
@@ -1007,7 +1007,7 @@ function SessionCard(props: {
           <p className="fleet-meta">
             {row.where}
             {row.nameMark === null ? "" : ` · ${row.nameMark}`}
-            <span className="fleet-badge queue-kind">{row.kind}</span>
+            <span className="fleet-badge work-kind">{row.kind}</span>
           </p>
         </div>
         {hasMenu && (
@@ -1079,7 +1079,7 @@ function SessionTags(props: { groups: readonly SessionTagGroup[] }): JSX.Element
  * the reason where the hint was, so the draft is there to send again; closes once the name landed.
  */
 function SessionRenameDialog(props: {
-  row: SessionQueueRow;
+  row: SessionWorkRow;
   /** The owner's label now, `""` for none. */
   label: string;
   onSave: (text: string) => Promise<string | null>;
@@ -1179,7 +1179,7 @@ function Lineage(props: { line: LineageLine; onReveal: (taskId: string) => void 
     <p className="fleet-card-body">
       <button
         type="button"
-        className="queue-reveal"
+        className="work-reveal"
         aria-label={`${text}, show its row`}
         onClick={() => props.onReveal(reveal)}
       >
@@ -1268,11 +1268,11 @@ function CrossIcon(): JSX.Element {
  * GitHub's vocabulary: a pull request, dotted when a draft, merged, or crossed out when closed. No
  * reading is a question mark, not a pull request: a grey one reads as a draft.
  */
-function PrStateIcon(props: { state: NonNullable<QueueRow["pr"]>["state"] }): JSX.Element {
+function PrStateIcon(props: { state: NonNullable<WorkRow["pr"]>["state"] }): JSX.Element {
   const { state } = props;
   if (state === null) {
     return (
-      <StrokeIcon size={16} className="queue-pr-icon">
+      <StrokeIcon size={16} className="work-pr-icon">
         <circle cx="12" cy="12" r="9.5" />
         <path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6v.6" />
         <circle cx="12" cy="17" r="0.4" fill="currentColor" />
@@ -1280,7 +1280,7 @@ function PrStateIcon(props: { state: NonNullable<QueueRow["pr"]>["state"] }): JS
     );
   }
   return (
-    <StrokeIcon size={16} className="queue-pr-icon">
+    <StrokeIcon size={16} className="work-pr-icon">
       <circle cx="6" cy="5.5" r="2.5" />
       <circle cx="6" cy="18.5" r="2.5" />
       <path d="M6 8v8" />
@@ -1293,10 +1293,10 @@ function PrStateIcon(props: { state: NonNullable<QueueRow["pr"]>["state"] }): JS
   );
 }
 
-function PrChecksIcon(props: { checks: NonNullable<NonNullable<QueueRow["pr"]>["checks"]> }): JSX.Element {
+function PrChecksIcon(props: { checks: NonNullable<NonNullable<WorkRow["pr"]>["checks"]> }): JSX.Element {
   const { checks } = props;
   return (
-    <StrokeIcon size={13} className={`queue-pr-ci queue-pr-ci-${checks}`}>
+    <StrokeIcon size={13} className={`work-pr-ci work-pr-ci-${checks}`}>
       {checks === "pending" ? (
         <circle cx="12" cy="12" r="4.5" fill="currentColor" />
       ) : (

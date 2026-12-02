@@ -165,13 +165,13 @@ function layerEntry(state: unknown): LayerEntry | null {
 
 /** Every open layer holds one history entry, so this is also how deep the current entry should be. */
 function openLayers(state: AppState): number {
-  const { sheet, settings, fleet, queue, verdict, accounts, older } = state;
+  const { sheet, settings, fleet, work, verdict, accounts, older } = state;
   return (
     (sheet === null ? 0 : 1) +
     (older.sheet === null ? 0 : 1) +
     (settings ? 1 : 0) +
     (fleet ? 1 : 0) +
-    (queue ? 1 : 0) +
+    (work ? 1 : 0) +
     (verdict === null ? 0 : 1) +
     (accounts.renaming === null ? 0 : 1) +
     (state.labelling === null ? 0 : 1)
@@ -182,7 +182,7 @@ function openLayers(state: AppState): number {
 function closeTop(state: AppState): Partial<AppState> | null {
   // Opened from the Fleet screen, over it, so it closes first. The notice goes with it.
   if (state.accounts.renaming !== null) return { accounts: { ...state.accounts, renaming: null, notice: null } };
-  // Opened over the Queue screen, so it closes before it.
+  // Opened over the Work screen, so it closes before it.
   if (state.labelling !== null) return { labelling: null };
   const { sheet } = state;
   if (sheet !== null) {
@@ -191,14 +191,14 @@ function closeTop(state: AppState): Partial<AppState> | null {
     const rescan = sheet === "repo" && state.rescan.kind === "failed" ? RESCAN_IDLE : state.rescan;
     return { sheet: null, rescan };
   }
-  // Opened over the Queue screen, so it closes first.
+  // Opened over the Work screen, so it closes first.
   if (state.older.sheet !== null) return { older: { ...state.older, sheet: null } };
   // The modal over every screen (a link opens a screen beneath it), so it closes before any of them.
   if (state.settings) return { settings: false };
   if (state.fleet) return { fleet: false, history: null };
   // Opened over a verdict, never under one, so it closes first.
   // A notification's focus never listed (the task was pruned) must not scroll some later visit.
-  if (state.queue) return { queue: false, queueNotice: null, focusedTask: null };
+  if (state.work) return { work: false, workNotice: null, focusedTask: null };
   if (state.verdict !== null) return { verdict: null };
   return null;
 }
@@ -207,7 +207,7 @@ function closeTop(state: AppState): Partial<AppState> | null {
  * One patch closing every layer over the `base` the prompt flow holds, except `keep`. `keep` is the
  * lowest of them, so closing from the top never reaches it while another remains.
  */
-function closedOver(state: AppState, base: number, keep: "queue" | "fleet"): Partial<AppState> {
+function closedOver(state: AppState, base: number, keep: "work" | "fleet"): Partial<AppState> {
   if (openLayers(state) - base <= (state[keep] ? 1 : 0)) return {};
   const step = closeTop(state);
   if (step === null) return {};
@@ -306,18 +306,18 @@ export function custodianRefusalText(reply: CustodianResponse | null, name: stri
 const AVAILABILITY_HOLD_MS = 20_000;
 /**
  * Spacing of the session re-reads a signal rather than a person asks for: the closed machines' on a queue nudge, and
- * each machine's on its status's `sg` (or `sess`) while the Queue screen shows (docs/work.md, "Reads").
+ * each machine's on its status's `sg` (or `sess`) while the Work screen shows (docs/work.md, "Reads").
  */
 const SESSIONS_READ_SPACING_MS = 10_000;
 
 /**
- * What a change of means a machine's sessions moved: `sg` where the Queue screen shows and the machine sends one
+ * What a change of means a machine's sessions moved: `sg` where the Work screen shows and the machine sends one
  * (compared for inequality only: it is seeded with boot time), else its per-exclave session counts. `sg` is absent
  * for a tick whose own session read failed: that tick keeps the `sg` key last seen, so a daemon whose listing fails
  * now and then does not alternate keys and read each time.
  */
-function sessionsKey(machine: Machine, queueShown: boolean, seen?: string): string {
-  if (queueShown && machine.capabilities?.includes(CAPABILITIES.sessionLive) === true) {
+function sessionsKey(machine: Machine, workShown: boolean, seen?: string): string {
+  if (workShown && machine.capabilities?.includes(CAPABILITIES.sessionLive) === true) {
     const sg = machine.status?.sg;
     if (sg !== undefined) return `sg:${sg}`;
     if (seen?.startsWith("sg:") === true) return seen;
@@ -357,7 +357,7 @@ export class Store {
   #sessKey = new Map<string, string>();
   /** Whether the last `#readMovedSessions` saw the screen shown: its closing re-keys without reading. */
   #sessShown = false;
-  /** deviceId -> when the Queue screen last read its sessions: its re-reads are spaced per machine. */
+  /** deviceId -> when the Work screen last read its sessions: its re-reads are spaced per machine. */
   #sessReadAt = new Map<string, number>();
   /** deviceId -> the one trailing read for changes dropped inside its spacing, so the last is never lost. */
   #sessTimers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -448,12 +448,12 @@ export class Store {
       held,
       preview: null,
       sessions: {},
-      queue: false,
+      work: false,
       wide: false,
       queueView: null,
       focusedTask: null,
       taskAction: null,
-      queueNotice: null,
+      workNotice: null,
       startNowRefusal: null,
       pausing: false,
       accountOpen: null,
@@ -501,7 +501,7 @@ export class Store {
         const relay = this.#client.getState();
         if (relay.status !== "open") return;
         this.#queue.onShown(relay);
-        if (this.#queueShown()) this.#readQueueSessions();
+        if (this.#workShown()) this.#readQueueSessions();
         this.#accounts.onShown();
         this.#archive.sync();
         this.#older.sync();
@@ -551,8 +551,8 @@ export class Store {
     // Whether the card's counts are wanted turns on these three alone, however each one moved (the Fleet
     // layer opening or closing by any path, the desktop layout, the registry's archivist).
     if (keys.some((key) => key === "fleet" || key === "wide" || key === "relay")) this.#archive.sync();
-    // Older reads only while the Queue screen shows it and an archivist is connected.
-    if (keys.some((key) => key === "queue" || key === "wide" || key === "relay")) this.#older.sync();
+    // Older reads only while the Work screen shows it and an archivist is connected.
+    if (keys.some((key) => key === "work" || key === "wide" || key === "relay")) this.#older.sync();
   }
 
   #onRelay(): void {
@@ -672,20 +672,20 @@ export class Store {
   }
 
   /** A hidden document shows nothing: its socket may stay live, and no read is made for a screen nobody sees. */
-  #queueShown(): boolean {
-    return (this.#state.queue || this.#state.wide) && document.visibilityState === "visible";
+  #workShown(): boolean {
+    return (this.#state.work || this.#state.wide) && document.visibilityState === "visible";
   }
 
   /**
    * On a relay change: the watched machines whose `sessionsKey` moved since last seen. A closed machine under a drain
-   * leader is read at once while the Queue screen is hidden (its drain row counts the sessions); while the screen
+   * leader is read at once while the Work screen is hidden (its drain row counts the sessions); while the screen
    * shows, every connected machine is watched and read through the per-machine spacing. An asleep machine is not
    * read and keeps its last read.
    */
   #readMovedSessions(woken: readonly { readonly deviceId: string }[]): void {
     const { relay } = this.#state;
     const drains = deriveDrainAvailability(relay);
-    const shown = this.#queueShown();
+    const shown = this.#workShown();
     const flippedHidden = this.#sessShown && !shown;
     this.#sessShown = shown;
     const justRead = new Set(woken.map((machine) => machine.deviceId));
@@ -727,7 +727,7 @@ export class Store {
         this.#sessTimers.delete(deviceId);
         const machine = this.#state.relay.machines.find((m) => m.deviceId === deviceId);
         // Asleep or gone since: it keeps its last read, and its wake reads it again.
-        if (this.#state.relay.status !== "open" || machine?.connected !== true || !this.#queueShown()) return;
+        if (this.#state.relay.status !== "open" || machine?.connected !== true || !this.#workShown()) return;
         this.#sessReadAt.set(deviceId, Date.now());
         void this.#fetchSessions([deviceId]);
       }, wait),
@@ -740,7 +740,7 @@ export class Store {
   }
 
   /**
-   * The Queue screen opening (or the wide layout showing it) reads every connected machine's sessions at once, and
+   * The Work screen opening (or the wide layout showing it) reads every connected machine's sessions at once, and
    * notes each one's key, so the status that follows does not read it a second time.
    */
   #readQueueSessions(): void {
@@ -956,7 +956,7 @@ export class Store {
   openSheet(sheet: SheetKind): void {
     if (this.#state.sheet === null) this.#pushLayer();
     this.#patch({ sheet });
-    // The picker lists what the leader holds now, not what the Queue screen last read.
+    // The picker lists what the leader holds now, not what the Work screen last read.
     if (sheet === "after") void this.refreshQueue();
   }
 
@@ -1007,17 +1007,17 @@ export class Store {
    * task, not inherited onto the pins of whatever the form held before.
    */
   followUp(taskId: string): void {
-    const { form, relay, queue, verdict } = this.#state;
+    const { form, relay, work, verdict } = this.#state;
     if (!deriveAutoAvailability(relay).available) return;
-    const open = (queue ? 1 : 0) + (verdict === null ? 0 : 1);
+    const open = (work ? 1 : 0) + (verdict === null ? 0 : 1);
     this.#patch({
       form: { ...form, machine: null, account: null, after: [{ task: taskId, after: "opened" }] },
-      queue: false,
-      queueNotice: null,
+      work: false,
+      workNotice: null,
       focusedTask: null,
       verdict: null,
     });
-    if (queue) this.#older.close();
+    if (work) this.#older.close();
     if (open > 0) history.go(-open);
     void this.refreshPreview();
   }
@@ -1030,15 +1030,15 @@ export class Store {
 
   /**
    * Flips the desktop layout. Turning wide reads the queue at once — its column
-   * appears without the `openQueue` that would otherwise have asked.
+   * appears without the `openWork` that would otherwise have asked.
    */
   setWide(wide: boolean): void {
     if (wide === this.#state.wide) return;
     // The dialog is drawn only by the Fleet screen, which the other layout may not show.
     this.closeAccountRename();
-    // Likewise the label dialog: the Queue screen draws it.
+    // Likewise the label dialog: the Work screen draws it.
     this.closeLabel();
-    // Likewise: only the Queue screen draws it, and the narrow layout may not be showing that.
+    // Likewise: only the Work screen draws it, and the narrow layout may not be showing that.
     this.closeOlderSheet();
     this.#patch({ wide });
     if (!wide) return;
@@ -1058,15 +1058,15 @@ export class Store {
     this.#refreshClosedSessions();
   }
 
-  /** The phone's Queue screen, from the header menu, a verdict or a link (`#openScreen`). */
-  openQueue(): void {
+  /** The phone's Work screen, from the header menu, a verdict or a link (`#openScreen`). */
+  openWork(): void {
     // Already a column beside the form: a layer there would be an invisible back stop.
     if (this.#state.wide) {
       void this.refreshQueue();
       this.#readQueueSessions();
       return;
     }
-    this.#openScreen("queue");
+    this.#openScreen("work");
     void this.refreshQueue();
     this.#readQueueSessions();
   }
@@ -1135,7 +1135,7 @@ export class Store {
   }
 
   /** See `SchedulerStore.dismissNotice`. */
-  dismissQueueNotice(): void {
+  dismissWorkNotice(): void {
     this.#queue.dismissNotice();
   }
 
@@ -1326,7 +1326,7 @@ export class Store {
     const patch = closeTop(this.#state);
     if (patch === null) return;
     this.#patch(patch);
-    if (patch.queue === false) this.#older.close();
+    if (patch.work === false) this.#older.close();
   }
 
   /**
@@ -1336,18 +1336,18 @@ export class Store {
    * of their entries is kept for the target; back from either lands on Prompt. Settings is the exception:
    * it stays up over the new screen (unsaved credentials), and back from it lands on that screen first.
    */
-  #openScreen(screen: "queue" | "fleet"): void {
-    const opened: Partial<AppState> = screen === "queue" ? { queue: true } : { fleet: true };
+  #openScreen(screen: "work" | "fleet"): void {
+    const opened: Partial<AppState> = screen === "work" ? { work: true } : { fleet: true };
     const base = this.#state.verdict === null ? 0 : 1;
     const before = this.#openLayers();
     // Settings holds unsaved credential edits and is the modal over every screen: the screen opens
     // beneath it rather than closing it (closedOver sees the state without it).
     const patch = { ...closedOver({ ...this.#state, settings: false }, base, screen), ...opened };
     const after = openLayers({ ...this.#state, ...patch });
-    const queueClosed = this.#state.queue && screen !== "queue";
+    const workClosed = this.#state.work && screen !== "work";
     if (after > before) this.#pushLayer();
     this.#patch(patch);
-    if (queueClosed) this.#older.close();
+    if (workClosed) this.#older.close();
     const surplus = before - after - this.#pendingBacks;
     if (surplus > 0) history.go(-surplus);
   }
@@ -1358,7 +1358,7 @@ export class Store {
     if (open > 0) history.go(-open);
   }
 
-  /** Toggles the Queue screen's Older section; opening it reads the archive's first page. */
+  /** Toggles the Work screen's Older section; opening it reads the archive's first page. */
   toggleOlder(): void {
     this.#older.toggle();
   }
@@ -1574,7 +1574,7 @@ export class Store {
   async closeSession(deviceId: string, pane: string): Promise<void> {
     const machine = this.#state.relay.machines.find((m) => m.deviceId === deviceId);
     if (machine === undefined || !machine.connected) {
-      this.#patch({ queueNotice: "That session's machine isn't connected" });
+      this.#patch({ workNotice: "That session's machine isn't connected" });
       return;
     }
     let reply: DespawnResponse | null;
@@ -1593,7 +1593,7 @@ export class Store {
         : reply?.code === "invalid_target"
           ? "That session can't be closed from here"
           : `Couldn't close the session on ${machine.name}`;
-    this.#patch({ queueNotice: text });
+    this.#patch({ workNotice: text });
   }
 
   /**
