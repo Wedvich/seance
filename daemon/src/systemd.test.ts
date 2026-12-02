@@ -27,6 +27,7 @@ import {
   unitPathFor,
   unitStateDirEnv,
   userInstanceMissingMessage,
+  userManagerOomCheck,
   type UnitOptions,
 } from "./systemd.ts";
 import { SUDO_SEANCE } from "./target-user.ts";
@@ -207,6 +208,21 @@ describe("parseMainPid", () => {
     expect(parseMainPid("0\n")).toBeNull();
     expect(parseMainPid("")).toBeNull();
     expect(parseMainPid("garbage")).toBeNull();
+  });
+});
+
+describe("userManagerOomCheck", () => {
+  test("warns while the manager outranks the sessions under it, naming the fix", () => {
+    const check = userManagerOomCheck(100, 1000);
+    expect(check?.level).toBe("warn");
+    expect(check?.message).toStartWith("user@1000.service runs at oom_score_adj 100");
+    expect(check?.message).toContain("OOMScoreAdjust=0");
+  });
+
+  test("ok at 0 or below; nothing to say when the manager is not running", () => {
+    expect(userManagerOomCheck(0, 1000)?.level).toBe("ok");
+    expect(userManagerOomCheck(-100, 1000)?.level).toBe("ok");
+    expect(userManagerOomCheck(null, 1000)).toBeNull();
   });
 });
 
