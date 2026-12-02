@@ -1016,8 +1016,8 @@ function deriveAccountChoices(state: AppState): readonly AccountChoice[] {
         selected: accountId === form.account,
         dot: presenceDot(relay, relay.machines.some((m) => m.connected && hasAccount(m, accountId)) ? "ok" : "off"),
       };
-    })
-    .toSorted((a, b) => collator.compare(a.label, b.label));
+    });
+  // Unsorted: `knownAccounts`' first-seen order is the Machines screen's account cards' order too (`deriveAccounts`).
 }
 
 function deriveBanner(state: AppState): Banner | null {

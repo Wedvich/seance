@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { deriveMachines } from "../src/machines-view.ts";
 import { CAPABILITIES, type ExclaveInfo, type Machine, type RelayState } from "@seance/shared";
 import {
   CLOSED_OLDER,
@@ -768,22 +769,42 @@ describe("the pickers", () => {
     const asleep = machine({ ...wsl, connected: false });
     const view = deriveView(state({ relay: leader([mac, asleep]) }), NOW);
     expect(view.accountChoices.map((c) => [c.accountId, c.dot])).toEqual([
-      ["acct-home", "off"],
       ["acct-work", "ok"],
+      ["acct-home", "off"],
     ]);
   });
 
   test("the Account sheet lists accounts some exclave reports, disabling the ones the pinned machine lacks", () => {
     const view = deriveView(state({ relay: leader([mac, wsl]) }, { machine: "mac" }), NOW);
     expect(view.accountChoices.map((c) => [c.accountId, c.disabled, c.sub])).toEqual([
-      ["acct-home", true, "not signed in on Mac"],
       ["acct-work", false, "on Mac"],
+      ["acct-home", true, "not signed in on Mac"],
     ]);
     const open = deriveView(state({ relay: leader([mac, wsl]) }, { account: "acct-home" }), NOW);
     expect(open.accountChoices.find((c) => c.accountId === "acct-home")).toMatchObject({
       selected: true,
       sub: "on WSL",
     });
+  });
+
+  test("the Account sheet lists accounts in the Machines screen's card order, not by name", () => {
+    const zed = machine({ deviceId: "zed", name: "Zed", exclaves: [exclave("z", "acct-z"), exclave("a", "acct-a")] });
+    const fleet = leader([zed, mac, wsl]);
+    const aliases = {
+      "acct-z": "Claude One",
+      "acct-a": "Claude Three",
+      "acct-work": "Claude Four",
+      "acct-home": "Claude Two",
+    };
+    const view = deriveView(state({ relay: fleet, accounts: { ...state().accounts, aliases } }), NOW);
+    const cards = deriveMachines(fleet.machines, NOW, fleet.scheduler, aliases).accounts;
+    expect(view.accountChoices.map((c) => c.accountId)).toEqual(cards.map((c) => c.accountId));
+    expect(view.accountChoices.map((c) => c.label)).toEqual([
+      "Claude One",
+      "Claude Three",
+      "Claude Four",
+      "Claude Two",
+    ]);
   });
 });
 
