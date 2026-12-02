@@ -23,6 +23,7 @@ import {
   parseLimitDraft,
   primaryAction,
   sectionOf,
+  type QueueRow,
 } from "../src/queue-view.ts";
 import { sessionRowId } from "../src/machines-view.ts";
 import { NEEDS_INPUT_SCREEN_MS, nextReveal } from "../src/input-debounce.ts";
@@ -40,6 +41,9 @@ import { deriveView, failedBody, type AppState } from "../src/view.ts";
 
 const NOW = 1_800_000_000_000;
 const ORIGIN = "github.com/acme/app";
+
+const placementText = (row: QueueRow | undefined): string | null | undefined =>
+  row?.placement === null || row?.placement === undefined ? row?.placement : lineText(row.placement);
 
 function machine(overrides: Partial<Machine> = {}): Machine {
   return {
@@ -241,7 +245,12 @@ describe("deriveQueue", () => {
     const rows = view.sections.find((s) => s.title === "Asleep")?.rows ?? [];
     const settles = "Settles when its machine wakes; cancel or mark done to give up on it";
     expect(rows[4]).toMatchObject({
-      headline: ["Asleep on MacBook · default — its machine went to sleep ", { text: "10m ago", at: NOW - 600_000 }],
+      headline: [
+        "Asleep on MacBook · ",
+        { text: "default", agent: { kind: "claude", name: "Claude" } },
+        " — its machine went to sleep ",
+        { text: "10m ago", at: NOW - 600_000 },
+      ],
       body: [settles],
     });
     const needs = view.sections.find((s) => s.title === "Needs you")?.rows ?? [];
@@ -524,12 +533,36 @@ describe("deriveQueue", () => {
     expect(chipOf({ autonomy: "auto" })).toBe("Auto");
   });
 
-  test("the agent chip names Codex, and a Claude task, the default, shows none", () => {
-    const agentOf = (spec: Partial<Task["spec"]>) =>
-      deriveQueue(state(ok([task("a", { spec: { repo: ORIGIN, mode: "worktree", ...spec } })])), NOW).sections[0]
-        ?.rows[0]?.agent;
-    expect(agentOf({})).toBeNull();
-    expect(agentOf({ agent: "codex", autonomy: "auto" })).toBe("Codex");
+  test("a placed task names the account it bills after that agent's logo: a Codex task its machine's Codex login", () => {
+    const claude = "org:claude-1";
+    const codex = "codex:acct-1:user-1";
+    const machines = [
+      machine({
+        exclaves: [{ id: "default", authOk: true, accountId: claude, extraUsageEnabled: null, skills: [] }],
+        logins: [{ agent: "codex", accountId: codex, authOk: true }],
+      }),
+    ];
+    const accountOf = (spec: Partial<Task["spec"]>, aliases: Readonly<Record<string, string>>) => {
+      const t = task("a", {
+        state: "running",
+        assignment: placedAt,
+        spec: { repo: ORIGIN, mode: "worktree", ...spec },
+      });
+      const accounts = { aliases, nameable: true, saving: null, renaming: null, notice: null };
+      return deriveQueue(state(ok([t]), { accounts }, { machines }), NOW).sections[0]?.rows[0]?.headline.find(
+        (part) => typeof part !== "string" && "agent" in part,
+      );
+    };
+    const named = { [claude]: "Claude One", [codex]: "Work Codex" };
+    expect(accountOf({}, named)).toEqual({ text: "Claude One", agent: { kind: "claude", name: "Claude" } });
+    // The exclave only supplies the clone: the Codex login is what it bills, never the exclave's Claude account.
+    expect(accountOf({ agent: "codex", autonomy: "auto" }, named)).toEqual({
+      text: "Work Codex",
+      agent: { kind: "codex", name: "Codex" },
+    });
+    // No alias: the exclave's id for Claude, the agent's name for a login, as their account cards are titled.
+    expect(accountOf({}, {})?.text).toBe("default");
+    expect(accountOf({ agent: "codex", autonomy: "auto" }, {})?.text).toBe("Codex");
   });
 
   test("a custodian flag shows a fixed label per reason and the note as written, and no flag shows none", () => {
@@ -957,7 +990,7 @@ describe("authoring on a row", () => {
     const placed = (fields: Partial<Task["spec"]>, taskState: Task["state"] = "ready"): string | null | undefined => {
       const t = task("t", { state: taskState, spec: { repo: ORIGIN, mode: "worktree", ...fields } });
       const accounts = { aliases: { [account]: "Acme" }, nameable: true, saving: null, renaming: null, notice: null };
-      return deriveQueue(state(ok([t]), { accounts }, { machines }), NOW).sections[0]?.rows[0]?.placement;
+      return placementText(deriveQueue(state(ok([t]), { accounts }, { machines }), NOW).sections[0]?.rows[0]);
     };
     expect(placed({ pin: { deviceId: "dev-b" } })).toBe("Pinned to WSL");
     expect(placed({ pin: { deviceId: "dev-b" } }, "running")).toBe("Pinned to WSL");
@@ -979,7 +1012,7 @@ describe("authoring on a row", () => {
     const machines = [withTraits(machine(), ["atlas"]), machine({ deviceId: "dev-b", name: "WSL" })];
     const placed = (fields: Partial<Task["spec"]>): string | null | undefined => {
       const t = task("t", { state: "ready", spec: { repo: ORIGIN, mode: "worktree", ...fields } });
-      return deriveQueue(state(ok([t]), {}, { machines }), NOW).sections[0]?.rows[0]?.placement;
+      return placementText(deriveQueue(state(ok([t]), {}, { machines }), NOW).sections[0]?.rows[0]);
     };
     expect(placed({ requires: ["atlas"] })).toBe("Needs atlas (on Mac)");
     expect(placed({ requires: ["atlas", "gone"], avoid: ["dev-b"] })).toBe(
@@ -999,21 +1032,23 @@ describe("authoring on a row", () => {
     };
     const pinned = task("t", { spec: { repo: ORIGIN, mode: "worktree", pin: { account } } });
     const row = (aliases: Readonly<Record<string, string>>): string | null | undefined =>
-      deriveQueue(
-        state(
-          ok([pinned]),
-          { accounts: { aliases, nameable: true, saving: null, renaming: null, notice: null } },
-          { machines: [machine({ exclaves: [exclave] })] },
-        ),
-        NOW,
-      ).sections[0]?.rows[0]?.placement;
+      placementText(
+        deriveQueue(
+          state(
+            ok([pinned]),
+            { accounts: { aliases, nameable: true, saving: null, renaming: null, notice: null } },
+            { machines: [machine({ exclaves: [exclave] })] },
+          ),
+          NOW,
+        ).sections[0]?.rows[0],
+      );
     expect(row({ [account]: "Acme" })).toBe("Pinned to Acme");
     expect(row({})).toBe("Pinned to me@acme.dev");
   });
 
   test("an account pin no machine reports and no alias reads by accountNameIn's short-id fallback", () => {
     const pinned = task("t", { spec: { repo: ORIGIN, mode: "worktree", pin: { account: "org:acct-1234567890" } } });
-    const placement = deriveQueue(state(ok([pinned])), NOW).sections[0]?.rows[0]?.placement;
+    const placement = placementText(deriveQueue(state(ok([pinned])), NOW).sections[0]?.rows[0]);
     expect(placement).toBe("Pinned to acct acct-123");
   });
 
@@ -1600,7 +1635,7 @@ describe("the screen debounce on needs-input", () => {
     const v = view(waiting({ remoteSession: "session_01TuECqfR7Twko9QJm98sWAw" }));
     expect(titles(v)).toEqual(["Running"]);
     expect(v.sections[0]?.rows[0]).toMatchObject({
-      headline: [expect.stringMatching(/^It's running/u)],
+      headline: [expect.stringMatching(/^It's running/u), expect.objectContaining({ text: "default" })],
       answer: null,
       dot: "ok",
     });

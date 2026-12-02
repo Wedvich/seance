@@ -662,7 +662,7 @@ export interface AgentMark {
 /** Claude, which owns the exclaves, beside every agent that signs in as a login. */
 export type AgentKind = "claude" | AgentLoginKind;
 
-function agentMark(agent: AgentLoginKind | null): AgentMark {
+export function agentMark(agent: AgentLoginKind | null): AgentMark {
   return agent === null ? { kind: "claude", name: "Claude" } : { kind: agent, name: AGENT_NAMES[agent] };
 }
 

@@ -4047,9 +4047,11 @@ it through the store: an app's `store-put` create, read by the leader on `store-
       (`CODEX_CHECKPOINT_UNAVAILABLE`, which names Auto), or attached files to one that takes files but does not
       advertise `codexAttachments` (`CODEX_ATTACHMENTS_UNAVAILABLE`; a leader taking no files keeps the attachments'
       own words, and `retryEnqueue` re-checks it). A held Codex task is checked against both when sent and
-      fails there, never sent without `agent`. The model tile tags the agent; the Queue row and
-      the queued verdict show an agent badge for a non-Claude task (`AGENT_NAMES`); absent reads as Claude, as autonomy
-      omits checkpoint.
+      fails there, never sent without `agent`. The model tile tags the agent; the queued verdict shows an agent badge
+      for a non-Claude task (`AGENT_NAMES`); absent reads as Claude, as autonomy omits checkpoint. A Work row has no
+      badge: it names the account the task bills (`accountOf`'s reading: the machine's Codex login for a Codex task,
+      never the exclave that only supplies the clone) after that agent's logo, Claude's included, and an Older row its
+      archived account the same way, by its `spec.agent`.
     - _MCP:_ `spawn_session` and each `queue_batch` member take `agent` (`"codex"`; omitted is Claude), refused by
       `specError` and then by `codexGateError` (which also asks `codexCheckpoint` of a `checkpoint` spec, for every
       Codex member of a batch) before any create (a batch before its first); `get_queue` shows a

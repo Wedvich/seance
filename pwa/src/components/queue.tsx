@@ -784,11 +784,6 @@ function QueueCard(props: {
           </h3>
           <p className="fleet-meta">
             <TimedText line={row.headline} /> · <Time moment={row.age} />
-            {row.agent !== null && (
-              <span className="fleet-badge queue-agent" title={`Runs on ${row.agent}`}>
-                {row.agent}
-              </span>
-            )}
             {row.autonomy !== null && (
               <span className="fleet-badge queue-autonomy" title={`Autonomy: ${row.autonomy}`}>
                 {row.autonomy}
@@ -875,7 +870,11 @@ function QueueCard(props: {
         </p>
       )}
       {continuing !== null && <Lineage line={continuing} onReveal={props.onReveal} />}
-      {row.placement !== null && <p className="fleet-card-body">{row.placement}</p>}
+      {row.placement !== null && (
+        <p className="fleet-card-body">
+          <TimedText line={row.placement} />
+        </p>
+      )}
       {row.batch !== null && <p className="fleet-card-body">{row.batch}</p>}
       {row.body !== null && (
         <p className="fleet-card-body">

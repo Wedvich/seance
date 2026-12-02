@@ -198,7 +198,7 @@ describe("Older (DESIGN.md, Archivist, A34–A36j)", () => {
       headline: ["Its PR merged on box-a"],
       age: { text: "2d ago", at: NOW - 2 * DAY },
       body: ["Created ", { text: "3d ago", at: NOW - 3 * DAY }, "."],
-      placement: "acme/app · Work",
+      placement: ["acme/app · ", { text: "Work", agent: { kind: "claude", name: "Claude" } }],
       canCancel: false,
       canMarkDone: false,
       canContinue: false,
@@ -360,11 +360,36 @@ describe("Older (DESIGN.md, Archivist, A34–A36j)", () => {
         },
       },
     );
-    expect(deriveOlder(aliased, NOW)?.rows[0]?.placement).toBe("acme/app · Live name");
+    expect(deriveOlder(aliased, NOW)?.rows[0]?.placement).toEqual([
+      "acme/app · ",
+      { text: "Live name", agent: { kind: "claude", name: "Claude" } },
+    ]);
     const plain = state({ list: page([row]), accountKeys: { "account:feedface00": "org-1:acct-1" } });
-    expect(deriveOlder(plain, NOW)?.rows[0]?.placement).toBe("acme/app · one@example.com");
+    const placementOf = (s: AppState): string | undefined => {
+      const placement = deriveOlder(s, NOW)?.rows[0]?.placement;
+      return placement === null || placement === undefined ? undefined : lineText(placement);
+    };
+    expect(placementOf(plain)).toBe("acme/app · one@example.com");
     const unknown = state({ list: page([archived("t-2", {}, { account: "account:0123456789ab" })]) });
-    expect(deriveOlder(unknown, NOW)?.rows[0]?.placement).toBe("acme/app · acct 01234567");
+    expect(placementOf(unknown)).toBe("acme/app · acct 01234567");
+    // A Codex task's account carries the Codex logo; no account, no part.
+    const codex = state({
+      list: page([archived("t-3", { spec: { repo: ORIGIN, mode: "worktree", agent: "codex" } }, { alias: "Codex" })]),
+    });
+    expect(deriveOlder(codex, NOW)?.rows[0]?.placement).toEqual(["acme/app"]);
+    const billed = state({
+      list: page([
+        archived(
+          "t-4",
+          { spec: { repo: ORIGIN, mode: "worktree", agent: "codex" } },
+          { account: "account:c0dec0dec0", alias: "Work Codex" },
+        ),
+      ]),
+    });
+    expect(deriveOlder(billed, NOW)?.rows[0]?.placement?.[1]).toEqual({
+      text: "Work Codex",
+      agent: { kind: "codex", name: "Codex" },
+    });
   });
 
   test("says Loading… under the filters until the first page lands, and an archive failure as it is", () => {
