@@ -71,11 +71,9 @@ export interface SchedulerLeg {
    * so the task would queue unrestricted, and its stripped registry view would make every trait read unknown.
    */
   readonly staleDaemonRequires?: string;
-  /** Set only by the broker leg, whose `queue` carries no request: a by-id read is not worth asking for. */
-  readonly queueByIdUnsupported?: true;
   readonly enqueue: (task: Task) => Promise<TaskCreated | StoreRefusal | null>;
   readonly availability: () => SchedulerAvailability;
-  /** `request.tasks` narrows the reply to those ids; the broker leg carries no request and answers its newest. */
+  /** `request.tasks` narrows the reply to those ids; a leader or broker daemon predating the filter answers its newest. */
   readonly queue: (request?: QueueRequest) => Promise<QueueReply | null>;
   readonly cancel: (taskId: string) => Promise<TaskReply | null>;
   /** `run-now`: only to a leader advertising `CAPABILITIES.runNow`, which the caller checks. */
@@ -226,7 +224,6 @@ export function brokerScheduler(
   };
   return {
     availability: () => availability,
-    queueByIdUnsupported: true,
     ...(staleDaemonRequires === undefined ? {} : { staleDaemonRequires }),
     enqueue: (task) => {
       // The gates refuse first; this keeps a caller that skipped them from sending a `requires` the daemon would drop.
@@ -246,8 +243,11 @@ export function brokerScheduler(
         throw err;
       });
     },
-    queue: () =>
-      send({ schedulerOp: "queue" }, (data) => (data === null ? null : (parseQueueReply(data) ?? undefined))),
+    queue: (request) =>
+      send(
+        request?.tasks === undefined ? { schedulerOp: "queue" } : { schedulerOp: "queue", tasks: request.tasks },
+        (data) => (data === null ? null : (parseQueueReply(data) ?? undefined)),
+      ),
     cancel: (taskId) =>
       send({ schedulerOp: "cancel", taskId }, (data) => (data === null ? null : (parseTaskReply(data) ?? undefined))),
     runNow: (taskId) =>

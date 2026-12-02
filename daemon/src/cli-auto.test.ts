@@ -5,6 +5,7 @@ import { join } from "node:path";
 import {
   CAPABILITIES,
   isRecord,
+  QUEUE_MAX_TASKS,
   RequestFailure,
   storeErrorText,
   TASK_REQUEST_LIMITS,
@@ -735,6 +736,32 @@ describe("continueTaskAuto", () => {
     expect(audited).toEqual([
       `audit enqueue origin=cli client=cli task="${created?.id}" continues="t-1" createdAt=${created?.createdAt} queued`,
     ]);
+  });
+
+  test("a failed task the capped list left out under a backlog is asked for by id and continued", async () => {
+    const backlog: Task[] = Array.from({ length: QUEUE_MAX_TASKS }, (_, i) => ({
+      ...failedTask,
+      id: `busy-${i}`,
+      state: "running",
+      failure: undefined,
+    }));
+    const asked: unknown[] = [];
+    const fake = fakeRelay(machines(), (op, payload) => {
+      if (op !== "queue") return new Error(op);
+      asked.push(payload);
+      const only = isRecord(payload) && Array.isArray(payload["tasks"]) ? payload["tasks"] : undefined;
+      return { tasks: only === undefined ? backlog : only.includes("t-1") ? [failedTask] : [], at: 6_000 };
+    });
+    fake.setState({ scheduler: LEADING });
+    const lazy = new LazyRelay({ create: () => fake });
+    try {
+      const outcome = await continueTaskAuto({ taskId: "t-1" }, relayFleet(lazy), () => undefined);
+      expect(outcome.ok).toBe(true);
+      expect(fake.creates[0]?.spec.continues).toEqual({ task: "t-1", at: AT });
+      expect(asked).toContainEqual({ tasks: ["t-1"] });
+    } finally {
+      lazy.stop();
+    }
   });
 
   test("--in reaches the continuation's spec; an unresolvable time queues nothing", async () => {
@@ -1495,17 +1522,19 @@ describe("seance close --wait", () => {
     expect(await wait(fake)).toMatchObject({ code: 1, text: "MacBook Pro was reopened; the drain stopped" });
   });
 
-  test("the by-id queue ask is skipped on a leg that cannot carry it, and sent on one that can", async () => {
+  test("a pane's task the capped reply left out is asked for by id", async () => {
     const asked: unknown[] = [];
     const queue = (request?: { tasks?: readonly string[] }): Promise<{ tasks: Task[]; at: number }> => {
       asked.push(request);
       return Promise.resolve({ tasks: request?.tasks === undefined ? [] : [task("old-t")], at: 1 });
     };
-    expect(await queueTasksFor({ queue, queueByIdUnsupported: true }, ["old-t"])).toEqual({ tasks: [], idle: [] });
-    expect(asked).toEqual([undefined]);
-    asked.length = 0;
     expect(await queueTasksFor({ queue }, ["old-t"])).toEqual({ tasks: [task("old-t")], idle: [] });
     expect(asked).toEqual([undefined, { tasks: ["old-t"] }]);
+  });
+
+  test("a peer that ignores the filter answers its newest again, of which only the asked-for task is kept", async () => {
+    const queue = (): Promise<{ tasks: Task[]; at: number }> => Promise.resolve({ tasks: [task("new-t")], at: 1 });
+    expect(await queueTasksFor({ queue }, ["old-t"])).toEqual({ tasks: [task("new-t")], idle: [] });
   });
 
   test("a soft close's wait says it waits for the tasks to finish on their own, and tells running from idle", async () => {

@@ -46,6 +46,7 @@ import {
 import { enqueueAudit, type AuditSink, type EnqueueSurface, type TraitRefusalKind } from "./audit.ts";
 import { DaemonFault, type SchedulerLeg } from "./fleet.ts";
 import { originQuery } from "./scan.ts";
+import { queueWithTask } from "./queue-read.ts";
 
 /**
  * Enqueuing on `auto` as an app-role client does it — which origin a repo
@@ -565,7 +566,7 @@ export async function continueAuto(
   if (gate !== null) return failed(`${label} refused: ${gate}`);
   let reply: Awaited<ReturnType<SchedulerLeg["queue"]>>;
   try {
-    reply = await lease.scheduler.queue();
+    reply = await queueWithTask(lease.scheduler, taskId);
   } catch (err) {
     const why =
       err instanceof RequestFailure ? failureReasonText(err) : err instanceof Error ? err.message : String(err);
@@ -806,7 +807,7 @@ export async function passAuto(lease: SchedulerLease, taskId: string, surface: E
   }
   let queue: Awaited<ReturnType<SchedulerLeg["queue"]>>;
   try {
-    queue = await lease.scheduler.queue();
+    queue = await queueWithTask(lease.scheduler, taskId);
   } catch (err) {
     const why =
       err instanceof RequestFailure ? failureReasonText(err) : err instanceof Error ? err.message : String(err);
@@ -1007,7 +1008,7 @@ export async function startQueuedAuto(
     let reply: Awaited<ReturnType<SchedulerLeg["queue"]>>;
     try {
       // oxlint-disable-next-line no-await-in-loop -- each read follows the one before
-      reply = await lease.scheduler.queue();
+      reply = await queueWithTask(lease.scheduler, taskId);
     } catch {
       // A lost read changes nothing; the next one may land.
       continue;

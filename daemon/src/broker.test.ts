@@ -6,6 +6,7 @@ import {
   CAPABILITIES,
   depsBasis,
   promptBasis,
+  QUEUE_MAX_TASKS,
   RequestFailure,
   STORE_LIST_TIMEOUT_MS,
   STORE_TIMEOUT_MS,
@@ -379,6 +380,23 @@ describe("parseBrokerRequest on scheduler frames", () => {
       action: "scheduler",
       schedulerOp: "queue",
     });
+  });
+
+  test("queue carries a tasks filter only as the leader's parser holds it", () => {
+    expect(parsedRequest(frame({ schedulerOp: "queue", tasks: [TASK_ID] }))).toEqual({
+      v: 1,
+      kind: "broker",
+      id: "s1",
+      action: "scheduler",
+      schedulerOp: "queue",
+      tasks: [TASK_ID],
+    });
+    const tooMany = Array.from({ length: QUEUE_MAX_TASKS + 1 }, () => TASK_ID);
+    for (const tasks of [["not a task id"], TASK_ID, tooMany]) {
+      expect(parseBrokerRequest(frame({ schedulerOp: "queue", tasks }), SELF)).toMatchObject({
+        code: "invalid_request",
+      });
+    }
   });
 });
 
@@ -756,12 +774,14 @@ describe("the broker's scheduler actions", () => {
       capabilities: [CAPABILITIES.successor],
     });
     expect(await broker.handle(frame({ schedulerOp: "queue" }))).toMatchObject({ ok: true, data: queue });
+    await broker.handle(frame({ id: "q2", schedulerOp: "queue", tasks: [TASK_ID] }));
     await broker.handle(frame({ id: "c1", schedulerOp: "cancel", taskId: TASK_ID }));
     await broker.handle(frame({ id: "r1", schedulerOp: "run-now", taskId: TASK_ID, extra: "dropped" }));
     await broker.handle(frame({ id: "p1", schedulerOp: "pass", taskId: TASK_ID, extra: "dropped" }));
     // Rebuilt from the id alone: nothing else the peer sent reaches the leader.
     expect(fakes[0]?.requests.map((sent) => [sent.op, sent.payload])).toEqual([
       ["queue", {}],
+      ["queue", { tasks: [TASK_ID] }],
       ["cancel", { taskId: TASK_ID }],
       ["run-now", { taskId: TASK_ID }],
       ["pass", { taskId: TASK_ID }],
