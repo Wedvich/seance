@@ -1005,7 +1005,9 @@ export class Scheduler {
    * `until: "reported"` task from the machine it was placed on, and nothing else.
    * A `needs-input` whose source says `reason: "question"` is alerted in the
    * same write, without the debounce (`questionAlert`). The event's reason and
-   * tool are written onto the record (display-only) by `sessionChange`.
+   * tool are written onto the record (display-only) by `sessionChange`. An
+   * `idle` whose note `asks` is alerted the same way, once per stay at the
+   * prompt, from the idle clock (`#idleClock`): memory only, nothing written.
    */
   async onSession(taskId: string, state: SessionState, from?: SessionSource, prUrl?: string): Promise<void> {
     const awaitsExit = from !== undefined && this.#reportsExit(from.deviceId);
@@ -1034,7 +1036,17 @@ export class Scheduler {
         message: `needs input: task=${quote(written.id)} asking a question`,
       });
     }
-    this.#idleClock(taskId, state, from);
+    if (this.#idleClock(taskId, state, from)) {
+      const since = this.#idleSince.get(taskId)?.since ?? this.#now();
+      this.#alert({
+        kind: "needs-input",
+        taskId,
+        since,
+        escalated: false,
+        question: true,
+        message: `needs input: task=${quote(taskId)} asking a question at its prompt`,
+      });
+    }
     this.#syncIdle();
     await this.#stampIdle(taskId);
     if (!defers) return;
@@ -1055,15 +1067,19 @@ export class Scheduler {
    * `sessionChange` accepts them for a confirmed task. Each idle replaces the
    * clock's note (its daemon joins the latest to every idle, so none is none),
    * and never its start: display-only, it moves no clock and frees no slot.
+   * True when this idle's note `asks` and the stay's last one did not: the one
+   * alert of a stay at the prompt asking the person something. Decided here,
+   * synchronously against the clock, so an idle re-sent with a late note, or
+   * two racing through `onSession`'s write, alert once.
    */
-  #idleClock(taskId: string, state: SessionState, from: SessionSource | undefined): void {
+  #idleClock(taskId: string, state: SessionState, from: SessionSource | undefined): boolean {
     const task = this.#held.get(taskId)?.task;
-    if (task === undefined) return;
+    if (task === undefined) return false;
     if (stopsIdle(task, state, from)) {
       this.#idleSince.delete(taskId);
-      return;
+      return false;
     }
-    if (state !== "idle" || from === undefined || task.assignment?.deviceId !== from.deviceId) return;
+    if (state !== "idle" || from === undefined || task.assignment?.deviceId !== from.deviceId) return false;
     const clock = this.#idleSince.get(taskId);
     // Only this machine's own clock is kept: another's start must never count toward this one's release.
     const since = clock?.deviceId === from.deviceId ? clock.since : this.#now();
@@ -1072,6 +1088,8 @@ export class Scheduler {
       deviceId: from.deviceId,
       ...(from.note === undefined ? {} : { note: from.note }),
     });
+    const askedBefore = clock?.deviceId === from.deviceId && clock.note?.asks === true;
+    return from.note?.asks === true && !askedBefore;
   }
 
   #reportsExit(deviceId: string): boolean {

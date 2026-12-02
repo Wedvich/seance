@@ -50,6 +50,7 @@ const rested = (over: Partial<PaneActivity> = {}): PaneActivity => ({
   state: "idle",
   stateSince: NOW - CLOSE_AFTER,
   turnEnded: true,
+  asks: false,
   screenSince: NOW - CLOSE_AFTER,
   sampledAt: NOW,
   ...over,
@@ -80,6 +81,8 @@ describe("closeVerdict", () => {
     expect(verdict({ activity: rested({ turnEnded: false }) })).toBe("unobserved");
     expect(verdict({ activity: rested({ state: "busy" }) })).toBe("busy");
     expect(verdict({ activity: rested({ state: "needs-input" }) })).toBe("waiting");
+    // A turn that ended asking the owner something waits on them as a dialog does, however long it has stood.
+    expect(verdict({ activity: rested({ asks: true, stateSince: NOW - 10 * CLOSE_AFTER }) })).toBe("waiting");
     expect(verdict({ activity: rested({ stateSince: NOW - CLOSE_AFTER + 1 }) })).toBe("too_soon");
   });
 
@@ -484,9 +487,18 @@ describe("sessions", () => {
       worktree: "/work/repo/.claude/worktrees/a",
       state: "idle",
       turnEnded: true,
+      asks: false,
       stateMinutes: CUSTODIAN_DEFAULTS.closeAfterMinutes,
     });
     expect(r.counts).toEqual(["sessions ok"]);
+  });
+
+  test("a session whose turn ended asking its owner says so, and a close would wait", async () => {
+    const r = rig({ activity: () => rested({ asks: true }) });
+    r.state.panes = [info({ taskId: "t-1" })];
+    const reply = await r.verbs.handle(sessions, process.pid);
+    if (!reply.ok || reply.verb !== "sessions") throw new Error("not a sessions reply");
+    expect(reply.panes[0]).toMatchObject({ pane: "%1", turnEnded: true, asks: true, close: "waiting" });
   });
 
   test("a failure listing the panes is internal, and counted as refused", async () => {
@@ -1235,6 +1247,7 @@ const hung = (over: Partial<PaneActivity> = {}): PaneActivity => ({
   state: "busy",
   stateSince: NOW - INTERRUPT_AFTER,
   turnEnded: false,
+  asks: false,
   screenSince: NOW - INTERRUPT_AFTER,
   sampledAt: NOW,
   ...over,
@@ -1341,6 +1354,7 @@ describe("nudge", () => {
       ["a round pane", (r) => (r.state.panes = [info({ custodian: true })]), "marked"],
       ["untouchable", () => {}, "marked", { untouchable: () => true }],
       ["needs-input", () => {}, "waiting", { activity: () => rested({ state: "needs-input" }) }],
+      ["a turn that ended asking", () => {}, "waiting", { activity: () => rested({ asks: true }) }],
       ["untasked", (r) => (r.state.panes = [info()]), "untasked"],
       ["a task not launched here", (r) => (r.state.panes = [info({ taskId: "t-9" })]), "untasked"],
       ["too long", () => {}, "too_long"],
@@ -1394,6 +1408,12 @@ describe("nudge", () => {
         "waiting",
         info({ taskId: "t-1" }),
         (reads) => ({ activity: () => rested({ state: reads.n >= 2 ? "needs-input" : "busy" }) }),
+      ],
+      [
+        "a turn that ended asking",
+        "waiting",
+        info({ taskId: "t-1" }),
+        (reads) => ({ activity: () => rested({ state: reads.n >= 2 ? "idle" : "busy", asks: reads.n >= 2 }) }),
       ],
       ["marked", "marked", info({ taskId: "t-1" }), (reads) => ({ untouchable: () => reads.n >= 2 })],
       ["a new process", "gone", info({ taskId: "t-1", pid: 9 }), () => ({})],

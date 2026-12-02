@@ -18,6 +18,8 @@ export interface SavedActivity {
   readonly state: TrackedState;
   readonly stateSince: number;
   readonly turnEnded: boolean;
+  /** The turn's end asks the owner something; absent (false) in a file an older daemon wrote. */
+  readonly asks: boolean;
   readonly hash: string;
   readonly screenSince: number;
 }
@@ -27,7 +29,7 @@ const PANE_ID = /^%\d+$/u;
 
 function savedEntry(raw: unknown): SavedActivity | null {
   if (!isRecord(raw)) return null;
-  const { pane, pid, start, state, stateSince, turnEnded, hash, screenSince } = raw;
+  const { pane, pid, start, state, stateSince, turnEnded, asks, hash, screenSince } = raw;
   if (typeof pane !== "string" || !PANE_ID.test(pane)) return null;
   if (typeof pid !== "number" || !Number.isInteger(pid) || pid <= 0) return null;
   if (typeof start !== "string" || start === "") return null;
@@ -35,8 +37,9 @@ function savedEntry(raw: unknown): SavedActivity | null {
   if (tracked === undefined) return null;
   if (typeof stateSince !== "number" || !Number.isFinite(stateSince)) return null;
   if (typeof turnEnded !== "boolean" || typeof hash !== "string" || hash === "") return null;
+  if (asks !== undefined && typeof asks !== "boolean") return null;
   if (typeof screenSince !== "number" || !Number.isFinite(screenSince)) return null;
-  return { pane, pid, start, state: tracked, stateSince, turnEnded, hash, screenSince };
+  return { pane, pid, start, state: tracked, stateSince, turnEnded, asks: asks === true, hash, screenSince };
 }
 
 /** Null for a file that is not this shape at all; a malformed entry alone is dropped. */

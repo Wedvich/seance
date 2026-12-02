@@ -131,6 +131,8 @@ export interface CustodianPaneView {
   /** Whole minutes the last state has held, null when none was observed. */
   readonly stateMinutes: number | null;
   readonly turnEnded: boolean;
+  /** Its turn ended on text that asks its owner something: waiting on them, so `close` and `nudge` answer `waiting`. */
+  readonly asks: boolean;
   /** Whole minutes the screen has been unchanged, null when not sampled. */
   readonly screenMinutes: number | null;
   readonly taskId: string | null;

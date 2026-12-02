@@ -25,6 +25,11 @@ threat model are recorded in DESIGN.md (index below); what stays here is the own
 - **WS7. The drain row links to the session.** Each "Not a task" line on a closed machine's card names the session
   (`displayName`) and opens its Work row, where Close is (only when the daemon sends the pane id). A task's stuck line
   opens the task's row the same way.
+- **WS9. A turn that ends asking is under Needs you (2026-12-02).** A session whose last turn ended on a question in
+  prose (`SessionLive.asks`, or for a task with no `live` read the leader's `IdleTaskRef.asks`) is placed as a
+  `needs-input` one is, tasked or not, worded "Waiting on you: a question since …", and a task row gets the Answer
+  link. It stays idle everywhere else but the custodian, which neither closes nor nudges it (DESIGN.md, "Session
+  events", "A turn that ends asking").
 - **WS8. Cards read alike (2026-12-02).** An untasked session's card carries the green dot a placed task's does (it had
   none). A running task's meta line names its machine and the account it bills with that agent's logo ("Thad · Claude
   One"), not "It's running on Thad · Claude One": the section already says it runs. The account stays because its logo

@@ -131,7 +131,7 @@ describe("per-pane retention (custodian C15)", () => {
   ];
 
   function setup() {
-    const retained: [string, string, boolean][] = [];
+    const retained: [string, string, boolean, boolean][] = [];
     const states: [string, string, boolean][] = [];
     const forwarded: SessionEvent[] = [];
     const events = createSessionEvents({
@@ -141,7 +141,7 @@ describe("per-pane retention (custodian C15)", () => {
       ended: new EndedTasks(),
       coalesceMs: 0,
       hostNamesPeers: () => false,
-      retain: (pane, state, turnEnded) => void retained.push([pane.id, state, turnEnded]),
+      retain: (pane, state, turnEnded, asks) => void retained.push([pane.id, state, turnEnded, asks]),
       onState: (pane, _taskId, state, turnEnded) => void states.push([pane, state, turnEnded]),
       handOff: () => Promise.resolve(),
     });
@@ -154,11 +154,16 @@ describe("per-pane retention (custodian C15)", () => {
     try {
       expect(await send("%1", { state: "busy" })).toEqual({ ok: true });
       expect(await send("%1", { state: "idle", turnEnded: true })).toEqual({ ok: true });
+      expect(await send("%1", { state: "idle", turnEnded: true, asks: true })).toEqual({ ok: true });
+      // A respawn's idle claims no turn's end, so it asks nothing.
+      expect(await send("%1", { state: "idle", asks: true })).toEqual({ ok: true });
       expect(await send("%1", { state: "done" })).toEqual({ ok: false, code: "untasked" });
       expect(await send("%1", { handoff: true })).toEqual({ ok: false, code: "untasked" });
       expect(retained).toEqual([
-        ["%1", "busy", false],
-        ["%1", "idle", true],
+        ["%1", "busy", false, false],
+        ["%1", "idle", true, false],
+        ["%1", "idle", true, true],
+        ["%1", "idle", false, false],
       ]);
       expect(forwarded).toEqual([]);
       expect(states).toEqual([]);
@@ -173,7 +178,7 @@ describe("per-pane retention (custodian C15)", () => {
       expect(await send("%2", { state: "needs-input", reason: "question" })).toEqual({ ok: true });
       expect(await send("%2", { rateLimits: [] })).toEqual({ ok: true });
       expect(await send("%2", { state: "done" })).toEqual({ ok: false, code: "unrecorded" });
-      expect(retained).toEqual([["%2", "needs-input", false]]);
+      expect(retained).toEqual([["%2", "needs-input", false, false]]);
       expect(states).toEqual([["%2", "needs-input", false]]);
       expect(forwarded.map((e) => e.state)).toEqual(["needs-input"]);
     } finally {
@@ -340,6 +345,72 @@ describe("idle notes (the settings Stop hook)", () => {
       ];
       await events.handle(frame({ pane: "%2", state: "busy" }), null);
       expect(events.awaitsWake("%1")).toBe(false);
+    } finally {
+      events.stop();
+    }
+  });
+});
+
+describe("a turn that ends asking the person something (`asks`)", () => {
+  const panes: readonly BoundPane[] = [
+    { id: "%2", pid: 20, dead: false, taskId: "t1", ours: true, agent: "claude", path: "/home" },
+  ];
+
+  test("rides only a turn's own idle, never a note, and a malformed one is dropped alone", () => {
+    const base = { v: 1, kind: "session-event", pane: "%2" } as const;
+    expect(parseSessionEventFrame(frame({ state: "idle", turnEnded: true, asks: true, pane: "%2" }))).toEqual({
+      ...base,
+      state: "idle",
+      turnEnded: true,
+      asks: true,
+    });
+    // A fresh session's idle has no turn to have asked in; any other state, or a value but true, drops it alone.
+    expect(parseSessionEventFrame(frame({ state: "idle", asks: true, pane: "%2" }))).toEqual({
+      ...base,
+      state: "idle",
+    });
+    expect(parseSessionEventFrame(frame({ state: "busy", asks: true, pane: "%2" }))).toEqual({
+      ...base,
+      state: "busy",
+    });
+    expect(parseSessionEventFrame(frame({ state: "idle", turnEnded: true, asks: "yes", pane: "%2" }))).toEqual({
+      ...base,
+      state: "idle",
+      turnEnded: true,
+    });
+    // Only the session's own idle says it: a settings hook's note cannot.
+    expect(parseSessionEventFrame(frame({ stop: { stopError: "overloaded", asks: true }, pane: "%2" }))).toEqual({
+      ...base,
+      stop: { stopError: "overloaded" },
+    });
+  });
+
+  test("is forwarded with its idle and with that idle's re-send, and the next turn takes it back", async () => {
+    const forwarded: SessionEvent[] = [];
+    const events = createSessionEvents({
+      panes: () => Promise.resolve(panes),
+      exclaves: () => [],
+      forward: (event) => void forwarded.push(event),
+      ended: new EndedTasks(),
+      coalesceMs: 0,
+      hostNamesPeers: () => false,
+    });
+    const send = (fields: object): Promise<unknown> => events.handle(frame({ pane: "%2", ...fields }), null);
+    try {
+      await send({ state: "busy" });
+      await send({ state: "idle", turnEnded: true, asks: true });
+      // A late `Stop` note re-sends the idle, still asking.
+      await send({ stop: { background: { shell: 1 } } });
+      await send({ state: "busy" });
+      await send({ state: "idle", turnEnded: true });
+      await pollUntil(() => forwarded.length === 5, "two turns' busy and idle, and the re-send");
+      expect(forwarded.map(({ state, asks, background }) => ({ state, asks, background }))).toEqual([
+        { state: "busy", asks: undefined, background: undefined },
+        { state: "idle", asks: true, background: undefined },
+        { state: "idle", asks: true, background: { shell: 1 } },
+        { state: "busy", asks: undefined, background: undefined },
+        { state: "idle", asks: undefined, background: undefined },
+      ]);
     } finally {
       events.stop();
     }

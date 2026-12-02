@@ -53,6 +53,7 @@ describe("observed state", () => {
       state: "busy",
       stateSince: 1_000,
       turnEnded: false,
+      asks: false,
       screenSince: null,
       sampledAt: null,
     });
@@ -67,6 +68,23 @@ describe("observed state", () => {
     advance(5_000);
     tracker.observe(pane("%1"), "idle", false);
     expect(tracker.activity("%1")).toMatchObject({ state: "idle", stateSince: 21_000, turnEnded: false });
+  });
+
+  test("asks holds only beside a turn's end, and a change to it alone starts a new run", () => {
+    const { tracker, advance } = setup();
+    tracker.observe(pane("%1"), "busy", false, true);
+    expect(tracker.activity("%1")).toMatchObject({ state: "busy", asks: false });
+    tracker.observe(pane("%1"), "idle", false, true);
+    expect(tracker.activity("%1")).toMatchObject({ state: "idle", turnEnded: false, asks: false });
+    advance(5_000);
+    tracker.observe(pane("%1"), "idle", true);
+    expect(tracker.activity("%1")).toMatchObject({ turnEnded: true, asks: false, stateSince: 6_000 });
+    advance(5_000);
+    tracker.observe(pane("%1"), "idle", true, true);
+    expect(tracker.activity("%1")).toMatchObject({ turnEnded: true, asks: true, stateSince: 11_000 });
+    advance(5_000);
+    tracker.observe(pane("%1"), "busy", false);
+    expect(tracker.activity("%1")).toMatchObject({ state: "busy", asks: false, stateSince: 16_000 });
   });
 
   test("a foreign or dead pane is never tracked", () => {
@@ -95,6 +113,7 @@ describe("the screen sampler", () => {
       state: null,
       stateSince: null,
       turnEnded: false,
+      asks: false,
       screenSince: 1_000,
       sampledAt: 1_000,
     });
@@ -117,6 +136,7 @@ describe("the screen sampler", () => {
       state: "busy",
       stateSince: 1_000,
       turnEnded: false,
+      asks: false,
       screenSince: 2_000,
       sampledAt: 2_000,
     });
@@ -248,6 +268,7 @@ describe("the screen sampler", () => {
       state: null,
       stateSince: null,
       turnEnded: false,
+      asks: false,
       screenSince: 1_000,
       sampledAt: 1_000,
     });
@@ -430,6 +451,7 @@ describe("persistence across a restart", () => {
         state: "idle",
         stateSince: 1_000,
         turnEnded: true,
+        asks: false,
         hash: expect.any(String),
         screenSince: 1_000,
       },
@@ -448,6 +470,7 @@ describe("persistence across a restart", () => {
       state: "idle",
       stateSince: 1_000,
       turnEnded: true,
+      asks: false,
       screenSince: 1_000,
       sampledAt: 3_601_000,
     });
@@ -455,6 +478,20 @@ describe("persistence across a restart", () => {
     expect(second.restoredSince()).toBe(1_000);
     // Once per process: the first one's and the second one's.
     expect(r.loads()).toBe(2);
+  });
+
+  test("a turn that ended asking is written down and taken back asking", async () => {
+    const r = restartable();
+    const first = r.make();
+    r.screens.set("%1", "Want me to commit? >");
+    first.observe(pane("%1"), "idle", true, true);
+    await first.sample();
+    first.stop();
+    await first.settled();
+    expect(r.saves.at(-1)).toMatchObject([{ pane: "%1", turnEnded: true, asks: true }]);
+    const second = r.make();
+    await second.sample();
+    expect(second.activity("%1")).toMatchObject({ state: "idle", turnEnded: true, asks: true, stateSince: 1_000 });
   });
 
   test("a screen that moved while the daemon was down drops what the file said", async () => {
@@ -468,6 +505,7 @@ describe("persistence across a restart", () => {
       state: null,
       stateSince: null,
       turnEnded: false,
+      asks: false,
       screenSince: 61_000,
       sampledAt: 61_000,
     });

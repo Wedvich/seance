@@ -24,7 +24,9 @@ commands.
 1. Run `seance custodian sessions`. It prints JSON: for each pane its facts and `close`, the answer
    a close would get right now (`ok`, or the refusal), `flag`, the reason of the flag the session
    already carries, if any, and `nudges` and `interrupted`, what earlier rounds already did to it. If it
-   fails, report the error with `done` (step 7) and stop.
+   fails, report the error with `done` (step 7) and stop. A pane whose `asks` is true ended its last turn
+   asking its owner something, and its owner was already told: it waits on them, so its `close` is
+   `waiting` and a `nudge` is refused. Leave it, and never flag it for that wait alone.
 2. Look at a pane with `seance custodian capture <pane>`, one pane per call. It prints the bottom of the visible screen
    as text (the last lines, where the final report, a draft or a dialog shows), with `truncated` true when lines
    above were cut (normal: judge from the bottom you get, never capture again to see more). For each pane it lists as `ours` whose `close`

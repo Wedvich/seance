@@ -113,6 +113,12 @@ adapter's `task.ref`, never logged and never used to bind, route or move anythin
   debounce (`questionAlert`), only for the task's own machine and once per stay, and, on a closed
   machine, makes the drain ask send its one Escape to that pane at once instead of at the deadline.
   `permission` and `elicitation` have no effect. It never binds, routes, moves or settles anything.
+- `asks`: only beside `idle` with `turnEnded`, never on a `stop` note (`stopNoteOf`). It makes the leader alert that
+  idle stay at once (`#idleClock`), only for the task's own machine and once per stay, and the PWA place the row under
+  Needs you, and makes the custodian leave that pane as it leaves a `needs-input` one (`close` and `nudge` answer
+  `waiting`, the seat counts no round due for it). Beyond that alert and that refusal it never binds, routes, moves,
+  settles, releases or closes anything, and every other reader of the turn's end it rides on (hand-off, pass, drain
+  ask, idle release) reads it as plain idle.
 - `tool`: only beside `permission` and only as `isToolName` passes it, display-only like `agent.remote`
   (written onto `Task.inputTool`, never used to bind, route, move, settle or alert, and kept out of
   `get_queue`).
@@ -134,7 +140,7 @@ adapter's `task.ref`, never logged and never used to bind, route or move anythin
 
 Nothing kept below is run or sent, and no reply depends on it.
 
-- Each `ours` pane's last state and `turnEnded`, tasked or not, in memory (`pane-activity.ts`, only while
+- Each `ours` pane's last state, `turnEnded` and `asks`, tasked or not, in memory (`pane-activity.ts`, only while
   a custodian seat runs). Its screen sampler keeps only a hash of `capture-pane` and timestamps, never the
   text. Its one write is the daemon's own 0600 `custodian/activity.json` (`pane-activity-store.ts`):
   those facts, keyed by pane id and the pane process's pid and start time, never screen text; a reloaded

@@ -75,7 +75,7 @@ act, no text in logs, a new act is a threat-model change) hold throughout.
   60 s.
 - `close` re-reads the pane at the act and acts only on a session at rest by the daemon's own facts
   (`closeVerdict`: never the round's own pane, one that is `foreign` or `marked`, one whose live session asked to
-  stay open (`held_open`: `KeepOpen.holds`, local-socket.md), `needs-input`, `busy`,
+  stay open (`held_open`: `KeepOpen.holds`, local-socket.md), `needs-input` or a turn's end with `asks` (`waiting`), `busy`,
   unobserved, or whose input box holds any typed text (a faint or grey prompt suggestion, through
   `capture-pane -e`, is not: `inputBoxDraft`; a paste or image placeholder is) or can't be found —
   `waiting`, since the despawn's Escape and Ctrl+C would clear a draft) through the graceful despawn.
@@ -106,8 +106,8 @@ act, no text in logs, a new act is a threat-model change) hold throughout.
   (`Messages.deliverAsCustodian`, the `inbox` mod's submit or a Codex session's turn: never a key, `asUser`, `$.prompt.fill` or
   tmux), the daemon its sender in the fixed `custodianRequest` wrapper, only to an `ours` pane carrying a
   task this machine's launch ledger holds — never one that is marked, the round's, sharing its task id
-  with another live pane, or whose last state is `needs-input` or whose screen is a dialog or exit
-  prompt. The pane is read again after its count is written and handed to the delivery with the pid and
+  with another live pane, or whose last state is `needs-input` or a turn's end with `asks` (`waitsOnOwner`) or whose
+  screen is a dialog or exit prompt. The pane is read again after its count is written and handed to the delivery with the pid and
   task counted under (`gone` for any other). Its text is at most `MESSAGE_PUSH_MAX` bytes, never logged
   or audited; at most `maxNudges` per session and one per round.
 - A `nudge` reaches a Codex pane through the same `deliverAsCustodian` (the daemon's own inbox for it,

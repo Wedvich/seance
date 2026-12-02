@@ -31,6 +31,7 @@ export function liveOf(view: ProcessView): SessionLive | undefined {
     state: view.state,
     since: view.since,
     ...(view.state === "idle" && view.turnEnded ? { turnEnded: true } : {}),
+    ...(view.state === "idle" && view.turnEnded && view.asks ? { asks: true } : {}),
     ...(view.state === "needs-input" && view.reason !== null ? { reason: view.reason } : {}),
   };
 }
@@ -80,6 +81,8 @@ function shown(entry: SessionEntry): unknown {
             .toSorted(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
             .map(([key, tag]) => [key, tag.value, tag.scope, tag.verified === true, tag.at]),
         }),
-    ...(live === undefined ? {} : { live: [live.state, live.since, live.turnEnded === true, live.reason ?? null] }),
+    ...(live === undefined
+      ? {}
+      : { live: [live.state, live.since, live.turnEnded === true, live.asks === true, live.reason ?? null] }),
   };
 }

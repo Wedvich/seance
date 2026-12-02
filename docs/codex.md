@@ -440,7 +440,11 @@ sequenceDiagram
 - **Not in V1:** `stop` notes (background work), `tool` on a permission wait (the approval request carries it; display
   only, later).
 - **Questions read as idle.** In Codex's default mode a question is prose, so it reads as an idle turn end, as with
-  `agy`: no alert. That is D6's reason.
+  `agy`: no alert. That is D6's reason. A Claude session's prose question is classified by its mod and marked `asks`
+  (DESIGN.md, "Session events", "A turn that ends asking"); the readers downstream are agent-neutral, so a Codex
+  classifier would only set the same flag on its `turn/completed` idle. Not built: it would run in the daemon (no mod
+  sees a Codex turn), reading the final agent-message item `codexSignals` drops today, and calling a model on the
+  machine's Codex login, a threat-model change that wants a spike first.
 
 ### Approvals and the sandbox
 

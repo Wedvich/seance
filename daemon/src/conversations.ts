@@ -64,6 +64,7 @@ export interface ConversationReport {
   /** Absent on an `agent`-only report. */
   readonly state?: TrackedState;
   readonly turnEnded?: boolean;
+  readonly asks?: boolean;
   readonly reason?: NeedsInputReason;
   readonly agent?: AgentClaim;
 }
@@ -89,6 +90,7 @@ interface ProcessEntry {
   state: TrackedState | null;
   stateAt: number | null;
   turnEnded: boolean;
+  asks: boolean;
   reason: NeedsInputReason | null;
   kind: { readonly value: AgentKind; readonly at: number } | null;
   remote: { readonly value: string; readonly at: number } | null;
@@ -105,6 +107,8 @@ export interface ProcessView {
   readonly state: TrackedState | null;
   /** Beside `idle`: the idle a turn's own end raised. */
   readonly turnEnded: boolean;
+  /** Beside `turnEnded`: that turn's final text asks the person something (`SessionLive.asks`). */
+  readonly asks: boolean;
   /** When the state began, else when this table first held the process. */
   readonly since: number;
   readonly reason: NeedsInputReason | null;
@@ -318,6 +322,7 @@ export function createConversations(deps: ConversationsDeps): Conversations {
     taskId: entry.taskId,
     state: entry.state,
     turnEnded: entry.state === "idle" && entry.turnEnded,
+    asks: entry.state === "idle" && entry.turnEnded && entry.asks,
     since: entry.stateAt ?? entry.seenAt,
     reason: entry.reason,
     remote: entry.remote?.value ?? null,
@@ -352,6 +357,7 @@ export function createConversations(deps: ConversationsDeps): Conversations {
       state: null,
       stateAt: null,
       turnEnded: false,
+      asks: false,
       reason: null,
       kind: null,
       remote: null,
@@ -391,6 +397,7 @@ export function createConversations(deps: ConversationsDeps): Conversations {
       if (entry.state !== body.state) entry.stateAt = at;
       entry.state = body.state;
       entry.turnEnded = body.turnEnded === true;
+      entry.asks = body.turnEnded === true && body.asks === true;
       entry.reason = body.state === "needs-input" ? (body.reason ?? null) : null;
     }
     const agent = body.agent;

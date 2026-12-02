@@ -18,6 +18,7 @@ const entry: SavedActivity = {
   state: "idle",
   stateSince: 1_000,
   turnEnded: true,
+  asks: false,
   hash: "12345678901234567890",
   screenSince: 900,
 };
@@ -67,9 +68,17 @@ test("a malformed entry is dropped alone", async () => {
     { ...entry, stateSince: "1000" },
     { ...entry, hash: 7 },
     { ...entry, turnEnded: "yes" },
+    { ...entry, asks: "yes" },
     { ...entry, screenSince: null },
   ];
   await writeFile(path, JSON.stringify({ v: 1, panes: [...bad, entry] }));
   expect(await readSavedActivity(path, warn)).toEqual([entry]);
   expect(warnings).toEqual([]);
+});
+
+test("an entry an older daemon wrote, with no asks, reads as not asking", async () => {
+  const { asks: _, ...older } = { ...entry, asks: true };
+  await writeSavedActivity(path, []);
+  await writeFile(path, JSON.stringify({ v: 1, panes: [older, { ...entry, pane: "%4", asks: true }] }));
+  expect(await readSavedActivity(path, warn)).toEqual([entry, { ...entry, pane: "%4", asks: true }]);
 });

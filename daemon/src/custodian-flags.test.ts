@@ -387,29 +387,29 @@ describe("retainFrame", () => {
 
   test("reads the retained state before observe replaces it, then lifts on a new turn", () => {
     const r = rig({ state: "idle" });
-    r.retain(pane(true), "busy", false);
+    r.retain(pane(true), "busy", false, false);
     expect(r.calls).toEqual(["read", "observe", "lift %1"]);
   });
 
   test("the same turn lifts nothing, and a pane séance did not start is neither read nor lifted", () => {
     const same = rig({ state: "busy" });
-    same.retain(pane(true), "busy", false);
+    same.retain(pane(true), "busy", false, false);
     expect(same.calls).toEqual(["read", "observe"]);
 
     const foreign = rig({ state: "idle" });
-    foreign.retain(pane(false), "busy", false);
+    foreign.retain(pane(false), "busy", false, false);
     expect(foreign.calls).toEqual(["observe"]);
 
     // A pane this process has no state for is unobserved, never a new turn.
     const unobserved = rig(null);
-    unobserved.retain(pane(true), "busy", false);
+    unobserved.retain(pane(true), "busy", false, false);
     expect(unobserved.calls).toEqual(["read", "observe"]);
   });
 
   test("frames are still retained while no seat holds the flag store", () => {
     const r = rig({ state: "idle" });
     r.noStore();
-    r.retain(pane(true), "busy", false);
+    r.retain(pane(true), "busy", false, false);
     expect(r.calls).toEqual(["read", "observe"]);
   });
 });

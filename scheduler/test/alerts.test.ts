@@ -453,6 +453,44 @@ describe("needs-input question alert", () => {
     expect(alerts.map((a) => (a.kind === "needs-input" ? a.question : null))).toEqual([true, undefined]);
   });
 
+  test("an idle whose note asks alerts once per stay at the prompt, a re-sent idle not again, a new turn's again", async () => {
+    const { alerts, clock, from, id, scheduler } = await running();
+    const asking = { ...from, note: { asks: true } } as const;
+    await scheduler.onSession(id, "idle", asking);
+    const alert: SchedulerAlert = {
+      kind: "needs-input",
+      taskId: id,
+      since: NOW,
+      escalated: false,
+      question: true,
+      message: `needs input: task="${id}" asking a question at its prompt`,
+    };
+    expect(alerts).toEqual([alert]);
+    expect(scheduler.task(id)?.state).toBe("running");
+
+    // Its daemon re-sends the idle when a late Stop note joins it: the same stay, nothing more.
+    clock.now = NOW + MINUTE;
+    await scheduler.onSession(id, "idle", { ...from, note: { asks: true, background: { shell: 1 } } });
+    expect(alerts).toHaveLength(1);
+
+    // The person answers: a new turn, and its end asking again is a new stay.
+    await scheduler.onSession(id, "busy", from);
+    clock.now = NOW + 2 * MINUTE;
+    await scheduler.onSession(id, "idle", asking);
+    expect(alerts).toEqual([alert, { ...alert, since: NOW + 2 * MINUTE }]);
+
+    // A plain turn end alerts nothing.
+    await scheduler.onSession(id, "busy", from);
+    await scheduler.onSession(id, "idle", from);
+    expect(alerts).toHaveLength(2);
+  });
+
+  test("another machine's asking idle alerts nothing", async () => {
+    const { alerts, from, id, scheduler } = await running();
+    await scheduler.onSession(id, "idle", { deviceId: "b", pane: from.pane, note: { asks: true } });
+    expect(alerts).toEqual([]);
+  });
+
   test("another machine's question alerts nothing and writes nothing", async () => {
     const { alerts, from, id, scheduler, store } = await running();
     await scheduler.onSession(id, "needs-input", from);

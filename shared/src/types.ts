@@ -1095,6 +1095,8 @@ export interface SessionLive {
   readonly since: number;
   /** Beside `idle` only: the idle a turn's own end raised. */
   readonly turnEnded?: true;
+  /** Beside `idle` with `turnEnded` only: that turn's final text asks the person something (`IdleNote.asks`). */
+  readonly asks?: true;
   /** Beside `needs-input` only, as `NEEDS_INPUT_REASONS` holds it. */
   readonly reason?: NeedsInputReason;
 }
@@ -2873,6 +2875,12 @@ export type StopError = (typeof STOP_ERRORS)[number];
 export interface IdleNote {
   readonly background?: BackgroundWork;
   readonly stopError?: StopError;
+  /**
+   * The turn's final text asks the person something (the session-events mod's classifier, DESIGN.md "Session
+   * events"): the session's own idle report carries it, never a `stop` note. The leader alerts it once per stay, as a
+   * question; display and that alert only.
+   */
+  readonly asks?: true;
 }
 
 /**
@@ -2937,6 +2945,8 @@ export interface SessionEvent {
    */
   readonly background?: BackgroundWork;
   readonly stopError?: StopError;
+  /** Only beside `idle`: the turn's final text asks the person something (`IdleNote.asks`). An older leader drops it. */
+  readonly asks?: true;
   /** Observed at by the daemon, ms. */
   readonly at: number;
 }
@@ -4588,11 +4598,12 @@ export interface IdleTaskRef {
   readonly taskId: string;
   readonly since: number;
   /**
-   * Its session's latest idle note (`SessionEvent.background`/`stopError`). The leader's memory only: a new term has
-   * none until the session's next `idle`. Display-only.
+   * Its session's latest idle note (`SessionEvent.background`/`stopError`/`asks`). The leader's memory only: a new term
+   * has none until the session's next `idle`. Display-only.
    */
   readonly background?: BackgroundWork;
   readonly stopError?: StopError;
+  readonly asks?: true;
 }
 
 /** `Task.idleRelease`: when the stay at the prompt began (leader's clock, ms), and the machine whose `idle` began it. */

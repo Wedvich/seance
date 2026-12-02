@@ -1957,6 +1957,41 @@ describe("sessions on the Work screen", () => {
     expect(placement(asleep)).toEqual([["Asleep", ["busy"]]]);
   });
 
+  test("a turn that ended asking the person is under Needs you with an Answer, by live where read, else by the idle list", () => {
+    const tasks = ["asks", "plain", "fallback", "stale"].map((id) =>
+      task(id, { state: "running", assignment: at, remoteSession: REMOTE }),
+    );
+    const sessions = read([
+      entry("%1", { taskId: "asks", live: live("idle", 2 * 60_000, { turnEnded: true, asks: true }) }),
+      entry("%2", { taskId: "plain", live: live("idle", 2 * 60_000, { turnEnded: true }) }),
+      // Live wins: the leader's list still says it asked, but its session has moved on.
+      entry("%4", { taskId: "stale", live: live("busy", 1000) }),
+      entry("%5", { live: live("idle", 60_000, { turnEnded: true, asks: true }) }),
+    ]);
+    const released: IdleTaskRef[] = [
+      { taskId: "fallback", since: NOW - 12 * 60_000, asks: true },
+      { taskId: "stale", since: NOW - 12 * 60_000, asks: true },
+    ];
+    const view = viewOf(tasks, sessions, [machine()], released);
+    expect(placement(view)).toEqual([
+      ["Needs you", ["asks", "fallback", "session:dev-a:%5"]],
+      ["Running", ["stale"]],
+      ["Idle", ["plain"]],
+    ]);
+    const [asks, fallback] = view.sections[0]?.rows ?? [];
+    expect(lineText(asks?.body ?? [])).toBe("Waiting on you: a question since 2m ago");
+    expect(lineText(fallback?.body ?? [])).toBe("Waiting on you: a question since 12m ago — its slot is free");
+    expect([asks?.answer, fallback?.answer]).toEqual([
+      `https://claude.ai/code/${REMOTE}`,
+      `https://claude.ai/code/${REMOTE}`,
+    ]);
+    expect(view.sections[2]?.rows[0]?.answer).toBeNull();
+    expect(lineText(view.sections[0]?.sessions[0]?.state ?? [])).toBe("Waiting on you: a question since 1m ago");
+    expect(idleClause({ taskId: "t", since: 0, asks: true, background: { shell: 1 } })).toBe(
+      "Waiting on you: a question",
+    );
+  });
+
   test("a session whose task the list leaves out stays a session row, marked so, and waits for a list to say so", () => {
     const sessions = read([entry("%1", { taskId: "gone", live: live("busy", 1000) })]);
     const view = viewOf([], sessions);

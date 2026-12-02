@@ -779,18 +779,21 @@ export function parseMachineStatus(value: unknown): MachineStatus | null {
 
 /**
  * `SessionEntry.live` off the wire, or null for a value that is not one (a reader drops the field, never the entry,
- * as `parseTags` does for `tags`). Strict in `state` and `since`; `turnEnded` is kept only as `true` beside `idle` and
- * `reason` only as a known reason beside `needs-input`, each dropped alone otherwise. Unknown keys are ignored.
+ * as `parseTags` does for `tags`). Strict in `state` and `since`; `turnEnded` is kept only as `true` beside `idle`,
+ * `asks` only as `true` beside both, and `reason` only as a known reason beside `needs-input`, each dropped alone
+ * otherwise. Unknown keys are ignored.
  */
 export function parseSessionLive(value: unknown): SessionLive | null {
   if (!isRecord(value)) return null;
-  const { state, since, turnEnded, reason } = value;
+  const { state, since, turnEnded, asks, reason } = value;
   const known = SESSION_LIVE_STATES.find((s) => s === state);
   if (known === undefined || !isUint(since) || since === 0) return null;
+  const ended = known === "idle" && turnEnded === true;
   return {
     state: known,
     since,
-    ...(known === "idle" && turnEnded === true ? { turnEnded } : {}),
+    ...(ended ? { turnEnded } : {}),
+    ...(ended && asks === true ? { asks } : {}),
     ...(known === "needs-input" && isNeedsInputReason(reason) ? { reason } : {}),
   };
 }
@@ -1185,13 +1188,14 @@ export function parseBackgroundWork(value: unknown): BackgroundWork | null {
   return work;
 }
 
-/** An `IdleNote` read off `value`'s `background` and `stopError`, each dropped alone when malformed. */
+/** An `IdleNote` read off `value`'s `background`, `stopError` and `asks`, each dropped alone when malformed. */
 export function parseIdleNote(value: Record<string, unknown>): IdleNote {
   const background = parseBackgroundWork(value["background"]);
-  const { stopError } = value;
+  const { stopError, asks } = value;
   return {
     ...(background === null ? {} : { background }),
     ...(isStopError(stopError) ? { stopError } : {}),
+    ...(asks === true ? { asks } : {}),
   };
 }
 
@@ -1205,8 +1209,8 @@ export function parseIdleNote(value: Record<string, unknown>): IdleNote {
  * `needs-input`, and dropped otherwise, never the event: a newer daemon's
  * reason costs this leader only the debounce it would have waited anyway. A
  * `tool` is kept only beside `permission` and only as `isToolName` passes it,
- * dropped otherwise, never the event. So are `background` and `stopError`, kept
- * only beside `idle` (`parseIdleNote`).
+ * dropped otherwise, never the event. So are `background`, `stopError` and
+ * `asks`, kept only beside `idle` (`parseIdleNote`).
  */
 export function parseSessionEvent(value: unknown): SessionEvent | null {
   if (!isRecord(value)) return null;
