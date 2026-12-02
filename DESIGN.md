@@ -12306,9 +12306,11 @@ as the default.
   the session to be able to call the tool: one stopped on a permission prompt, or in plan mode,
   cannot, so **Mark done** on the Queue screen is the fallback.
 - **Desktop shows three columns instead of a stack** (2026-10-18). From 1200px wide — room for
-  three phone-width columns, the one breakpoint, in `app.tsx` — the form, the Fleet screen and
-  the Queue screen sit side by side, each scrolling on its own; below it the app is the phone stack
-  unchanged. The queue is the rightmost column, so the settings pill moves to its header, and the
+  three phone-width columns, the one breakpoint, in `app.tsx` — the Work screen, the form and the
+  Fleet screen sit side by side, in that order, each scrolling on its own; below it the app is the
+  phone stack unchanged. Work left of the prompt and Fleet right of it (2026-12-02; it was form,
+  Fleet, Work) is how Claude Code, Codex and Antigravity lay out a session list beside the
+  composer. The settings pill sits in the rightmost column's header, the Fleet screen's, and the
   form header loses its queue chip (nothing left to open). Settings stays a layer, a centred
   modal over the columns. The queue's pause button drops to an outline: spawn stays the one filled call to action
   on screen. Columns are not layers, so they carry no back button and push no history entry. The

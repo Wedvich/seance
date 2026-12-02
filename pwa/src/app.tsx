@@ -211,25 +211,26 @@ export function App(props: { store: Store; push: PushClient }): JSX.Element {
     const form = prompt();
     const fleetPane = fleet();
     const tasks = work();
+    // Work, prompt, fleet: the session list left of the composer, as other agent tools lay it out.
     return (
       <div className="desk">
+        <main key="work" className="screen desk-col">
+          <header className="header">{tasks.heading}</header>
+          {tasks.body}
+        </main>
         <main key="form" className="screen desk-col screen-base-host">
           {form.heading !== null && <header className="header">{form.heading}</header>}
           {form.body}
         </main>
         <main key="fleet" className="screen desk-col">
-          <header className="header">{fleetPane.heading}</header>
-          {fleetPane.body}
-        </main>
-        <main key="work" className="screen desk-col">
           <header className="header">
-            {tasks.heading}
+            {fleetPane.heading}
             {/* The rightmost column, so the settings pill sits in its header. */}
             <div className="header-actions">
               <RelaySettings state={view.relayState} onClick={actions.openSettings} />
             </div>
           </header>
-          {tasks.body}
+          {fleetPane.body}
         </main>
         {settings}
       </div>
