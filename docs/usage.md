@@ -1,9 +1,11 @@
 # Fleet usage — spec
 
-**Status: collection built (2026-12-02), the screen ahead.** Drafted 2026-12-02 from a gap analysis against
-`main` at `39b36bb7` and from the owner's answers that day, which are marked **Decided**. Collection is built
-and its design folded into DESIGN.md: the daemon reads usage (Daemon, "Token usage"), and the archivist pulls
-and backfills it (Archivist, "Usage", A38). The query op and the screen ("Ahead") are spec.
+**Status: collection and the snapshot import built (2026-12-02), the screen ahead.** Drafted 2026-12-02 from a
+gap analysis against `main` at `39b36bb7` and from the owner's answers that day, which are marked **Decided**.
+Collection is built and its design folded into DESIGN.md: the daemon reads usage (Daemon, "Token usage"), and
+the archivist pulls and backfills it (Archivist, "Usage", A38); `seance usage import` adds the interim
+snapshots' older days (Daemon, "Token usage", the snapshot import). The query op and the screen ("Ahead") are
+spec.
 Until it is built, `scripts/usage-report/` produces the numbers as a claude.ai dashboard from snapshots
 collected by hand. Its README is the runbook. The screen described below is that dashboard. As parts land,
 their decisions move into DESIGN.md and their text here goes.
@@ -28,18 +30,18 @@ Every machine on a build with `CAPABILITIES.usage` counts its own token usage, a
 machine's in `usage.sqlite` (DESIGN.md, Daemon, "Token usage"; Archivist, "Usage"). What the screen needs and
 where it stands:
 
-| The screen needs                                       | Where it is                                                                                   |
-| ------------------------------------------------------ | --------------------------------------------------------------------------------------------- |
-| Tokens: input, output, 5m/1h cache writes, cache reads | `usage_hourly`, per machine and UTC hour                                                      |
-| Cost                                                   | Not yet: tokens × list price needs a price table (open question below)                        |
-| Model served                                           | The model id per response (`claude-opus-5-5`)                                                 |
-| Day, machine, account                                  | Hours sum into any whole-hour time zone's days; accounts as `account:` store keys (A15)       |
-| Project                                                | The repo's origin, worktrees folded in, else a bucket (`(home)`, `(séance)`, `(tmp)`, ...)    |
-| Harness                                                | Claude Code's `entrypoint`, Codex's `originator`                                              |
-| Provider                                               | The row's agent, `claude` or `codex`                                                          |
-| Sessions                                               | Each counted once, in its first hour, under its most-used model                               |
-| Codex                                                  | Séance's home and the owner's `~/.codex/sessions`, one account when they share one            |
-| History                                                | From each machine's first read on: the transcripts then on disk, about 30 days of Claude Code |
+| The screen needs                                       | Where it is                                                                                                |
+| ------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------- |
+| Tokens: input, output, 5m/1h cache writes, cache reads | `usage_hourly`, per machine and UTC hour                                                                   |
+| Cost                                                   | Not yet: tokens × list price needs a price table (open question below)                                     |
+| Model served                                           | The model id per response (`claude-opus-5-5`)                                                              |
+| Day, machine, account                                  | Hours sum into any whole-hour time zone's days; accounts as `account:` store keys (A15)                    |
+| Project                                                | The repo's origin, worktrees folded in, else a bucket (`(home)`, `(séance)`, `(tmp)`, ...)                 |
+| Harness                                                | Claude Code's `entrypoint`, Codex's `originator`                                                           |
+| Provider                                               | The row's agent, `claude` or `codex`                                                                       |
+| Sessions                                               | Each counted once, in its first hour, under its most-used model                                            |
+| Codex                                                  | Séance's home and the owner's `~/.codex/sessions`, one account when they share one                         |
+| History                                                | From each machine's first read: what was on disk (~30 days of Claude Code), plus its snapshot's older days |
 
 **Decided while building**, recorded in DESIGN.md with their reasons:
 
@@ -49,7 +51,9 @@ where it stands:
 - **The own Codex login's account comes from its logs' `session_meta`**, not a probe with `CODEX_HOME` at
   `~/.codex`, which the threat model forbids. Its creator ids are the ones the probe keys Séance's login by,
   so the owner's login and Séance's are one account when they share one (**Decided**, 2026-12-02).
-- **No snapshot import yet** (next section).
+- **The interim snapshots import into the same rows**, not a table of their own: each day at its noon hour, under
+  the store's names, replacing a day only where the snapshot counted more (`seance usage import`, run by hand on
+  each machine; the report's README has the step).
 
 ## Ahead
 
@@ -58,10 +62,6 @@ where it stands:
 2. **The Fleet usage screen** in the PWA, on that op, replacing the interim dashboard.
    - Cost needs a price table: list prices per model in USD per million tokens, today the interim
      `pricing.csv`.
-3. **Importing the interim snapshots**, for the days before each machine's backfill reached. A snapshot holds
-   days in the owner's time zone, not UTC hours, and names machines and accounts through the report's private
-   config, so the import is rows of another grain under another key: a table or flag of its own, mapped by
-   hand, and never summed with an hour `usage_hourly` already holds.
 
 ## Open questions
 
@@ -84,7 +84,7 @@ being written, and the archive keeps the roll-up forever. A longer retention wou
   by default.
 
 The interim report's snapshots keep the days before that, as long as they were refreshed at most about 30 days
-apart, until a machine runs a build that reads usage.
+apart, until a machine runs a build that reads usage; `seance usage import` puts them in its store.
 
 Longer retention is cheap on a large disk but not small. Measured on 2026-12-02 on the owner's machines:
 

@@ -888,7 +888,13 @@ nothing checked it. The last is the gap they leave.
   project and counts, parsed by `parseUsageRequest` (`{after}` alone) and audited as every op is, on none of
   `LOCAL_OPS`, `BROKER_OPS` or MCP, and advertised (`CAPABILITIES.usage`) only while the store opened. A PSK holder
   learns from it what the registry and `metrics` already say (account ids, repo origins, models) and how many tokens
-  each spent by hour and project.
+  each spent by hour and project. **A second writer** (added 2026-12-02, owner): `seance usage import`, typed at the
+  machine's shell, writes the interim report's snapshot of that machine into `usage.sqlite` (Daemon, "Token usage",
+  the snapshot import). It reads only the two files the owner names and the store, state and config the daemon
+  keeps; it keeps of a snapshot its counts, dates, model labels and harness names, and turns its project names into a
+  project the store already knows or a bucket, so no path a snapshot holds reaches the store, the wire, the output or
+  its audit line (counts alone). No op, frame or MCP tool reaches it and the custodian's fence denies it, as every
+  command not on its list; a session could already write the file as the owner's user, so it widens no one's reach.
 - **Identity, quota and login health come over Codex's API, never from the home's files.** The probe
   (`daemon/src/codex/probe.ts`) is `codex --version` and then a `codex app-server` child on stdio, both argv arrays
   with no frame, config or file value in them, a bare env (`HOME`, `PATH`, `USER`/`LOGNAME`, `CODEX_HOME`: so no
@@ -7693,10 +7699,41 @@ of this section built.
     memory fallback, unlike metrics: rows kept until a restart would read as history that later vanished.
   - **What cleanup took.** Claude Code deletes a transcript 30 days after its last write (`cleanupPeriodDays`), so
     the backfill is the last 30 days of Claude Code use at most, and what Codex has kept; from then on the store keeps
-    what cleanup deletes. The interim report's snapshots, taken before this was built, hold some of the older days.
-    Decided: no snapshot import here, because a snapshot holds days in the owner's time zone, not UTC hours, and
-    names machines and accounts by a private config, so an import is rows of another grain under another key, a
-    change of its own (docs/usage.md).
+    what cleanup deletes. The interim report's snapshots, taken before this was built, hold some of the older days,
+    which the owner imports (next item).
+  - **The snapshot import** (`daemon/src/usage-import.ts`, `usage-cli.ts`, `UsageStore.replaceDays`; built 2026-12-02,
+    owner: "do that next for the snapshots"). `seance usage import <snapshot.json> [--projects <config.json>]
+    [--dry-run]`, typed at the machine the snapshot is of, writes a `scripts/usage-report/collect.ts` snapshot's days
+    into the store. A snapshot row is a day in the report's time zone, a harness, a config dir, a model and a project,
+    each named the report's way; the import makes it a row of the store's own. Decided, each because it keeps one
+    store one grain under one key:
+    - **At its day's noon hour.** A snapshot has no hours, and its day is one in the report's zone (`dayHours` cuts
+      it from UTC hours; a zone whose day starts off the hour is refused). Noon is that same date in any zone within
+      eleven hours of the report's, so a day view nearby keeps the day; an hour view shows a spike, accepted for
+      history the transcripts no longer hold.
+    - **Per day, the larger count wins, whole.** Per agent and config dir, a day whose snapshot holds more tokens than
+      the store's rows in its hours replaces them; else the store keeps it. Never a sum (the backfill read what
+      cleanup left, so the two overlap) nor a merge of rows (the two name projects apart). A second import is a
+      no-op. The snapshot's own day, cut short when it was taken, is never imported.
+    - **Zeroed, never deleted, each write a new `q`.** A replaced day's rows are set to zero and the day's rows
+      written over, each write taking the next `q`, so the archivist's next pull takes the change as it takes any
+      (Archivist, "Usage"): the epoch stays, and no reader needs a delete.
+    - **Named the store's way, never by a path.** A harness becomes its entrypoint slug, a config dir its id (both
+      Codex homes `""`), the account the one the store files that config dir under nearest that day
+      (`accountSpans`), the model its label. A project becomes one the store or the scan set already knows (by its
+      `owner/repo`, a checkout's directory name), else a bucket, `(other)` for what nothing matched: never the path a
+      snapshot keeps for a deleted worktree. `--projects` takes the report's own `projects` rules (its
+      `config.json`), so a worktree path names its repo as the report named it.
+    - **Two writers, one sequence.** The daemon and the import share the file: every write is one immediate
+      transaction that first takes the file's highest `q` (`#syncSeq`), with `busy_timeout` waiting out the other's.
+      A daemon built before that keeps its sequence in memory and would reuse the import's numbers, so the import
+      refuses while a daemon of another build than the checkout's runs (`seance update` first); `--dry-run` writes
+      nothing and skips that check. It also refuses before the backfill lands, when a day still being read would look
+      deleted, and a snapshot of another machine (its `machine` against `config.json`'s `name`).
+    - **Output.** Each replaced day's date, agent, config dir and token counts before and after, and counts of rows
+      left out (a harness or config dir with no store name) and tokens filed under `(other)`; never a path or project.
+      One audit line per run but a dry run, `audit usage origin=cli op=import days=<n> replaced=<n> tokens=<n>`,
+      through `cliSink`.
 - **Usage refresh** (`daemon/src/usage-refresh.ts`, added 2026-10-20 for scheduler M4): the
   daemon keeps each signed-in exclave's `cachedUsageUtilization` fresh by having Claude Code
   rewrite it: `claude --safe-mode --no-session-persistence --output-format json -p /usage` with

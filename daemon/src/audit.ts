@@ -1113,6 +1113,17 @@ export function codexOwnerAudit(sink: AuditSink): (op: CodexOwnerOp, outcome: Co
   };
 }
 
+/**
+ * The owner's `seance usage import` (`usage-cli.ts`), each run that reached the store but a dry run: counts alone,
+ * never the snapshot's path, its machine or a day, account or project it names.
+ */
+export function usageImportAudit(sink: AuditSink): (days: number, replaced: number, tokens: number) => Promise<void> {
+  const origin: SpawnOrigin = "cli";
+  return async (days, replaced, tokens) => {
+    await sink(`audit usage origin=${origin} op=import days=${days} replaced=${replaced} tokens=${tokens}`);
+  };
+}
+
 /** Ids, kind and a byte count, never text, a title, a message id or a pane. */
 export function messageAudit(sink: AuditSink): MessageAudit {
   const origin: MessageOrigin = "message";

@@ -9,7 +9,9 @@ import { stateDir } from "./paths.ts";
  * account, harness, model and project, summed from what the collector read out of this machine's transcripts. Rows are
  * kept forever: a transcript Claude Code or Codex deletes later loses nothing already counted. Each row write takes the
  * next change sequence (`q`), so a reader pages everything changed since its last page; `epoch` names this file, so a
- * reader that sees it change knows the sequence started over.
+ * reader that sees it change knows the sequence started over. The daemon and `seance usage import` both write it: each
+ * write is one immediate transaction that takes the sequence on from the file's own highest `q`, never a count held in
+ * memory, so neither process reuses a number the other wrote and a reader's cursor skips nothing.
  */
 
 /** How long a response's dedup key is kept, and how far back a read skips, once the first whole read is done. */
@@ -98,6 +100,49 @@ interface SessionRow {
   readonly m: string;
 }
 
+/** A row `replaceDays` writes: its key within its day's agent and config dir, and its counters. */
+export interface ImportRow {
+  readonly h: number;
+  readonly ac: string;
+  readonly e: string;
+  readonly m: string;
+  readonly p: string;
+  readonly input: number;
+  readonly output: number;
+  readonly cw5: number;
+  readonly cw1: number;
+  readonly cr: number;
+  readonly req: number;
+  readonly ses: number;
+}
+
+/** One day of one agent's config dir from a snapshot: its hours `[from, to)` and its rows, each at an hour inside. */
+export interface ImportDay {
+  readonly ag: string;
+  readonly x: string;
+  readonly from: number;
+  readonly to: number;
+  readonly rows: readonly ImportRow[];
+}
+
+/** Tokens the store held for the day and the snapshot's, and whether the snapshot's replaced them. */
+export interface ImportOutcome {
+  readonly held: number;
+  readonly snapshot: number;
+  readonly replaced: boolean;
+}
+
+/** An account's rows in one agent's config dir: the first and last hour it was seen there. */
+export interface AccountSpan {
+  readonly ag: string;
+  readonly x: string;
+  readonly ac: string;
+  readonly from: number;
+  readonly to: number;
+}
+
+const tokensOf = (row: ImportRow): number => row.input + row.output + row.cw5 + row.cw1 + row.cr;
+
 const hourOf = (ts: number): number => ts - (ts % 3600);
 
 /** 64 bits of the key, signed as SQLite stores an integer: collisions at a fleet's request counts are negligible. */
@@ -119,6 +164,8 @@ export class UsageStore {
     this.#db = db;
     db.exec("PRAGMA journal_mode = WAL");
     db.exec("PRAGMA synchronous = NORMAL");
+    // The other writer's transactions are short: wait them out rather than fail the round or the import.
+    db.exec("PRAGMA busy_timeout = 5000");
     db.transaction(() => {
       db.exec(SCHEMA);
       db.query<void, [string]>("INSERT INTO meta (k, v) VALUES ('epoch', ?) ON CONFLICT DO NOTHING").run(
@@ -151,6 +198,12 @@ export class UsageStore {
 
   #meta(k: string): string | null {
     return this.#db.query<{ v: string }, [string]>("SELECT v FROM meta WHERE k = ?").get(k)?.v ?? null;
+  }
+
+  /** Inside a write's transaction: the sequence goes on from the file's highest `q`, another process's included. */
+  #syncSeq(): void {
+    const top = this.#db.query<{ q: number | null }, []>("SELECT max(q) AS q FROM usage").get()?.q ?? 0;
+    this.#seq = Math.max(this.#seq, top);
   }
 
   #setMeta(k: string, v: string): void {
@@ -204,58 +257,134 @@ export class UsageStore {
    */
   apply(path: string, root: string, mark: FileMark, records: readonly UsageRecord[]): number {
     let counted = 0;
-    this.#db.transaction(() => {
-      const deltas = new Map<string, { readonly key: RowKey; readonly delta: Delta }>();
-      const deltaOf = (key: RowKey): Delta => {
-        const id = JSON.stringify(key);
-        const held = deltas.get(id);
-        if (held !== undefined) return held.delta;
-        const delta: Delta = { input: 0, output: 0, cw5: 0, cw1: 0, cr: 0, req: 0, ses: 0 };
-        deltas.set(id, { key, delta });
-        return delta;
-      };
-      const moveSession = (key: RowKey, by: 1 | -1): void => {
-        deltaOf(key).ses += by;
-      };
-      const insertSeen = this.#db.query<void, [bigint, number]>(
-        "INSERT INTO seen (k, ts) VALUES (?, ?) ON CONFLICT DO NOTHING",
-      );
-      for (const record of records) {
-        if (this.#backfilled !== null && record.ts < this.#horizon) continue;
-        if (record.key !== null && insertSeen.run(seenKey(record.key), record.ts).changes === 0) continue;
-        counted++;
-        const h = hourOf(record.ts);
-        const delta = deltaOf([h, record.ag, record.x, record.ac, record.e, record.m, record.p]);
-        delta.input += record.in;
-        delta.output += record.out;
-        delta.cw5 += record.cw5;
-        delta.cw1 += record.cw1;
-        delta.cr += record.cr;
-        delta.req++;
-        if (record.session !== null) this.#placeSession(record, h, moveSession);
-      }
-      const upsert = this.#db.query<void, [...RowKey, ...Counts]>(
-        `INSERT INTO usage (h, ag, x, ac, e, m, p, input, output, cw5, cw1, cr, req, ses, q)
+    this.#db
+      .transaction(() => {
+        this.#syncSeq();
+        const deltas = new Map<string, { readonly key: RowKey; readonly delta: Delta }>();
+        const deltaOf = (key: RowKey): Delta => {
+          const id = JSON.stringify(key);
+          const held = deltas.get(id);
+          if (held !== undefined) return held.delta;
+          const delta: Delta = { input: 0, output: 0, cw5: 0, cw1: 0, cr: 0, req: 0, ses: 0 };
+          deltas.set(id, { key, delta });
+          return delta;
+        };
+        const moveSession = (key: RowKey, by: 1 | -1): void => {
+          deltaOf(key).ses += by;
+        };
+        const insertSeen = this.#db.query<void, [bigint, number]>(
+          "INSERT INTO seen (k, ts) VALUES (?, ?) ON CONFLICT DO NOTHING",
+        );
+        for (const record of records) {
+          if (this.#backfilled !== null && record.ts < this.#horizon) continue;
+          if (record.key !== null && insertSeen.run(seenKey(record.key), record.ts).changes === 0) continue;
+          counted++;
+          const h = hourOf(record.ts);
+          const delta = deltaOf([h, record.ag, record.x, record.ac, record.e, record.m, record.p]);
+          delta.input += record.in;
+          delta.output += record.out;
+          delta.cw5 += record.cw5;
+          delta.cw1 += record.cw1;
+          delta.cr += record.cr;
+          delta.req++;
+          if (record.session !== null) this.#placeSession(record, h, moveSession);
+        }
+        const upsert = this.#db.query<void, [...RowKey, ...Counts]>(
+          `INSERT INTO usage (h, ag, x, ac, e, m, p, input, output, cw5, cw1, cr, req, ses, q)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, max(0, ?14), ?15)
          ON CONFLICT (h, ag, x, ac, e, m, p) DO UPDATE SET
            input = input + ?8, output = output + ?9, cw5 = cw5 + ?10, cw1 = cw1 + ?11, cr = cr + ?12,
            req = req + ?13, ses = max(0, ses + ?14), q = ?15`,
-      );
-      for (const { key, delta } of deltas.values()) {
-        const { input, output, cw5, cw1, cr, req, ses } = delta;
-        if (input + output + cw5 + cw1 + cr + req === 0 && ses === 0) continue;
-        this.#seq++;
-        upsert.run(...key, input, output, cw5, cw1, cr, req, ses, this.#seq);
-      }
-      this.#db
-        .query<void, [string, string, string, number, string | null]>(
-          `INSERT INTO files (path, root, ident, offset, state) VALUES (?, ?, ?, ?, ?)
+        );
+        for (const { key, delta } of deltas.values()) {
+          const { input, output, cw5, cw1, cr, req, ses } = delta;
+          if (input + output + cw5 + cw1 + cr + req === 0 && ses === 0) continue;
+          this.#seq++;
+          upsert.run(...key, input, output, cw5, cw1, cr, req, ses, this.#seq);
+        }
+        this.#db
+          .query<void, [string, string, string, number, string | null]>(
+            `INSERT INTO files (path, root, ident, offset, state) VALUES (?, ?, ?, ?, ?)
            ON CONFLICT (path) DO UPDATE SET root = excluded.root, ident = excluded.ident, offset = excluded.offset,
              state = excluded.state`,
-        )
-        .run(path, root, mark.ident, mark.offset, mark.state);
-    })();
+          )
+          .run(path, root, mark.ident, mark.offset, mark.state);
+      })
+      .immediate();
     return counted;
+  }
+
+  /**
+   * A snapshot's days in place of what the store counted for them (DESIGN.md, Daemon, "Token usage", the import): a day
+   * whose snapshot holds more tokens than the store's rows in its hours replaces them, since the transcripts behind the
+   * difference were deleted before the first read. Each held row is zeroed, never deleted, and every write takes a new
+   * `q`, so a reader that already pulled the old rows takes the change. A day the store holds as much of is kept, which
+   * makes a second import a no-op. One immediate transaction decides and writes, so no round slips in between;
+   * `dryRun` decides alone.
+   */
+  replaceDays(days: readonly ImportDay[], dryRun: boolean): ImportOutcome[] {
+    const run = (): ImportOutcome[] => {
+      this.#syncSeq();
+      const total = this.#db.query<{ t: number }, [string, string, number, number]>(
+        `SELECT coalesce(sum(input + output + cw5 + cw1 + cr), 0) AS t FROM usage
+         WHERE ag = ? AND x = ? AND h >= ? AND h < ?`,
+      );
+      const held = this.#db.query<SessionRow, [string, string, number, number]>(
+        `SELECT h, ac, e, m, p FROM usage
+         WHERE ag = ? AND x = ? AND h >= ? AND h < ? AND input + output + cw5 + cw1 + cr + req + ses > 0
+         ORDER BY h`,
+      );
+      const zero = this.#db.query<void, [number, ...RowKey]>(
+        `UPDATE usage SET input = 0, output = 0, cw5 = 0, cw1 = 0, cr = 0, req = 0, ses = 0, q = ?1
+         WHERE h = ?2 AND ag = ?3 AND x = ?4 AND ac = ?5 AND e = ?6 AND m = ?7 AND p = ?8`,
+      );
+      const put = this.#db.query<void, [...RowKey, ...Counts]>(
+        `INSERT INTO usage (h, ag, x, ac, e, m, p, input, output, cw5, cw1, cr, req, ses, q)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
+         ON CONFLICT (h, ag, x, ac, e, m, p) DO UPDATE SET
+           input = ?8, output = ?9, cw5 = ?10, cw1 = ?11, cr = ?12, req = ?13, ses = ?14, q = ?15`,
+      );
+      return days.map((day) => {
+        const span = [day.ag, day.x, day.from, day.to] as const;
+        const outcome = {
+          held: total.get(...span)?.t ?? 0,
+          snapshot: day.rows.reduce((sum, row) => sum + tokensOf(row), 0),
+        };
+        if (outcome.snapshot <= outcome.held) return { ...outcome, replaced: false };
+        if (dryRun) return { ...outcome, replaced: true };
+        for (const row of held.all(...span)) {
+          this.#seq++;
+          zero.run(this.#seq, row.h, day.ag, day.x, row.ac, row.e, row.m, row.p);
+        }
+        for (const row of day.rows) {
+          if (row.h < day.from || row.h >= day.to) throw new Error("import row outside its day");
+          this.#seq++;
+          const { input, output, cw5, cw1, cr, req, ses } = row;
+          put.run(row.h, day.ag, day.x, row.ac, row.e, row.m, row.p, input, output, cw5, cw1, cr, req, ses, this.#seq);
+        }
+        return { ...outcome, replaced: true };
+      });
+    };
+    const transaction = this.#db.transaction(run);
+    return dryRun ? transaction.deferred() : transaction.immediate();
+  }
+
+  /** Which account each agent's config dir filed rows under, and when: the import files a snapshot's days by it. */
+  accountSpans(): AccountSpan[] {
+    return this.#db
+      .query<AccountSpan, []>(
+        `SELECT ag, x, ac, min(h) AS "from", max(h) AS "to" FROM usage
+         WHERE input + output + cw5 + cw1 + cr > 0 GROUP BY ag, x, ac`,
+      )
+      .all();
+  }
+
+  /** Every project the store has a row for. */
+  projects(): string[] {
+    return this.#db
+      .query<{ p: string }, []>("SELECT DISTINCT p FROM usage")
+      .all()
+      .map((row) => row.p);
   }
 
   /**
