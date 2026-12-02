@@ -29,7 +29,7 @@ beforeAll(async () => {
   // A server from another tmux version answers every client this way.
   await writeFile(shim, '#!/bin/sh\necho "protocol version mismatch (client 8, server 7)" >&2\nexit 1\n');
   await chmod(shim, 0o755);
-  // First exec here, outside any timed window (CLAUDE.md, Testing).
+  // First exec here, outside any timed window (.claude/rules/testing.md).
   await exec([shim]);
 });
 

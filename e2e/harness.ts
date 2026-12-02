@@ -281,7 +281,7 @@ export async function startStack(
     leaders: [...leaders, ...(stackOpts.leaders ?? [])],
     ...(stackOpts.archivist === undefined ? {} : { archivist: stackOpts.archivist }),
   });
-  // A later step failing must not strand the relay: its workerd outlives the process otherwise (CLAUDE.md, Testing).
+  // A later step failing must not strand the relay: its workerd outlives the process otherwise (.claude/rules/testing.md).
   const failed = async (error: unknown): Promise<never> => {
     await relay.dispose();
     throw error;

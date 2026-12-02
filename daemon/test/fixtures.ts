@@ -165,7 +165,7 @@ const STUB_BIN = join(import.meta.dir, "bin", "stub");
 /**
  * An executable at `<dir>/<name>` that runs `body` under bash with the caller's
  * argv, pid and fds (`exec`). Writing a script per stub put a first-exec macOS
- * scan behind each one (CLAUDE.md, Testing): nine in one `beforeAll` queued
+ * scan behind each one (.claude/rules/testing.md): nine in one `beforeAll` queued
  * 15s past its timeout under the full suite. Each stub is instead a hard link
  * to the committed `bin/stub`, whose scan verdict persists across runs, and the
  * body a plain file bash reads. Nothing writes or chmods through the link, and
@@ -202,7 +202,7 @@ export async function scriptStub(dir: string, name: string, body: string): Promi
  * So each name is a copy with one link, kept per machine and bun build under the temp dir and never deleted by a test.
  * It is published by renaming its directory, so the file has that one name from its first exec on, and a writer racing
  * another keeps the winner's rather than replacing a file someone may be exec'ing. A copy is a new inode, which macOS
- * scans on its first exec (CLAUDE.md, Testing): the warm-up pays that here, once per machine and build, never in a
+ * scans on its first exec (.claude/rules/testing.md): the warm-up pays that here, once per machine and build, never in a
  * test's timed window, so call it from `beforeAll`.
  */
 export async function bunNamed(name: string): Promise<string> {
@@ -310,8 +310,8 @@ export async function makeClaudeStub(base: string): Promise<ClaudeStub> {
     ].join("\n"),
   );
 
-  // Each wrapper is new, so each pays macOS's first-exec scan (CLAUDE.md,
-  // Testing; ~0.2s idle, seconds behind a busy queue). The warm-up below pays it here, in setup,
+  // Each wrapper is new, so each pays macOS's first-exec scan (.claude/rules/testing.md;
+  // ~0.2s idle, seconds behind a busy queue). The warm-up below pays it here, in setup,
   // rather than inside the first spawn's registration budget; the flag exits
   // before the tag or argv record is touched.
   const head = `#!/bin/bash\n[ "$1" = ${WARM_FLAG} ] && exit 0\n`;
