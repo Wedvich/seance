@@ -333,6 +333,25 @@ function inputSentence(task: Task): string {
   return hedged ? `It may be ${text}` : `It's ${text}`;
 }
 
+/**
+ * A Work card's headline: a running task on an awake machine is just that machine's name, since its section already
+ * says it runs; every other state, and a sleeping machine, keeps the verdict's sentence.
+ */
+export function cardHeadline(
+  task: Task,
+  machines: readonly Machine[],
+  aliases: Readonly<Record<string, string>>,
+  now: number,
+  leaderNow: number = now,
+): Timed {
+  const at = task.assignment;
+  if (task.state !== "running" || at === undefined || sleepingMachine(task, machines) !== undefined) {
+    return taskHeadline(task, machines, aliases, now, leaderNow);
+  }
+  const listed = machines.find((m) => m.deviceId === at.deviceId);
+  return timed`${listed?.name ?? at.deviceId} · ${accountPart(listed, at.exclave, task.spec.agent, aliases)}`;
+}
+
 /** What became of a queued task, in one line: the verdict's headline. */
 export function taskHeadline(
   task: Task,

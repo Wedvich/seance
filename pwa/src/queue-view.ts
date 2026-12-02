@@ -39,6 +39,7 @@ import {
   pinLine,
   notBeforeLine,
   requiresLine,
+  cardHeadline,
   taskHeadline,
   waitingText,
   type StartNowItem,
@@ -766,7 +767,7 @@ function rowOf(
     id: task.id,
     title: taskTitle(task),
     name: tags.label ?? taskTitle(task),
-    headline: withoutPeriod(taskHeadline(task, state.relay.machines, state.accounts.aliases, now, now + skew)),
+    headline: withoutPeriod(cardHeadline(task, state.relay.machines, state.accounts.aliases, now, now + skew)),
     // Placed in Needs you or Idle by `live` alone: the card says why it sits there.
     body: body ?? (live === undefined || live.state === "busy" ? null : sessionStateLine(live, now)),
     dot: dotOf(task),

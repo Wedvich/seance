@@ -986,6 +986,8 @@ function SessionCard(props: {
       tabIndex={-1}
     >
       <div className="fleet-card-head">
+        {/* A live session is placed, and a task card's dot is `ok` through every placed state. */}
+        <span className="dot dot-ok" aria-hidden="true" />
         <div className="fleet-card-title">
           <h3 className="fleet-name">
             {row.session === null ? (
