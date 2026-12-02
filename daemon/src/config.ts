@@ -424,7 +424,7 @@ export interface CustodianConfig {
   /** A busy session with an unchanged screen this long may be interrupted (read by `interrupt`). */
   readonly interruptAfterMinutes: number;
   /**
-   * `--remote-control` on a round: what the Machines row's `Open round` link needs. Off by default, since each round
+   * `--remote-control` on a round: what the machine card's `Open round` link needs. Off by default, since each round
    * would otherwise push Remote Control's "ready" note to the owner's phone every `everyMinutes`.
    */
   readonly remoteControl: boolean;

@@ -44,7 +44,7 @@ function state(overrides: Partial<AppState> = {}): AppState {
     promptUndo: null,
     sheet: null,
     settings: false,
-    machines: false,
+    fleet: false,
     history: null,
     spawning: false,
     rescan: RESCAN_IDLE,
@@ -89,22 +89,22 @@ const kind = (from: Partial<AppState>, to: Partial<AppState>): string | null =>
 
 describe("transitionKind", () => {
   test("on a phone Settings is pushed over any screen and popped back to it", () => {
-    for (const screen of [{}, { queue: true }, { machines: true }, { verdict: OK }]) {
+    for (const screen of [{}, { queue: true }, { fleet: true }, { verdict: OK }]) {
       expect(kind(screen, { ...screen, settings: true })).toBe("push");
       expect(kind({ ...screen, settings: true }, screen)).toBe("pop");
     }
   });
 
-  test("moving between the phone's prompt, Queue and Machines is a switch, either way", () => {
+  test("moving between the phone's prompt, Queue and Fleet is a switch, either way", () => {
     expect(kind({}, { queue: true })).toBe("switch");
     expect(kind({ queue: true }, {})).toBe("switch");
-    expect(kind({ queue: true }, { machines: true })).toBe("switch");
-    expect(kind({ machines: true }, { queue: true })).toBe("switch");
+    expect(kind({ queue: true }, { fleet: true })).toBe("switch");
+    expect(kind({ fleet: true }, { queue: true })).toBe("switch");
     expect(kind({ verdict: OK }, { verdict: OK, queue: true })).toBe("switch");
   });
 
   test("a screen opened over Settings, which closes it, is a pop", () => {
-    expect(kind({ settings: true }, { machines: true })).toBe("pop");
+    expect(kind({ settings: true }, { fleet: true })).toBe("pop");
   });
 
   test("the form gives way to a verdict and comes back from one", () => {
@@ -140,8 +140,8 @@ describe("transitionKind", () => {
     expect(kind({ wide: true }, { wide: true, settings: true })).toBe("modal-in");
     expect(kind({ wide: true, settings: true }, { wide: true })).toBe("modal-out");
     expect(kind({ wide: true }, { wide: true, queue: true })).toBeNull();
-    expect(kind({ wide: true, machines: true }, { wide: true })).toBeNull();
-    expect(kind({ wide: true, machines: true }, { wide: true, machines: true, verdict: OK })).toBe("verdict-in");
+    expect(kind({ wide: true, fleet: true }, { wide: true })).toBeNull();
+    expect(kind({ wide: true, fleet: true }, { wide: true, fleet: true, verdict: OK })).toBe("verdict-in");
   });
 
   test("closing the Queue and the verdict in one popstate is one switch", () => {
@@ -196,7 +196,7 @@ function fake(
 
 const FORM = screenKey(state());
 const QUEUE = screenKey(state({ queue: true }));
-const MACHINES = screenKey(state({ machines: true }));
+const FLEET = screenKey(state({ fleet: true }));
 const VERDICT = screenKey(state({ verdict: OK }));
 
 describe("TransitionRunner", () => {
@@ -293,10 +293,10 @@ describe("TransitionRunner", () => {
     const f = fake();
     const runner = new TransitionRunner(FORM, f.deps);
     runner.offer("queue", QUEUE);
-    runner.offer("machines", MACHINES);
+    runner.offer("fleet", FLEET);
     f.reject(0);
     await Promise.resolve();
-    expect(f.applied).toEqual(["machines"]);
+    expect(f.applied).toEqual(["fleet"]);
   });
 
   test("a late rejection does not flush a newer transition's state before its capture", async () => {

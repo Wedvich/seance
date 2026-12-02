@@ -279,16 +279,16 @@ export interface AppState {
   readonly sheet: SheetKind | null;
   /** The settings screen, a layer like the sheets so back leaves it instead of the app. */
   readonly settings: boolean;
-  /** The machines screen, opened from settings and stacked over it. */
-  readonly machines: boolean;
-  /** The machines screen's open chart; cleared with the screen. */
+  /** The Fleet screen: a peer of the prompt screen on a phone, a column on a desk. */
+  readonly fleet: boolean;
+  /** The Fleet screen's open chart; cleared with the screen. */
   readonly history: HistoryView | null;
   readonly spawning: boolean;
   /** The Machine sheet's rescan action; a failure is cleared once its sheet closes. */
   readonly rescan: RescanState;
-  /** The Machines screen's open/close switch. */
+  /** The Fleet screen's open/close switch. */
   readonly availability: AvailabilityState;
-  /** The Machines card's custodian controls. */
+  /** The machine card's custodian controls. */
   readonly custodian: CustodianControlState;
   readonly verdict: Verdict | null;
   /** Tasks queued while the relay was unreachable, oldest first; persisted (`writeHeld`). */
@@ -301,7 +301,7 @@ export interface AppState {
   readonly sessions: Readonly<Record<string, SessionsView | "unknown">>;
   /** The Queue screen, a layer like settings. */
   readonly queue: boolean;
-  /** Desktop layout: the Queue and Machines screens sit beside the form, so they are always on screen. */
+  /** Desktop layout: the Queue and Fleet screens sit beside the form, so they are always on screen. */
   readonly wide: boolean;
   /** What the screen last read; null until it was opened. */
   readonly queueView: QueueState | null;
@@ -317,7 +317,7 @@ export interface AppState {
   readonly startNowRefusal: StartNowRefusal | null;
   /** A pause or resume in flight. */
   readonly pausing: boolean;
-  /** The Machines screen's account switch: its ask in flight, or its last failure. */
+  /** The Fleet screen's account switch: its ask in flight, or its last failure. */
   readonly accountOpen: AccountOpenAsk;
   /** A `set-limits` in flight. */
   readonly limiting: boolean;
@@ -325,7 +325,7 @@ export interface AppState {
   readonly discarding: boolean;
   readonly accounts: AccountsState;
   /**
-   * The archivist's last `archive-status` reply and the device it came from, for the Machines screen's card;
+   * The archivist's last `archive-status` reply and the device it came from, for the Fleet screen's card;
    * null until one lands, and dropped when the seat moves or the archivist is offline.
    */
   readonly archiveStatus: { readonly deviceId: string; readonly reply: ArchiveStatusResponse } | null;
@@ -540,7 +540,7 @@ export function canDrainNow(machine: Machine): boolean {
   return machine.capabilities?.includes(CAPABILITIES.drainAsk) === true;
 }
 
-/** Whether the verified leader passes a closed machine's tasks (`drainPass`): the Machines screen then shows the drain's progress. */
+/** Whether the verified leader passes a closed machine's tasks (`drainPass`): the Fleet screen then shows the drain's progress. */
 export function deriveDrainAvailability(relay: RelayState): boolean {
   return verifiedLeaderAdvertises(relay, CAPABILITIES.drainPass);
 }

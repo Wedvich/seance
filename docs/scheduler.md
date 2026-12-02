@@ -4,7 +4,7 @@
 heuristics note, and an interview; placement revised 2026-10-15 (below). Folds into DESIGN.md
 (new section "Scheduler") as each milestone lands; until then this file is the working record and
 DESIGN.md describes what exists. M1 (visibility: exclaves, telemetry, the `status` frame, the
-`metrics` op, the PWA's Machines screen) folded in on 2026-10-15, M2 (routing, leadership,
+`metrics` op, the PWA's Fleet screen) folded in on 2026-10-15, M2 (routing, leadership,
 `auto`) on 2026-10-16, and M3 (the durable queue) on 2026-10-18; their plan text is gone from
 here — DESIGN.md is the record for anything they built. What is left ahead of code is M4.
 
@@ -628,11 +628,11 @@ of M4 has landed.
     new task state, or a per-pass `absentSince` on running tasks — a store write per absent task
     per pass, for a label, where the leader's absence clock is in memory by design (DESIGN.md
     "`lost`"); a PWA-side hysteresis on `connected` — per device and per reload, it delays the
-    truth for the person who just opened the lid while the Machines screen beside it has already
+    truth for the person who just opened the lid while the Fleet screen beside it has already
     flipped.
   - _Decided, the signal:_ `Machine.connected` as the PWA's own `RelayClient` derives it (the
     relay's live-socket flag, overridden by this client's proven-offline marks) — the signal the
-    Machines card's "asleep" already reads, never the relay flag alone. Why: `connected` is held
+    machine card's "asleep" already reads, never the relay flag alone. Why: `connected` is held
     per app-role client, and a client's marks come only from its own failed deliveries, so the
     leader, the daemon's broker (`list_machines`) and the PWA can disagree for minutes (DESIGN.md
     _Presence & identity_, "Every app-role client holds its own marks"). The leader's
@@ -641,11 +641,11 @@ of M4 has landed.
     registering, or sending one `status` beat, and sleeping again; measured 2026-10-26 at
     14:04:48 and 14:21:45 UTC — clears every reader's mark, so the clause disappears for the
     moments until a delivery fails (the leader: ≤ 10 s) or the sweep closes the zombie socket
-    (≤ ~2.5 min); the Machines card flickers identically, and the fix for that is not in the
+    (≤ ~2.5 min); the machine card flickers identically, and the fix for that is not in the
     PWA.
   - _Decided, "since":_ when the machine was last heard from — `lastHeardAt(machine)`, the later
     of `lastSeen` and the kept `status.at` (`shared/src/status-reader.ts`, beside `liveStatus`),
-    shared by the Queue card, the Machines card's "asleep · last seen" and the machine picker's
+    shared by the Queue card, the machine card's "asleep · last seen" and the machine picker's
     "offline · last seen". The sweep stamps `lastSeen` with the last heartbeat, so once the
     socket is closed it is within one beat of the sleep; but while the relay still lists a slept
     socket — the window a proven-offline mark exists for — `lastSeen` is the register's time,
@@ -658,7 +658,7 @@ of M4 has landed.
   - _Decided, Needs you:_ an asleep task stays in _Needs you_ — opening the lid is the action,
     and "Running" would read as progress — ranked after what can be answered from the phone now:
     escalated and live, `needs-input` and live, `needs-input` on an asleep machine, then `lost`.
-    Rejected: an "Asleep" section — sleep is the machine's property, shown on the Machines
+    Rejected: an "Asleep" section — sleep is the machine's property, shown on the Fleet
     screen, and a section that empties the moment the lid opens moves every row mid-glance. The
     header's attention dot and the row's dot are unchanged, and so is `get_queue`: it lists raw
     `state` and placement, and a model reads `connected` from `list_machines`.
@@ -1210,7 +1210,7 @@ of M4 has landed.
        `prless`. The leader already settles an ended task whose record holds a PR `awaiting-merge`.
   3. **Automatic trigger** — **Done** (2026-11-12), as specced below. What the build decided:
      - **"Newest fresh reading"** is routing's own fold (`newestQuotaByAccount`, the fleet record
-       included, so the trigger, the Machines screen and routing read one number), taken only while
+       included, so the trigger, the Fleet screen and routing read one number), taken only while
        the machine that observed the newest reading is connected and its status is not `isStatusStale`. A
        reading whose observer is gone or asleep never moves a task; older windows merged into that reading
        (`mergeQuota`) are not checked against their own observers. A reading inside a fresh
@@ -1666,7 +1666,7 @@ same PR, with the reason.
 6. **Disk is a floor, not a load.** Under 1 GiB free (`status.free`) filters the machine out;
    above it disk adds nothing to the score. A fill level says how much upkeep a machine needs,
    not how busy it is — scored, an 85%-full idle disk would read as 85% busy and push work off
-   it. The same series feeds the disk push alert and the Machines screen's Disk gauge.
+   it. The same series feeds the disk push alert and the Fleet screen's Disk gauge.
 7. **No age cap on a quota reading** beyond the reset rule. The 5h window bounds itself — a
    reading older than 5h is past its reset and reads 0% — so only the 7d window can drift, and
    only through use the fleet does not see. Fleet accounts are used almost only inside the

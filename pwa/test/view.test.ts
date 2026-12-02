@@ -89,7 +89,7 @@ function state(overrides: Partial<AppState> = {}, form: Partial<PersistedForm> =
     promptUndo: null,
     sheet: null,
     settings: false,
-    machines: false,
+    fleet: false,
     history: null,
     spawning: false,
     rescan: RESCAN_IDLE,

@@ -48,7 +48,7 @@ including what this deliberately does not defend against.
 | --------- | ------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `relay/`  | Cloudflare Worker + Durable Object                                       | Routes opaque encrypted blobs phone↔daemon, persists the machine registry (presence = discovery) and the scheduler's sealed queue                                                                      |
 | `daemon/` | Each dev machine (Bun; launchd on macOS, systemd user unit on Linux/WSL) | Holds WebSocket to relay, scans repo roots, spawns `claude` in a named tmux session, reports load and quota every 30s and keeps its history; `seance mcp` serves the same reach to a local Claude Code |
-| `pwa/`    | Cloudflare Worker (static assets)                                        | Spawn form, machine and repo pickers, spawn verdicts, per-machine counts of running sessions; a Machines screen with load, quota and history                                                           |
+| `pwa/`    | Cloudflare Worker (static assets)                                        | Spawn form, machine and repo pickers, spawn verdicts, per-machine counts of running sessions; a Fleet screen with load, quota and history                                                              |
 
 See [DESIGN.md](DESIGN.md) for the full architecture and every decision with
 its rationale.
@@ -200,7 +200,7 @@ Edit `~/.config/seance/config.json`:
 - `custodian` — optional: `{ "model": "haiku", "effort": "low", "everyMinutes": 15,
   "closeAfterMinutes": 15, "roundTimeoutMinutes": 10, "maxNudges": 3, "interruptAfterMinutes": 30,
   "remoteControl": false }` (the defaults; every field optional, whole minutes 1 to 1440; `remoteControl: true` starts
-  each round with Remote Control, for the Machines card's `Open round` link, at the price of its "ready" push to your
+  each round with Remote Control, for the machine card's `Open round` link, at the price of its "ready" push to your
   phone every round) turns on this machine's custodian seat
   (docs/custodian.md): a fresh, fenced Claude session per round that closes finished sessions and removes their
   worktrees when nothing would be lost (a worktree with unpushed or uncommitted work is kept), nudges a stuck task
@@ -215,9 +215,9 @@ Edit `~/.config/seance/config.json`:
   `doctor` warns when either is not). The round keeps notes
   in `custodian/notes.md` in the daemon's state dir (`seance custodian notes --clear` empties it) and its last 20
   rounds in `custodian/rounds.jsonl` beside it. At the shell, `seance custodian status` says what the seat is doing,
-  `log` prints the last rounds (summaries included, which the Machines screen never sees), `pause [--for 1h]` and
+  `log` prints the last rounds (summaries included, which the Fleet screen never sees), `pause [--for 1h]` and
   `resume` hold and release it, and `round` asks for one now (honoured even while paused, refused while a round runs or
-  within 15 minutes of the last round's start or end, and dropped if not taken within 10). The Machines card shows a Custodian row
+  within 15 minutes of the last round's start or end, and dropped if not taken within 10). The machine card shows a Custodian row
   for the machine, and its menu offers the same Run round now, Pause for 1 hour, Pause until resumed and Resume from
   the PWA; the thresholds, the model and on/off stay in this file.
 - `quota` — optional: `{ "staleAfterMinutes": 10 }` (the default) is how old an
@@ -787,7 +787,7 @@ whole fleet; it is kept in the relay's store, so it survives a change of leader,
 then reads **5/8 running**. Empty the field to lift it; **Start now** still goes past it. (Shown
 only while the scheduler's leader supports it; an older leader keeps its built-in 8 and 4 per
 account.) To stop new work on one
-account, flip **Open for work** off in its card's ⋯ menu on the Machines screen (or
+account, flip **Open for work** off in its card's ⋯ menu on the Fleet screen (or
 `seance close --account <alias|email|id>`): nothing new is placed on it on any machine, a
 task pinned to it waits, and its running sessions keep going; flip it back on (or
 `seance open --account …`) to reopen. `seance spawn --now` starts a session directly on a machine,
@@ -797,7 +797,7 @@ Upgrading into the queue: until the machine leading the scheduler runs a build w
 it, tasks an updated app or `seance mcp` queues sit unrun, and an older app's
 `auto` is refused by an updated leader. Update the leader-capable machines first.
 
-**Machines** (a column on desktop, in the header menu on a phone) shows every machine
+**Fleet** (a column on desktop, in the header menu on a phone; named Machines until 2026-12-02) shows every machine
 with its exclaves and accounts, current CPU and memory pressure, the newest quota
 reading per account, the build its daemon runs, and history charts drawn from each
 daemon's own store — an asleep machine's history waits until it wakes. Its header

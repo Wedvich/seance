@@ -546,7 +546,7 @@ export interface AccountCard {
   readonly hold: Timed | null;
 }
 
-export interface MachinesView {
+export interface FleetView {
   /** Header-meta fragment: who leads the scheduler, or that nobody does. */
   readonly scheduler: string;
   readonly cards: readonly MachineCard[];
@@ -1064,7 +1064,7 @@ function holdLine(hold: PauseHold, now: number): Timed {
   return timed`Closed to new work until its quota resets (${when})`;
 }
 
-export function deriveMachines(
+export function deriveFleet(
   machines: readonly Machine[],
   now: number,
   scheduler: SchedulerAvailability,
@@ -1076,7 +1076,7 @@ export function deriveMachines(
   drains: DrainInputs = NO_DRAINS,
   /** The leader's holds from the last queue read; null before one landed, when no account's switch is offered. */
   holds: readonly PauseHold[] | null = null,
-): MachinesView {
+): FleetView {
   const known = knownAccounts(machines);
   const leader = {
     drains: leaderAdvertises(machines, scheduler, relayOpen, CAPABILITIES.drain),

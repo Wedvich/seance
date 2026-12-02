@@ -12,7 +12,7 @@ DESIGN.md is the record of each part:
 | Step 4: the adapter subscription and adapter tags                                                                 | "Adapters", "The subscription" and "Tags"; "Replies by handle" (D3 amended)    |
 
 The PWA's per-namespace view of a session's tags and the session rename are built, on the Queue screen since
-2026-11-24 (docs/work.md), after leaving the Machines card on 2026-11-19 ("Tags and session identity"). Not built: `self.*`, which
+2026-11-24 (docs/work.md), after leaving the machine card on 2026-11-19 ("Tags and session identity"). Not built: `self.*`, which
 waits on docs/presence.md's `set_self_tag`.
 
 What is left here: the open questions and the spikes' evidence that `agent.session`'s verification (the per-platform

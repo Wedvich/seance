@@ -1081,7 +1081,7 @@ export class SchedulerStore {
   /**
    * The account card's "Open for work" switch. Closing is an account hold until resumed, which the leader applies to
    * placements only (running sessions are never touched); opening lifts the account's hold, a reset hold included.
-   * A failure stays on that card, not the Queue screen's notice, which a phone showing Machines does not show.
+   * A failure stays on that card, not the Queue screen's notice, which a phone showing Fleet does not show.
    */
   async setAccountOpen(accountId: string, open: boolean): Promise<void> {
     if (this.#state.pausing) return;

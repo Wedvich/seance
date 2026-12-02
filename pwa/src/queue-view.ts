@@ -52,7 +52,7 @@ import {
   sessionRows,
   type SessionRow,
   type SessionTagGroup,
-} from "./machines-view.ts";
+} from "./fleet-view.ts";
 import { AUTONOMY_LABELS } from "./state.ts";
 import { taskTagLines } from "./task-tags.ts";
 import { taskTitle } from "./task-title.ts";

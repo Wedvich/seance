@@ -188,7 +188,7 @@ export type RescanState =
 export const RESCAN_IDLE: RescanState = { kind: "idle" };
 
 /**
- * The Machines screen's "Open for work" switch, per machine: inline state on the row it was flipped
+ * The Fleet screen's "Open for work" switch, per machine: inline state on the row it was flipped
  * on, so only that row shows it. `open` is what the person asked for. A `sent` entry holds the asked
  * state until the machine's own status catches up (the relay's floor on status pushes is ~10 s), so
  * the switch and badge do not flip back meanwhile; the store drops it after a bounded time.
@@ -214,7 +214,7 @@ export type AccountOpenAsk =
   | null;
 
 /**
- * The Machines card's custodian controls (the `custodian` op), per machine, as `DeviceAvailability`: inline on the card
+ * The machine card's custodian controls (the `custodian` op), per machine, as `DeviceAvailability`: inline on the card
  * they were asked from. A `sent` pause or resume holds `paused` (what was asked) until the seat's `cu` agrees or the
  * store drops it, so the row and the menu do not flip back meanwhile; a `sent` round says it was requested. A refusal
  * is fixed text by its code, never the daemon's message.

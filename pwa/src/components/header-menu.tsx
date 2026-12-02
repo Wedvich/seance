@@ -16,7 +16,7 @@ export function HeaderMenu(props: {
   queueAttention: boolean;
   onPrompt: () => void;
   onQueue: () => void;
-  onMachines: () => void;
+  onFleet: () => void;
   onSettings: () => void;
 }): JSX.Element {
   const { state, current } = props;
@@ -61,10 +61,10 @@ export function HeaderMenu(props: {
           attention={queueAttention}
         />
         <MenuItem
-          label="Machines"
-          icon={<MachinesIcon />}
-          current={current === "machines"}
-          onClick={go("machines", props.onMachines)}
+          label="Fleet"
+          icon={<FleetIcon />}
+          current={current === "fleet"}
+          onClick={go("fleet", props.onFleet)}
         />
         <MenuItem label="Settings" icon={<CogIcon size={18} />} onClick={props.onSettings} />
       </Menu>
@@ -126,7 +126,7 @@ function QueueIcon(): JSX.Element {
 }
 
 /** Feather's server: two racked boxes, each with a status light. */
-function MachinesIcon(): JSX.Element {
+function FleetIcon(): JSX.Element {
   return (
     <Icon size={18}>
       <rect x="3" y="3" width="18" height="7.5" rx="2" />

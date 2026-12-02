@@ -25,7 +25,7 @@ import {
   sectionOf,
   type QueueRow,
 } from "../src/queue-view.ts";
-import { sessionRowId } from "../src/machines-view.ts";
+import { sessionRowId } from "../src/fleet-view.ts";
 import { NEEDS_INPUT_SCREEN_MS, nextReveal } from "../src/input-debounce.ts";
 import { plain as lineText } from "../src/timed.ts";
 import {
@@ -88,7 +88,7 @@ function state(
     promptUndo: null,
     sheet: null,
     settings: false,
-    machines: false,
+    fleet: false,
     history: null,
     spawning: false,
     rescan: RESCAN_IDLE,

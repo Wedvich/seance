@@ -20,7 +20,9 @@ const TASK = "0a1b2c3d-4e5f-6789-abcd-ef0123456789";
 describe("parseDeepLink", () => {
   test("reads the two queries the service worker builds", () => {
     expect(parseDeepLink(`?task=${TASK}`)).toEqual({ to: "task", taskId: TASK });
-    expect(parseDeepLink("?screen=machines")).toEqual({ to: "machines" });
+    expect(parseDeepLink("?screen=fleet")).toEqual({ to: "fleet" });
+    // The screen's old name: a notification shown, or a worker installed, before the rename still builds it.
+    expect(parseDeepLink("?screen=machines")).toEqual({ to: "fleet" });
   });
 
   test("anything else is no link: a bad id, another screen, no query", () => {
@@ -29,23 +31,23 @@ describe("parseDeepLink", () => {
   });
 
   test("a task wins over a screen when both are named, and a bad task does not fall through to it", () => {
-    expect(parseDeepLink(`?task=${TASK}&screen=machines`)).toEqual({ to: "task", taskId: TASK });
-    expect(parseDeepLink("?task=a/b&screen=machines")).toBeNull();
+    expect(parseDeepLink(`?task=${TASK}&screen=fleet`)).toEqual({ to: "task", taskId: TASK });
+    expect(parseDeepLink("?task=a/b&screen=fleet")).toBeNull();
   });
 });
 
 describe("parseOpenMessage", () => {
   test("takes only the worker's open message for an app path", () => {
     expect(parseOpenMessage({ t: "open", url: `/?task=${TASK}` })).toEqual({ to: "task", taskId: TASK });
-    expect(parseOpenMessage({ t: "open", url: "/?screen=machines" })).toEqual({ to: "machines" });
+    expect(parseOpenMessage({ t: "open", url: "/?screen=fleet" })).toEqual({ to: "fleet" });
     for (const data of [
       null,
       "open",
-      { t: "close", url: "/?screen=machines" },
+      { t: "close", url: "/?screen=fleet" },
       { t: "open" },
       { t: "open", url: 7 },
-      { t: "open", url: "https://evil.test/?screen=machines" },
-      { t: "open", url: "/other?screen=machines" },
+      { t: "open", url: "https://evil.test/?screen=fleet" },
+      { t: "open", url: "/other?screen=fleet" },
       { t: "open", url: "/?task=a/b" },
     ])
       expect(parseOpenMessage(data)).toBeNull();
@@ -69,21 +71,21 @@ describe("opening a link", () => {
     expect(store.getState().focusedTask).toBeNull();
   });
 
-  test("a machines link opens the Machines screen and focuses nothing", () => {
+  test("a fleet link opens the Fleet screen and focuses nothing", () => {
     history = fakeHistory([null]);
     const store = storeOver();
-    openDeepLink(store, { to: "machines" });
-    expect(store.getState()).toMatchObject({ machines: true, focusedTask: null });
+    openDeepLink(store, { to: "fleet" });
+    expect(store.getState()).toMatchObject({ fleet: true, focusedTask: null });
   });
 
   test("a link replaces whichever screen shows, and a task link keeps its focus", () => {
     history = fakeHistory([null]);
     const store = storeOver();
     store.openQueue();
-    openDeepLink(store, { to: "machines" });
-    expect(store.getState()).toMatchObject({ queue: false, machines: true });
+    openDeepLink(store, { to: "fleet" });
+    expect(store.getState()).toMatchObject({ queue: false, fleet: true });
     openDeepLink(store, { to: "task", taskId: TASK });
-    expect(store.getState()).toMatchObject({ queue: true, machines: false, focusedTask: TASK });
+    expect(store.getState()).toMatchObject({ queue: true, fleet: false, focusedTask: TASK });
     expect(history.entries()).toHaveLength(2);
   });
 
@@ -92,7 +94,7 @@ describe("opening a link", () => {
     const store = storeOver();
     openLaunchLink(store, "?task=../x");
     openLaunchLink(store, "?task=a%2Fb");
-    expect(store.getState()).toMatchObject({ queue: false, machines: false, focusedTask: null });
+    expect(store.getState()).toMatchObject({ queue: false, fleet: false, focusedTask: null });
     openLaunchLink(store, `?task=${TASK}`);
     expect(store.getState()).toMatchObject({ queue: true, focusedTask: TASK });
   });
@@ -100,10 +102,10 @@ describe("opening a link", () => {
   test("a message from the worker opens its link; a forged one does nothing", () => {
     history = fakeHistory([null]);
     const store = storeOver();
-    openMessage(store, { t: "open", url: "https://evil.test/?screen=machines" });
+    openMessage(store, { t: "open", url: "https://evil.test/?screen=fleet" });
     openMessage(store, "open");
-    expect(store.getState().machines).toBe(false);
-    openMessage(store, { t: "open", url: "/?screen=machines" });
-    expect(store.getState().machines).toBe(true);
+    expect(store.getState().fleet).toBe(false);
+    openMessage(store, { t: "open", url: "/?screen=fleet" });
+    expect(store.getState().fleet).toBe(true);
   });
 });

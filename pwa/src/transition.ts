@@ -19,7 +19,7 @@ export const TRANSITION_KINDS = [
 export type TransitionKind = (typeof TRANSITION_KINDS)[number];
 
 /** The phone's three peer screens under its one header; the verdict belongs to the prompt's. */
-export type Screen = "prompt" | "queue" | "machines";
+export type Screen = "prompt" | "queue" | "fleet";
 
 /**
  * What decides whether a store change is a screen change. Screen identity
@@ -38,7 +38,7 @@ export interface ScreenKey {
 export function screenKey(state: AppState): ScreenKey {
   const { verdict } = state;
   return {
-    screen: state.queue ? "queue" : state.machines ? "machines" : "prompt",
+    screen: state.queue ? "queue" : state.fleet ? "fleet" : "prompt",
     settings: state.settings,
     verdict: verdict === null ? null : verdict.kind === "queued" ? `queued:${verdict.task.id}` : verdict,
     wide: state.wide,
@@ -61,7 +61,7 @@ export function transitionKind(prev: ScreenKey, next: ScreenKey): TransitionKind
     if (next.wide) return next.settings ? "modal-in" : "modal-out";
     return next.settings ? "push" : "pop";
   }
-  // Under the modal nothing shows; on a desk Queue and Machines are columns, always on screen.
+  // Under the modal nothing shows; on a desk Queue and Fleet are columns, always on screen.
   if (next.settings) return null;
   // A screen change wins over a verdict change, so one popstate closing the Queue and the verdict is one switch.
   if (prev.screen !== next.screen) return next.wide ? null : "switch";

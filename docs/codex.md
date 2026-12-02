@@ -50,7 +50,7 @@ A ChatGPT sign-in on a machine is an account the way a Claude login is:
 
 - **named** by an alias any client shows (the `account:` record), else its email;
 - **measured**: its 5-hour and weekly windows on the account card, in routing, in the archive;
-- **watched**: its login health on the Machines card, a push when it lapses;
+- **watched**: its login health on the machine card, a push when it lapses;
 - **governed**: closed and reopened (the account hold), pinned to, avoided by the quota line, spilling into credits past
   it as a Claude account spills into extra usage;
 - **used**: a task picks a GPT model beside Opus, and the leader places it on a machine whose Codex login has headroom,
@@ -173,7 +173,7 @@ stateDir()/codex/              0700, the daemon's own
   probe's API. A Business seat and a personal Plus plan of one person are two accounts with two quotas, so the workspace
   half is needed. On a Business login (`planType: "team"`) both halves were present and identical across two fresh
   processes (S1, part).
-- **Either half null reads as unidentified**: the login shows on the Machines card, carries `accountId: null` and is
+- **Either half null reads as unidentified**: the login shows on the machine card, carries `accountId: null` and is
   never placed (`auth_missing`, below). _Decided: no fallback to the email, because_ an id that changes shape when a
   field appears would split one account in two in the fleet quota record, the holds and the archive.
 - **Disjoint from Claude's ids by construction**: Claude's is `organizationUuid:accountUuid`, never prefixed. Every
@@ -593,7 +593,7 @@ task (2026-11-23) after the ones it names.
    `list_machines` shows no quota for an exclave, so it shows none for a login either ("as it shows an exclave's").
 3. **Built 2026-11-24** (DESIGN.md, PWA, "An agent login is an account like a Claude one"). **The PWA** (after 2): the
    account card (an agent badge, built as a logo on every card, the windows, the credits state, rename, the "Open for work" switch through the existing
-   account hold) and the Machines card's login row. Built as one card and one row type for every kind, the logo
+   account hold) and the machine card's login row. Built as one card and one row type for every kind, the logo
    the only difference (owner, 2026-11-24): no outdated-binary note, plan or workspace. _Corrected at build:_ item 2's
    labels tagged a Codex twin of a Claude account with both org halves; only a twin of the same kind is tagged now
    (DESIGN.md, Account records).
@@ -841,4 +841,4 @@ Still to run, each before the phase named; each checks a fact the design already
 | A session's events, close and reconnect                                                         | `daemon/src/codex/sessions.ts`, `daemon/src/codex/events.ts`                         |
 | The seam                                                                                        | `daemon/src/agents/driver.ts`, `daemon/src/agents/claude.ts`                         |
 | Remote control: the slot, `remote.json`, the pair verbs' server                                 | `daemon/src/codex/remote.ts`, `daemon/src/codex/pair.ts`, `codex-cli.ts`             |
-| Clients                                                                                         | `pwa/src/` (picker, account card, Machines row), `daemon/src/mcp*.ts`, the CLI       |
+| Clients                                                                                         | `pwa/src/` (picker, account card, machine card), `daemon/src/mcp*.ts`, the CLI       |

@@ -21,7 +21,7 @@
 
   /** The only targets a click opens, built here from a validated id. The app reads them in main.tsx. */
   const TASK_URL = /^\/\?task=[A-Za-z0-9._-]{1,64}$/u;
-  const MACHINES_URL = "/?screen=machines";
+  const FLEET_URL = "/?screen=fleet";
 
   const FALLBACK = { body: "Something needs your attention.", tag: "seance", url: null };
 
@@ -81,7 +81,7 @@
     if (alert === null || typeof alert !== "object" || alert.v !== 1) return null;
     if (alert.kind === "disk") {
       if (typeof alert.deviceId !== "string" || !TASK_ID.test(alert.deviceId)) return null;
-      return { body: "A machine's disk is nearly full.", tag: `disk:${alert.deviceId}`, url: MACHINES_URL };
+      return { body: "A machine's disk is nearly full.", tag: `disk:${alert.deviceId}`, url: FLEET_URL };
     }
     if (alert.kind === "auth") {
       // Both ids are routing ids; the state only picks one of two fixed texts.
@@ -99,25 +99,25 @@
               ? "A Claude login expires within 3 days."
               : null;
       if (body === null) return null;
-      return { body, tag: `auth:${alert.deviceId}:${alert.exclave}`, url: MACHINES_URL };
+      return { body, tag: `auth:${alert.deviceId}:${alert.exclave}`, url: FLEET_URL };
     }
     // One seat per fleet, so no id: the text and tag are fixed, and nothing of the payload is shown.
     if (alert.kind === "archivist") {
-      return { body: "The archivist has been offline for 24 hours.", tag: "archivist", url: MACHINES_URL };
+      return { body: "The archivist has been offline for 24 hours.", tag: "archivist", url: FLEET_URL };
     }
     if (alert.kind === "custodian-failing") {
       if (typeof alert.deviceId !== "string" || !TASK_ID.test(alert.deviceId)) return null;
       return {
         body: "A machine's custodian has failed three rounds in a row.",
         tag: `custodian:${alert.deviceId}`,
-        url: MACHINES_URL,
+        url: FLEET_URL,
       };
     }
     // One fleet's budget, the same on every machine: no id, and the resource only picks one of two fixed texts.
     if (alert.kind === "github") {
       const body = GITHUB_TEXT[alert.resource];
       if (body === undefined) return null;
-      return { body, tag: `github:${alert.resource}`, url: MACHINES_URL };
+      return { body, tag: `github:${alert.resource}`, url: FLEET_URL };
     }
     if (typeof alert.taskId !== "string" || !TASK_ID.test(alert.taskId)) return null;
     const url = `/?task=${encodeURIComponent(alert.taskId)}`;
@@ -197,7 +197,7 @@
   function targetOf(notification) {
     const url = notification.data?.url;
     if (typeof url !== "string") return null;
-    return url === MACHINES_URL || TASK_URL.test(url) ? url : null;
+    return url === FLEET_URL || TASK_URL.test(url) ? url : null;
   }
 
   async function openTarget(url) {

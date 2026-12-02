@@ -3,7 +3,7 @@ paths:
   - "daemon/src/{drain-*,lead-fallback*,availability-client,state,status,spawn,shutdown,handlers}.ts"
   - "shared/src/{drain,status-reader}.ts"
   - "scheduler/src/drain-trigger.ts"
-  - "pwa/src/machines-view.ts"
+  - "pwa/src/fleet-view.ts"
 ---
 
 # Closing and draining a machine

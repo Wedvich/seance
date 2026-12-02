@@ -257,11 +257,11 @@ describe("layers and history", () => {
     expect(fake.index()).toBe(0);
   });
 
-  test("machines is one layer over the form: back returns to the form and drops its chart", async () => {
+  test("fleet is one layer over the form: back returns to the form and drops its chart", async () => {
     fake = fakeHistory();
     const store = new Store(idleClient());
 
-    store.openMachines();
+    store.openFleet();
     // An idle client has no socket, so the chart settles on its failure line.
     await store.showHistory({ kind: "machine", deviceId: "dev-1" }, "24h");
     expect(store.getState().history?.result.kind).toBe("failed");
@@ -269,24 +269,24 @@ describe("layers and history", () => {
 
     store.dismissLayer();
     fake.settle(store);
-    expect(store.getState()).toMatchObject({ machines: false, settings: false, history: null });
+    expect(store.getState()).toMatchObject({ fleet: false, settings: false, history: null });
     expect(fake.index()).toBe(0);
   });
 
-  test("Queue and Machines share one entry over the form: a switch replaces it, and back lands on the form", () => {
+  test("Queue and Fleet share one entry over the form: a switch replaces it, and back lands on the form", () => {
     fake = fakeHistory();
     const store = new Store(idleClient());
 
     store.openQueue();
-    store.openMachines();
+    store.openFleet();
     store.openQueue();
-    store.openMachines();
+    store.openFleet();
     expect(fake.entries()).toMatchObject([null, { depth: 1 }]);
-    expect(store.getState()).toMatchObject({ queue: false, machines: true });
+    expect(store.getState()).toMatchObject({ queue: false, fleet: true });
 
     store.dismissLayer();
     fake.settle(store);
-    expect(store.getState()).toMatchObject({ queue: false, machines: false });
+    expect(store.getState()).toMatchObject({ queue: false, fleet: false });
     expect(fake.index()).toBe(0);
   });
 
@@ -294,18 +294,18 @@ describe("layers and history", () => {
     fake = fakeHistory();
     const store = new Store(idleClient());
 
-    store.openMachines();
+    store.openFleet();
     store.openSettings();
     store.dismissLayer();
     fake.settle(store);
-    expect(store.getState()).toMatchObject({ machines: true, settings: false });
+    expect(store.getState()).toMatchObject({ fleet: true, settings: false });
     expect(fake.index()).toBe(1);
 
     // A deep link while Settings holds unsaved credentials: Settings stays up, the screen switches beneath it.
     store.openSettings();
     store.openQueue();
     fake.settle(store);
-    expect(store.getState()).toMatchObject({ queue: true, machines: false, settings: true });
+    expect(store.getState()).toMatchObject({ queue: true, fleet: false, settings: true });
     expect(fake.index()).toBe(2);
 
     store.dismissLayer();
@@ -324,17 +324,17 @@ describe("layers and history", () => {
     const store = new Store(idleClient());
 
     store.openSettings();
-    store.openMachines();
+    store.openFleet();
     fake.settle(store);
-    expect(store.getState()).toMatchObject({ machines: true, settings: true });
+    expect(store.getState()).toMatchObject({ fleet: true, settings: true });
     expect(fake.index()).toBe(2);
 
     store.dismissLayer();
     fake.settle(store);
-    expect(store.getState()).toMatchObject({ machines: true, settings: false });
+    expect(store.getState()).toMatchObject({ fleet: true, settings: false });
     store.dismissLayer();
     fake.settle(store);
-    expect(store.getState()).toMatchObject({ machines: false });
+    expect(store.getState()).toMatchObject({ fleet: false });
     expect(fake.index()).toBe(0);
   });
 
@@ -342,12 +342,12 @@ describe("layers and history", () => {
     fake = fakeHistory();
     const store = new Store(idleClient());
 
-    store.openMachines();
+    store.openFleet();
     store.openAccountRename("acct-a");
     store.closeAccountRename();
     store.openQueue();
     fake.settle(store);
-    expect(store.getState()).toMatchObject({ queue: true, machines: false, accounts: { renaming: null } });
+    expect(store.getState()).toMatchObject({ queue: true, fleet: false, accounts: { renaming: null } });
     expect(fake.index()).toBe(1);
   });
 
@@ -355,12 +355,12 @@ describe("layers and history", () => {
     fake = fakeHistory();
     const store = new Store(idleClient());
 
-    store.openMachines();
+    store.openFleet();
     store.openAccountRename("acct-a");
     store.closeAccountRename();
     store.showPrompt();
     fake.settle(store);
-    expect(store.getState()).toMatchObject({ machines: false, accounts: { renaming: null } });
+    expect(store.getState()).toMatchObject({ fleet: false, accounts: { renaming: null } });
     expect(fake.index()).toBe(0);
   });
 
@@ -368,16 +368,16 @@ describe("layers and history", () => {
     fake = fakeHistory();
     const store = new Store(idleClient());
 
-    store.openMachines();
+    store.openFleet();
     store.openAccountRename("acct-a");
     store.dismissLayer();
     store.dismissLayer();
     store.showPrompt();
     fake.settleOne(store);
-    expect(store.getState()).toMatchObject({ machines: true, accounts: { renaming: null } });
+    expect(store.getState()).toMatchObject({ fleet: true, accounts: { renaming: null } });
     store.showPrompt();
     fake.settle(store);
-    expect(store.getState().machines).toBe(false);
+    expect(store.getState().fleet).toBe(false);
     expect(fake.index()).toBe(0);
   });
 
@@ -385,12 +385,12 @@ describe("layers and history", () => {
     fake = fakeHistory();
     const store = new Store(idleClient());
 
-    store.openMachines();
+    store.openFleet();
     store.openSettings();
     store.dismissLayer();
     store.openQueue();
     fake.settle(store);
-    expect(store.getState()).toMatchObject({ queue: true, machines: false, settings: false });
+    expect(store.getState()).toMatchObject({ queue: true, fleet: false, settings: false });
     expect(fake.index()).toBe(1);
 
     store.dismissLayer();
@@ -409,19 +409,19 @@ describe("layers and history", () => {
     expect(fake.index()).toBe(1);
 
     store.openSettings();
-    store.openMachines();
+    store.openFleet();
     fake.settle(store);
-    expect(store.getState()).toMatchObject({ machines: true, settings: true });
+    expect(store.getState()).toMatchObject({ fleet: true, settings: true });
     expect(fake.index()).toBe(3);
 
     store.dismissLayer();
     fake.settle(store);
-    expect(store.getState()).toMatchObject({ machines: true, settings: false });
+    expect(store.getState()).toMatchObject({ fleet: true, settings: false });
     expect(fake.index()).toBe(2);
 
     store.dismissLayer();
     fake.settle(store);
-    expect(store.getState().machines).toBe(false);
+    expect(store.getState().fleet).toBe(false);
     expect(store.getState().verdict).not.toBeNull();
     expect(fake.index()).toBe(1);
   });
@@ -443,14 +443,14 @@ describe("layers and history", () => {
     await new Promise((resolve) => {
       setTimeout(resolve, 0);
     });
-    store.openMachines();
+    store.openFleet();
     store.showPrompt();
     fake.settle(store);
-    expect(store.getState().machines).toBe(false);
+    expect(store.getState().fleet).toBe(false);
     expect(fake.index()).toBe(0);
   });
 
-  test("showPrompt with nothing open traverses nothing, and from Machines lands on the form", () => {
+  test("showPrompt with nothing open traverses nothing, and from Fleet lands on the form", () => {
     fake = fakeHistory();
     const store = new Store(idleClient());
 
@@ -458,22 +458,22 @@ describe("layers and history", () => {
     fake.settle(store);
     expect(fake.index()).toBe(0);
 
-    store.openMachines();
+    store.openFleet();
     store.showPrompt();
     fake.settle(store);
-    expect(store.getState().machines).toBe(false);
+    expect(store.getState().fleet).toBe(false);
     expect(fake.index()).toBe(0);
   });
 
-  test("on a desk Machines opens as one invisible entry and closes nothing over it", () => {
+  test("on a desk Fleet opens as one invisible entry and closes nothing over it", () => {
     fake = fakeHistory();
     const store = new Store(idleClient());
     store.setWide(true);
 
     store.openSettings();
-    store.openMachines();
+    store.openFleet();
     fake.settle(store);
-    expect(store.getState()).toMatchObject({ machines: true, settings: true });
+    expect(store.getState()).toMatchObject({ fleet: true, settings: true });
     expect(fake.index()).toBe(2);
   });
 
@@ -485,11 +485,11 @@ describe("layers and history", () => {
     store.openQueue();
     store.openOlderSheet("repo");
     expect(fake.index()).toBe(2);
-    store.openMachines();
+    store.openFleet();
     fake.settle(store);
     expect(store.getState()).toMatchObject({
       queue: false,
-      machines: true,
+      fleet: true,
       focusedTask: null,
       older: { sheet: null },
     });
@@ -500,10 +500,10 @@ describe("layers and history", () => {
     fake = fakeHistory();
     const store = new Store(idleClient());
 
-    store.openMachines();
+    store.openFleet();
     store.openAccountRename("acct-a");
     store.openQueue();
-    expect(store.getState()).toMatchObject({ queue: true, machines: false, accounts: { renaming: null } });
+    expect(store.getState()).toMatchObject({ queue: true, fleet: false, accounts: { renaming: null } });
     fake.settle(store);
     expect(fake.index()).toBe(1);
     expect(store.getState().queue).toBe(true);
@@ -5252,7 +5252,7 @@ describe("the archivist's counts", () => {
 
   afterEach(() => fake.restore());
 
-  test("are not asked for while the Machines screen is closed, and once it opens", async () => {
+  test("are not asked for while the Fleet screen is closed, and once it opens", async () => {
     fake = fakeHistory();
     const client = new ScriptedClient({ archivist: archivistEntry("arch-1") });
     const store = new Store(client);
@@ -5261,7 +5261,7 @@ describe("the archivist's counts", () => {
       // A negative assertion: a non-event cannot be polled.
       await Bun.sleep(20);
       expect(client.archiveAsks).toBe(0);
-      store.openMachines();
+      store.openFleet();
       await pollUntil(() => store.getState().archiveStatus !== null, "the counts to land");
       expect(client.archiveAsks).toBe(1);
       expect(store.getState().archiveStatus).toEqual({ deviceId: "arch-1", reply: ARCHIVE_STATUS });
@@ -5280,7 +5280,7 @@ describe("the archivist's counts", () => {
     const detach = store.attach();
     try {
       setVisibility("hidden");
-      store.openMachines();
+      store.openFleet();
       // Negative assertions: a non-event cannot be polled.
       await Bun.sleep(20);
       expect(client.archiveAsks).toBe(0);
@@ -5305,7 +5305,7 @@ describe("the archivist's counts", () => {
     const store = new Store(client);
     const detach = store.attach();
     try {
-      store.openMachines();
+      store.openFleet();
       await pollUntil(() => client.archiveAsks === 1, "the ask");
       await Bun.sleep(10);
       expect(store.getState().archiveStatus).toBeNull();
@@ -5325,7 +5325,7 @@ describe("the archivist's counts", () => {
     const store = new Store(client);
     const detach = store.attach();
     try {
-      store.openMachines();
+      store.openFleet();
       await pollUntil(() => client.archiveAsks === 1, "the ask");
       await Bun.sleep(10);
       expect(store.getState().archiveStatus).toBeNull();
@@ -5340,7 +5340,7 @@ describe("the archivist's counts", () => {
     const store = new Store(client);
     const detach = store.attach();
     try {
-      store.openMachines();
+      store.openFleet();
       await pollUntil(() => store.getState().archiveStatus?.deviceId === "arch-1", "the first counts");
       client.emit({ archivist: archivistEntry("arch-2") });
       await pollUntil(() => store.getState().archiveStatus?.deviceId === "arch-2", "the counts of the new seat");
@@ -5356,7 +5356,7 @@ describe("the archivist's counts", () => {
     const store = new Store(client);
     const detach = store.attach();
     try {
-      store.openMachines();
+      store.openFleet();
       await pollUntil(() => store.getState().archiveStatus !== null, "the counts");
       client.emit({ archivist: archivistEntry("arch-1", false) });
       expect(store.getState().archiveStatus).toBeNull();
