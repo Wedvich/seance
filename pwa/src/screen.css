@@ -2310,7 +2310,7 @@
   flex: none;
 }
 
-/* ---- machines screen ---- */
+/* ---- fleet screen ---- */
 
 .fleet {
   flex: 1;
@@ -2867,7 +2867,7 @@
   background: var(--bg);
 }
 
-/* Top-aligned so a subtitle that wraps (Machines') grows the title block alone: the pill
+/* Top-aligned so a subtitle that wraps (Fleet's) grows the title block alone: the pill
    keeps one position across the three screens. The title block is at least the pill's
    height (44px), centred in it, so a short title sits where it did when the header centred. */
 .phone-header {
@@ -3368,7 +3368,7 @@
   white-space: nowrap;
 }
 
-/* A session's joined tags, folded under its card (the per-namespace view, kept from the Machines card). */
+/* A session's joined tags, folded under its card (the per-namespace view, kept from the machine card). */
 .session-tags > summary {
   min-height: 32px;
   display: flex;
@@ -3860,7 +3860,7 @@
   transform: translateX(14px);
 }
 
-/* ---- rename dialog (machines.tsx): a bottom sheet here, centred under `.desk` ---- */
+/* ---- rename dialog (fleet.tsx): a bottom sheet here, centred under `.desk` ---- */
 
 .rename {
   display: flex;
@@ -3956,7 +3956,7 @@
   gap: 8px;
 }
 
-/* ---- desktop: form, queue and machines as columns ---- */
+/* ---- desktop: form, queue and fleet as columns ---- */
 
 .desk {
   display: grid;

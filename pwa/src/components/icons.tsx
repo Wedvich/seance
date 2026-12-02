@@ -1,5 +1,5 @@
 import type { ComponentChildren, JSX } from "preact";
-import type { AgentKind } from "../machines-view.ts";
+import type { AgentKind } from "../fleet-view.ts";
 
 /** Same stroke vocabulary as the header's icons; colour comes from the parent's `currentColor`. */
 export function StrokeIcon(props: { size: number; className?: string; children: ComponentChildren }): JSX.Element {

@@ -1,4 +1,4 @@
-import type { AgentMark } from "./machines-view.ts";
+import type { AgentMark } from "./fleet-view.ts";
 
 /** A relative time as printed ("6m ago", "resets in 2h") beside the instant it stands for, epoch ms. */
 export interface Moment {

@@ -10,9 +10,9 @@ import type {
   Gauge,
   GaugeIcon,
   MachineCard,
-  MachinesView,
-} from "../machines-view.ts";
-import { custodianMenu } from "../machines-view.ts";
+  FleetView,
+} from "../fleet-view.ts";
+import { custodianMenu } from "../fleet-view.ts";
 import {
   type AccountOpenAsk,
   type AccountsState,
@@ -39,19 +39,19 @@ const CHART_HEIGHT = 120;
 /** Series beyond the palette wrap around; a quota panel past five is already hard to read. */
 const PALETTE_SIZE = 5;
 
-/** The Machines title block; the app puts it in a header (the phone's fixed one, or the desk column's). */
-export function MachinesHeading(props: {
+/** The Fleet title block; the app puts it in a header (the phone's fixed one, or the desk column's). */
+export function FleetHeading(props: {
   relayLine: string;
   relayState: ConnectionState;
   /** The registry is authoritative (`RelayState.registrySettled`). */
   settled: boolean;
-  /** `MachinesView.scheduler`: who leads, or that nobody does. */
+  /** `FleetView.scheduler`: who leads, or that nobody does. */
   scheduler: string;
 }): JSX.Element {
   const { relayLine, relayState, settled, scheduler } = props;
   return (
     <div>
-      <h1 className="header-title">Machines</h1>
+      <h1 className="header-title">Fleet</h1>
       <p className="header-meta header-status">
         <RelayDot state={relayState} />
         {/* One text node: the flex gap would otherwise split the " · ". Unsettled, the scheduler is still its initial "none"; offline, it is stale. */}
@@ -67,8 +67,8 @@ export function MachinesHeading(props: {
  * split — pressure under a machine, quota under an account — one open at a
  * time, under the card it belongs to.
  */
-export function MachinesScreen(props: {
-  view: MachinesView;
+export function FleetScreen(props: {
+  view: FleetView;
   /** The archivist's own card, after the machines; null with no archivist in the registry. */
   archivist: ArchivistCard | null;
   /** The registry is authoritative (`RelayState.registrySettled`). */

@@ -147,7 +147,7 @@ describe("push-sw.js", () => {
           body: "A machine's disk is nearly full.",
           tag: "disk:dev-1",
           renotify: true,
-          data: { url: "/?screen=machines" },
+          data: { url: "/?screen=fleet" },
         },
       },
       {
@@ -156,7 +156,7 @@ describe("push-sw.js", () => {
           body: "A Claude login needs /login.",
           tag: "auth:dev-1:work",
           renotify: true,
-          data: { url: "/?screen=machines" },
+          data: { url: "/?screen=fleet" },
         },
       },
       {
@@ -165,7 +165,7 @@ describe("push-sw.js", () => {
           body: "A Claude login expires within 3 days.",
           tag: "auth:dev-1:work",
           renotify: true,
-          data: { url: "/?screen=machines" },
+          data: { url: "/?screen=fleet" },
         },
       },
       {
@@ -174,7 +174,7 @@ describe("push-sw.js", () => {
           body: "The archivist has been offline for 24 hours.",
           tag: "archivist",
           renotify: true,
-          data: { url: "/?screen=machines" },
+          data: { url: "/?screen=fleet" },
         },
       },
       {
@@ -183,7 +183,7 @@ describe("push-sw.js", () => {
           body: "A machine's custodian has failed three rounds in a row.",
           tag: "custodian:dev-1",
           renotify: true,
-          data: { url: "/?screen=machines" },
+          data: { url: "/?screen=fleet" },
         },
       },
       {
@@ -210,7 +210,7 @@ describe("push-sw.js", () => {
           body: "The archivist has been offline for 24 hours.",
           tag: "archivist",
           renotify: true,
-          data: { url: "/?screen=machines" },
+          data: { url: "/?screen=fleet" },
         },
       },
     ]);
@@ -319,14 +319,14 @@ describe("push-sw.js", () => {
     });
   });
 
-  test("a failing custodian shows one fixed text and opens the Machines screen, and a bad device id only the fallback", async () => {
+  test("a failing custodian shows one fixed text and opens the Fleet screen, and a bad device id only the fallback", async () => {
     const worker = boot();
     await worker.push(JSON.stringify({ v: 1, kind: "custodian-failing", at: 1, deviceId: "dev-1", name: "secret" }));
     expect(worker.shown.at(-1)?.options).toEqual({
       body: "A machine's custodian has failed three rounds in a row.",
       tag: "custodian:dev-1",
       renotify: true,
-      data: { url: "/?screen=machines" },
+      data: { url: "/?screen=fleet" },
     });
     await worker.push(JSON.stringify({ v: 1, kind: "custodian-failing", at: 1, deviceId: "a/b" }));
     expect(worker.shown.at(-1)?.options).toEqual({
@@ -336,7 +336,7 @@ describe("push-sw.js", () => {
     });
   });
 
-  test("a GitHub budget alert shows its resource's fixed text and opens the Machines screen; an unknown resource only the fallback", async () => {
+  test("a GitHub budget alert shows its resource's fixed text and opens the Fleet screen; an unknown resource only the fallback", async () => {
     const worker = boot();
     await worker.push(
       JSON.stringify({ v: 1, kind: "github", at: 1, resource: "core", reset: 1_763_000_000, login: "x" }),
@@ -345,14 +345,14 @@ describe("push-sw.js", () => {
       body: "GitHub's REST API budget is nearly used up.",
       tag: "github:core",
       renotify: true,
-      data: { url: "/?screen=machines" },
+      data: { url: "/?screen=fleet" },
     });
     await worker.push(JSON.stringify({ v: 1, kind: "github", at: 1, resource: "graphql", reset: 1 }));
     expect(worker.shown.at(-1)?.options).toEqual({
       body: "GitHub's GraphQL API budget is nearly used up.",
       tag: "github:graphql",
       renotify: true,
-      data: { url: "/?screen=machines" },
+      data: { url: "/?screen=fleet" },
     });
     for (const resource of ["search", "__proto__", "constructor", 7]) {
       // oxlint-disable-next-line no-await-in-loop -- one push at a time, in order
@@ -387,7 +387,7 @@ describe("push-sw.js", () => {
       body: "A Codex login needs seance codex login.",
       tag: "auth:dev-1:login.codex",
       renotify: true,
-      data: { url: "/?screen=machines" },
+      data: { url: "/?screen=fleet" },
     });
     expect(worker.shown[1]?.options).toEqual({
       body: "Something needs your attention.",
@@ -495,7 +495,7 @@ describe("push-sw.js", () => {
       "a b",
       "a:b",
       "a?b=c",
-      "a&screen=machines",
+      "a&screen=fleet",
       "ø",
       "a\n",
       "%2e%2e",
@@ -520,8 +520,8 @@ describe("push-sw.js", () => {
     const worker = boot();
     expect(await worker.click()).toEqual({ closed: true });
     expect(await worker.click({ url: `/?task=${TASK}` })).toEqual({ closed: true });
-    expect(await worker.click({ url: "/?screen=machines" })).toEqual({ closed: true });
-    expect(worker.opened).toEqual(["/", `/?task=${TASK}`, "/?screen=machines"]);
+    expect(await worker.click({ url: "/?screen=fleet" })).toEqual({ closed: true });
+    expect(worker.opened).toEqual(["/", `/?task=${TASK}`, "/?screen=fleet"]);
   });
 
   test("a click never opens a path the worker did not build: an absolute URL or another path is the root", async () => {

@@ -148,7 +148,7 @@ The adapter seam's (DESIGN.md, "Adapters"), all decided by the owner on 2026-11-
     not write is installed. Containment would have to be drilled as the custodian's was before it is claimed.
 11. **An external ref on a task in state out**, for a tool to map a task to its own object without keeping a
     map? **Decided 2026-11-17**, with `creator.*`: `Session.task.ref`, the dispatched `creator.ref` (DESIGN.md, "Task tags", `SpawnRequest.ref`).
-12. **Adapters on the Machines row** (a `MachineStatus` field)? **Decided 2026-11-17: later**; `seance adapter
+12. **Adapters on the machine card** (a `MachineStatus` field)? **Decided 2026-11-17: later**; `seance adapter
     status` and `doctor` first.
 13. **State in beyond messages** (a tool setting a label, a flag or done on a task)? **Partly settled
     2026-11-17**: an adapter may set its own `adapter.<name>.*` tags on a session (the `tag` frame), memory only, on its

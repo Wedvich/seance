@@ -2,10 +2,11 @@ import { isTaskId } from "@seance/shared";
 import type { Store } from "./store.ts";
 
 /** Where a notification sends the app: the paths push-sw.js builds, nothing else. */
-export type DeepLink = { readonly to: "task"; readonly taskId: string } | { readonly to: "machines" };
+export type DeepLink = { readonly to: "task"; readonly taskId: string } | { readonly to: "fleet" };
 
 /**
- * Reads a `?task=<id>` or `?screen=machines` query. The id passes `isTaskId` or the link
+ * Reads a `?task=<id>` or `?screen=fleet` query (`machines`, the screen's old name, still opens it: a
+ * notification shown, or a service worker installed, before the rename builds that). The id passes `isTaskId` or the link
  * is nothing: it ends up in an element id lookup and a store field, and a query string is
  * whatever the opener typed.
  */
@@ -13,7 +14,8 @@ export function parseDeepLink(search: string): DeepLink | null {
   const params = new URLSearchParams(search);
   const taskId = params.get("task");
   if (taskId !== null) return isTaskId(taskId) ? { to: "task", taskId } : null;
-  return params.get("screen") === "machines" ? { to: "machines" } : null;
+  const screen = params.get("screen");
+  return screen === "fleet" || screen === "machines" ? { to: "fleet" } : null;
 }
 
 /** Same rule for a path the worker posts to a running app: only the app's own root, with a link query. */
@@ -24,8 +26,8 @@ export function parseOpenMessage(data: unknown): DeepLink | null {
 }
 
 export function openDeepLink(store: Store, link: DeepLink): void {
-  if (link.to === "machines") {
-    store.openMachines();
+  if (link.to === "fleet") {
+    store.openFleet();
     return;
   }
   store.focusTask(link.taskId);

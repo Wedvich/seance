@@ -19,7 +19,7 @@ import { deregisterMachine } from "../daemon/src/deregister.ts";
 import { exec } from "../daemon/src/exec.ts";
 import { pollUntil } from "../daemon/test/fixtures.ts";
 import { connectApp } from "../relay/test/harness.ts";
-import { deriveMachines } from "../pwa/src/machines-view.ts";
+import { deriveFleet } from "../pwa/src/fleet-view.ts";
 import { plain } from "../pwa/src/timed.ts";
 import type { AppState } from "../pwa/src/view.ts";
 import { E2E_ACCOUNT_ID, killWindow, listWindows, ownMachine, startApp, type Stack } from "./harness.ts";
@@ -152,7 +152,7 @@ describe("daemon ↔ relay ↔ app", () => {
       expect(status.mem).toBeLessThanOrEqual(100);
       expect(status.sess?.length).toBeGreaterThan(0);
       // The machines screen renders pressure and the exclave rows from that push alone.
-      const card = deriveMachines(state.relay.machines, Date.now(), state.relay.scheduler).cards.find(
+      const card = deriveFleet(state.relay.machines, Date.now(), state.relay.scheduler).cards.find(
         (c) => c.deviceId === stack.deviceId,
       );
       expect(card?.gauges.map((gauge) => gauge.label)).toContain("Memory");
@@ -193,7 +193,7 @@ describe("daemon ↔ relay ↔ app", () => {
       expect(machine.status?.quota).toBeDefined();
       expect(liveStatus(machine)).toBeUndefined();
       expect(newestQuotaByAccount(asleep.relay.machines).get(E2E_ACCOUNT_ID)?.deviceId).toBe(stack.deviceId);
-      const view = deriveMachines(asleep.relay.machines, Date.now(), asleep.relay.scheduler);
+      const view = deriveFleet(asleep.relay.machines, Date.now(), asleep.relay.scheduler);
       expect(view.cards.find((c) => c.deviceId === stack.deviceId)?.gauges).toEqual([]);
       const account = view.accounts.find((a) => a.accountId === E2E_ACCOUNT_ID);
       expect(plain(account?.observed ?? [])).toEndWith("on TestMac, asleep");
@@ -508,7 +508,7 @@ describe("two daemons ↔ relay ↔ app", () => {
       }
       expect(ownMachine(state, second.deviceId)?.exclaves?.map((exclave) => exclave.id)).toEqual(["default", "work"]);
 
-      const view = deriveMachines(state.relay.machines, Date.now(), state.relay.scheduler);
+      const view = deriveFleet(state.relay.machines, Date.now(), state.relay.scheduler);
       for (const id of ids) {
         const card = view.cards.find((c) => c.deviceId === id);
         expect(card?.gauges.map((gauge) => gauge.label)).toContain("Memory");

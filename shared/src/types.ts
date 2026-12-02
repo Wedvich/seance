@@ -1146,7 +1146,7 @@ export interface UpdateAvailable {
  * no exclaves, so `parseMachineInfo` refuses it. A client built before the
  * relay flagged the seat opens the blob, fails that parse and counts the entry
  * `skewed` — "update" — rather than a machine to spawn on. A client with the
- * flag reads it as `ArchivistInfo` (the Machines screen's card). `name`,
+ * flag reads it as `ArchivistInfo` (the Fleet screen's card). `name`,
  * `platform` and `source` are display only.
  */
 export interface ArchivistInfo {
@@ -1292,10 +1292,10 @@ export interface MachineInfo {
  * reply, and the leader checks the target for it before forwarding one.
  * `custodian`: as a daemon, holds a custodian seat (docs/custodian.md) — its config carries `custodian`.
  * Configured, not checked: a host that fails the sandbox or agent checks runs no round and still advertises it
- * (its `MachineStatus.cu` then says `failing`). The Machines card shows its Custodian row only for a machine that
+ * (its `MachineStatus.cu` then says `failing`). The machine card shows its Custodian row only for a machine that
  * advertises it; a daemon advertises it only while its seat is enabled (`seatEnabled`). It also means the daemon
  * answers the `custodian` app op (round now, pause, resume): no daemon advertised it before the op existed, since
- * rounds were held (`ROUNDS_LIVE`) on every build before custodian 4b, so the one bit gates the Machines card's menu too.
+ * rounds were held (`ROUNDS_LIVE`) on every build before custodian 4b, so the one bit gates the machine card's menu too.
  * `watches`: as a leader, takes `watch-set`, reads watched PRs and runs in its PR poller and sends `watch-event`; as a
  * daemon, keeps its sessions' watch table (the local `watch` frame, `watch-set`) and places a note for each
  * `watch-event`. A leader sends `watch-event` only to a device advertising it, and a daemon sends
@@ -1563,7 +1563,7 @@ export interface MachineStatus {
    */
   readonly dr?: number;
   /**
-   * The custodian seat's view (docs/custodian.md; DESIGN.md, "The custodian's status and the Machines row"):
+   * The custodian seat's view (docs/custodian.md; DESIGN.md, "The custodian's status and the machine card"):
    * display-only, never trimmed by `fitStatus`, absent from a daemon with no seat. Not `QuotaObservation.cu`
    * (credits). `e` is the last round's end, unix **seconds** like `at`. `n` is the last round's closed, nudged and
    * flagged counts, each capped at 999. `rc` is the running round's Remote Control id: present only while `s` is
@@ -1927,7 +1927,7 @@ export type ArchiveTasksReply = ArchiveTasksResponse | ArchiveTasksError;
  */
 /**
  * Disk floor, MiB free (`MachineStatus.free`): under it the scheduler filters a
- * machine out `disk_low`. Shared so the Machines screen's Disk gauge turns red
+ * machine out `disk_low`. Shared so the Fleet screen's Disk gauge turns red
  * exactly where routing stops.
  */
 export const MIN_FREE_MIB = 1024;
@@ -2211,7 +2211,7 @@ export type AvailabilityResponse =
   | { readonly ok: true; readonly closed: number | null }
   | { readonly ok: false; readonly code: AvailabilityErrorCode; readonly message: string };
 
-/** What the Machines card's menu asks of a machine's custodian seat (`custodian` op, docs/custodian.md C45). */
+/** What the machine card's menu asks of a machine's custodian seat (`custodian` op, docs/custodian.md C45). */
 export const CUSTODIAN_ACTS = ["round", "pause", "resume"] as const;
 export type CustodianAct = (typeof CUSTODIAN_ACTS)[number];
 

@@ -659,7 +659,7 @@ export async function startDaemon(opts: RunOpts = {}): Promise<DaemonHandle> {
   };
   // The op's acts one at a time in this process. The shell's verbs are another process and are not serialised with
   // these: each write is one whole-file atomic rename of a file that holds only the pause, so the later owner act wins
-  // (DESIGN.md, "The custodian's status and the Machines row").
+  // (DESIGN.md, "The custodian's status and the machine card").
   let acting: Promise<unknown> = Promise.resolve();
   const custodian: CustodianControl = {
     act: (request, audit) => {

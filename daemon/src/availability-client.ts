@@ -32,7 +32,7 @@ import { RESTART_GRACE_MS } from "./local-client.ts";
  */
 
 const KEYLESS_TEXT =
-  "not sent — closing or opening a machine needs this machine's key, which is service-delivered here; use the PWA's Machines screen, or seanced on a machine whose key is readable";
+  "not sent — closing or opening a machine needs this machine's key, which is service-delivered here; use the PWA's Fleet screen, or seanced on a machine whose key is readable";
 
 const OLD_LEADER_TEXT =
   "not closed — the scheduler's leader predates closing machines, and would fail tasks sent here instead of routing them elsewhere; update seanced on the leader's machine";
@@ -58,7 +58,7 @@ const done = (text: string, closed?: AvailabilityOutcome["closed"]): Availabilit
 const failed = (text: string): AvailabilityOutcome => ({ ok: false, text });
 
 const KEYLESS_ACCOUNT_TEXT =
-  "not sent — closing or opening an account needs this machine's key, which is service-delivered here; use the PWA's Machines screen, or seanced on a machine whose key is readable";
+  "not sent — closing or opening an account needs this machine's key, which is service-delivered here; use the PWA's Fleet screen, or seanced on a machine whose key is readable";
 
 /**
  * Closes an account to new scheduled work, or reopens it: an account hold until resumed at the leader (`pause`), or

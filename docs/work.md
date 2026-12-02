@@ -2,7 +2,7 @@
 
 **Status: built and folded into DESIGN.md (Order steps 1 to 3, all 2026-11-24).** The owner's brief (2026-11-23): the
 session list, then the task queue, also lists sessions that are not tasks. This is the place #567 left open when it took
-the session list off the Machines card "until its place is decided" (DESIGN.md, "Tags and session identity", "The PWA's
+the session list off the machine card "until its place is decided" (DESIGN.md, "Tags and session identity", "The PWA's
 per-namespace view"). Step 3 renamed the screen from Queue to Work. Every built choice, its rejected alternatives and its
 threat model are recorded in DESIGN.md (index below); what stays here is the owner's decisions.
 

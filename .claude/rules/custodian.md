@@ -3,13 +3,13 @@ paths:
   - "daemon/src/custodian-*.ts"
   - "daemon/src/{seat-record,pane-activity,pane-activity-store,pane-holds,despawn,sessions,reap,reap-git,commands,status}.ts"
   - "daemon/test/custodian-*.ts"
-  - "pwa/src/machines-view.ts"
+  - "pwa/src/fleet-view.ts"
 ---
 
 # The custodian
 
 Requirements, not observations. DESIGN.md's "The custodian's seat", "The custodian frame kind" and "The
-custodian's status and the Machines row" are the record and defer here for the rule; docs/custodian.md
+custodian's status and the machine card" are the record and defer here for the rule; docs/custodian.md
 indexes C1–C49. CLAUDE.md's recurring rules (peer-pid binding, data-channel stdouts, the owner's sealed
 act, no text in logs, a new act is a threat-model change) hold throughout.
 

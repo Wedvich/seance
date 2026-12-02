@@ -73,7 +73,7 @@ if (key === null || token === null) {
   // No base on an install saved before account records: it works, without aliases, until the PSK is re-entered.
   // A derivation that throws degrades the same way: naming is an extra, and must not take the app down.
   const accountKey = base === null ? null : await deriveAccountKey(base).catch(() => null);
-  // Only the Machines screen folds the fleet quota record; it is polled because the relay nudges apps for no `quota:` write.
+  // Only the Fleet screen folds the fleet quota record; it is polled because the relay nudges apps for no `quota:` write.
   const client = new RelayClient({
     url: readRelayUrl(),
     token,

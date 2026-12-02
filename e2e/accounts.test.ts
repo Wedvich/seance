@@ -9,7 +9,7 @@ import {
 } from "@seance/shared";
 import { pollUntil } from "../daemon/test/fixtures.ts";
 import { connectApp, type Client } from "../relay/test/harness.ts";
-import { deriveMachines } from "../pwa/src/machines-view.ts";
+import { deriveFleet } from "../pwa/src/fleet-view.ts";
 import type { AppState } from "../pwa/src/view.ts";
 import { E2E_ACCOUNT_ID, startApp, type AppHandle, type Stack } from "./harness.ts";
 import { startSuite, type Suite } from "./suite.ts";
@@ -48,9 +48,9 @@ async function rawGet(raw: Client, key: string): Promise<{ version: number; env:
   return answer.record === null ? null : { version: answer.record.version, env: answer.record.env };
 }
 
-/** The account's card as the Machines screen would draw it, aliases included. */
-function cardOf(state: AppState): ReturnType<typeof deriveMachines>["accounts"][number] | undefined {
-  return deriveMachines(state.relay.machines, Date.now(), state.relay.scheduler, state.accounts.aliases).accounts.find(
+/** The account's card as the Fleet screen would draw it, aliases included. */
+function cardOf(state: AppState): ReturnType<typeof deriveFleet>["accounts"][number] | undefined {
+  return deriveFleet(state.relay.machines, Date.now(), state.relay.scheduler, state.accounts.aliases).accounts.find(
     (account) => account.accountId === E2E_ACCOUNT_ID,
   );
 }

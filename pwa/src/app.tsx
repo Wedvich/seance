@@ -1,7 +1,7 @@
 import type { ComponentChildren, JSX } from "preact";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { HeaderMenu } from "./components/header-menu.tsx";
-import { MachinesHeading, MachinesScreen } from "./components/machines.tsx";
+import { FleetHeading, FleetScreen } from "./components/fleet.tsx";
 import { QueueHeading, QueueScreen, type OlderActions } from "./components/queue.tsx";
 import { RelaySettings } from "./components/relay-dot.tsx";
 import { Settings } from "./components/settings.tsx";
@@ -9,13 +9,7 @@ import { PromptHeading, SpawnScreen, type SpawnActions } from "./components/spaw
 import { VerdictView } from "./components/verdict.tsx";
 import type { PushClient } from "./push.ts";
 import { readRelayUrl } from "./relay/keys.ts";
-import {
-  deriveArchivist,
-  deriveCloseSheet,
-  deriveDrainSheet,
-  deriveMachines,
-  type DrainInputs,
-} from "./machines-view.ts";
+import { deriveArchivist, deriveCloseSheet, deriveDrainSheet, deriveFleet, type DrainInputs } from "./fleet-view.ts";
 import { deriveOlder } from "./older-view.ts";
 import { archiveCharts } from "./state.ts";
 import { deriveAfterSheet, deriveQueue } from "./queue-view.ts";
@@ -160,8 +154,8 @@ export function App(props: { store: Store; push: PushClient }): JSX.Element {
     sessions: state.sessions,
     idle: state.queueView?.kind === "ok" ? state.queueView.idle.map((ref) => ref.taskId) : [],
   });
-  const machines = (): Pane => {
-    const machinesView = deriveMachines(
+  const fleet = (): Pane => {
+    const fleetView = deriveFleet(
       state.relay.machines,
       now,
       state.relay.scheduler,
@@ -174,16 +168,16 @@ export function App(props: { store: Store; push: PushClient }): JSX.Element {
     );
     return {
       heading: (
-        <MachinesHeading
+        <FleetHeading
           relayLine={view.relayLine}
           relayState={view.relayState}
           settled={state.relay.registrySettled}
-          scheduler={machinesView.scheduler}
+          scheduler={fleetView.scheduler}
         />
       ),
       body: (
-        <MachinesScreen
-          view={machinesView}
+        <FleetScreen
+          view={fleetView}
           archivist={deriveArchivist(state.relay.archivist, state.archiveStatus, now)}
           settled={state.relay.registrySettled}
           history={state.history}
@@ -214,11 +208,11 @@ export function App(props: { store: Store; push: PushClient }): JSX.Element {
     };
   };
 
-  // Settings stays a layer, a dialog over the columns; queue and machines no
+  // Settings stays a layer, a dialog over the columns; queue and fleet no
   // longer need to be one.
   if (wide) {
     const form = prompt();
-    const fleet = machines();
+    const fleetPane = fleet();
     const tasks = queue();
     return (
       <div className="desk">
@@ -226,9 +220,9 @@ export function App(props: { store: Store; push: PushClient }): JSX.Element {
           {form.heading !== null && <header className="header">{form.heading}</header>}
           {form.body}
         </main>
-        <main key="machines" className="screen desk-col">
-          <header className="header">{fleet.heading}</header>
-          {fleet.body}
+        <main key="fleet" className="screen desk-col">
+          <header className="header">{fleetPane.heading}</header>
+          {fleetPane.body}
         </main>
         <main key="queue" className="screen desk-col">
           <header className="header">
@@ -250,7 +244,7 @@ export function App(props: { store: Store; push: PushClient }): JSX.Element {
   // Only the current screen's body renders: a view transition's old screen is a
   // snapshot. Under Settings the page is hidden rather than unmounted, so the
   // push captures it giving way and closing Settings finds it as it was.
-  const pane = screen === "queue" ? queue() : screen === "machines" ? machines() : prompt();
+  const pane = screen === "queue" ? queue() : screen === "fleet" ? fleet() : prompt();
   return (
     <div className="stage">
       <main className="screen stage-panel screen-base-host" hidden={settingsOpen}>
@@ -266,7 +260,7 @@ export function App(props: { store: Store; push: PushClient }): JSX.Element {
                 queueAttention={view.queueAttention}
                 onPrompt={() => store.showPrompt()}
                 onQueue={() => store.openQueue()}
-                onMachines={() => store.openMachines()}
+                onFleet={() => store.openFleet()}
                 onSettings={actions.openSettings}
               />
             </div>

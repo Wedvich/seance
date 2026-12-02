@@ -1,7 +1,7 @@
 import { displayLine, FLEET_LIMIT_MAX, TAG_VALUE_MAX, TASK_REQUEST_LIMITS } from "@seance/shared";
 import type { ComponentChildren, JSX } from "preact";
 import { useCallback, useEffect, useId, useRef, useState } from "preact/hooks";
-import type { SessionRow, SessionTagGroup } from "../machines-view.ts";
+import type { SessionRow, SessionTagGroup } from "../fleet-view.ts";
 import {
   ASLEEP_SECTION,
   armKey,
@@ -237,7 +237,7 @@ export function QueueScreen(props: {
   /**
    * The focus was acted on: the store forgets it. Only here, never on unmount: a callback that is a new
    * closure each render would make an unmount effect run on every re-render and drop a focus whose row
-   * is not listed yet. The store drops it when the screen closes (`#closeTopLayer`, or a switch to Machines).
+   * is not listed yet. The store drops it when the screen closes (`#closeTopLayer`, or a switch to Fleet).
    */
   onFocused: () => void;
   onCancel: (taskId: string) => void;
@@ -271,7 +271,7 @@ export function QueueScreen(props: {
   const [armed, setArmed] = useState<string | null>(null);
   // The row whose close is out: its Close greys until the daemon answers.
   const [closing, setClosing] = useState<string | null>(null);
-  // The open session rename: a dialog local to this screen, as the Machines card's was.
+  // The open session rename: a dialog local to this screen, as the machine card's was.
   const [sessionRename, setSessionRename] = useState<{
     readonly row: SessionQueueRow;
     readonly rename: NonNullable<SessionRow["rename"]>;

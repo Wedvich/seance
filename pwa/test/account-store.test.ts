@@ -604,7 +604,7 @@ describe("the rename dialog", () => {
     fake = fakeHistory();
     const double = startDouble();
     const store = await openListed(double);
-    store.openMachines();
+    store.openFleet();
     store.openAccountRename(ACCOUNT);
     expect(store.getState().accounts.renaming).toBe(ACCOUNT);
     expect(fake.entries()).toMatchObject([null, { depth: 1 }, { depth: 2 }]);
@@ -614,7 +614,7 @@ describe("the rename dialog", () => {
     store.dismissLayer();
     fake.settle(store);
     expect(store.getState().accounts).toMatchObject({ renaming: null, notice: null });
-    expect(store.getState().machines).toBe(true);
+    expect(store.getState().fleet).toBe(true);
   });
 
   test("closes when its name lands, and stays open on a refusal", async () => {
@@ -659,13 +659,13 @@ describe("the rename dialog", () => {
     fake = fakeHistory();
     const double = startDouble();
     const store = await openListed(double);
-    store.openMachines();
+    store.openFleet();
     store.openAccountRename(ACCOUNT);
     store.closeAccountRename();
     store.closeAccountRename();
     fake.settle(store);
     expect(fake.index()).toBe(1);
-    expect(store.getState()).toMatchObject({ machines: true, accounts: { renaming: null } });
+    expect(store.getState()).toMatchObject({ fleet: true, accounts: { renaming: null } });
 
     const release = gatePuts(double);
     store.openAccountRename(ACCOUNT);
@@ -676,7 +676,7 @@ describe("the rename dialog", () => {
     expect(await saving).toBe(true);
     fake.settle(store);
     expect(fake.index()).toBe(1);
-    expect(store.getState().machines).toBe(true);
+    expect(store.getState().fleet).toBe(true);
   });
 
   test("refuses a second account's save while one is in flight, and sends nothing", async () => {
@@ -719,7 +719,7 @@ describe("the rename dialog", () => {
     fake = fakeHistory();
     const double = startDouble();
     const store = await openListed(double);
-    store.openMachines();
+    store.openFleet();
     store.openAccountRename(ACCOUNT);
     const release = gatePuts(double);
     const saving = store.renameAccount(ACCOUNT, "home");
@@ -731,7 +731,7 @@ describe("the rename dialog", () => {
 
     expect(await saving).toBe(true);
     fake.settle(store);
-    expect(store.getState()).toMatchObject({ machines: true, accounts: { renaming: null } });
+    expect(store.getState()).toMatchObject({ fleet: true, accounts: { renaming: null } });
     expect(fake.index()).toBe(1);
   });
 });

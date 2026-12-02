@@ -23,11 +23,11 @@ import {
   deriveCloseSheet,
   deriveDrainSheet,
   custodianMenu,
-  deriveMachines,
+  deriveFleet,
   sessionRowId,
   type CustodianRow,
   type DrainInputs,
-} from "../src/machines-view.ts";
+} from "../src/fleet-view.ts";
 import { plain } from "../src/timed.ts";
 import { knownAccounts } from "@seance/shared";
 import { archiveCharts } from "../src/state.ts";
@@ -61,7 +61,7 @@ describe("the Open for work switch", () => {
   const ready: SchedulerAvailability = { kind: "ready", deviceId: "lead", term: 1 };
   const closedStatus: MachineStatus = { at: S - 5, scan: 1, cl: NOW - 60_000 };
   const cardOf = (m: Machine, scheduler: SchedulerAvailability, others: readonly Machine[] = []) =>
-    deriveMachines([m, ...others], NOW, scheduler).cards[0];
+    deriveFleet([m, ...others], NOW, scheduler).cards[0];
 
   test("none without close; on only when the verified leader drains; off while closed, whatever the leader", () => {
     expect(cardOf(machine({ capabilities: [] }), ready, [leader])?.openSwitch).toBeNull();
@@ -69,7 +69,7 @@ describe("the Open for work switch", () => {
     expect(cardOf(closable, ready, [leader])).toMatchObject({ closed: false, openSwitch: "on" });
     expect(cardOf(closable, NO_LEADER, [leader])?.openSwitch).toBeNull();
     // Socket down: the last scheduler state is stale, and the store would refuse the close.
-    expect(deriveMachines([closable, leader], NOW, ready, {}, [], undefined, false).cards[0]?.openSwitch).toBeNull();
+    expect(deriveFleet([closable, leader], NOW, ready, {}, [], undefined, false).cards[0]?.openSwitch).toBeNull();
     expect(cardOf(closable, ready, [{ ...leader, capabilities: [] }])?.openSwitch).toBeNull();
     const closed = machine({ capabilities: [CAPABILITIES.close], status: closedStatus });
     expect(cardOf(closed, NO_LEADER)).toMatchObject({ closed: true, openSwitch: "off" });
@@ -80,7 +80,7 @@ describe("the Open for work switch", () => {
 describe("an account's Open for work switch", () => {
   const ready: SchedulerAvailability = { kind: "ready", deviceId: "dev-1", term: 1 };
   const accountOf = (holds: readonly PauseHold[] | null, scheduler: SchedulerAvailability = ready, relayOpen = true) =>
-    deriveMachines([machine()], NOW, scheduler, {}, [], undefined, relayOpen, undefined, holds).accounts[0];
+    deriveFleet([machine()], NOW, scheduler, {}, [], undefined, relayOpen, undefined, holds).accounts[0];
 
   test("offered only with the holds read, the relay open and a verified leader", () => {
     expect(accountOf([])).toMatchObject({ openSwitch: "on", hold: null });
@@ -141,7 +141,7 @@ describe("the drain row and the close sheet", () => {
     sessions: { "dev-1": { sessions: [pane("t1"), pane("t2"), pane()] } },
     ...fields,
   });
-  const draw = (drains: DrainInputs) => deriveMachines([closed], NOW, ready, {}, [], undefined, true, drains).cards[0];
+  const draw = (drains: DrainInputs) => deriveFleet([closed], NOW, ready, {}, [], undefined, true, drains).cards[0];
 
   test("a closed machine's row says what is moving and lists what is stuck", () => {
     expect(draw(inputs())?.drain).toEqual({
@@ -181,7 +181,7 @@ describe("the drain row and the close sheet", () => {
     expect(draw(inputs({ passes: false }))?.drain).toBeNull();
     expect(draw(inputs({ tasks: null }))?.drain).toBeNull();
     const open = machine({ capabilities: [CAPABILITIES.close] });
-    expect(deriveMachines([open], NOW, ready, {}, [], undefined, true, inputs()).cards[0]?.drain).toBeNull();
+    expect(deriveFleet([open], NOW, ready, {}, [], undefined, true, inputs()).cards[0]?.drain).toBeNull();
   });
 
   test("an unanswered sessions read reads as unknown, and an empty one as empty", () => {
@@ -320,7 +320,7 @@ describe("the soft close", () => {
     idle,
   });
   const cardOf = (m: Machine, others: readonly Machine[] = [leader], drains?: DrainInputs) =>
-    deriveMachines([m, ...others], NOW, ready, {}, [], undefined, true, drains).cards[0];
+    deriveFleet([m, ...others], NOW, ready, {}, [], undefined, true, drains).cards[0];
 
   test("Close is soft only where the machine and the verified leader both advertise softClose", () => {
     expect(cardOf(machine({ capabilities: SOFT }))?.softClose).toBe(true);
@@ -328,7 +328,7 @@ describe("the soft close", () => {
     const oldLeader = { ...leader, capabilities: [CAPABILITIES.drain, CAPABILITIES.drainPass] };
     expect(cardOf(machine({ capabilities: SOFT }), [oldLeader])?.softClose).toBe(false);
     // A leader that only claims it, unverified, offers nothing soft.
-    const unverified = deriveMachines([machine({ capabilities: SOFT }), leader], NOW, {
+    const unverified = deriveFleet([machine({ capabilities: SOFT }), leader], NOW, {
       kind: "unverified",
       deviceId: "lead",
       term: 1,
@@ -374,7 +374,7 @@ describe("the soft close", () => {
     expect(at({})).toEqual([]);
     // No close can be sent without a verified drain leader.
     const closed = machine({ capabilities: SOFT, status: { at: S - 5, scan: 1, cl: CL } });
-    expect(deriveMachines([closed], NOW, NO_LEADER).cards[0]?.drainActions).toEqual([]);
+    expect(deriveFleet([closed], NOW, NO_LEADER).cards[0]?.drainActions).toEqual([]);
   });
 
   test("the Drain sheet says what the drain will do with what still runs there", () => {
@@ -386,10 +386,10 @@ describe("the soft close", () => {
   });
 });
 
-describe("deriveMachines", () => {
+describe("deriveFleet", () => {
   test("a daemon that predates exclaves still renders, marked as such", () => {
     const { exclaves: _, ...old } = machine();
-    const [card] = deriveMachines([old], NOW, NO_LEADER).cards;
+    const [card] = deriveFleet([old], NOW, NO_LEADER).cards;
     expect(card?.name).toBe("mac");
     expect(card?.note).toContain("predates exclaves");
     expect(card?.signIns).toEqual([]);
@@ -397,7 +397,7 @@ describe("deriveMachines", () => {
 
   test("load and disk render from the status alone, indexed sessions land on their exclave", () => {
     const status = { at: S - 10, scan: 1, cpu: 95, mem: 80, disk: 99, free: 10, sess: [2] };
-    const [card] = deriveMachines([machine({ status })], NOW, NO_LEADER).cards;
+    const [card] = deriveFleet([machine({ status })], NOW, NO_LEADER).cards;
     expect(card?.gauges.map((gauge) => [gauge.label, gauge.level])).toEqual([
       ["CPU", "err"],
       ["Memory", "warn"],
@@ -415,7 +415,7 @@ describe("deriveMachines", () => {
         status: { at: S - 10, scan: 1, ...auth },
       });
     const rows = (m: Machine) =>
-      deriveMachines([m], NOW, NO_LEADER).cards[0]?.signIns.map((row) =>
+      deriveFleet([m], NOW, NO_LEADER).cards[0]?.signIns.map((row) =>
         row.auth === null ? null : { text: plain(row.auth.text), level: row.auth.level },
       );
     const at = (ms: number): number => Math.round((NOW + ms) / 1000);
@@ -436,7 +436,7 @@ describe("deriveMachines", () => {
       expect(rows(withAuth({ ae: [[1, at(-5_000)]] }))?.[1]).toEqual({ text: "needs /login", level: "err" });
       expect(rows(withAuth({ ae: [[1, at(AUTH_EXPIRING_MS)]] }))?.[1]?.text).toBe("login expires in 3d");
       // The time keeps its instant, for the hover's timestamp.
-      const expiring = deriveMachines([withAuth({ ae: [[1, at(5 * HOUR)]] })], NOW, NO_LEADER).cards[0]?.signIns[1];
+      const expiring = deriveFleet([withAuth({ ae: [[1, at(5 * HOUR)]] })], NOW, NO_LEADER).cards[0]?.signIns[1];
       expect(expiring?.auth?.text).toEqual(["login expires ", { text: "in 5h", at: at(5 * HOUR) * 1000 }]);
     });
 
@@ -464,7 +464,7 @@ describe("deriveMachines", () => {
         ],
         status: { at: S - 10, scan: 1, ...status },
       });
-    const rows = (m: Machine) => deriveMachines([m], NOW, NO_LEADER).cards[0]?.signIns.map((row) => row.probes);
+    const rows = (m: Machine) => deriveFleet([m], NOW, NO_LEADER).cards[0]?.signIns.map((row) => row.probes);
 
     test("a failing probe names its traits per exclave, singular or plural; unchecked and healthy say nothing", () => {
       expect(
@@ -492,7 +492,7 @@ describe("deriveMachines", () => {
   // The scheduler's floor is free space, not percent: a small LXC root can be out of routing at 80%.
   test("disk reads red under the scheduler's free-space floor whatever its percent, and is absent with no reading", () => {
     const gauges = (status: MachineStatus): [string, string][] =>
-      (deriveMachines([machine({ status })], NOW, NO_LEADER).cards[0]?.gauges ?? []).map((gauge) => [
+      (deriveFleet([machine({ status })], NOW, NO_LEADER).cards[0]?.gauges ?? []).map((gauge) => [
         gauge.label,
         gauge.level,
       ]);
@@ -522,7 +522,7 @@ describe("deriveMachines", () => {
       sess: [2],
       quota: [{ x: 0, h: 7, s: "cache" as const, at: S - 18 * 60 }],
     };
-    const { cards, accounts } = deriveMachines(
+    const { cards, accounts } = deriveFleet(
       [machine({ connected: false, lastSeen: NOW - 17 * 60_000, status })],
       NOW,
       NO_LEADER,
@@ -533,11 +533,7 @@ describe("deriveMachines", () => {
     expect(accounts[0]?.bars.map((bar) => bar.pct)).toEqual([7]);
     expect(plain(accounts[0]?.observed ?? [])).toEndWith("18m ago on mac, asleep");
     // A socket the relay still listed when it slept: lastSeen is the register's, days old; the beat is the sleep.
-    const listed = deriveMachines(
-      [machine({ connected: false, lastSeen: NOW - 3 * 86_400_000, status })],
-      NOW,
-      NO_LEADER,
-    );
+    const listed = deriveFleet([machine({ connected: false, lastSeen: NOW - 3 * 86_400_000, status })], NOW, NO_LEADER);
     expect(plain(listed.cards[0]?.meta ?? [])).toBe("asleep · last seen 17m ago");
   });
 
@@ -554,7 +550,7 @@ describe("deriveMachines", () => {
       exclaves: [exclave("work", ACCOUNT)],
       status: { at: S, scan: 1, quota: [{ x: 0, h: 50, s: "cache", at: S - 60 }] },
     });
-    const { accounts } = deriveMachines([older, newer], NOW, NO_LEADER);
+    const { accounts } = deriveFleet([older, newer], NOW, NO_LEADER);
     expect(accounts).toHaveLength(1);
     expect(accounts[0]?.title).toBe("default · work");
     expect(accounts[0]?.bars.map((bar) => bar.pct)).toEqual([50]);
@@ -565,10 +561,10 @@ describe("deriveMachines", () => {
   test("a reading only the fleet quota record holds shows bars, observed on a machine no longer listed", () => {
     const unobserved = machine({ status: { at: S, scan: 1 } });
     const fleet = [{ accountId: ACCOUNT, observer: "retired", reading: { h: 40, s: "cache", at: S - 120 } }] as const;
-    const { accounts } = deriveMachines([unobserved], NOW, NO_LEADER, {}, fleet);
+    const { accounts } = deriveFleet([unobserved], NOW, NO_LEADER, {}, fleet);
     expect(accounts[0]?.bars.map((bar) => bar.pct)).toEqual([40]);
     expect(plain(accounts[0]?.observed ?? [])).toBe("cache · 2m ago on a machine no longer listed");
-    expect(plain(deriveMachines([unobserved], NOW, NO_LEADER).accounts[0]?.observed ?? [])).toStartWith(
+    expect(plain(deriveFleet([unobserved], NOW, NO_LEADER).accounts[0]?.observed ?? [])).toStartWith(
       "No quota seen yet",
     );
   });
@@ -586,7 +582,7 @@ describe("deriveMachines", () => {
       name: "c",
       exclaves: [{ ...exclave("default", ACCOUNT), email: "me@example.com" }],
     });
-    const { cards, accounts } = deriveMachines([first, old, named], NOW, NO_LEADER);
+    const { cards, accounts } = deriveFleet([first, old, named], NOW, NO_LEADER);
     expect(accounts.map((account) => account.detail)).toEqual(["me@example.com · on a, b, c", "acct acct-bbb · on a"]);
     expect(cards[2]?.signIns[0]?.account).toBe("me@example.com");
     expect(cards[0]?.signIns[0]?.account).toBe("me@example.com");
@@ -602,7 +598,7 @@ describe("deriveMachines", () => {
       ],
     });
     const aliases = { [ACCOUNT]: "personal", "org-2:acct-bbbbbbbb-2222": "client" };
-    const { cards, accounts } = deriveMachines([named], NOW, NO_LEADER, aliases);
+    const { cards, accounts } = deriveFleet([named], NOW, NO_LEADER, aliases);
     expect(accounts.map((account) => [account.alias, account.title, account.detail])).toEqual([
       ["personal", "personal", "default · me@example.com · on a"],
       ["client", "client", "work · acct acct-bbb · on a"],
@@ -619,7 +615,7 @@ describe("deriveMachines", () => {
       accountDisplayName(knownAccounts([named]), "org-3:unseen-account", { "org-3:unseen-account": "ghost" }),
     ).toBe("ghost");
 
-    const cleared = deriveMachines([named], NOW, NO_LEADER, {});
+    const cleared = deriveFleet([named], NOW, NO_LEADER, {});
     expect(cleared.accounts.map((account) => [account.alias, account.title, account.detail])).toEqual([
       [null, "default", "me@example.com · on a"],
       [null, "work", "acct acct-bbb · on a"],
@@ -635,12 +631,12 @@ describe("deriveMachines", () => {
       exclaves: [exclave("default", ACCOUNT), exclave("work", "org-2:acct-bbbbbbbb-2222")],
     });
     const same = { [ACCOUNT]: "Martin", "org-2:acct-bbbbbbbb-2222": "Martin" };
-    expect(deriveMachines([both], NOW, NO_LEADER, same).accounts.map((account) => account.title)).toEqual([
+    expect(deriveFleet([both], NOW, NO_LEADER, same).accounts.map((account) => account.title)).toEqual([
       "Martin (default)",
       "Martin (work)",
     ]);
     const one = { [ACCOUNT]: "Martin", "org-2:acct-bbbbbbbb-2222": "Other" };
-    expect(deriveMachines([both], NOW, NO_LEADER, one).accounts.map((account) => account.title)).toEqual([
+    expect(deriveFleet([both], NOW, NO_LEADER, one).accounts.map((account) => account.title)).toEqual([
       "Martin",
       "Other",
     ]);
@@ -650,12 +646,12 @@ describe("deriveMachines", () => {
     const first = machine({ deviceId: "a", name: "a", exclaves: [exclave("default", ACCOUNT)] });
     const second = machine({ deviceId: "b", name: "b", exclaves: [exclave("default", "org-2:acct-bbbbbbbb-2222")] });
     const same = { [ACCOUNT]: "Martin", "org-2:acct-bbbbbbbb-2222": "Martin" };
-    expect(deriveMachines([first, second], NOW, NO_LEADER, same).accounts.map((account) => account.title)).toEqual([
+    expect(deriveFleet([first, second], NOW, NO_LEADER, same).accounts.map((account) => account.title)).toEqual([
       "Martin (default on a)",
       "Martin (default on b)",
     ]);
     const clash = { [ACCOUNT]: "default" };
-    const titles = deriveMachines([first, second], NOW, NO_LEADER, clash).accounts.map((account) => account.title);
+    const titles = deriveFleet([first, second], NOW, NO_LEADER, clash).accounts.map((account) => account.title);
     expect(new Set(titles).size).toBe(2);
   });
 
@@ -670,7 +666,7 @@ describe("deriveMachines", () => {
         { ...exclave("work", team), email: "me@example.com" },
       ],
     });
-    const { cards, accounts } = deriveMachines([both], NOW, NO_LEADER);
+    const { cards, accounts } = deriveFleet([both], NOW, NO_LEADER);
     expect(accounts.map((account) => account.detail)).toEqual([
       "me@example.com (org 1a2b3c4d) · on a",
       "me@example.com (org 9f8e7d6c) · on a",
@@ -683,7 +679,7 @@ describe("deriveMachines", () => {
     expect(accountDisplayName(knownAccounts([both]), team, { [team]: "work" })).toBe("work");
 
     // The tag stays with the email: an alias title never carries one, and its unaliased twin keeps its own.
-    const aliased = deriveMachines([both], NOW, NO_LEADER, { [team]: "work" }).accounts;
+    const aliased = deriveFleet([both], NOW, NO_LEADER, { [team]: "work" }).accounts;
     expect(aliased.map((account) => [account.title, account.detail])).toEqual([
       ["default", "me@example.com (org 1a2b3c4d) · on a"],
       ["work", "work · me@example.com (org 9f8e7d6c) · on a"],
@@ -702,7 +698,7 @@ describe("deriveMachines", () => {
       ],
     });
     const old = machine({ deviceId: "b", name: "b", exclaves: [exclave("default", personal)] });
-    const { cards } = deriveMachines([withEmail, old], NOW, NO_LEADER);
+    const { cards } = deriveFleet([withEmail, old], NOW, NO_LEADER);
     expect(cards[1]?.signIns[0]?.account).toBe("me@example.com (org 1a2b3c4d)");
     expect(cards[0]?.signIns[0]?.account).toBe(cards[1]?.signIns[0]?.account);
 
@@ -717,7 +713,7 @@ describe("deriveMachines", () => {
       name: "d",
       exclaves: [{ ...exclave("default", "org-x:acct-abcdefgh1"), email: "x@example.com" }],
     });
-    const labels = deriveMachines([bare, named], NOW, NO_LEADER).cards.map((card) =>
+    const labels = deriveFleet([bare, named], NOW, NO_LEADER).cards.map((card) =>
       card.signIns.map((row) => row.account),
     );
     expect(labels).toEqual([["x@example.com", "acct acct-abc"], ["x@example.com"]]);
@@ -725,7 +721,7 @@ describe("deriveMachines", () => {
 
   test("an account id that names an inherited property is no alias", () => {
     const odd = machine({ exclaves: [exclave("default", "constructor")] });
-    expect(deriveMachines([odd], NOW, NO_LEADER, {}).accounts[0]?.alias).toBeNull();
+    expect(deriveFleet([odd], NOW, NO_LEADER, {}).accounts[0]?.alias).toBeNull();
     expect(accountDisplayName(knownAccounts([odd]), "toString", {})).toBe("acct toString");
   });
 
@@ -742,7 +738,7 @@ describe("deriveMachines", () => {
         w: [{ m: "Fable", p: 27, r: S - 1 }],
       },
     ];
-    const [account] = deriveMachines([machine({ status: { at: S, scan: 1, quota } })], NOW, NO_LEADER).accounts;
+    const [account] = deriveFleet([machine({ status: { at: S, scan: 1, quota } })], NOW, NO_LEADER).accounts;
     expect(
       account?.bars.map((bar) => [bar.label, bar.pct, bar.level, bar.note === null ? null : plain(bar.note)]),
     ).toEqual([
@@ -758,7 +754,7 @@ describe("deriveMachines", () => {
     type Window = { h?: number; hr?: number; w?: { m: string; p: number }[]; cu?: number; at?: number };
     const labels = (window: Window): string[] => {
       const quota = [{ x: 0, s: "cache" as const, at: S - 60, d: 40, c: 84, cu: 4177, cl: 5000, ...window }];
-      const [account] = deriveMachines([machine({ status: { at: S, scan: 1, quota } })], NOW, NO_LEADER).accounts;
+      const [account] = deriveFleet([machine({ status: { at: S, scan: 1, quota } })], NOW, NO_LEADER).accounts;
       return (
         account?.bars.map((bar) =>
           [bar.label, `${bar.pct}%`, bar.note === null ? "" : plain(bar.note)].join(" ").trim(),
@@ -779,7 +775,7 @@ describe("deriveMachines", () => {
   test("the credits bar is never green: yellow below the red threshold", () => {
     const level = (c: number): string | undefined => {
       const quota = [{ x: 0, s: "cache" as const, at: S - 60, h: 100, c }];
-      const [account] = deriveMachines([machine({ status: { at: S, scan: 1, quota } })], NOW, NO_LEADER).accounts;
+      const [account] = deriveFleet([machine({ status: { at: S, scan: 1, quota } })], NOW, NO_LEADER).accounts;
       return account?.bars.find((bar) => bar.label === "Credits")?.level;
     };
     expect([level(0), level(74), level(75), level(89), level(90)]).toEqual(["warn", "warn", "warn", "warn", "err"]);
@@ -797,28 +793,28 @@ describe("deriveMachines", () => {
     });
     const serving = machine({ deviceId: "a", status: quota(S - 600) });
     const old = machine({ deviceId: "b", capabilities: [], status: quota(S - 60) });
-    expect(deriveMachines([serving, old], NOW, NO_LEADER).accounts[0]?.historyFrom).toBe("a");
+    expect(deriveFleet([serving, old], NOW, NO_LEADER).accounts[0]?.historyFrom).toBe("a");
 
     const asleep = machine({ deviceId: "a", connected: false });
-    expect(deriveMachines([asleep, old], NOW, NO_LEADER).accounts[0]?.historyFrom).toBeNull();
+    expect(deriveFleet([asleep, old], NOW, NO_LEADER).accounts[0]?.historyFrom).toBeNull();
   });
 
   // DESIGN.md, Archivist, A35, A36d, A36f: with no archivist nothing changes; with one, an asleep
   // machine and a host-less account gain a chart, and the picker gains 90d and 1y.
   test("the archive adds charts and long ranges only while it serves them", () => {
     const fleet = [machine({ deviceId: "a" }), machine({ deviceId: "z", connected: false })];
-    const charts = (view: ReturnType<typeof deriveMachines>): unknown => ({
+    const charts = (view: ReturnType<typeof deriveFleet>): unknown => ({
       machines: view.cards.map((card) => card.charts),
       account: view.accounts.map((account) => [account.historyFrom, account.charts]),
       ranges: view.ranges,
     });
 
-    expect(charts(deriveMachines(fleet, NOW, NO_LEADER))).toEqual({
+    expect(charts(deriveFleet(fleet, NOW, NO_LEADER))).toEqual({
       machines: [true, false],
       account: [["a", true]],
       ranges: { machine: ["6h", "24h", "30d"], account: ["6h", "24h", "30d"] },
     });
-    expect(charts(deriveMachines(fleet, NOW, NO_LEADER, {}, [], { machine: true, account: true }))).toEqual({
+    expect(charts(deriveFleet(fleet, NOW, NO_LEADER, {}, [], { machine: true, account: true }))).toEqual({
       machines: [true, true],
       account: [["a", true]],
       ranges: { machine: ["6h", "24h", "30d", "90d", "1y"], account: ["6h", "24h", "30d", "90d", "1y"] },
@@ -826,12 +822,12 @@ describe("deriveMachines", () => {
 
     // Every host asleep: only the archive can chart the account, and only with the key its series are filed under.
     const asleep = [machine({ deviceId: "z", connected: false })];
-    expect(charts(deriveMachines(asleep, NOW, NO_LEADER, {}, [], { machine: true, account: false }))).toEqual({
+    expect(charts(deriveFleet(asleep, NOW, NO_LEADER, {}, [], { machine: true, account: false }))).toEqual({
       machines: [true],
       account: [[null, false]],
       ranges: { machine: ["6h", "24h", "30d", "90d", "1y"], account: ["6h", "24h", "30d"] },
     });
-    expect(deriveMachines(asleep, NOW, NO_LEADER, {}, [], { machine: true, account: true }).accounts[0]?.charts).toBe(
+    expect(deriveFleet(asleep, NOW, NO_LEADER, {}, [], { machine: true, account: true }).accounts[0]?.charts).toBe(
       true,
     );
   });
@@ -853,19 +849,19 @@ describe("deriveMachines", () => {
   // An unverified nominee is never drawn as the leader (DESIGN.md, Leadership).
   test("the leader is named and badged only once verified; an unverified nominee is named as such", () => {
     const fleet = [machine({ deviceId: "a", name: "mac" }), machine({ deviceId: "b", name: "box" })];
-    const ready = deriveMachines(fleet, NOW, { kind: "ready", deviceId: "b", term: 4 });
+    const ready = deriveFleet(fleet, NOW, { kind: "ready", deviceId: "b", term: 4 });
     expect(ready.scheduler).toBe("scheduler on box · term 4");
     expect(ready.cards.map((card) => card.role)).toEqual([null, "leader"]);
 
-    const unverified = deriveMachines(fleet, NOW, { kind: "unverified", deviceId: "b", term: 4 });
+    const unverified = deriveFleet(fleet, NOW, { kind: "unverified", deviceId: "b", term: 4 });
     expect(unverified.scheduler).toBe("scheduler box unverified");
     expect(unverified.cards.map((card) => card.role)).toEqual([null, "unverified"]);
     // Its entry did not open: only the id can say which seed it is.
-    const unlisted = deriveMachines(fleet, NOW, { kind: "unverified", deviceId: "zzzzzzzzzzzz", term: 4 });
+    const unlisted = deriveFleet(fleet, NOW, { kind: "unverified", deviceId: "zzzzzzzzzzzz", term: 4 });
     expect(unlisted.scheduler).toBe("scheduler device zzzzzzzz unverified");
     expect(unlisted.cards.map((card) => card.role)).toEqual([null, null]);
 
-    const none = deriveMachines(fleet, NOW, NO_LEADER);
+    const none = deriveFleet(fleet, NOW, NO_LEADER);
     expect(none.scheduler).toBe("no scheduler");
     expect(none.cards.map((card) => card.role)).toEqual([null, null]);
   });
@@ -873,18 +869,18 @@ describe("deriveMachines", () => {
   test("a card shows the build its daemon runs, and a note only when its last update attempt was a skip or a failure", () => {
     const source = { sha: "0123456789abcdef0123456789abcdef01234567", commitTs: NOW - 3 * 86_400_000, branch: "main" };
     const behind = machine({ source, lastUpdate: { at: NOW - 2 * 3_600_000, outcome: "skipped_dirty" } });
-    const [card] = deriveMachines([behind], NOW, NO_LEADER).cards;
+    const [card] = deriveFleet([behind], NOW, NO_LEADER).cards;
     expect(plain(card?.build ?? [])).toBe("0123456789ab · committed 3d ago · main");
     expect(plain(card?.updateNote ?? [])).toBe(
       "Last update attempt 2h ago: skipped, working tree had uncommitted changes.",
     );
 
     const detached = machine({ source: { ...source, branch: null }, lastUpdate: { at: NOW, outcome: "ok" } });
-    const [fine] = deriveMachines([detached], NOW, NO_LEADER).cards;
+    const [fine] = deriveFleet([detached], NOW, NO_LEADER).cards;
     expect(plain(fine?.build ?? [])).toEndWith("· detached");
     expect(fine?.updateNote).toBeNull();
 
-    const [old] = deriveMachines([machine()], NOW, NO_LEADER).cards;
+    const [old] = deriveFleet([machine()], NOW, NO_LEADER).cards;
     expect(old?.build).toBeNull();
     expect(old?.updateNote).toBeNull();
   });
@@ -917,7 +913,7 @@ describe("an agent login", () => {
       name: "b",
       status: { at: S, scan: 1, lq: [{ x: 0, h: 45, d: 31, s: "cache", at: S - 60 }] },
     });
-    const { accounts } = deriveMachines([a, b], NOW, NO_LEADER);
+    const { accounts } = deriveFleet([a, b], NOW, NO_LEADER);
     const codex = accounts.find((account) => account.accountId === CODEX);
     expect(codex).toMatchObject({
       title: "Codex",
@@ -940,14 +936,10 @@ describe("an agent login", () => {
 
   test("no reading yet says the machine has not read the login; a signed-out or unidentified login has no card", () => {
     expect(
-      plain(
-        deriveMachines([withLogin()], NOW, NO_LEADER).accounts.find((a) => a.agent.kind === "codex")?.observed ?? [],
-      ),
+      plain(deriveFleet([withLogin()], NOW, NO_LEADER).accounts.find((a) => a.agent.kind === "codex")?.observed ?? []),
     ).toBe("No quota seen yet. It shows once its machine has reported.");
     for (const entry of [login({ accountId: null, authOk: false }), login({ accountId: null })]) {
-      expect(deriveMachines([withLogin({}, entry)], NOW, NO_LEADER).accounts.map((a) => a.accountId)).toEqual([
-        ACCOUNT,
-      ]);
+      expect(deriveFleet([withLogin({}, entry)], NOW, NO_LEADER).accounts.map((a) => a.accountId)).toEqual([ACCOUNT]);
     }
   });
 
@@ -955,7 +947,7 @@ describe("an agent login", () => {
     const barsOf = (c: number | undefined, h = 100) => {
       const lq = [{ x: 0, h, s: "cache" as const, at: S - 60, ...(c === undefined ? {} : { c }) }];
       const m = withLogin({ status: { at: S, scan: 1, lq } }, login({ credits: true }));
-      const card = deriveMachines([m], NOW, NO_LEADER).accounts.find((a) => a.agent.kind === "codex");
+      const card = deriveFleet([m], NOW, NO_LEADER).accounts.find((a) => a.agent.kind === "codex");
       return card?.bars.map((bar) => [bar.label, bar.pct, bar.level, bar.note]);
     };
     const credits = (c: number) => barsOf(c)?.[1];
@@ -969,7 +961,7 @@ describe("an agent login", () => {
   });
 
   test("an alias titles it and the agent leads the meta line, as for a Claude account", () => {
-    const { accounts, cards } = deriveMachines([withLogin()], NOW, NO_LEADER, { [CODEX]: "chatgpt" });
+    const { accounts, cards } = deriveFleet([withLogin()], NOW, NO_LEADER, { [CODEX]: "chatgpt" });
     expect(accounts.find((a) => a.accountId === CODEX)).toMatchObject({
       title: "chatgpt",
       alias: "chatgpt",
@@ -982,7 +974,7 @@ describe("an agent login", () => {
   test("titled as a Claude account is: two logins differ by machine; a Claude twin is no twin, two logins of one email are", () => {
     const claude = { ...exclave("default", ACCOUNT), email: "me@example.com" };
     const plus = login({ accountId: "codex:acc-3333:user-2222", workspace: undefined, plan: "plus" });
-    const { accounts } = deriveMachines(
+    const { accounts } = deriveFleet(
       [withLogin({ deviceId: "a", name: "a", exclaves: [claude] }), withLogin({ deviceId: "b", name: "b" }, plus)],
       NOW,
       NO_LEADER,
@@ -1002,7 +994,7 @@ describe("an agent login", () => {
 
   test("its Open for work switch is the account hold, as for a Claude account", () => {
     const accountOf = (holds: readonly PauseHold[]) =>
-      deriveMachines([withLogin()], NOW, ready, {}, [], undefined, true, undefined, holds).accounts.find(
+      deriveFleet([withLogin()], NOW, ready, {}, [], undefined, true, undefined, holds).accounts.find(
         (a) => a.accountId === CODEX,
       );
     expect(accountOf([])?.openSwitch).toBe("on");
@@ -1011,9 +1003,9 @@ describe("an agent login", () => {
     expect(plain(closed?.hold ?? [])).toBe("Closed to new work 1m ago. Running sessions keep going.");
   });
 
-  describe("the Machines card's row", () => {
+  describe("the machine card's row", () => {
     const rowOf = (status: Partial<MachineStatus>, entry: AgentLogin = login(), connected = true) =>
-      deriveMachines(
+      deriveFleet(
         [withLogin({ connected, status: { at: S - 10, scan: 1, ...status } }, entry)],
         NOW,
         NO_LEADER,
@@ -1029,7 +1021,7 @@ describe("an agent login", () => {
         auth: null,
         probes: null,
       });
-      expect(deriveMachines([withLogin()], NOW, NO_LEADER).cards[0]?.signIns.map((row) => row.agent.kind)).toEqual([
+      expect(deriveFleet([withLogin()], NOW, NO_LEADER).cards[0]?.signIns.map((row) => row.agent.kind)).toEqual([
         "claude",
         "codex",
       ]);
@@ -1389,7 +1381,7 @@ describe("the custodian row", () => {
   const RC = `session_${"A".repeat(20)}`;
   const seated = (cu: MachineStatus["cu"], capabilities: string[] = [CAPABILITIES.custodian]): Machine =>
     machine({ capabilities, ...(cu === undefined ? {} : { status: { at: S - 5, scan: 1, cu } }) });
-  const rowOf = (m: Machine) => deriveMachines([m], NOW, NO_LEADER).cards[0]?.custodian;
+  const rowOf = (m: Machine) => deriveFleet([m], NOW, NO_LEADER).cards[0]?.custodian;
 
   test("no row without the capability, however the status looks", () => {
     expect(rowOf(seated({ s: "idle" }, []))).toBeNull();
@@ -1463,7 +1455,7 @@ describe("the custodian row", () => {
   });
 
   test("the menu's controls are offered only for a connected machine advertising custodian", () => {
-    const controls = (m: Machine) => deriveMachines([m], NOW, NO_LEADER).cards[0]?.custodianControls;
+    const controls = (m: Machine) => deriveFleet([m], NOW, NO_LEADER).cards[0]?.custodianControls;
     expect(controls(seated({ s: "idle" }))).toBe(true);
     expect(controls(seated({ s: "idle" }, ["metrics"]))).toBe(false);
     expect(controls(machine({ capabilities: [CAPABILITIES.custodian], connected: false }))).toBe(false);
@@ -1522,7 +1514,7 @@ describe("a machine's sessions by name", () => {
     relayOpen = true,
     connected = true,
   ) =>
-    deriveMachines([machine({ capabilities, connected })], NOW, NO_LEADER, {}, [], undefined, relayOpen, {
+    deriveFleet([machine({ capabilities, connected })], NOW, NO_LEADER, {}, [], undefined, relayOpen, {
       passes: false,
       tasks: [running],
       sessions: { "dev-1": { sessions } },
@@ -1566,7 +1558,7 @@ describe("a machine's sessions by name", () => {
 
   test("a task's owner.label names its session over the title; Rename still only untasked", () => {
     const labelled: Task = { ...running, spec: { ...running.spec, tags: { "owner.label": "release" } } };
-    const rows = deriveMachines(
+    const rows = deriveFleet(
       [machine({ capabilities: [CAPABILITIES.sessionTag] })],
       NOW,
       NO_LEADER,
@@ -1593,7 +1585,7 @@ describe("a machine's sessions by name", () => {
         tags: { "creator.ref": "linear:PEN-1", "creator.ref-url": "https://linear.app/x/PEN-1", "owner.label": "rel" },
       },
     };
-    const rows = deriveMachines(
+    const rows = deriveFleet(
       [machine({ capabilities: [CAPABILITIES.sessionTag] })],
       NOW,
       NO_LEADER,
@@ -1669,7 +1661,7 @@ describe("a machine's sessions by name", () => {
       spec: { ...running.spec, tags: { "creator.ref-url": "javascript:alert(1)", "creator.ref": "x" } },
     };
     const derive = (tasks: readonly Task[], tags: NonNullable<SessionEntry["tags"]>) =>
-      deriveMachines([machine({ capabilities: [CAPABILITIES.sessionTag] })], NOW, NO_LEADER, {}, [], undefined, true, {
+      deriveFleet([machine({ capabilities: [CAPABILITIES.sessionTag] })], NOW, NO_LEADER, {}, [], undefined, true, {
         passes: false,
         tasks,
         sessions: { "dev-1": { sessions: [entry("%1", { taskId: "t1", tags })] } },

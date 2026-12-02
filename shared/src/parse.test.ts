@@ -277,7 +277,7 @@ describe("parseMachineInfo", () => {
     expect(parsed?.capabilities).toBeUndefined();
   });
 
-  // The build and the last update report are what the Machines screen and list_machines show.
+  // The build and the last update report are what the Fleet screen and list_machines show.
   test("carries the build and the last update report; a malformed one costs that field alone", () => {
     const source = { sha: "a".repeat(40), commitTs: 1_700_000_000_000, branch: null };
     const lastUpdate = { at: 1_700_000_100_000, outcome: "skipped_dirty" as const, detail: "2 files" };

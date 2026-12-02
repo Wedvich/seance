@@ -5,8 +5,8 @@ import { readSessionFile } from "./agent-session-file.ts";
 import { parentLookup } from "./peer.ts";
 
 /**
- * The running round's Remote Control id, for the Machines row's "Open round" link (DESIGN.md, "The custodian's status
- * and the Machines row", "the live link"). The round runs with `--setting-sources project`, so the session-events mod
+ * The running round's Remote Control id, for the machine card's "Open round" link (DESIGN.md, "The custodian's status
+ * and the machine card", "the live link"). The round runs with `--setting-sources project`, so the session-events mod
  * never runs in it and its pane is skipped by every pane reader: no session event will carry this id, and C24 keeps
  * session ids off the custodian frame. The daemon reads it instead.
  *

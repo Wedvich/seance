@@ -165,12 +165,12 @@ function layerEntry(state: unknown): LayerEntry | null {
 
 /** Every open layer holds one history entry, so this is also how deep the current entry should be. */
 function openLayers(state: AppState): number {
-  const { sheet, settings, machines, queue, verdict, accounts, older } = state;
+  const { sheet, settings, fleet, queue, verdict, accounts, older } = state;
   return (
     (sheet === null ? 0 : 1) +
     (older.sheet === null ? 0 : 1) +
     (settings ? 1 : 0) +
-    (machines ? 1 : 0) +
+    (fleet ? 1 : 0) +
     (queue ? 1 : 0) +
     (verdict === null ? 0 : 1) +
     (accounts.renaming === null ? 0 : 1) +
@@ -180,7 +180,7 @@ function openLayers(state: AppState): number {
 
 /** The patch closing the top layer, null with none open. Closing the Queue also closes Older's list (the caller's). */
 function closeTop(state: AppState): Partial<AppState> | null {
-  // Opened from the Machines screen, over it, so it closes first. The notice goes with it.
+  // Opened from the Fleet screen, over it, so it closes first. The notice goes with it.
   if (state.accounts.renaming !== null) return { accounts: { ...state.accounts, renaming: null, notice: null } };
   // Opened over the Queue screen, so it closes before it.
   if (state.labelling !== null) return { labelling: null };
@@ -195,7 +195,7 @@ function closeTop(state: AppState): Partial<AppState> | null {
   if (state.older.sheet !== null) return { older: { ...state.older, sheet: null } };
   // The modal over every screen (a link opens a screen beneath it), so it closes before any of them.
   if (state.settings) return { settings: false };
-  if (state.machines) return { machines: false, history: null };
+  if (state.fleet) return { fleet: false, history: null };
   // Opened over a verdict, never under one, so it closes first.
   // A notification's focus never listed (the task was pruned) must not scroll some later visit.
   if (state.queue) return { queue: false, queueNotice: null, focusedTask: null };
@@ -207,7 +207,7 @@ function closeTop(state: AppState): Partial<AppState> | null {
  * One patch closing every layer over the `base` the prompt flow holds, except `keep`. `keep` is the
  * lowest of them, so closing from the top never reaches it while another remains.
  */
-function closedOver(state: AppState, base: number, keep: "queue" | "machines"): Partial<AppState> {
+function closedOver(state: AppState, base: number, keep: "queue" | "fleet"): Partial<AppState> {
   if (openLayers(state) - base <= (state[keep] ? 1 : 0)) return {};
   const step = closeTop(state);
   if (step === null) return {};
@@ -438,7 +438,7 @@ export class Store {
       promptUndo: null,
       sheet: null,
       settings: false,
-      machines: false,
+      fleet: false,
       history: null,
       spawning: false,
       rescan: RESCAN_IDLE,
@@ -548,9 +548,9 @@ export class Store {
     if (keys.every((key) => Object.is(this.#state[key], next[key]))) return;
     this.#state = { ...this.#state, ...next };
     for (const listener of this.#listeners) listener();
-    // Whether the card's counts are wanted turns on these three alone, however each one moved (the Machines
+    // Whether the card's counts are wanted turns on these three alone, however each one moved (the Fleet
     // layer opening or closing by any path, the desktop layout, the registry's archivist).
-    if (keys.some((key) => key === "machines" || key === "wide" || key === "relay")) this.#archive.sync();
+    if (keys.some((key) => key === "fleet" || key === "wide" || key === "relay")) this.#archive.sync();
     // Older reads only while the Queue screen shows it and an archivist is connected.
     if (keys.some((key) => key === "queue" || key === "wide" || key === "relay")) this.#older.sync();
   }
@@ -759,7 +759,7 @@ export class Store {
     if (due.length > 0) void this.#fetchSessions(due.map((machine) => machine.deviceId));
   }
 
-  /** The close sheet and the Machines screen read a machine's sessions and the queue afresh. */
+  /** The close sheet and the Fleet screen read a machine's sessions and the queue afresh. */
   readDrain(deviceId: string): void {
     if (!deriveDrainAvailability(this.#state.relay)) return;
     void this.refreshQueue();
@@ -1034,7 +1034,7 @@ export class Store {
    */
   setWide(wide: boolean): void {
     if (wide === this.#state.wide) return;
-    // The dialog is drawn only by the Machines screen, which the other layout may not show.
+    // The dialog is drawn only by the Fleet screen, which the other layout may not show.
     this.closeAccountRename();
     // Likewise the label dialog: the Queue screen draws it.
     this.closeLabel();
@@ -1046,14 +1046,14 @@ export class Store {
     this.#readQueueSessions();
   }
 
-  /** The phone's Machines screen, from the header menu or a link (`#openScreen`). */
-  openMachines(): void {
+  /** The phone's Fleet screen, from the header menu or a link (`#openScreen`). */
+  openFleet(): void {
     // Already a column beside the form: a layer there is an invisible back stop, and closes nothing.
     if (this.#state.wide) {
-      if (!this.#state.machines) this.#pushLayer();
-      this.#patch({ machines: true });
+      if (!this.#state.fleet) this.#pushLayer();
+      this.#patch({ fleet: true });
     } else {
-      this.#openScreen("machines");
+      this.#openScreen("fleet");
     }
     this.#refreshClosedSessions();
   }
@@ -1330,14 +1330,14 @@ export class Store {
   }
 
   /**
-   * Queue and Machines are the phone's peers of the prompt screen: one entry over its flow (the verdict
+   * Queue and Fleet are the phone's peers of the prompt screen: one entry over its flow (the verdict
    * included) between them, never one stacked on the other. Whatever sits over that flow — the other
    * screen, a sheet, a dialog — closes in one patch, so the switch is one screen change, and the lowest
    * of their entries is kept for the target; back from either lands on Prompt. Settings is the exception:
    * it stays up over the new screen (unsaved credentials), and back from it lands on that screen first.
    */
-  #openScreen(screen: "queue" | "machines"): void {
-    const opened: Partial<AppState> = screen === "queue" ? { queue: true } : { machines: true };
+  #openScreen(screen: "queue" | "fleet"): void {
+    const opened: Partial<AppState> = screen === "queue" ? { queue: true } : { fleet: true };
     const base = this.#state.verdict === null ? 0 : 1;
     const before = this.#openLayers();
     // Settings holds unsaved credential edits and is the modal over every screen: the screen opens

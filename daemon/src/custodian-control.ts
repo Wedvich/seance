@@ -6,13 +6,13 @@ import { writeDurable } from "./durable-write.ts";
 
 /**
  * The owner's control files for the custodian (docs/custodian.md C45, C47; DESIGN.md, "The custodian's status and
- * the Machines row"): `custodian/state.json` (the pause), `round-request`, and the seat's `seat.json` view. Pure I/O
+ * the machine card"): `custodian/state.json` (the pause), `round-request`, and the seat's `seat.json` view. Pure I/O
  * and imports no `log.ts`: the CLI writes the first two and the seat reads them, and the seat writes the third and
  * the CLI reads it. Files 0600 in the 0700 `custodian/` dir, written atomically.
  *
  * Not the main `state.json`: the CLI must not race the daemon's writes there. The pause has two writers, the CLI and
  * the daemon's app op, each a whole-file atomic rename that keeps the file's other keys: the later act wins (DESIGN.md,
- * "The custodian's status and the Machines row").
+ * "The custodian's status and the machine card").
  */
 
 /** ms. `until` null holds until `resume`. */

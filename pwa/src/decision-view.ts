@@ -19,7 +19,7 @@ import {
   type Task,
 } from "@seance/shared";
 import { sleepingMachine } from "./asleep.ts";
-import { agentMark } from "./machines-view.ts";
+import { agentMark } from "./fleet-view.ts";
 import type { PreviewState } from "./state.ts";
 import { isMoment, timed, type AccountPart, type Moment, type Timed } from "./timed.ts";
 import { failedBody, seen } from "./view.ts";
@@ -122,7 +122,7 @@ function scoreText(score: Score): string {
 }
 
 /**
- * The observed line of an account card (`machines-view.ts`): source, age, and
+ * The observed line of an account card (`fleet-view.ts`): source, age, and
  * the machine that saw it, asleep or not — so the age on a decision reads
  * exactly as it does where the quota itself is shown.
  */

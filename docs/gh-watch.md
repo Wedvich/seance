@@ -22,7 +22,7 @@ this repo.
   through the leader's poller…" and "A daemon's watch table binds a watch to its session's `claude`
   process…"; `.claude/rules/watches.md` carries the daemon's side, `.claude/rules/github.md` the leader's.
 - The budget gauge (open question 3): #547, `MachineStatus.gh` and the leader's `github` alert, "GitHub rate limits".
-  A live-watch count on the Machines row is not built, by decision.
+  A live-watch count on the machine card is not built, by decision.
 
 ## What it replaces in practice
 

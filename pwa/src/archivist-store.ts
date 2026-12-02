@@ -10,11 +10,11 @@ export const ARCHIVE_UNDELIVERED = "The relay couldn't deliver the request to th
 export const ARCHIVE_UNREADABLE =
   "Couldn't read the archivist's answer. Update the archivist and the app to matching versions.";
 
-/** How often the card's counts are read again while the Machines screen is on screen. */
+/** How often the card's counts are read again while the Fleet screen is on screen. */
 export const ARCHIVE_STATUS_REFRESH_MS = 60_000;
 
 /**
- * The Machines screen's archivist counts, apart from `Store`: read when the
+ * The Fleet screen's archivist counts, apart from `Store`: read when the
  * screen is on screen in a visible tab and the archivist is connected, again every minute while
  * it stays so, and dropped when the seat moves to another device or goes
  * offline. Refreshing only while someone looks keeps the archivist from
@@ -44,7 +44,7 @@ export class ArchiveStore {
     const archivist = state.relay.archivist;
     const held = state.archiveStatus;
     // A hidden tab reads nothing: `Store.attach`'s show path calls `sync` again on return.
-    const visible = (state.machines || state.wide) && document.visibilityState === "visible";
+    const visible = (state.fleet || state.wide) && document.visibilityState === "visible";
     if (held !== null && (archivist === null || !archivist.connected || held.deviceId !== archivist.deviceId)) {
       this.#generation += 1;
       this.#lastFetchAt = null;

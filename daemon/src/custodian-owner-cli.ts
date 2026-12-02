@@ -10,7 +10,7 @@ import { custodianSeatOf, pidAlive, readRuntime, readState } from "./state.ts";
 
 /**
  * `seance custodian status | log | round | pause [--for <dur>] | resume` (docs/custodian.md C43, C45, C47; DESIGN.md,
- * "The custodian's status and the Machines row"): the owner's, typed at this machine's shell. Never a frame, a
+ * "The custodian's status and the machine card"): the owner's, typed at this machine's shell. Never a frame, a
  * local-socket op or an app op, and `main.ts` loads it on demand, outside `custodian-cli.ts`'s import closure — this
  * one logs and audits, which the round's verbs must never reach. Every verb works from files, never the socket, so
  * `log` is machine-local by construction.

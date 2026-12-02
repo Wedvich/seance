@@ -15,7 +15,7 @@ import {
   type KnownAccount,
   type Task,
 } from "@seance/shared";
-import { accountDisplayName, agentMark } from "./machines-view.ts";
+import { accountDisplayName, agentMark } from "./fleet-view.ts";
 import { taskTagLines } from "./task-tags.ts";
 import { carriesOnLine, FLAG_LABELS, passedToLine, prNames, stackedOnLine, type QueueRow } from "./queue-view.ts";
 import {
