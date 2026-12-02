@@ -5,7 +5,7 @@ catch-up for machines installed before certain fixes.
 
 ## Linux
 
-On a fresh headless box the systemd user instance may not exist until linger is
+On a fresh headless machine the systemd user instance may not exist until linger is
 enabled. If `seance install`'s preflight says so, run it once and re-run `install`:
 
 ```sh
@@ -18,9 +18,9 @@ A tmux built with systemd support (Debian's is) moves each pane into a
 `tmux-spawn-*.scope` under the user manager whenever its server can reach the user bus
 (`XDG_RUNTIME_DIR`): always under a user unit, and under a system unit whenever a login
 shell rather than the daemon started the server. `systemctl --user list-units
-'tmux-spawn-*'` shows whether a box does it. Those panes — and, under a user unit, the
+'tmux-spawn-*'` shows whether a machine does it. Those panes — and, under a user unit, the
 daemon too — die with `user@<uid>.service`, and systemd runs the manager at
-`oom_score_adj` 100, which outranks any process under about a tenth of memory. On a box
+`oom_score_adj` 100, which outranks any process under about a tenth of memory. On a machine
 at its memory limit, where each claude is a small slice of it, the manager is the OOM
 killer's pick, and one kill ends every session. Take it out of line with a drop-in; it
 applies from the manager's next start, so set the running one by hand rather than
@@ -39,7 +39,7 @@ When a task session dies of SIGKILL (status 137), the daemon checks the kernel's
 count in `memory.events` for the cgroup the session's process lived in, sampled while it was
 alive, and the PWA and `get_queue` then say "out of memory" or "not by the kernel's OOM killer"
 instead of "possibly out of memory" (DESIGN.md, Daemon, "Exit status"). It needs cgroup v2 with
-the memory controller, which a pure-v2 systemd box has; no root. Where the sessions' cgroup is:
+the memory controller, which a pure-v2 systemd machine has; no root. Where the sessions' cgroup is:
 under a `--system` unit, the unit's own (`/system.slice/seanced.service`), shared by every
 session and the daemon; under a user unit, `seanced.service` in the user manager's `app.slice`,
 or a `tmux-spawn-*.scope` per pane with a systemd-built tmux. `cat /proc/<pane pid>/cgroup`
@@ -196,7 +196,7 @@ databases, the identity and the sealed blob.
 
 `systemd=true` under `[boot]` in `/etc/wsl.conf` is a prerequisite, not a tweak:
 `seance install` needs a systemd user instance. Flipping it takes a
-`wsl.exe --shutdown`, which kills every session on the box — so do it before anything
+`wsl.exe --shutdown`, which kills every session on the machine — so do it before anything
 else.
 
 `install` also registers a `SeanceWslPin` scheduled task via `schtasks.exe`. It starts

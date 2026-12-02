@@ -64,11 +64,11 @@ Prerequisites: [Bun](https://bun.sh), a Cloudflare account, and this repo cloned
 `bun install` run at the root. The relay is one Worker plus one SQLite-backed Durable
 Object, so it fits the free tier — no paid plan needed. Each daemon machine (macOS,
 Linux, or WSL) additionally needs `tmux`, `git`, and `claude` on PATH. Linux machines
-need systemd for `seance install` — a standard Debian/Ubuntu box, VM, or LXC
+need systemd for `seance install` — a standard Debian/Ubuntu machine, VM, or LXC
 container (unprivileged is fine) qualifies; without systemd, run `seanced` under your
 own supervisor. **On WSL, enable systemd before anything else**: `systemd=true` under
 `[boot]` in `/etc/wsl.conf`, which takes a `wsl.exe --shutdown` to apply and kills
-every session on the box ([docs/platform-notes.md](docs/platform-notes.md)).
+every session on the machine ([docs/platform-notes.md](docs/platform-notes.md)).
 
 ### 1. Mint the shared secrets
 
@@ -188,7 +188,7 @@ Edit `~/.config/seance/config.json`:
   that runbook.
 - `repoRoots` — directories to scan for repos. Only these are scanned, so if you use
   exclaves (below) the roots must cover their trees for the clones there to appear.
-- `machineTag` — optional short tag naming this box, suffixed onto the session name
+- `machineTag` — optional short tag naming this machine, suffixed onto the session name
   Claude Code registers, so the Claude UIs read `fix-the-thing (thad)`. The tmux window
   name stays bare — locally the machine is never in question. Leave it empty for
   unsuffixed names.
@@ -230,9 +230,9 @@ Edit `~/.config/seance/config.json`:
   that it reads without a prompt. Until then a Mac's exclaves read as unknown and nothing is read,
   a `.credentials.json` in the config dir included: Claude Code keeps a Mac's login in the keychain.
 
-- `traits` — optional: what this box's exclaves can do that others cannot, as names you choose:
+- `traits` — optional: what this machine's exclaves can do that others cannot, as names you choose:
   `{ "atlas": {}, "gpu": { "exclaves": ["work"] } }`. A trait with no `exclaves` is carried by
-  every exclave on the box; with them, only by those. A task that requires a trait
+  every exclave on the machine; with them, only by those. A task that requires a trait
   (`seance spawn --requires atlas`, the `requires` field in MCP, or the Requires tile in the app)
   is placed only on an exclave that carries all of them, and waits otherwise. Only this file
   declares a trait: nothing on the wire can. Names are lowercase letters, digits and `-`; a mistake
@@ -255,7 +255,7 @@ Edit `~/.config/seance/config.json`:
   when nothing better is free (a score penalty, never a filter). Update the machine before setting
   it: an older daemon refuses the key.
 
-Optional: `~/.exclaves` lists extra Claude Code accounts on the box, one name per line.
+Optional: `~/.exclaves` lists extra Claude Code accounts on the machine, one name per line.
 Each name is a tree at `~/<name>` whose sessions use the config dir `~/.claude-<name>`;
 `default` (`~`, `~/.claude`) is implied and never listed. A clone's location decides which
 account a spawn there runs under. From each exclave's `.claude.json` the daemon reads the
@@ -282,11 +282,11 @@ instead, so PID 1 can unseal the key and hand it over —
 [docs/psk.md](docs/psk.md) and [docs/platform-notes.md](docs/platform-notes.md).
 
 Both platforms have sharp edges worth knowing about — linger on a headless Linux
-box, the WSL logon pin task, and what happens while no Windows user is logged in —
+machine, the WSL logon pin task, and what happens while no Windows user is logged in —
 collected in [docs/platform-notes.md](docs/platform-notes.md).
 
 `doctor` prints a PSK fingerprint — compare it across machines to confirm they
-all hold the same key. (Not on a box whose key is delivered to its unit by
+all hold the same key. (Not on a machine whose key is delivered to its unit by
 systemd: nothing outside the unit can read it, so the fingerprint is in the
 daemon's log instead.) A daemon with the right token and PSK simply appears in
 the app; there is no pairing step.
@@ -456,7 +456,7 @@ as a Unix user of its own, never the daemon's, since sessions run as the daemon'
 and must not be able to read or change the archive.
 
 The steps below set it up in an unprivileged Debian 13 LXC on Proxmox with the host's TPM
-passed through. Any Linux box with systemd ≥ 250 and a TPM works, beside a `seanced` or
+passed through. Any Linux machine with systemd ≥ 250 and a TPM works, beside a `seanced` or
 alone.
 
 **On the Proxmox host**, pass the TPM through (PID 1 in the container does the unseal,
@@ -488,7 +488,7 @@ EOF
 
 **As root**, seal the PSK into `~archivist/.local/state/seance-archivist/psk.cred`
 (docs/psk.md, "A second service: the archivist", which also says when copying a
-`seanced` blob on the same box is fine), then install the units from the archivist's
+`seanced` blob on the same machine is fine), then install the units from the archivist's
 checkout:
 
 ```sh
@@ -498,7 +498,7 @@ checkout:
 
 `install --system` takes `--user` and `--path` always and records nothing from root's
 own or the sudo caller's environment: the unit's PATH is the `--path` you give, never
-`$PATH`. It refuses root, the user a `seanced` unit on the box runs as (and
+`$PATH`. It refuses root, the user a `seanced` unit on the machine runs as (and
 `seance install --system` refuses the archivist's), a checkout that user does not own,
 a missing config, a blob that is missing or doesn't decrypt, and any code the unit
 would run that someone else could rewrite: the checkout's whole tree and the
@@ -570,24 +570,24 @@ a failed migration leaves the file as it was. Migrations go one way only, becaus
 older build refuses a file at a newer schema, so pinning an older checkout is no way
 back. An archivist that cannot start (a migration that keeps failing) restarts in a loop
 and never takes its seat, so it never hears the next announce: once a fix is pushed, run
-`… main.ts update` as `archivist` on the box.
+`… main.ts update` as `archivist` on the machine.
 
-**Moving the seat** to another box is manual. The TPM blob is machine-bound and the seat
+**Moving the seat** to another machine is manual. The TPM blob is machine-bound and the seat
 is one id:
 
-1. On the old box: `systemctl disable --now seance-archivist seance-archivist-update.path`.
+1. On the old machine: `systemctl disable --now seance-archivist seance-archivist-update.path`.
    A clean stop leaves no `-wal` or `-shm` beside the databases. If there are some,
    copy them too.
-2. Set up the new box as above, up to and including the config. Don't start the service
+2. Set up the new machine as above, up to and including the config. Don't start the service
    yet.
 3. Copy `archive.sqlite` and `metrics.sqlite` from the old state dir into
-   `~archivist/.local/state/seance-archivist/` on the new box, owned by `archivist`, mode 600.
-   Copy no `state.json`: the new box mints its own identity, so the old box's copy can
+   `~archivist/.local/state/seance-archivist/` on the new machine, owned by `archivist`, mode 600.
+   Copy no `state.json`: the new machine mints its own identity, so the old machine's copy can
    never claim the seat again.
-4. Seal the PSK on the new box and run `install --system` there.
+4. Seal the PSK on the new machine and run `install --system` there.
 5. Read the new id with `status` and put it on `ARCHIVIST`, as above.
 6. Forget the old id. Its relay entry is no machine, so the app offers no forget button
-   for it. From the new box's checkout, as `archivist`, once the old service is down:
+   for it. From the new machine's checkout, as `archivist`, once the old service is down:
 
    ```sh
    cd ~/seance && OLD_ID=<old device id> ~/.bun/bin/bun -e '
@@ -600,7 +600,7 @@ is one id:
    It prints `{ kind: "forgotten" }` (or `absent`). `connected` means the old
    archivist is still online.
 
-7. On the old box, `… main.ts uninstall --system` as root. Keep or delete its state dir.
+7. On the old machine, `… main.ts uninstall --system` as root. Keep or delete its state dir.
 
 **Reading it.** Open the files read-only, as `archivist` or root. The service keeps
 writing while you read, and WAL lets both run at once:
@@ -839,7 +839,7 @@ seance spawn --start seance -p "fix the flaky spawn test"
 seance start 3f2a…           # start a task already waiting in the queue now, past the session limit and a paused queue
 seance continue 3f2a…        # resume a failed (e.g. OOM-killed), cancelled or blocked-awaiting-merge task's conversation in its worktree, as a new task (--prompt <text> to add a note)
 seance pass 3f2a…            # push a running task's branch, end its session and hand the work to a new task (a successor) on a fresh account's budget
-seance close [machine] [--drain] [--now] [--wait]  # stop the scheduler placing new work on a machine (default: this one). Soft by default where the machine and the scheduler support it: running tasks keep going until they finish (--wait blocks until they have, and a task idle at its prompt never finishes: once only idle or waiting ones are left it says so, once, and points to --drain). --drain (or a daemon or scheduler too old for the soft close) also drains it, on a fresh or an already-closed machine: its daemon asks each running session to commit and pass itself at its next pause, interrupting a turn still running after 5 minutes (--now, which implies --drain: at once; refused for a daemon that does not ask yet, `seance update` it); a leader that supports it passes what is left to other machines after 10 minutes unless it reopens (--wait blocks until it is empty, exit 2 when only work that can't move is left); otherwise running sessions finish where they are. Over the relay as app-role, so a keyless box refuses: use the PWA
+seance close [machine] [--drain] [--now] [--wait]  # stop the scheduler placing new work on a machine (default: this one). Soft by default where the machine and the scheduler support it: running tasks keep going until they finish (--wait blocks until they have, and a task idle at its prompt never finishes: once only idle or waiting ones are left it says so, once, and points to --drain). --drain (or a daemon or scheduler too old for the soft close) also drains it, on a fresh or an already-closed machine: its daemon asks each running session to commit and pass itself at its next pause, interrupting a turn still running after 5 minutes (--now, which implies --drain: at once; refused for a daemon that does not ask yet, `seance update` it); a leader that supports it passes what is left to other machines after 10 minutes unless it reopens (--wait blocks until it is empty, exit 2 when only work that can't move is left); otherwise running sessions finish where they are. Over the relay as app-role, so a keyless machine refuses: use the PWA
 seance open [machine]        # reopen it
 seance amend 3f2a… "also cover the Windows path"   # add to a waiting task's prompt (--replace to replace it; --title, --model, --effort; --title "" or --model/--effort default clears; --at, --in or --not-before none for the not-before time; --after <id>[:opened|merged|done] and --drop-after <id> change what it waits on, --replace-after sets the whole list)
 seance sessions              # running claude windows: id, window, repo, path
@@ -862,10 +862,10 @@ fleet, as below. Bare words after it become the prompt, which makes
 
 A spawn queues for the scheduler, as the app's and MCP's do: `<repo>` is a clone name or
 origin from any machine in the fleet (a bare basename finds a `parent/base` clone), and the task waits in the relay's queue until a leader
-places it. It needs the relay: it reads the PSK itself, or on a box where only the daemon can
+places it. It needs the relay: it reads the PSK itself, or on a machine where only the daemon can
 (below) asks the running daemon to enqueue for it. The app's queue shows where it lands.
 `--now` is the direct path: it spawns on this machine right away, with no relay, key, leader or
-daemon, for a fleet nobody leads, a keyless box or debugging over SSH; it takes no pin flags.
+daemon, for a fleet nobody leads, a keyless machine or debugging over SSH; it takes no pin flags.
 `--autonomy <steer|checkpoint|auto>` sets how much the session decides on its own, queued or
 `--now` (below, under MCP); `steer` is plan mode. `--auto`, the old no-op spelling of the
 default, is gone.
@@ -938,9 +938,9 @@ name never picks the agent. For now it takes no `steer` and no `max` effort, and
 every tool refuses a key it does not know, naming it, rather than ignoring it. The queue is the relay's, so a task waiting for capacity
 survives leadership moving — every relay deploy and daemon self-update — and so does one
 queued while no scheduler leads: the next leader runs it.
-On a box where only the daemon can read the key (below), a spawn goes through the daemon.
+On a machine where only the daemon can read the key (below), a spawn goes through the daemon.
 
-On a Linux box whose PSK is TPM-sealed and delivered only to the daemon's system unit,
+On a Linux machine whose PSK is TPM-sealed and delivered only to the daemon's system unit,
 the server can't read the key — so it asks the running daemon to make those requests
 for it, over the same local socket, and the key never leaves the daemon. Every tool,
 `spawn_session`, `get_queue`, `cancel_task`, `start_task`, `pass_task` and `amend_task` included, still works for every machine, with the same
@@ -948,7 +948,7 @@ registration; a server that started before the daemon was updated keeps the old 
 key" answer for spawns until its Claude session restarts. `seance doctor` says which
 path MCP takes from your shell. Only such a daemon brokers: wherever the server can
 read the key itself, the daemon runs no broker, so nothing gains fleet reach without
-the key. See [docs/psk.md](docs/psk.md#mcp-on-a-credential-delivered-box).
+the key. See [docs/psk.md](docs/psk.md#mcp-on-a-credential-delivered-machine).
 
 Naming _this_ machine in `get_sessions` or `despawn_session` skips the relay entirely: the request goes straight to the
 local daemon over a unix socket in the state directory, so it costs no round trip and works with the relay down.

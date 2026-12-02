@@ -43,7 +43,7 @@ import { log } from "./log.ts";
 
 /**
  * The daemon side of the fleet broker: a keyless `seance mcp` or `seance spawn`
- * on this box asks for the registry, for one of three ops on one other
+ * on this machine asks for the registry, for one of three ops on one other
  * machine, or for the scheduler's enqueue, queue, cancel, run-now and account read, and
  * the daemon makes that app-role request itself with the key it already holds.
  *
@@ -98,11 +98,11 @@ export interface Broker {
 
 /**
  * The broker's relay connection, over the PSK the daemon already resolved —
- * never a second store lookup: on a credential-delivered box nothing but this
+ * never a second store lookup: on a credential-delivered machine nothing but this
  * process can read the key, and a second lookup would be a second chance to get
  * it wrong. Both keys derive here (`importAppKeys`), on the first dial, so the
  * account HMAC key exists only in a daemon that brokers. Lazy and idle-closing
- * like `seance mcp`'s, so a box nobody brokers through holds no extra socket.
+ * like `seance mcp`'s, so a machine nobody brokers through holds no extra socket.
  */
 export function brokerRelay(config: Pick<Config, "relayUrl" | "bearerToken">, psk: string): LazyRelay {
   let keys: Promise<AppKeys> | undefined;
@@ -270,7 +270,7 @@ export function createBroker(opts: BrokerOpts): Broker {
   const audit = brokerAudit(opts.auditSink);
   const maxInFlight = opts.maxInFlight ?? MAX_IN_FLIGHT;
   const now = opts.now ?? Date.now;
-  // One listing budget for every keyless process on the box: the relay allows each socket four a minute.
+  // One listing budget for every keyless process on the machine: the relay allows each socket four a minute.
   const cacheOf = accountCaches();
   let inFlight = 0;
   let stopped = false;

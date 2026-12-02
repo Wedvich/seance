@@ -487,8 +487,8 @@ function AccountCardView(props: {
   const switchOn = ask?.kind === "sending" ? ask.open : account.openSwitch === "on";
   const closed = ask?.kind === "sending" ? !ask.open : account.openSwitch === "off";
   const { historyFrom } = account;
-  // Pinned to the host it was opened against: without the archive a range change
-  // re-asks that one, and a host gone since leaves the chart to say so rather than switch hosts.
+  // Pinned to the machine it was opened against: without the archive a range change
+  // re-asks that one, and a machine gone since leaves the chart to say so rather than switch machines.
   const host = history?.target.kind === "account" ? history.target.deviceId : historyFrom;
   // Kept while a chart is open even if its source drops: the item is the chart's only close.
   const target: HistoryTarget | null =
@@ -1030,7 +1030,7 @@ function ChartPlot(props: {
 
 const CUSTODIAN_STATE_WORDS = { idle: "Idle", running: "Running", paused: "Paused", failing: "Failing" } as const;
 
-/** A pause behind a running round or a failing host (`cu.p`), or one just asked, shows beside the state. */
+/** A pause behind a running round or a failing machine (`cu.p`), or one just asked, shows beside the state. */
 function custodianWord(state: CustodianRow["state"], paused: boolean): string {
   if (state === null) return "no report yet";
   if (!paused || state === "paused") return CUSTODIAN_STATE_WORDS[state];

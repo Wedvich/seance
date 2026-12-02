@@ -32,7 +32,7 @@ export function exclaveTraitNames(exclaveId: string, traits: TraitsConfig | unde
 /**
  * The `exclaves` entries of a trait that name no exclave in the scan, by trait. Config parse cannot know the
  * scan, and a mistyped id would declare the trait nowhere, so every `requires` of it is then refused as
- * "no machine declares" with nothing on this box saying why: `buildInfo` warns on these.
+ * "no machine declares" with nothing on this machine saying why: `buildInfo` warns on these.
  */
 export function unmatchedTraitExclaves(
   info: readonly ExclaveInfo[],

@@ -209,7 +209,7 @@ matters is that `src: "none"` never claims a cause (Decision heuristic 3).
 **Tasks interrupted by the machine** get their own outcome instead of `session_closed`:
 
 - At SIGTERM with `shutdown`/`reboot`, the daemon notes every live launch in the launch ledger as
-  `stoppedBy: <reason>` (one durable write, before the drain) — its tmux server dies with the box.
+  `stoppedBy: <reason>` (one durable write, before the drain) — its tmux server dies with the machine.
 - **Post-hoc, for every platform**: the daemon persists its last note with the kernel boot id
   (`/proc/sys/kernel/random/boot_id`; `sysctl kern.bootsessionuuid` on macOS, 6 ms [V]) in
   `state.json`. At start, if the boot id changed, launches harvest finds `vanished` get
@@ -271,12 +271,12 @@ frozen — the daemon reads the latest Sleep/Wake entries from `pmset -g log` (~
 SIGTERM path, capped and off the hot path) and puts `lastAbsence { k: "sleep", from, to, d }` in the
 register blob (`machine-info`). The app shows "Back from sleep (lid closed, 47 min)".
 
-### 6. The drain shrinks when the box is going down
+### 6. The drain shrinks when the machine is going down
 
 `SHUTDOWN_DRAIN_MS` stays 15 s for `update`/`restart`/`stop`/`unknown`, where sessions survive and
 a finishing spawn's reply is worth waiting for; it fits Thad's 90 s and launchd's 30 s. For
 `shutdown`/`reboot` the cap drops to `SHUTDOWN_DRAIN_DOOMED_MS` (4 s): the session being launched
-dies with the box anyway, and the whole handler (300 ms probe, ledger notes, drain, 500 ms close)
+dies with the machine anyway, and the whole handler (300 ms probe, ledger notes, drain, 500 ms close)
 must fit inside WSL's 10 s with room to spare. Not shrunk across the board: restarts are most
 SIGTERMs, and their sessions survive.
 

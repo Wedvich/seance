@@ -118,7 +118,7 @@ function viewLine(view: SeatView | null, now: number): string {
   if (!freshView(view, now)) {
     return "has not reported (not running, not enabled on this host, or an older daemon)";
   }
-  const parts = [view.s, ...(view.failed ? ["host checks failed"] : [])];
+  const parts = [view.s, ...(view.failed ? ["machine checks failed"] : [])];
   return `${parts.join(", ")} (reported ${Math.max(0, Math.round((now - view.at) / 1000))}s ago, version ${printable(view.version, 12)})`;
 }
 

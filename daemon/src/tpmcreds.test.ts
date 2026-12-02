@@ -18,7 +18,7 @@ async function tempDir(): Promise<string> {
   return dir;
 }
 
-// The seal/unseal paths need a real TPM 2.0 device, so they run only on a box
+// The seal/unseal paths need a real TPM 2.0 device, so they run only on a machine
 // that has one — where they are the real thing, not a double. This mirrors
 // dpapi.test.ts, whose gated tests likewise verify the real interop per run.
 describe("tpmcreds", () => {

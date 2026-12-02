@@ -222,7 +222,7 @@ export interface DrainWaitOutcome {
 
 /**
  * The queue's tasks, plus the ones a capped reply left out that a pane carries (asked by id: the reply
- * keeps the newest unfinished first, so a long-running task on a closed box falls out under a backlog).
+ * keeps the newest unfinished first, so a long-running task on a closed machine falls out under a backlog).
  * The broker's leg carries no request (`queueByIdUnsupported`), so through it those stay unknown and a reader
  * counts them as moving (DESIGN.md, "Closing a machine").
  * `idle` is the reply's `QueueResponse.idle` ids (complete whatever the cap), what `drainView` reads a task idle at

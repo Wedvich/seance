@@ -1160,7 +1160,7 @@ export interface ArchivistInfo {
  * Payload of the encrypted register blob (`op: "machine-info"`). `source` and
  * `lastUpdate` are optional on the wire — blobs from older daemons lack them.
  * The app and `list_machines` render both (which build each machine runs is
- * what tells a stale leader apart), beside doctor/status on the box itself.
+ * what tells a stale leader apart), beside doctor/status on the machine itself.
  */
 export interface MachineInfo {
   readonly name: string;
@@ -1298,7 +1298,7 @@ export interface MachineInfo {
  * rounds were held (`ROUNDS_LIVE`) on every build before custodian 4b, so the one bit gates the machine card's menu too.
  * `watches`: as a leader, takes `watch-set`, reads watched PRs and runs in its PR poller and sends `watch-event`; as a
  * daemon, keeps its sessions' watch table (the local `watch` frame, `watch-set`) and places a note for each
- * `watch-event`. A leader sends `watch-event` only to a device advertising it, and a daemon sends
+ * `watch-event`. A leader sends `watch-event` only to a machine advertising it, and a daemon sends
  * `watch-set` only to a verified leader advertising it. An older leader drops the unknown event op. A step-2 daemon
  * (which advertised this before the table existed) answers every event `delivered: []`, so nothing is ever marked
  * delivered for it, and closes a `watch` frame as malformed.
@@ -2230,7 +2230,7 @@ export interface CustodianRequest {
 /**
  * `held`: rounds are held on that daemon's build (`ROUNDS_LIVE`, before custodian 4b; no daemon that advertises
  * `CAPABILITIES.custodian` answers it); `unconfigured`: no `custodian` key in its config.json;
- * `host_failed`: its host checks failed, so no round can run; `running`: a round runs now; `too_soon`: one started
+ * `host_failed`: its machine checks failed, so no round can run; `running`: a round runs now; `too_soon`: one started
  * or ended within the request spacing, `after` (ms) saying when one may be asked. Those five refuse `round` only.
  */
 export const CUSTODIAN_ERROR_CODES = [
@@ -2471,7 +2471,7 @@ export interface WatchSetEntry {
 /**
  * `op: "watch-set"`, daemon → scheduler, sealed to `SCHEDULER_ID` from the daemon's own device id (or the leader in
  * process), fire-and-forget (DESIGN.md, Scheduler, "PR status"; docs/gh-watch.md W9). The daemon's whole set of watches:
- * the leader replaces what it holds for that device. It names no pane, task or session. Generation contract: an equal
+ * the leader replaces what it holds for that machine. It names no pane, task or session. Generation contract: an equal
  * `gen` is a duplicate, re-answered as last computed without replacing; a lower `n` on the same boot is ignored
  * unanswered; a different boot or a higher `n` replaces. The leader answers every accepted set with a `watch-event`
  * carrying `set`.

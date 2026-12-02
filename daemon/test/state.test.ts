@@ -109,7 +109,7 @@ describe("readState", () => {
     const path = join(base, "never-run", "state.json");
     expect(await readState(path)).toBeNull();
     // The probe must leave no trace: `seance mcp` asks this on every tool call,
-    // and a box that has never run the daemon must not acquire an identity from
+    // and a machine that has never run the daemon must not acquire an identity from
     // being asked whether it has one.
     expect(await Bun.file(path).exists()).toBe(false);
   });

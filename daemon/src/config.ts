@@ -32,7 +32,7 @@ export interface Config {
   readonly tmuxSession: string;
   /**
    * Appended to the remote-control session name as ` (tag)`, so the Claude UIs
-   * say which box a session is on. Absent means no suffix — never inferred
+   * say which machine a session is on. Absent means no suffix — never inferred
    * from `name`, which is a display string and makes an ugly tag.
    */
   readonly machineTag?: string;
@@ -595,7 +595,7 @@ export interface ResolvedPsk {
 }
 
 /**
- * The config field wins, so every box keeps one code path; an empty field falls
+ * The config field wins, so every machine keeps one code path; an empty field falls
  * back to the platform stores in order, each self-gated on its platform. Null
  * when nothing holds it, which `runnableProblems` reports rather than throwing.
  * `stores` exists so tests can point at names/paths that cannot exist.
@@ -603,7 +603,7 @@ export interface ResolvedPsk {
  * Every store is *read* regardless of `available()`: the TPM store's read gate
  * is deliberately weaker than its availability probe (`has-tpm2` reports
  * partial under LXC even with a working seal path — verified, see DESIGN.md),
- * so a box where unsealing works but the probe says no must still resolve its
+ * so a machine where unsealing works but the probe says no must still resolve its
  * key.
  */
 export async function loadPsk(config: Config, stores: readonly PskStore[] = pskStores()): Promise<ResolvedPsk | null> {

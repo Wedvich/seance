@@ -69,7 +69,7 @@ import { timed, type Moment, type Timed } from "./timed.ts";
 import { canDrainNow, formatSeen, seen } from "./view.ts";
 
 /**
- * The machines screen, derived in one pure pass like `deriveView`: pressure and
+ * The Fleet screen, derived in one pure pass like `deriveView`: pressure and
  * exclaves per machine, and quota per account across the fleet — an account's
  * quota is spread over every machine hosting one of its exclaves, so it is not
  * a property of any one card.
@@ -321,7 +321,7 @@ export function custodianRow(machine: Machine, status: MachineStatus | undefined
   };
 }
 
-/** What the card's custodian menu items and notes show: the store's `asking` entry for the device over the seat's `cu`. */
+/** What the card's custodian menu items and notes show: the store's `asking` entry for the machine over the seat's `cu`. */
 export interface CustodianMenu {
   /** A `sent` pause or resume shows as asked until the seat's `cu` agrees (the relay's status floor); else what `cu` says. */
   readonly paused: boolean;
@@ -866,7 +866,7 @@ interface AccountGroup {
   /** Exclave ids for Claude; the agent's name for a login. */
   readonly members: Set<string>;
   readonly machines: Set<string>;
-  /** Online hosts that serve `metrics`, in fleet order. */
+  /** Online machines that serve `metrics`, in fleet order. */
   readonly charted: string[];
 }
 
@@ -932,8 +932,8 @@ function loginCreditsBar(c: number): QuotaBar {
 }
 
 /**
- * Each daemon stores only what its own exclaves observed, so the host that saw
- * the account last has the freshest history; any other online host beats none.
+ * Each daemon stores only what its own exclaves observed, so the machine that saw
+ * the account last has the freshest history; any other online machine beats none.
  */
 function historyHost(group: AccountGroup, newest: Machine | undefined): string | null {
   if (newest !== undefined && servesMetrics(newest)) return newest.deviceId;
@@ -1109,7 +1109,7 @@ export interface ArchivistCard {
   readonly meta: Timed;
   /** The build its service runs; null from an archivist that was not updated since it learned to say. */
   readonly build: Timed | null;
-  /** Empty offline, and online until a reply for this very device is held. */
+  /** Empty offline, and online until a reply for this very machine is held. */
   readonly rows: readonly ArchivistRow[];
   /** Only offline: what is hidden until it is back. */
   readonly note: string | null;
@@ -1117,7 +1117,7 @@ export interface ArchivistCard {
   readonly warnings: readonly string[];
 }
 
-/** The role's name, not the host's: the card is the archivist whatever its machine is called. */
+/** The role's name, not the machine's: the card is the archivist whatever its machine is called. */
 const ARCHIVIST_NAME = "Archivist";
 const ARCHIVIST_OFFLINE_NOTE =
   "While it is offline, 90-day and 1-year charts, merged account charts, asleep machines' history and older tasks are hidden until it is back.";
@@ -1162,7 +1162,7 @@ function tableRow(label: string, table: ArchiveTableStatus | null): ArchivistRow
 /**
  * The archivist's card (DESIGN.md, Archivist, A36): built from the flagged registry
  * entry and, online, the last `archive-status` reply held for that same
- * device. Offline it states what is hidden until the archivist is back and
+ * machine. Offline it states what is hidden until the archivist is back and
  * shows no counts, which would only be the last ones it gave.
  */
 export function deriveArchivist(

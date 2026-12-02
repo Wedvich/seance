@@ -154,7 +154,7 @@ act, no text in logs, a new act is a threat-model change) hold throughout.
 - `custodian` (round now, pause, resume; `parseCustodianRequest`) acts only through the shell verbs' one
   implementation (`daemon/src/custodian-owner.ts`: never a second), which writes the pause or a round
   request in `custodian/` and nothing else.
-- A daemon running no seat or one still starting answers `unsupported`; one whose host checks failed (or
+- A daemon running no seat or one still starting answers `unsupported`; one whose machine checks failed (or
   that refused to run rounds) refuses a round `host_failed`, reading the seat's own state, never
   `seat.json`. A round meets the shell's spacing and refusals. The daemon runs the op's acts on one
   chain, and against the shell the later owner act wins (each write one atomic rename of a file holding

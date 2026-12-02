@@ -2,7 +2,7 @@ import { METRIC_NAMES, type MetricsSeries } from "@seance/shared";
 import { TARGET_METRICS } from "./state.ts";
 
 /**
- * Geometry for the machines screen's history chart, kept apart from the
+ * Geometry for the Fleet screen's history chart, kept apart from the
  * component so the gap and hold rules are testable without a DOM. Every series
  * charted is whole percent, so the y axis is a fixed 0–100.
  */

@@ -910,7 +910,7 @@ export async function startDaemon(opts: RunOpts = {}): Promise<DaemonHandle> {
 
   // Which key we came up with, so a half-rotated PSK reads as a mismatch in the
   // log instead of a silent stream of undecryptable frames. On a credential-
-  // delivered box nothing outside the unit can read the key, so this line is
+  // delivered machine nothing outside the unit can read the key, so this line is
   // the only place its fingerprint can come from.
   log.info(
     `seanced starting — device ${state.deviceId}, ${state.repos.length} cached repos, ` +
@@ -1007,7 +1007,7 @@ export async function startDaemon(opts: RunOpts = {}): Promise<DaemonHandle> {
   }
 
   // After the relay leg, because the local surface is the optional one: it never
-  // throws, and a box that cannot bind it still serves every phone.
+  // throws, and a machine that cannot bind it still serves every phone.
   const local = await startLocalSocket({ handle: createHandler(handlerCtx, "local"), ...capabilities.local });
   if (!stopped) capabilities.afterLocal();
 

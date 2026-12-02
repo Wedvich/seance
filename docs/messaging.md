@@ -19,7 +19,7 @@ Sessions Séance runs cannot talk to each other. A session that finds something 
 answer) has two ways out today, both wrong: tell the person, who relays it by hand, or
 `spawn_session` a new task with the text as its prompt, which starts a stranger with none of the
 receiver's context. The fleet already spans machines and Claude accounts (exclaves), so the person
-relaying is often the only path between two sessions that sit on one box.
+relaying is often the only path between two sessions that sit on one machine.
 
 Wanted: **any session Séance knows about can message any other**, across machines and accounts,
 through MCP tools. Across machines it goes over the relay sealed under the PSK, so the relay never

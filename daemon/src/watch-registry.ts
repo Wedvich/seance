@@ -27,7 +27,7 @@ import {
 /**
  * The leader's watch registry (docs/gh-watch.md W9; DESIGN.md, Scheduler, "PR status"): soft state per term, one set per
  * device and generation, the fleet caps, what each poll's readings make due for each watch, and the `watch-event`s
- * sent to each device (at most one in flight; one goes at a poll's end, a clock tick and an accepted set). Pure apart
+ * sent to each machine (at most one in flight; one goes at a poll's end, a clock tick and an accepted set). Pure apart
  * from the injected `send` and `log`, and it takes `send` as `| null` rather than the scheduler's `NoAnswer`, so it
  * imports nothing under `scheduler/` and nothing that logs (the `seance mcp` closure).
  *

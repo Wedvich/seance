@@ -119,7 +119,7 @@ describe("raycastChecks", () => {
     home = join(root, "home");
     workspace = join(root, "checkout", "raycast");
     // Satisfies the "Raycast present" probe without needing the real app, so
-    // this runs on a bare macOS CI box too.
+    // this runs on a bare macOS CI machine too.
     await mkdir(join(home, "Applications", "Raycast.app"), { recursive: true });
     await mkdir(join(workspace, "src"), { recursive: true });
     await mkdir(join(root, "checkout", "shared", "src"), { recursive: true });

@@ -9,7 +9,7 @@ import {
   toolchainRefusal,
   weakerNestedNeeded,
 } from "./custodian-launch.ts";
-import { custodianPlatform, hostProblem, sandboxDrilled, SANDBOX_UNDRILLED } from "./custodian-seat.ts";
+import { custodianPlatform, machineProblem, sandboxDrilled, SANDBOX_UNDRILLED } from "./custodian-seat.ts";
 import { scanExclaves, type ExclaveScan } from "./exclaves.ts";
 import { tildify } from "./paths.ts";
 import { isDirTrusted } from "./trust.ts";
@@ -92,7 +92,7 @@ export async function custodianChecks(o: {
     }
     const dir = roundDirFor(exclave);
     // oxlint-disable-next-line no-await-in-loop -- one small read per exclave, reported in order
-    const issue = await hostProblem({ roundDirFor, ...deps }, exclave, scan.exclaves);
+    const issue = await machineProblem({ roundDirFor, ...deps }, exclave, scan.exclaves);
     if (issue === null) {
       hosts += 1;
       checks.push({ level: "ok", message: `exclave ${exclave.id}: round dir ${tildify(dir, o.home)} trusted` });

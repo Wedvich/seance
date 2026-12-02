@@ -86,8 +86,8 @@ the ChatGPT/Codex app instead of `claude.ai/code/<id>`, in the PWA and in push n
 they bind by peer pid. `seance mcp` needs registering in each `CODEX_HOME`'s config, as
 `daemon/src/link.ts` does for Claude.
 
-**Clients and the record.** The PWA's model picker grouped by agent, the Accounts and Machines
-screens, Raycast's options, MCP `spawn_session`'s schema, skills (`.claude/skills` vs Codex's).
+**Clients and the record.** The PWA's model picker grouped by agent, the Fleet screen's account and machine
+cards, Raycast's options, MCP `spawn_session`'s schema, skills (`.claude/skills` vs Codex's).
 DESIGN.md's threat model gains a second credential store and a second binary; the `.claude/rules/`
 invariants gain the new sentinel and capability.
 
@@ -126,7 +126,7 @@ headless only. Google's is "Antigravity CLI", below.
 
 ## Codex spike
 
-Run 2026-11-19 on one Linux box (Debian 13, x86_64, tmux 3.5a), **codex-cli 0.166.0** from npm, a
+Run 2026-11-19 on one Linux machine (Debian 13, x86_64, tmux 3.5a), **codex-cli 0.166.0** from npm, a
 ChatGPT Business account, in a private tmux server. Hooks and approvals were driven against a local
 Responses API mock (`model_provider` at `127.0.0.1`) under a scratch `CODEX_HOME`, so no quota was
 spent on them. Remote control, quota and identity ran under the real `~/.codex` with a handful of real

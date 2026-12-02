@@ -97,7 +97,7 @@ describe("seance custodian, the owner's verbs", () => {
       JSON.stringify({ s: "failing", at: Date.now(), failed: true, version: "abc123" }),
     );
     const { out } = await run("status");
-    expect(out).toContain("failing, host checks failed");
+    expect(out).toContain("failing, machine checks failed");
     expect(out).toMatch(/failing:\s+yes/u);
   });
 

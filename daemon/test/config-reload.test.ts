@@ -196,7 +196,7 @@ describe("config hot reload", () => {
   });
 
   test("every start, the first and each reload's, logs the key's fingerprint and where it came from", async () => {
-    // On a credential-delivered box nothing outside the unit can read the key,
+    // On a credential-delivered machine nothing outside the unit can read the key,
     // so this line is the only place its fingerprint can come from — and doctor
     // points there for it.
     const live = startTestRelay(TOKEN);

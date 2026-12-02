@@ -64,7 +64,7 @@ import { createWatchRegistry, type WatchRegistry } from "./watch-registry.ts";
  * (`queue-store.ts`), fleet adapter (`leader-adapters.ts`) and app-request
  * handlers (`leader-requests.ts`), the only daemon modules that import
  * `scheduler/` — `LEADER_MODULES` in the layering test enforces it — so the
- * library can move to a fixed box behind two new adapters.
+ * library can move to a fixed machine behind two new adapters.
  *
  * One term is one run: `lead { term }` builds an app-role leg of its own, the
  * `Fleet` over it, a `Scheduler`, a tick timer and the PR poller

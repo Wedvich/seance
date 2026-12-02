@@ -53,7 +53,7 @@ const USER_SCOPE_REMEDY = "run `seance install` as another account";
 export const PIN_TASK_NAME = "SeanceWslPin";
 
 /**
- * Which systemd manager owns the unit. `user` is every box that resolves its own
+ * Which systemd manager owns the unit. `user` is every machine that resolves its own
  * PSK; `system` exists for one reason — systemd >= 256 refuses unprivileged
  * TPM unseal, so PID 1 has to unseal the blob and deliver it into the service
  * (docs/psk.md), and only a system unit can be given `LoadCredentialEncrypted=`.
@@ -77,7 +77,7 @@ export function scopeArgv(scope: UnitScope): readonly string[] {
 
 /**
  * The unit path only where systemd could load it, and in the scope that is
- * actually installed. A box without a running instance has no service to point
+ * actually installed. A machine without a running instance has no service to point
  * at, and naming the file there would read as "installed" in `seance status`.
  */
 export function servicePath(): string {
@@ -99,7 +99,7 @@ export interface InstalledUnits {
  * key is unreachable from a shell, so the file is the only evidence status and
  * doctor have of which manager owns the daemon. Not persisted anywhere — a
  * recorded scope would go stale against a unit someone edited by hand, which is
- * precisely the box this serves. Both present is a real state and reported as
+ * precisely the machine this serves. Both present is a real state and reported as
  * one, never silently resolved: two daemons would share one state dir, one log
  * and one relay identity.
  */
@@ -112,7 +112,7 @@ export function installedUnits(userFile: string = unitPath(), systemFile: string
  * process, which is where `selfRestart` needs it and where no CLI flag reaches.
  * A system unit sits at `/system.slice/seanced.service`; a user unit under
  * `/user.slice/user-<uid>.slice/user@<uid>.service/…` (verified on a systemd 257
- * box, which also confirmed `MANAGERPID` is absent under a system unit — the
+ * machine, which also confirmed `MANAGERPID` is absent under a system unit — the
  * cgroup is preferred because it names the scope rather than inferring it from
  * an absence). Null when the text is neither, so callers fall back to the files.
  */
@@ -135,7 +135,7 @@ async function runningScope(): Promise<UnitScope> {
  * Whether a system unit hands the daemon its PSK at start. Read from the unit
  * text because the key itself is unreachable from anywhere else by design: PID
  * 1 mounts it on a service-private tmpfs inside the service, so `doctor` — which
- * runs in a shell — resolves no key on a perfectly healthy box and would report
+ * runs in a shell — resolves no key on a perfectly healthy machine and would report
  * it broken without this.
  */
 export async function systemUnitDeliversPsk(path: string = systemUnitPath()): Promise<boolean> {
@@ -284,14 +284,14 @@ export function unitContent(opts: UnitOptions): string {
     // `always` under system scope is load-bearing, not taste: `selfRestart`
     // can't rewrite /etc or daemon-reload as the daemon's unprivileged user, so
     // it exits 0 and leaves the relaunch to the supervisor. Under `on-failure` a
-    // clean exit stays down and the first auto-update would strand the box.
+    // clean exit stays down and the first auto-update would strand the machine.
     `Restart=${system ? "always" : "on-failure"}`,
     "RestartSec=5",
     // Emitted into the unit, not just written here: whoever reads the installed
     // file next is the one who needs it.
     "# process, not the default control-group kill: the daemon may have cold-booted",
     "# the tmux server as its child, and cgroup teardown would take every Claude",
-    "# session on the box down with a restart.",
+    "# session on the machine down with a restart.",
     "KillMode=process",
     "# continue, not the default stop: unless tmux moves them into scopes of their own",
     "# (a systemd-built tmux that can reach the user bus, so not under a system unit), a",
@@ -339,15 +339,15 @@ function manualTaskCommand(distro: string): string {
 /**
  * `is-system-running` answers over the bus even when degraded; a missing bus
  * has two distinct causes worth naming. No `/run/systemd/system` (sd_booted's
- * check) means the box doesn't run systemd — on WSL only wsl.conf fixes that
+ * check) means the machine doesn't run systemd — on WSL only wsl.conf fixes that
  * (never flipped here: it restarts the distro, killing every session on the
- * box); elsewhere seanced needs a manual supervisor. With systemd as PID 1
+ * machine); elsewhere seanced needs a manual supervisor. With systemd as PID 1
  * the culprit is user@<uid> never starting: WSL shells skip PAM and headless
- * boxes (LXC, containers) never log in, so no logind session exists to start
+ * machines (LXC, containers) never log in, so no logind session exists to start
  * it and linger is the only trigger. Message builders are exported for tests.
  */
 export function userInstanceMissingMessage(wsl: boolean, username: string): string {
-  const why = wsl ? "WSL sessions don't register with logind" : "a headless box has no logind session";
+  const why = wsl ? "WSL sessions don't register with logind" : "a headless machine has no logind session";
   return (
     `systemd is running but the user instance is not — ${why}, so only linger starts it: ` +
     `run \`sudo loginctl enable-linger ${username}\`, then re-run \`seance install\``
@@ -357,7 +357,7 @@ export function userInstanceMissingMessage(wsl: boolean, username: string): stri
 export function noSystemdMessage(wsl: boolean): string {
   return wsl
     ? "systemd is not running in this distro — add [boot] systemd=true to /etc/wsl.conf, " +
-        "run `wsl.exe --shutdown` from Windows (kills every session on the box), then re-run `seance install`"
+        "run `wsl.exe --shutdown` from Windows (kills every session on the machine), then re-run `seance install`"
     : "this system is not running systemd — run seanced under your own supervisor";
 }
 
@@ -496,7 +496,7 @@ export interface SystemInstallOptions {
  * the whole difficulty here.
  *
  * Deliberately does not call `assertSystemdRunning`: that preflight probes the
- * *user* manager, and a headless box that needs a system unit is exactly the box
+ * *user* manager, and a headless machine that needs a system unit is exactly the machine
  * where no user instance exists.
  */
 export async function installSystemService(opts: SystemInstallOptions = {}): Promise<InstallResult> {
@@ -661,7 +661,7 @@ async function scopeActive(scope: UnitScope): Promise<boolean> {
 }
 
 /**
- * Which scope's unit holds this box's daemon, as far as an unprivileged caller can
+ * Which scope's unit holds this machine's daemon, as far as an unprivileged caller can
  * tell. The files answer unless both exist — there only `is-active` separates the
  * live daemon from a leftover unit file, and answering "system" for a daemon the
  * user manager is running sends `seance restart` at the wrong one.
@@ -697,7 +697,7 @@ async function systemMainPid(unit: string): Promise<number | null> {
   return result.exitCode === 0 ? parseMainPid(result.stdout) : null;
 }
 
-/** RestartSec plus a cold start, with room to spare on a slow box. */
+/** RestartSec plus a cold start, with room to spare on a slow machine. */
 const RELAUNCH_TIMEOUT_MS = 30_000;
 
 export interface RestartWording {
@@ -806,7 +806,7 @@ export async function selfRestart(): Promise<void> {
 }
 
 /**
- * The scope-dependent half of doctor's service section: which unit owns this box,
+ * The scope-dependent half of doctor's service section: which unit owns this machine,
  * whether it is active, and whether its recorded definition still matches what
  * `install` would write. Pure over what the probes found, so all four
  * installed-scope combinations are testable without a systemd to talk to.
@@ -916,7 +916,7 @@ export async function doctorServiceChecks(): Promise<readonly Check[]> {
     })),
   ];
   // Linger is a user-manager concept: a system unit starts at boot with no login
-  // session involved, so probing it there reported a healthy box as broken.
+  // session involved, so probing it there reported a healthy machine as broken.
   if (scope === "system") {
     checks.push({ level: "ok", message: "system unit — linger not required, it starts at boot" });
     return checks;

@@ -13,7 +13,7 @@ export type RequestOrigin = "announce" | "register";
 
 /**
  * How often a reconnect may ask again. A daemon checks on every register to catch
- * up after sleep; the archivist sits on an always-on box, so its reconnects are
+ * up after sleep; the archivist sits on an always-on machine, so its reconnects are
  * network blips and a refused seat's redials, and the announce is the main path.
  * The first connect of a process asks unless the request file itself is younger
  * than this, so a crash-looping service (which reconnects every few seconds) does

@@ -206,7 +206,7 @@ async function session(taskId: string, box: "suite" | "box"): Promise<Session> {
 }
 
 /**
- * A session with no task: a window in the box's tmux session running a shell, whose child is a process named `claude`
+ * A session with no task: a window in the machine's tmux session running a shell, whose child is a process named `claude`
  * (the daemon finds a session by that name) with the listener and the sender as its own children, as a hand-started
  * session's `seance inbox` and `seance mcp` are. Bound to the process under the pane's, not the pane's own.
  */

@@ -167,7 +167,7 @@ function unsealedByUnit(path: string): Check {
 /**
  * Same shape as the DPAPI probe: a broken TPM path warns here and FAILs in the
  * config section only when the PSK actually lives in the blob. Gated off WSL —
- * that box is the DPAPI store's, and `readTpmPsk` declines it for the same
+ * that machine is the DPAPI store's, and `readTpmPsk` declines it for the same
  * reason — so exactly one blob store reports per machine.
  */
 async function tpmChecks(path: string, unitDelivers: () => Promise<boolean>): Promise<readonly Check[]> {

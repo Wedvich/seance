@@ -20,7 +20,7 @@ async function tempDir(): Promise<string> {
 }
 
 // The protect/unprotect paths need a real Windows user context, so they run
-// only on a WSL box — where they are the real interop, not a double. This is
+// only on a WSL machine — where they are the real interop, not a double. This is
 // the DPAPI analogue of the keychain's "verified by hand on a machine" note,
 // except a WSL test runner verifies it on every run.
 describe("dpapi", () => {

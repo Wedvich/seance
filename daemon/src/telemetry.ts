@@ -231,7 +231,7 @@ export function parseMeminfo(text: string): { readonly total: number; readonly a
 /**
  * macOS has no `MemAvailable`, and no page arithmetic over `vm_stat` stands in
  * for it: file cache and the compressor hold most of an idle Mac's RAM, so
- * free + inactive + speculative reads ~70% used on a box the kernel calls unpressured. Use the
+ * free + inactive + speculative reads ~70% used on a machine the kernel calls unpressured. Use the
  * kernel's own figure instead — `kern.memorystatus_level`, the free percentage
  * jetsam acts on and `memory_pressure` prints — scaled to bytes so both
  * platforms answer the same shape.

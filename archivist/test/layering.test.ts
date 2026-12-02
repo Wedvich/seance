@@ -267,7 +267,7 @@ describe("archivist layering", () => {
       if (specifiers(await readFile(join(ROOT, file), "utf8")).includes("bun:sqlite")) sqliteUsers.push(file);
     }
     expect(sqliteUsers.toSorted()).toEqual(["archivist/src/archive.ts", "archivist/src/metrics-archive.ts"]);
-    // Append-only (DESIGN.md, Archivist, A23): a purge is SQL on the box, never this code. The metrics tiers'
+    // Append-only (DESIGN.md, Archivist, A23): a purge is SQL on the machine, never this code. The metrics tiers'
     // retention (A22) is the one prune, and it is the daemon's own module's, not a statement here.
     // Comments are stripped first: one saying "never delete" is not a statement.
     const sources = await Promise.all(

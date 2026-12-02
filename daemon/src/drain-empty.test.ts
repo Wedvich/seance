@@ -27,7 +27,7 @@ describe("the drain's time to empty", () => {
     expect(lines).toEqual(["drain: empty cl=1000 after_ms=90000 peak=3"]);
   });
 
-  test("nothing while open; a box already empty at its close logs peak=0", () => {
+  test("nothing while open; a machine already empty at its close logs peak=0", () => {
     const { observe, lines, at } = watch();
     observe(null, 0);
     observe(null, 4);

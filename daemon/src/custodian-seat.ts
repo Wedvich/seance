@@ -56,7 +56,7 @@ export function custodianPlatform(platform: NodeJS.Platform): "darwin" | "linux"
 /**
  * Whether this daemon holds a seat: the machine's own config carries the key, the process was started for one
  * (`RunOpts.custodian`), and the platform has a fence. One predicate for the capability bit and the seat, so they
- * cannot disagree: the bit says a seat is configured, not that its host checks passed (the log says when they did not).
+ * cannot disagree: the bit says a seat is configured, not that its machine checks passed (the log says when they did not).
  */
 export function seatEnabled(
   config: Pick<Config, "custodian">,
@@ -184,7 +184,7 @@ export interface PickDeps {
   readonly ensureDir: (dir: string) => Promise<string>;
 }
 
-export type HostProblem =
+export type MachineProblem =
   | "root missing"
   | "round dir is in another exclave"
   | "round dir untrusted"
@@ -194,11 +194,11 @@ export type HostProblem =
  * Why a signed-in exclave's round dir cannot host a round, null when it can: the one rule the pick and `seance
  * doctor` share, so doctor never says an exclave can host while the seat skips it.
  */
-export async function hostProblem(
+export async function machineProblem(
   d: Pick<PickDeps, "roundDirFor" | "rootExists" | "trusted" | "planted">,
   exclave: Exclave,
   exclaves: readonly Exclave[],
-): Promise<HostProblem | null> {
+): Promise<MachineProblem | null> {
   const dir = d.roundDirFor(exclave);
   if (!(await d.rootExists(exclave.root))) return "root missing";
   if (exclaveOf(dir, exclaves) !== exclave.id) return "round dir is in another exclave";
@@ -227,7 +227,7 @@ export function createPick(d: PickDeps): () => Promise<PickResult> {
         continue;
       }
       // oxlint-disable-next-line no-await-in-loop -- a handful of exclaves, one small read each
-      const problem = await hostProblem(d, exclave, scan.exclaves);
+      const problem = await machineProblem(d, exclave, scan.exclaves);
       if (problem === null) eligible.add(exclave.id);
       else reasons.push(`${exclave.id}: ${problem}`);
     }

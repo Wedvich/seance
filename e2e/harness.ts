@@ -155,7 +155,7 @@ export interface SecondDaemon {
 
 export interface Stack {
   readonly relay: TestRelay;
-  /** The daemon's own config — the local MCP path reads its `name` to recognise this box. */
+  /** The daemon's own config — the local MCP path reads its `name` to recognise this machine. */
   readonly config: Config;
   readonly fixture: GitFixture;
   readonly stub: ClaudeStub;
@@ -310,7 +310,7 @@ export async function startStack(
   const startTestDaemon = (spawnWaitMs = DEFAULT_SPAWN_WAIT_MS, quiet = false): Promise<DaemonHandle> =>
     startDaemon({
       config,
-      // Stands for a credential-delivered box, the only kind that brokers: the
+      // Stands for a credential-delivered machine, the only kind that brokers: the
       // keyless-MCP flow needs it, and nothing else here depends on the source.
       resolvedPsk: { psk: PSK, source: "credential" },
       backend: createBackend(config, { home, waitMs: spawnWaitMs }),

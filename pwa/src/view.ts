@@ -109,7 +109,7 @@ export interface AutoAvailability {
   readonly note: string | null;
 }
 
-/** A repo by origin, labelled by its path on the host. */
+/** A repo by origin, labelled by its path on the machine. */
 export interface AutoRepo {
   readonly origin: string;
   readonly label: string;
@@ -325,7 +325,7 @@ export interface AppState {
   readonly discarding: boolean;
   readonly accounts: AccountsState;
   /**
-   * The archivist's last `archive-status` reply and the device it came from, for the Fleet screen's card;
+   * The archivist's last `archive-status` reply and the machine it came from, for the Fleet screen's card;
    * null until one lands, and dropped when the seat moves or the archivist is offline.
    */
   readonly archiveStatus: { readonly deviceId: string; readonly reply: ArchiveStatusResponse } | null;

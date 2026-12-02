@@ -15,7 +15,7 @@ stay as they are; the table says which word each one means.
 
 | Term    | Meaning                                                                                                                                                                                                                                                                                                                                             | On the wire / in code                                                                       |
 | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
-| machine | A box running one `seanced`: the unit of presence, pressure and dispatch                                                                                                                                                                                                                                                                            | `deviceId` is its routing key, `MachineInfo` its blob                                       |
+| machine | A machine running one `seanced`: the unit of presence, pressure and dispatch                                                                                                                                                                                                                                                                        | `deviceId` is its routing key, `MachineInfo` its blob                                       |
 | exclave | A tree at `~/<name>` whose Claude Code config dir is `~/.claude-<name>`, signed into one account; `default` is `~` with `~/.claude`. Séance depends on those three attributes and the `~/.exclaves` contract below, nothing else an exclave carries (git identity, browser profile) is its business. Never "workspace", which is a Bun package here | `exclaves[]` in the register blob, `exclave` on a clone                                     |
 | account | The billed Claude identity an exclave is signed into; the 5h/7d quota attaches here. Never "subscription", which is the plan that account is on, and never the email                                                                                                                                                                                | `accountId` = `organizationUuid:accountUuid`; `account:<hmac>` its record in the store (M4) |
 | repo    | A repository as a logical thing, the same across machines: what a task names. Keyed by normalized `origin`, basename when there is no remote                                                                                                                                                                                                        | `TaskSpec.repo`, `RepoEntry.origin`                                                         |
@@ -28,7 +28,7 @@ stay as they are; the table says which word each one means.
 
 | Topic             | Decision                                                                                                                                                                                                                                                                                                                                                                                    |
 | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Placement         | **Queue lives in the relay's DO as sealed blobs; the loop runs on a relay-nominated daemon.** No standalone process, no new PSK holder. `scheduler/` is a pure library the daemon hosts behind two adapter interfaces, so it can move to a fixed box later without a rewrite                                                                                                                |
+| Placement         | **Queue lives in the relay's DO as sealed blobs; the loop runs on a relay-nominated daemon.** No standalone process, no new PSK holder. `scheduler/` is a pure library the daemon hosts behind two adapter interfaces, so it can move to a fixed machine later without a rewrite                                                                                                            |
 | Exclave           | Derived: `default` (`~/.claude`) + one per line of `~/.exclaves` (`~/<name>`, `~/.claude-<name>`). Reported per repo in the register blob, and as the blob's `MachineInfo.exclaves` list (account, auth, skills); a repo's location decides its config dir, so `spawn` is unchanged                                                                                                         |
 | Spawn contract    | Unchanged apart from optional `baseBranch` and `taskId`. Scheduler resolves "repo X" → (machine, clone) and calls the existing `spawn`                                                                                                                                                                                                                                                      |
 | Account id        | `organizationUuid:accountUuid` from `<configDir>/.claude.json` (`~/.claude.json` for `default`) — never the email                                                                                                                                                                                                                                                                           |
@@ -55,7 +55,7 @@ stay as they are; the table says which word each one means.
 
 The first draft placed a standalone scheduler in a Proxmox LXC holding the PSK, a SQLite queue
 and three more secrets. It was the fifth kind of PSK holder and the first to act on its own —
-by the draft's own risk list, the most valuable box in the system — plus a deployment, an
+by the draft's own risk list, the most valuable machine in the system — plus a deployment, an
 installer path and an at-rest sealing scheme of its own. Splitting the two things it did
 removes all of that:
 
@@ -149,7 +149,7 @@ events"), and _Scheduler_ ("The leader", "The queue store", "Branch state"). M4 
 ## Scheduler (`scheduler/`)
 
 **A pure library, no I/O of its own**, behind two interfaces the host supplies — `QueueStore`
-and `Fleet` — so the placement decision stays reversible: moving the scheduler to a fixed box
+and `Fleet` — so the placement decision stays reversible: moving the scheduler to a fixed machine
 later is two new adapters (SQLite store, own app-role client) and no change here. DESIGN.md
 _Scheduler_ is the record of what exists: "The library" for the interfaces, routing, states,
 takeover and `lost`, "The leader" for the daemon hosting it, "The queue store" for the adapter on
@@ -191,7 +191,7 @@ spilled into (DESIGN.md, Routing).
 and a nonzero exit is `failed` since M4's _`failed` from exit status_, which fails its
 dependents; a PR-less end with a clean or unknown exit is still `done` by `session`.
 
-**Secrets (M4).** The first draft gave a fixed box a Linear key, a VAPID key and a Proxmox
+**Secrets (M4).** The first draft gave a fixed machine a Linear key, a VAPID key and a Proxmox
 token. Under a moving leader there is no Proxmox token at all (M4 #17: the LXC daemons read
 only their own container); the VAPID keypair and Linear key live in the store
 (`settings:main`; DESIGN.md, _Scheduler_, "Settings record"). Linear polling is optional from day one, since the leader's forge read and daemon-local merge detection are the
@@ -698,7 +698,7 @@ of M4 has landed.
   rotating-refresh-token hazard that made the poll read-only is gone. Measured on 2.1.304:
   - _Free._ `total_cost_usd: 0`, zero tokens, `num_turns: 0`. It does write a transcript, though (an earlier
     note here said none): one per run under `projects/<home slug>/`, about 135 a day per exclave,
-    89–96% of every box's transcripts by 2026-11-11 and swamping `/resume` and every transcript
+    89–96% of every machine's transcripts by 2026-11-11 and swamping `/resume` and every transcript
     tool. Hence `--no-session-persistence` (2.1.322: the cache still moves, no file lands).
   - _Debounced by Claude Code._ `/usage` answers from the cache while `fetchedAtMs` is under 60s
     old and asks the endpoint only past that, so concurrent refreshes of one config dir reach the
@@ -941,7 +941,7 @@ of M4 has landed.
     as for auth. Every probe runs once at daemon start, and a trait not yet probed is carried as
     unknown (a `tu` list beside `tf`), never as healthy. Unknown routes, so a restart routes to a
     failing trait only for the seconds before its first run ends, not for `everyMinutes`. Rejected: probes from the wire (remote code execution by definition), probes on
-    every routing pass (a slow `az account show` would load the box and stall the leader), and
+    every routing pass (a slow `az account show` would load the machine and stall the leader), and
     a per-probe cadence below 5 minutes.
   - _Decided, where a task says what it requires:_ one spelling per client, as #390 did for
     autonomy: `requires` (a list of names) on `spawn_session` and each `queue_batch` member;
@@ -951,7 +951,7 @@ of M4 has landed.
     continuation inherits its task's `requires`; a route preview carries it. A client refuses a
     name no machine advertises at enqueue, listing the known ones, so a typo never waits forever,
     and refuses a spec no exclave it can reach could satisfy (the traits split across exclaves, or
-    held only by machines the device pin, the account pin or `avoid` rules out), naming where each
+    held only by machines the machine pin, the account pin or `avoid` rules out), naming where each
     trait is: one waiting forever would be the same typo by another route. Built in PR 1.
   - _Decided, what an older peer does:_ an older **leader** must refuse the task rather than place
     it anywhere. Every task record carrying `requires` is sealed through the one task sealer
@@ -1035,7 +1035,7 @@ of M4 has landed.
     | sort
     ```
 
-    To count across leaders, feed the logs of all of them into the `grep` (e.g. `ssh <box> cat
+    To count across leaders, feed the logs of all of them into the `grep` (e.g. `ssh <machine> cat
     …/seanced.log`), so a task admitted under two leaders counts once. The "after" share is the month
     starting a month after the `keepFree` deploy; the drop, if any, is the part of `avoid` that was
     standing in for "keep this machine free", and what remains is deliberate.
@@ -1048,7 +1048,7 @@ of M4 has landed.
   - _Follow-up:_ drop `spawn` from `LOCAL_OPS` and `BROKER_OPS` once no pre-PR-1 `seance mcp` can
     still be running — a threat-model change, recorded in DESIGN.md with it.
 
-- **Keyless `auto`** — **Done**: MCP's `auto` and `seance spawn` on a box that cannot
+- **Keyless `auto`** — **Done**: MCP's `auto` and `seance spawn` on a machine that cannot
   read the key go through the daemon's fleet broker (DESIGN.md "Fleet broker", "The scheduler
   actions").
 
@@ -1702,7 +1702,7 @@ same PR, with the reason.
    per seat (`SeatProfile.accountMax`), since a standard task projects 25% of its 5h window
    (item 17) and four would fill it; a premium seat and an unknown tier keep 4.
 9. **An unreported `free` is not under the disk floor.** The floor guards a disk known to
-   be full; read as unknown-therefore-filtered, a host with no statfs answer would never
+   be full; read as unknown-therefore-filtered, a machine with no statfs answer would never
    get work. Unlike quota, nothing about a missing disk reading makes it the risky choice.
 10. **A running task is `lost` after 15 min absent** (`lostAfterMs`, set with item 6,
     2026-10-16). Long enough that a laptop lid closed for a coffee does not flip its task, short
@@ -1915,6 +1915,6 @@ same PR, with the reason.
   moved (`read` in `daemon/src/adapter-feed.ts`); `daemon/src/adapter-feed.test.ts` stands in at tmux and `ps` to hold it.
 - **Reversibility is only as real as the adapter boundary.** If daemon code starts reaching into
   `scheduler/` internals, or the library grows an import from `daemon/`, the move to a fixed
-  box becomes the rewrite this design exists to avoid. Enforced the way `raycast/` enforces
+  machine becomes the rewrite this design exists to avoid. Enforced the way `raycast/` enforces
   its layering: `scheduler/test/layering.test.ts` fails on either import direction, and proves
   its detector catches each.

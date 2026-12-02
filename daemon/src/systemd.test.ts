@@ -90,7 +90,7 @@ describe("unitContent, system scope", () => {
     expect(unit).toContain("User=ada");
     expect(unit).toContain("LoadCredentialEncrypted=seance-psk:/home/ada/.local/state/seance/psk.cred");
     // `always`, not `on-failure`: selfRestart exits 0 here and the supervisor's
-    // policy is the only thing that brings the box back.
+    // policy is the only thing that brings the machine back.
     expect(unit).toContain("Restart=always");
     expect(unit).not.toContain("Restart=on-failure");
     expect(unit).toContain("WantedBy=multi-user.target");
@@ -121,7 +121,7 @@ describe("unitContent, system scope", () => {
   });
 
   test("what the generator writes is what the reader recognises", () => {
-    // Drift between these two and a credential-delivered box silently stops
+    // Drift between these two and a credential-delivered machine silently stops
     // reporting its own key.
     expect(unitDeliversPsk(systemUnit())).toBe(true);
     expect(unitCredentialBlob(systemUnit())).toBe("/home/ada/.local/state/seance/psk.cred");
@@ -225,7 +225,7 @@ describe("preflight messages", () => {
       expect(msg).toContain("re-run `seance install`");
     }
     expect(wsl).toContain("don't register with logind");
-    expect(linux).toContain("headless box");
+    expect(linux).toContain("headless machine");
     expect(linux).not.toContain("WSL");
   });
 
@@ -257,7 +257,7 @@ describe("systemUnitDeliversPsk", () => {
     return path;
   }
 
-  test("no system unit — the user-unit boxes, which is most of them", async () => {
+  test("no system unit — the user-unit machines, which is most of them", async () => {
     const dir = await mkdtemp(join(tmpdir(), "seance-unit-"));
     cleanups.push(dir);
     expect(await systemUnitDeliversPsk(join(dir, "seanced.service"))).toBe(false);

@@ -455,7 +455,7 @@ describe("spawnAuto's placement flags", () => {
     skills: [],
   });
   const clone = { name: "seance", path: "/repos/seance", defaultBranch: "main", exclave: "default", origin: ORIGIN };
-  /** This box leads and routes on accounts; another box holds the employer account. */
+  /** This machine leads and routes on accounts; another machine holds the employer account. */
   const placingRelay = (capabilities: readonly Capability[] = [CAPABILITIES.pinAccount]) => {
     const fake = fakeRelay([
       machine({
@@ -472,7 +472,7 @@ describe("spawnAuto's placement flags", () => {
     return fake;
   };
 
-  test("--machine here pins this box by its deviceId, with no account listing", async () => {
+  test("--machine here pins this machine by its deviceId, with no account listing", async () => {
     const fake = placingRelay();
     const { ok } = await run(fake, { machine: "here" });
     expect(ok).toBe(true);
@@ -490,7 +490,7 @@ describe("spawnAuto's placement flags", () => {
     expect(audited.join("\n")).not.toContain(EMAIL);
   });
 
-  test("--not here keeps it off this box; naming the pinned machine is refused by flag", async () => {
+  test("--not here keeps it off this machine; naming the pinned machine is refused by flag", async () => {
     const fake = placingRelay();
     expect((await run(fake, { not: ["here", "WSL"] })).ok).toBe(true);
     expect(fake.creates[0]?.spec.avoid).toEqual(["device-self", "device-other"]);
@@ -517,7 +517,7 @@ describe("spawnAuto's placement flags", () => {
   });
 
   describe("--requires", () => {
-    /** This box (atlas) leads; the other holds gpu. */
+    /** This machine (atlas) leads; the other holds gpu. */
     const withTraits = (leaderCaps: readonly Capability[] = [CAPABILITIES.traits]) => {
       const fake = fakeRelay([
         machine({
@@ -692,7 +692,7 @@ describe("continueTaskAuto", () => {
   };
   const CAN = [CAPABILITIES.continueTask, CAPABILITIES.continueSession];
 
-  /** The leader (device-1) and the box the task ran on (device-2). */
+  /** The leader (device-1) and the machine the task ran on (device-2). */
   const machines = (advertising: { readonly leader?: boolean } = {}): Machine[] => [
     machine({ deviceId: "device-1", name: "Leader", ...(advertising.leader === false ? {} : { capabilities: CAN }) }),
     machine({ deviceId: "device-2", name: "Linux Box", capabilities: CAN }),
@@ -866,7 +866,7 @@ describe("start", () => {
     reservation: { deviceId: "device-2", exclave: "work", clone: "seance", expiresAt: 65_000 },
   });
 
-  /** The leader (device-1), advertising `runNow` unless held back, and the box tasks start on. */
+  /** The leader (device-1), advertising `runNow` unless held back, and the machine tasks start on. */
   const machines = (runNow = true): Machine[] => [
     machine({
       deviceId: "device-1",
@@ -996,7 +996,7 @@ describe("pass", () => {
     assignment: { ...AT, window: "fix-it" },
   };
 
-  /** The leader (device-1) and the box the task runs on, each advertising `successor`. */
+  /** The leader (device-1) and the machine the task runs on, each advertising `successor`. */
   const machines = (): Machine[] => [
     machine({ deviceId: "device-1", name: "Leader", capabilities: [CAPABILITIES.successor] }),
     machine({ deviceId: "device-2", name: "Linux Box", capabilities: [CAPABILITIES.successor] }),
@@ -1273,7 +1273,7 @@ describe("seance close / open", () => {
     }
   });
 
-  test("a keyless box refuses and points to the PWA", async () => {
+  test("a keyless machine refuses and points to the PWA", async () => {
     const double = await startBrokerDouble((raw, id) =>
       isRecord(raw) && raw["action"] === "fleet"
         ? brokerOk(id, { machines: [self], scheduler: LEADING })

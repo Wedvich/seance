@@ -330,7 +330,7 @@ until a fleet's size makes it matter, as A33 left the metrics index. `OP_TIMEOUT
   the unknown action, and the surface says to update this machine's daemon.
 
 **Threat-model note** (DESIGN.md, "Archivist" and "Fleet broker"). The archivist answers a fourth read, sealed
-`from: "app"`, through the same gate, never a prompt. The broker reaches a device it never addressed before, for this
+`from: "app"`, through the same gate, never a prompt. The broker reaches a machine it never addressed before, for this
 one read, resolved from its own registry. A keyless session gains, for the refs it names, what an app holding the key
 already reads.
 

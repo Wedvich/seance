@@ -361,7 +361,7 @@ describe("loadConfig", () => {
 describe("psk resolution", () => {
   const base: Config = { ...VALID, repoRoots: ["/tmp"] };
 
-  // Absent-store markers: on a WSL or TPM box the default blob path may hold
+  // Absent-store markers: on a WSL or TPM machine the default blob path may hold
   // the machine's real key, so resolution tests always point away from it.
   const ABSENT_KEYCHAIN = "seance-psk-absent-in-tests";
   const ABSENT_DPAPI = "/nonexistent/seance-tests/psk.dpapi";

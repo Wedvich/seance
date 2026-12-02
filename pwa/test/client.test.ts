@@ -825,7 +825,7 @@ describe("status", () => {
       daemon.client.send(await statusEnvelope(deviceId, snapshot));
       const state = await waitFor((s) => machineOf(s, deviceId)?.status !== undefined, "status rendered");
       expect(machineOf(state, deviceId)?.status).toEqual(snapshot);
-      // What `quota[].x` and `sess` index, so the machines screen can name them.
+      // What `quota[].x` and `sess` index, so the Fleet screen can name them.
       expect(machineOf(state, deviceId)?.exclaves).toEqual(exclaves);
 
       const lateState = await late.waitFor((s) => machineOf(s, deviceId)?.status !== undefined, "status from the push");

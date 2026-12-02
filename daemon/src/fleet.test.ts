@@ -334,7 +334,7 @@ describe("brokerFleet", () => {
       const unknown = await daemonOf(NEW);
       try {
         const lease = await brokerFleet({ path: unknown.path }, () => Promise.resolve(null)).open();
-        // Not "older": nothing says the daemon is, only that this box is not in the registry.
+        // Not "older": nothing says the daemon is, only that this machine is not in the registry.
         expect(lease.scheduler?.staleDaemonRequires).toBe(UNCONFIRMED_DAEMON_TRAITS);
       } finally {
         await unknown.stop();
@@ -410,7 +410,7 @@ describe("brokerFleet", () => {
     });
   });
 
-  test("the lookup of this box's own deviceId is skipped when every machine advertises traits, and kept once found", async () => {
+  test("the lookup of this machine's own deviceId is skipped when every machine advertises traits, and kept once found", async () => {
     const entry = (deviceId: string, capabilities: Machine["capabilities"]): Machine =>
       machine({ deviceId, name: deviceId, capabilities });
     const all = await startBrokerDouble((raw, id) =>
