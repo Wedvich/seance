@@ -205,7 +205,7 @@ describe("custodianChecks", () => {
       { level: "warn", message: "exclave a: signed out — rounds skip it" },
       {
         level: "warn",
-        message: `exclave b: ~/b/.seance-custodian is not trusted in ~/.claude-b/.claude.json — rounds skip it; trust it once: mkdir -p ${HOME}/b/.seance-custodian && cd ${HOME}/b/.seance-custodian && claude`,
+        message: `exclave b: ~/b/.seance-custodian is not trusted in ~/.claude-b/.claude.json — rounds skip it; trust it once: mkdir -p -m 700 ${HOME}/b/.seance-custodian && cd ${HOME}/b/.seance-custodian && claude`,
       },
       { level: "fail", message: "no exclave can host a round" },
     ]);

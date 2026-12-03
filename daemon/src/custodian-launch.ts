@@ -8,6 +8,7 @@ import {
   readFile,
   readlink,
   realpath,
+  chmod,
   rm,
   stat,
   writeFile,
@@ -114,7 +115,8 @@ const JSON_NAMES: ReadonlySet<string> = new Set([
 
 /**
  * Creates the round dir (0700) with the protected names in it, and returns its real path: exclave roots are canonical
- * and trust keys are absolute paths. The caller has checked the exclave's root exists, so this never invents one.
+ * and trust keys are absolute paths. A dir the owner made first (doctor's trust hint, under their umask) is tightened
+ * to 0700 too, since `mkdir`'s mode applies only to a dir it creates. The caller has checked the exclave's root exists, so this never invents one.
  * Nothing goes under `.claude/`: `roundDirPlanted` reads settings or agents there, or a symlink or hardlink anywhere in
  * the dir, as a plant. A file is made with `wx`, which neither follows nor replaces a symlink, so a name something else
  * holds is left as it is.
@@ -122,6 +124,7 @@ const JSON_NAMES: ReadonlySet<string> = new Set([
 export async function ensureRoundDir(dir: string): Promise<string> {
   await mkdir(dir, { recursive: true, mode: 0o700 });
   const real = await realpath(dir);
+  await chmod(real, 0o700);
   await Promise.all([
     ...PROTECTED_NAMES.map(async (name) => {
       try {

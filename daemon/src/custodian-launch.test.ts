@@ -569,6 +569,14 @@ describe("ensureRoundDir", () => {
     expect(await roundDirPlanted(real)).toBe(false);
   });
 
+  test("a dir that already exists with a looser mode is tightened to 0700", async () => {
+    const dir = join(base, "round-loose");
+    await mkdir(dir, { recursive: true });
+    await chmod(dir, 0o775);
+    const real = await ensureRoundDir(dir);
+    expect((await lstat(real)).mode & 0o777).toBe(0o700);
+  });
+
   test("a second call leaves content alone", async () => {
     const dir = join(base, "round-b");
     const real = await ensureRoundDir(dir);
