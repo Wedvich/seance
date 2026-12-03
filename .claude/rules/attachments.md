@@ -26,6 +26,7 @@ record's `attachments` field and its sentinel are task-records.md.
   the first `turn/start`'s text for Codex, never argv),
   and audits a count and total bytes, never names, ids or hashes (`daemon/src/attachments.ts`).
 - The PWA writes a task carrying `attachments` only to a verified leader advertising
-  `CAPABILITIES.attachments`, only once every file in it answered `201 stored`, uploads only through
+  `CAPABILITIES.attachments`, only once every file in it answered `201 stored` (a held task too: checked at
+  send, again after its uploads, never at the tap; it carries no manifest at rest), uploads only through
   `RelayClient.uploadAttachment` with the token in the `Authorization` header, and shows names only on the
   form, never on the Work screen or verdict (`pwa/src/store.ts`).

@@ -109,7 +109,11 @@ export class UploadQueue {
     if (this.#inFlight) return;
     const { relay, attachments } = this.#getState();
     const offered = deriveAttachmentsAvailability(relay);
-    const next = offered && this.#halted === null ? attachments.find((f) => f.upload.kind === "waiting") : undefined;
+    // A file restored without its bytes yet waits for them (`Store.restoreBytes`), not its turn.
+    const next =
+      offered && this.#halted === null
+        ? attachments.find((f) => f.upload.kind === "waiting" && f.file !== null)
+        : undefined;
     if (next === undefined) {
       this.#wake(attachments.length > 0 && !offered && attachmentsBlock(relay) !== "unavailable");
       return;
@@ -184,8 +188,8 @@ export class UploadQueue {
     try {
       let bytes: Uint8Array<ArrayBuffer>;
       try {
-        // A restored file is stored, so never waiting; were one ever, its bytes are gone like an unreadable file's.
-        if (picked.file === null) throw new Error("restored file has no bytes");
+        // `#pump` never picks a file without bytes; were one picked, they are gone like an unreadable file's.
+        if (picked.file === null) throw new Error("file has no bytes");
         bytes = new Uint8Array(await picked.file.arrayBuffer());
       } catch {
         this.#set(key, {

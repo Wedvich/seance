@@ -60,9 +60,16 @@ import { describeVerdict } from "../src/verdict-view.ts";
 import { PREVIEW_DEBOUNCE_MS, PREVIEW_RETRY_MS, QUEUE_POLL_MS, QUEUE_POLLS } from "../src/scheduler-store.ts";
 import { OLDER_READ_ON_MAX, OLDER_SEARCH_MS } from "../src/older-store.ts";
 import { deriveOlder } from "../src/older-view.ts";
-import { Store, UNDO_WINDOW_MS } from "../src/store.ts";
+import { HELD_FILE_UNREAD, Store, UNDO_WINDOW_MS } from "../src/store.ts";
 import { VERIFY_WAIT_MS } from "../src/upload-queue.ts";
-import { notRestoredText, restoredFile, STORED_MAX_AGE_MS } from "../src/attachments.ts";
+import {
+  mintFileKey,
+  notRestoredText,
+  restoredFile,
+  restoredPending,
+  STORED_MAX_AGE_MS,
+  type PickedFile,
+} from "../src/attachments.ts";
 import { pollUntil } from "./poll.ts";
 import { fakeHistory, installBrowserGlobals, setVisibility } from "./stubs.ts";
 
@@ -1259,7 +1266,7 @@ describe("holding a task while the relay is down", () => {
     await until(() => client.creates.length === 1, "the plain task sent");
     await drain();
     expect(client.creates).toEqual([plain]);
-    expect(store.getState().held).toEqual([{ task: reported, failure: null, sending: false }]);
+    expect(store.getState().held).toEqual([{ task: reported, files: [], failure: null, sending: false }]);
     expect(deriveView(store.getState(), 0).held[0]?.status).toBe("Waiting for the scheduler's leader");
 
     client.emit({ scheduler: leader });
@@ -1280,8 +1287,8 @@ describe("holding a task while the relay is down", () => {
       spec: { ...QUEUED.spec, prompt: "the refused one" },
     };
     const store = attached(client, [
-      { task: stale, failure: null, sending: false },
-      { task: failed, failure: "Refused.", sending: false },
+      { task: stale, files: [], failure: null, sending: false },
+      { task: failed, files: [], failure: "Refused.", sending: false },
     ]);
     expect(store.getState().held).toEqual([]);
     expect(deriveView(store.getState(), 0).heldDropped).toBe(
@@ -1308,11 +1315,11 @@ describe("holding a task while the relay is down", () => {
     await until(() => store.getState().held[0]?.sending === true, "the send out");
 
     const theirs = { ...QUEUED, id: "t-theirs", state: "queued" as const, createdAt: Date.now() };
-    store.adoptHeld([{ task: theirs, failure: null, sending: false }]);
+    store.adoptHeld([{ task: theirs, files: [], failure: null, sending: false }]);
     // Oldest first, wherever each came from: `mine` was held before `theirs` was made.
     expect(store.getState().held).toEqual([
-      { task: mine, failure: null, sending: true },
-      { task: theirs, failure: null, sending: false },
+      { task: mine, files: [], failure: null, sending: true },
+      { task: theirs, files: [], failure: null, sending: false },
     ]);
   });
 
@@ -1391,7 +1398,7 @@ describe("holding a task while the relay is down", () => {
     await drain();
 
     const theirs = { ...QUEUED, id: "t-theirs", state: "queued" as const, createdAt: Date.now() };
-    store.adoptHeld([{ task: theirs, failure: null, sending: false }]);
+    store.adoptHeld([{ task: theirs, files: [], failure: null, sending: false }]);
     await until(() => store.getState().held.length === 0, "the adopted task sent");
     expect(client.creates).toEqual([theirs]);
   });
@@ -1434,6 +1441,7 @@ describe("holding a task while the relay is down", () => {
     const client = new ScriptedClient(DOWN);
     const held = Array.from({ length: HELD_MAX }, (_, i) => ({
       task: { ...QUEUED, id: `t-held-${i}`, state: "queued" as const, createdAt: Date.now() },
+      files: [],
       failure: null,
       sending: false,
     }));
@@ -4355,6 +4363,39 @@ describe("attachments", () => {
     expect(client.previews.at(-1)).toMatchObject({ attachments: true });
   });
 
+  test("a file pending before a reload uploads once its bytes are back; one whose bytes weren't kept leaves, said so", async () => {
+    const client = capable();
+    const ref = { id: crypto.randomUUID(), name: "shot.png", type: "image/png", size: 3, hash: "h".repeat(43) };
+    const shot = restoredFile(ref, Date.now(), mintFileKey());
+    const kept = restoredPending({ key: mintFileKey(), name: "a.txt", type: "text/plain", size: 5 });
+    const lost = restoredPending({ key: mintFileKey(), name: "b.txt", type: "text/plain", size: 6 });
+    const store = new Store(client, { ...DEFAULT_FORM, prompt: "look" }, [], {
+      files: [shot, kept, lost],
+      dropped: 1,
+    });
+    expect(statuses(store)).toEqual(["PNG · 3 B", "5 B · waiting", "6 B · waiting"]);
+    // Nothing to send until the bytes are read back.
+    await Bun.sleep(5);
+    expect(client.uploads).toEqual([]);
+
+    const image = new Blob(["png"], { type: "image/png" });
+    store.restoreBytes(
+      new Map([
+        [shot.key, image],
+        [kept.key, new Blob(["first"])],
+      ]),
+    );
+    expect(store.getState().attachments.map((f) => f.name)).toEqual(["shot.png", "a.txt"]);
+    // The boot's own drop and this one, in one count.
+    expect(store.getState().attachNotice).toBe(notRestoredText(2));
+    // The stored file previews again from its kept bytes, and is not uploaded again.
+    expect(deriveView(store.getState(), 0).attachments.files[0]?.image).toBe(image);
+    await store.spawn();
+    expect(client.uploads.map(decode)).toEqual(["first"]);
+    expect(firstCreate(client).spec.attachments?.map((r) => r.name)).toEqual(["shot.png", "a.txt"]);
+    expect(firstCreate(client).spec.attachments?.[0]).toEqual(ref);
+  });
+
   test("a file restored after a reload queues with the task as stored, never uploaded again", async () => {
     const client = capable();
     const ref = { id: crypto.randomUUID(), name: "shot.png", type: "image/png", size: 6, hash: "h".repeat(43) };
@@ -4609,7 +4650,17 @@ describe("attachments", () => {
     expect(client.creates).toEqual([]);
     expect(store.getState().spawning).toBe(false);
     const verdict = store.getState().verdict;
-    expect(verdict?.kind === "unqueued" ? verdict.message : "").toContain("Files upload once connected");
+    expect(verdict?.kind === "unqueued" ? verdict.message : "").toContain(
+      "Queue again to keep the task on this phone with its files",
+    );
+    // Pressed again, still down: held with both files, the one already stored kept stored.
+    await store.spawn();
+    const [entry] = store.getState().held;
+    expect(entry?.files.map((f) => [f.name, f.upload.kind])).toEqual([
+      ["a.txt", "stored"],
+      ["b.txt", "waiting"],
+    ]);
+    expect(store.getState().attachments).toEqual([]);
     detach();
   });
 
@@ -4893,25 +4944,119 @@ describe("attachments", () => {
     detach();
   });
 
-  // Files go only to a leader verified to take them, and holding never sees one: they'd go unchecked.
-  test("are never held: with the socket down they block the queue until removed, and then it holds", async () => {
+  /** A task held with files, as `#hold` leaves it, for a store built with it already held. */
+  function heldWithFiles(id: string, files: readonly PickedFile[]): HeldTask {
+    return { task: { ...QUEUED, id, state: "queued", createdAt: Date.now() }, files, failure: null, sending: false };
+  }
+
+  const pickedFile = (text: string | null): PickedFile => ({
+    key: mintFileKey(),
+    file: text === null ? null : new Blob([text]),
+    name: "a.txt",
+    type: "text/plain",
+    size: 5,
+    upload: { kind: "waiting" },
+  });
+
+  // The create still goes only to a verified leader taking files, once every file is stored: holding defers the check.
+  test("with the socket down, the task is held with its files; they upload, then it is created, once a verified leader takes them", async () => {
     const client = capable();
     const store = new Store(client, { ...DEFAULT_FORM, prompt: "go" });
     const detach = store.attach();
-    store.addFiles([file("a.txt", "first")]);
     client.emit({ status: "retrying", registrySettled: false });
+    store.addFiles([file("a.txt", "first"), file("b.txt", "second")]);
     const view = deriveView(store.getState(), 0);
-    expect(view.button).toMatchObject({ label: "Files wait to upload", enabled: false });
+    expect(view.button).toMatchObject({ label: "Queue when connected", enabled: true });
     expect(view.formStatus).toBe(
-      "Files upload once connected. Queue then, or remove them to keep the task on this phone",
+      "Not connected — a task you queue waits on this phone with its files, which upload when it is sent",
     );
     await store.spawn();
-    expect(store.getState().held).toEqual([]);
-    expect(store.getState().form.prompt).toBe("go");
+    const [entry] = store.getState().held;
+    expect(entry?.task.spec.attachments).toBeUndefined();
+    expect(entry?.files.map((f) => f.name)).toEqual(["a.txt", "b.txt"]);
+    expect(store.getState().attachments).toEqual([]);
+    await drain();
+    expect(client.uploads).toEqual([]);
 
-    store.removeFile(store.getState().attachments[0]?.key ?? "");
-    await store.spawn();
-    expect(store.getState().held.map(({ task }) => task.spec.attachments)).toEqual([undefined]);
+    client.emit({ status: "open", registrySettled: true });
+    await settled(() => client.creates.length === 1, "the create");
+    expect(client.uploads.map(decode)).toEqual(["first", "second"]);
+    expect(firstCreate(client).spec.attachments?.map((ref) => ref.name)).toEqual(["a.txt", "b.txt"]);
+    expect(firstCreate(client).id).toBe(entry?.task.id ?? "");
+    expect(store.getState().held).toEqual([]);
+    detach();
+  });
+
+  test("a held task with files fails, uploading nothing, on a leader that doesn't take them", async () => {
+    const client = new ScriptedClient({ status: "retrying", registrySettled: false });
+    const store = new Store(client, DEFAULT_FORM, [heldWithFiles("t-files", [pickedFile("first")])]);
+    const detach = store.attach();
+    client.emit({ status: "open", registrySettled: true });
+    await settled(() => store.getState().held[0]?.failure !== null, "the failure");
+    expect(store.getState().held[0]?.failure).toContain("doesn't take attachments");
+    expect(client.uploads).toEqual([]);
+    expect(client.creates).toEqual([]);
+    detach();
+  });
+
+  test("held files with no bytes in memory are read back; one this phone didn't keep fails its task alone", async () => {
+    const client = capable();
+    client.emit({ status: "retrying", registrySettled: false });
+    const lost = heldWithFiles("t-lost", [pickedFile(null)]);
+    const keptFile = pickedFile(null);
+    const kept = heldWithFiles("t-kept", [keptFile]);
+    const readBytes = async (fileKey: string): Promise<Blob | null> =>
+      fileKey === keptFile.key ? new Blob(["kept"]) : null;
+    const store = new Store(client, DEFAULT_FORM, [lost, kept], undefined, readBytes);
+    const detach = store.attach();
+    client.emit({ status: "open", registrySettled: true });
+    await settled(() => client.creates.length === 1, "the kept task's create");
+    expect(store.getState().held.map(({ task, failure }) => [task.id, failure])).toEqual([
+      ["t-lost", HELD_FILE_UNREAD],
+    ]);
+    expect(client.uploads.map(decode)).toEqual(["kept"]);
+    expect(firstCreate(client).id).toBe("t-kept");
+    detach();
+  });
+
+  test("a held upload with no answer leaves the task for the next socket, its stored files kept", async () => {
+    const client = capable();
+    client.emit({ status: "retrying", registrySettled: false });
+    let answered = 0;
+    client.onUpload = async () => (answered++ === 0 ? stored() : { ok: false, code: "unreachable" });
+    const store = new Store(client, DEFAULT_FORM, [
+      heldWithFiles("t-files", [pickedFile("first"), pickedFile("second")]),
+    ]);
+    const detach = store.attach();
+    client.emit({ status: "open", registrySettled: true });
+    await settled(() => client.uploads.length === 2, "both uploads");
+    await settled(() => store.getState().held[0]?.sending === false, "the send given up");
+    const [entry] = store.getState().held;
+    expect(entry?.failure).toBeNull();
+    expect(entry?.files.map((f) => f.upload.kind)).toEqual(["stored", "waiting"]);
+    expect(client.creates).toEqual([]);
+
+    client.onUpload = async () => stored();
+    client.emit({ status: "retrying", registrySettled: false });
+    client.emit({ status: "open", registrySettled: true });
+    await settled(() => client.creates.length === 1, "the create");
+    expect(client.uploads.map(decode)).toEqual(["first", "second", "second"]);
+    expect(firstCreate(client).spec.attachments).toHaveLength(2);
+    detach();
+  });
+
+  test("a held list another tab wrote keeps the bytes this tab holds for its files", async () => {
+    const client = capable();
+    client.emit({ status: "retrying", registrySettled: false });
+    const ours = pickedFile("first");
+    const store = new Store(client, DEFAULT_FORM, [heldWithFiles("t-files", [ours])], undefined, async () => null);
+    const detach = store.attach();
+    // Read from storage, so without bytes.
+    store.adoptHeld([heldWithFiles("t-files", [{ ...ours, file: null }])]);
+    expect(store.getState().held[0]?.files[0]?.file).toBe(ours.file);
+    client.emit({ status: "open", registrySettled: true });
+    await settled(() => client.creates.length === 1, "the create");
+    expect(client.uploads.map(decode)).toEqual(["first"]);
     detach();
   });
 

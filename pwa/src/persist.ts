@@ -1,4 +1,5 @@
 import {
+  ATTACHMENT_LIMITS,
   DEP_AFTER,
   isTaskId,
   isTraitName,
@@ -18,7 +19,18 @@ import {
   type HeldTask,
   type PersistedForm,
 } from "./state.ts";
-import { isStale, restoredFile, type PickedFile } from "./attachments.ts";
+import {
+  attachmentName,
+  attachmentType,
+  fileKeyTime,
+  isStale,
+  mintFileKey,
+  restoredFile,
+  restoredPending,
+  fileListShape,
+  sameFiles,
+  type PickedFile,
+} from "./attachments.ts";
 
 /**
  * The form survives a reload because iOS kills backgrounded PWAs freely and the
@@ -36,6 +48,11 @@ const FORM_KEY = "seance:form";
 const PENDING_KEY = "seance:pending";
 /** One key per held task, `seance:held:<id>`. */
 const HELD_PREFIX = "seance:held:";
+/**
+ * One key per held task carrying files, `seance:held-files:<id>`. Apart from `HELD_PREFIX` so that a
+ * build from before held files (a rollback) never reads one, and so never sends the task without them.
+ */
+const HELD_FILES_PREFIX = "seance:held-files:";
 const LEGACY_HELD_KEY = "seance:held";
 /** Only cleared now — machines are forgotten at the relay, not hidden per browser. */
 const HIDDEN_KEY = "seance:hidden";
@@ -125,12 +142,20 @@ export function writeForm(form: PersistedForm): void {
   writeJson(FORM_KEY, form);
 }
 
+function isHeldKey(key: string): boolean {
+  return key.startsWith(HELD_PREFIX) || key.startsWith(HELD_FILES_PREFIX);
+}
+
+function heldKey(id: string, files: readonly PickedFile[]): string {
+  return `${files.length === 0 ? HELD_PREFIX : HELD_FILES_PREFIX}${id}`;
+}
+
 function heldKeys(): string[] {
   try {
     const keys: string[] = [];
     for (let i = 0; i < localStorage.length; i++) {
       const key = localStorage.key(i);
-      if (key?.startsWith(HELD_PREFIX) === true) keys.push(key);
+      if (key !== null && isHeldKey(key)) keys.push(key);
     }
     return keys;
   } catch {
@@ -140,19 +165,24 @@ function heldKeys(): string[] {
 
 /**
  * Stricter than the form: a held task is sent as it stands, so one this build can't parse is dropped,
- * not sent. Oldest first. Stale ones are read like any other: the store drops them and says so.
+ * not sent, and so is one whose files don't all read back. Oldest first. Stale ones are read like any
+ * other: the store drops them and says so.
  */
-export function readHeld(): readonly HeldTask[] {
+export function readHeld(now: number = Date.now()): readonly HeldTask[] {
   const held: HeldTask[] = [];
   for (const key of heldKeys()) {
     const entry = readJson(key);
     if (typeof entry !== "object" || entry === null) continue;
     const task = parseTask(Reflect.get(entry, "task"));
-    // Never one with files: those go only to a leader verified to take them, which holding never sees.
+    // Never a manifest at rest: a held task's files are uploaded, and the manifest built, at send.
     if (task === null || task.state !== "queued" || task.spec.attachments !== undefined) continue;
-    if (key !== `${HELD_PREFIX}${task.id}`) continue;
+    const raw: unknown = Reflect.get(entry, "files");
+    const files =
+      raw === undefined ? { files: [], dropped: 0 } : Array.isArray(raw) ? parseFileEntries(raw, now) : null;
+    if (files === null || files.dropped > 0 || (raw !== undefined && files.files.length === 0)) continue;
+    if (key !== heldKey(task.id, files.files)) continue;
     const failure: unknown = Reflect.get(entry, "failure");
-    held.push({ task, failure: typeof failure === "string" ? failure : null, sending: false });
+    held.push({ task, files: files.files, failure: typeof failure === "string" ? failure : null, sending: false });
   }
   return held.toSorted(heldOrder).slice(0, HELD_MAX);
 }
@@ -164,17 +194,20 @@ export function readHeld(): readonly HeldTask[] {
  */
 export function writeHeld(before: readonly HeldTask[], after: readonly HeldTask[]): void {
   const previous = new Map(before.map((entry) => [entry.task.id, entry]));
-  for (const { task, failure } of after) {
+  for (const { task, files, failure } of after) {
     const was = previous.get(task.id);
     previous.delete(task.id);
-    if (was !== undefined && was.task === task && was.failure === failure) continue;
-    writeJson(`${HELD_PREFIX}${task.id}`, { task, failure });
+    if (was !== undefined && was.task === task && was.failure === failure && sameFiles(was.files, files)) continue;
+    writeJson(
+      heldKey(task.id, files),
+      files.length === 0 ? { task, failure } : { task, files: fileEntries(files), failure },
+    );
   }
-  for (const id of previous.keys()) writeJson(`${HELD_PREFIX}${id}`, null);
+  for (const [id, { files }] of previous) writeJson(heldKey(id, files), null);
 }
 
 /**
- * Keeps the `seance:held:<id>` keys and this tab's held list in step both ways. Each tab writes only
+ * Keeps the `seance:held:<id>` and `seance:held-files:<id>` keys and this tab's held list in step both ways. Each tab writes only
  * the tasks it changed, and adopts what other tabs wrote from the `storage` event (fired in every
  * other same-origin tab on a write), so no tab's write can replace another's tasks. An adopted list
  * is not written back.
@@ -197,7 +230,7 @@ export function trackHeld(
   });
   onStorage((key) => {
     // A null key is another tab's `localStorage.clear()`.
-    if (key !== null && !key.startsWith(HELD_PREFIX)) return;
+    if (key !== null && !isHeldKey(key)) return;
     adopting = true;
     try {
       source.adoptHeld(readHeld());
@@ -228,100 +261,157 @@ export function dropLegacyHidden(): void {
 
 const FORM_ATTACHMENTS_KEY = "seance:form-attachments";
 
-/** What came back at boot, and how many stored files did not: too old, or unreadable. */
+/** What came back at boot, and how many files did not: too old, or unreadable. */
 export interface RestoredAttachments {
   readonly files: readonly PickedFile[];
   readonly dropped: number;
 }
 
 /**
- * The form's stored files, as the manifest entries they will be, so they survive a reload with
- * the prompt: the bytes are in R2 already, so the `File` isn't needed again. Same plaintext as
- * the prompt (names beside it); the objects stay sealed under the PSK. Files not yet stored
- * can't come back, and `trackFormFiles` counts them for a share's reload.
+ * Every file on the form, in order, so the list survives a reload with the prompt; the bytes are kept
+ * apart, in Cache Storage under each file's key (`form-bytes.ts`). A stored file is the manifest entry
+ * it will be, stamped with its `201`; one not yet stored is its key, name, type and size, stamped when
+ * it came onto the form (`fileKeyTime`). Same plaintext as the prompt (names beside it); the objects
+ * stay sealed under the PSK.
  */
 export function writeFormAttachments(files: readonly PickedFile[]): void {
-  const stored = files.flatMap(({ name, type, size, upload }) =>
-    upload.kind === "stored" ? [{ id: upload.id, name, type, size, hash: upload.hash, at: upload.at }] : [],
+  writeJson(FORM_ATTACHMENTS_KEY, files.length === 0 ? null : fileEntries(files));
+}
+
+/** Files as they are kept at rest, on the form or in a held task: never the bytes. */
+function fileEntries(files: readonly PickedFile[]): readonly object[] {
+  return files.map(({ key, name, type, size, upload }) =>
+    upload.kind === "stored"
+      ? { key, id: upload.id, name, type, size, hash: upload.hash, at: upload.at }
+      : { key, name, type, size, at: fileKeyTime(key) ?? Date.now() },
   );
-  writeJson(FORM_ATTACHMENTS_KEY, stored.length === 0 ? null : stored);
+}
+
+/** A file not yet stored, held to what `admitFiles` would have made of it; null otherwise. */
+function parsePendingEntry(entry: object): Pick<PickedFile, "name" | "type" | "size"> | null {
+  const name: unknown = Reflect.get(entry, "name");
+  const type: unknown = Reflect.get(entry, "type");
+  const size: unknown = Reflect.get(entry, "size");
+  if (typeof name !== "string" || attachmentName(name) !== name) return null;
+  if (typeof type !== "string" || attachmentType(type) !== type) return null;
+  if (typeof size !== "number" || !Number.isSafeInteger(size) || size < 0 || size > ATTACHMENT_LIMITS.fileBytes)
+    return null;
+  return { name, type, size };
 }
 
 /**
- * Read untrusted, like the form: the whole list through the manifest's own parser, so what comes
- * back is a manifest the create would accept, or nothing. Entries past `STORED_MAX_AGE_MS`, or
- * stamped in the future, are dropped first. Every drop is counted, so the form can say so: a prompt
- * may name a file that didn't come back.
+ * Read untrusted, like the form: stored entries through the manifest's own parser, the rest held to
+ * `admitFiles`' rules, the whole within the task's limits, so what comes back is a list the form could
+ * have held, or nothing. Entries past `STORED_MAX_AGE_MS`, or stamped in the future, are dropped first;
+ * a pending file's bytes are read later (`restoreFormBytes`), and one whose bytes are gone is dropped
+ * then. Every drop is counted, so the form can say so: a prompt may name a file that didn't come back.
+ * An entry an earlier build wrote (stored only, no key) gets a fresh key, so no bytes.
  */
 export function readFormAttachments(now: number = Date.now()): RestoredAttachments {
   const raw = readJson(FORM_ATTACHMENTS_KEY);
   if (raw === null) return { files: [], dropped: 0 };
   if (!Array.isArray(raw)) return { files: [], dropped: 1 };
-  const none = { files: [], dropped: raw.length };
-  const fresh: { readonly entry: object; readonly at: number }[] = [];
+  return parseFileEntries(raw, now) ?? { files: [], dropped: raw.length };
+}
+
+/** `fileEntries` read back, fresh ones only (`dropped` counts the rest); null when any entry is malformed. */
+function parseFileEntries(raw: readonly unknown[], now: number): RestoredAttachments | null {
+  const fresh: { readonly entry: object; readonly at: number; readonly key: string; readonly stored: boolean }[] = [];
   for (const entry of raw) {
-    if (typeof entry !== "object" || entry === null) return none;
+    if (typeof entry !== "object" || entry === null) return null;
     const at: unknown = Reflect.get(entry, "at");
-    if (typeof at !== "number" || !Number.isFinite(at)) return none;
-    if (at <= now && !isStale(at, now)) fresh.push({ entry, at });
+    if (typeof at !== "number" || !Number.isFinite(at)) return null;
+    const stored = Reflect.has(entry, "id");
+    const key: unknown = Reflect.get(entry, "key");
+    const known = typeof key === "string" && fileKeyTime(key) !== null;
+    if (!known && (key !== undefined || !stored)) return null;
+    if (at <= now && !isStale(at, now)) fresh.push({ entry, at, key: known ? key : mintFileKey(), stored });
   }
-  if (fresh.length === 0) return none;
-  const manifest = parseAttachmentManifest(fresh.map(({ entry }) => entry));
+  if (fresh.length === 0) return { files: [], dropped: raw.length };
+  if (new Set(fresh.map((f) => f.key)).size !== fresh.length) return null;
+  const storedEntries = fresh.filter((f) => f.stored);
+  const manifest = storedEntries.length === 0 ? [] : parseAttachmentManifest(storedEntries.map((f) => f.entry));
   // The parser answers one ref per entry, in order, or nothing; anything else restores nothing.
-  if (manifest?.length !== fresh.length) return none;
-  const files = fresh.flatMap(({ at }, i) => {
-    const ref = manifest[i];
-    return ref === undefined ? [] : [restoredFile(ref, at)];
-  });
+  if (manifest?.length !== storedEntries.length) return null;
+  const refs = new Map(storedEntries.map((f, i) => [f.key, manifest[i]]));
+  const files: PickedFile[] = [];
+  for (const { entry, at, key } of fresh) {
+    const ref = refs.get(key);
+    const pending = ref === undefined ? parsePendingEntry(entry) : null;
+    if (ref !== undefined) files.push(restoredFile(ref, at, key));
+    else if (pending !== null) files.push(restoredPending({ key, ...pending }));
+    else return null;
+  }
+  const total = files.reduce((sum, f) => sum + f.size, 0);
+  if (files.length > ATTACHMENT_LIMITS.files || total > ATTACHMENT_LIMITS.totalBytes) return null;
   return { files, dropped: raw.length - files.length };
 }
 
 /** Setup's save of a new key or relay: files stored under the old ones would not open or not be found. */
 export function dropFormAttachments(): void {
   writeJson(FORM_ATTACHMENTS_KEY, null);
+  dropHeldUploads();
 }
 
 /**
- * Writes the stored files at once and whenever that set changes, so entries the read dropped (by
- * age, or unreadable) are cleared at boot. Never debounced: a reload can follow a `201` at once.
+ * A held task's stored files go back to pending, to upload again at send under the new key or relay;
+ * their bytes are kept (`form-bytes.ts`), so the task needn't fail. Entries are rewritten as read, not
+ * parsed: `readHeld` still judges them, and an entry this can't place is left for it to drop.
+ */
+function dropHeldUploads(): void {
+  for (const key of heldKeys()) {
+    if (!key.startsWith(HELD_FILES_PREFIX)) continue;
+    const entry = readJson(key);
+    if (typeof entry !== "object" || entry === null) continue;
+    const files: unknown = Reflect.get(entry, "files");
+    if (!Array.isArray(files)) continue;
+    const pending = files.map((file: unknown) => {
+      if (typeof file !== "object" || file === null || !Reflect.has(file, "id")) return file;
+      const fileKey: unknown = Reflect.get(file, "key");
+      const at = typeof fileKey === "string" ? fileKeyTime(fileKey) : null;
+      if (at === null) return file;
+      const field = (name: string): unknown => Reflect.get(file, name);
+      return { key: fileKey, name: field("name"), type: field("type"), size: field("size"), at };
+    });
+    writeJson(key, { ...entry, files: pending });
+  }
+}
+
+/**
+ * Writes the list at once and whenever a file joins, leaves or stores, so entries the read dropped (by
+ * age, or unreadable) are cleared at boot. Never debounced: a reload can follow a pick or a `201` at once.
  */
 export function trackFormAttachments(source: {
   subscribe(listener: () => void): unknown;
   getState(): { readonly attachments: readonly PickedFile[] };
 }): void {
   const initial = source.getState().attachments;
-  let written = storedIds(initial);
+  let written = fileListShape(initial);
   writeFormAttachments(initial);
   source.subscribe(() => {
     const { attachments } = source.getState();
-    const ids = storedIds(attachments);
-    if (ids === written) return;
-    written = ids;
+    const shape = fileListShape(attachments);
+    if (shape === written) return;
+    written = shape;
     writeFormAttachments(attachments);
   });
-}
-
-/** A progress tick changes the list but not this, so it costs no write. */
-function storedIds(files: readonly PickedFile[]): string {
-  return files.flatMap((f) => (f.upload.kind === "stored" ? [f.upload.id] : [])).join(",");
 }
 
 const FORM_FILES_KEY = "seance:form-files";
 /** The unload of a document a share replaced and the boot that follows are seconds apart; older facts are a closed document's. */
 export const FORM_FILES_FRESH_MS = 60_000;
 
-/** What the form held when the document a share replaced went away. */
+/** What the form was doing when the document a share replaced went away. */
 export interface FormBeforeShare {
-  /** Files not yet stored: the ones the reload drops, since a `File` can't be persisted. */
-  readonly files: number;
   readonly submitting: boolean;
 }
 
 /**
- * How many files the reload will drop and whether a submit was in flight, kept for one reader:
- * a share is a navigation, so it reloads the document and drops both (stored files come back,
- * `readFormAttachments`), and the boot it lands on says so (share-inbox.ts, `reloadCostText`).
- * Stamped, so that boot can tell a document the share replaced from one closed long ago.
+ * Whether a submit was in flight, kept for one reader: a share is a navigation, so it reloads the
+ * document and cuts the submit off, and the boot it lands on says so (share-inbox.ts, `reloadCostText`).
+ * The files on the form come back by themselves (`readFormAttachments`, `restoreFormBytes`), and say
+ * so if one doesn't. Stamped, so that boot can tell a document the share replaced from one closed
+ * long ago. An earlier build also wrote a file count here, ignored now.
  */
 export function writeFormFiles(state: FormBeforeShare, now: number = Date.now()): void {
   writeJson(FORM_FILES_KEY, { ...state, at: now });
@@ -331,34 +421,30 @@ export function writeFormFiles(state: FormBeforeShare, now: number = Date.now())
 export function readFormFiles(now: number = Date.now()): FormBeforeShare | null {
   const raw = readJson(FORM_FILES_KEY);
   if (typeof raw !== "object" || raw === null) return null;
-  const files: unknown = Reflect.get(raw, "files");
   const submitting: unknown = Reflect.get(raw, "submitting");
   const at: unknown = Reflect.get(raw, "at");
-  if (typeof files !== "number" || !Number.isSafeInteger(files) || files < 0 || typeof submitting !== "boolean") {
-    return null;
-  }
+  if (typeof submitting !== "boolean") return null;
   if (typeof at !== "number" || now - at > FORM_FILES_FRESH_MS) return null;
-  return { files, submitting };
+  return { submitting };
 }
 
 /**
- * Keeps the facts current as the form changes, and restamps them when the page goes
- * away: a share's navigation fires `pagehide` just before the boot that reads them.
+ * Keeps the fact current as the form changes, and restamps it when the page goes
+ * away: a share's navigation fires `pagehide` just before the boot that reads it.
  */
 export function trackFormFiles(
   source: {
     subscribe(listener: () => void): unknown;
-    getState(): { readonly attachments: readonly Pick<PickedFile, "upload">[]; readonly spawning: boolean };
+    getState(): { readonly spawning: boolean };
   },
   onHide: (flush: () => void) => void,
 ): void {
-  let facts: FormBeforeShare = { files: 0, submitting: false };
+  let facts: FormBeforeShare = { submitting: false };
   writeFormFiles(facts);
   source.subscribe(() => {
-    const { attachments, spawning } = source.getState();
-    const files = attachments.filter((f) => f.upload.kind !== "stored").length;
-    if (files === facts.files && spawning === facts.submitting) return;
-    facts = { files, submitting: spawning };
+    const { spawning } = source.getState();
+    if (spawning === facts.submitting) return;
+    facts = { submitting: spawning };
     writeFormFiles(facts);
   });
   onHide(() => writeFormFiles(facts));

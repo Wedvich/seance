@@ -41,14 +41,31 @@ export type UploadState =
  * what the session gets.
  */
 export interface PickedFile {
-  /** Local only: the list's key and the remove handle; never sent. */
+  /** Local only: the list's key, the remove handle and its bytes' cache key (`mintFileKey`); never sent. */
   readonly key: string;
-  /** Null for a file restored after a reload (`readFormAttachments`): stored, so never uploaded again, and shown without a preview. */
+  /**
+   * Kept on this device across a reload (`form-bytes.ts`). Null for a file restored after a reload
+   * (`readFormAttachments`) until its bytes are read back, and for good when they weren't kept: a
+   * stored file then shows no preview and is never uploaded again, a waiting one leaves the form.
+   */
   readonly file: Blob | null;
   readonly name: string;
   readonly type: string;
   readonly size: number;
   readonly upload: UploadState;
+}
+
+/** `<Date.now()>-<uuid>`, as the share inbox's ids: the time lets a sweep tell another tab's fresh bytes from an orphan. */
+const FILE_KEY_PATTERN = /^(\d{1,15})-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
+
+export function mintFileKey(now: number = Date.now()): string {
+  return `${now}-${crypto.randomUUID()}`;
+}
+
+/** When the file came onto the form, read off its key; null for a key `mintFileKey` didn't make. */
+export function fileKeyTime(key: string): number | null {
+  const stamp = FILE_KEY_PATTERN.exec(key)?.[1];
+  return stamp === undefined ? null : Number(stamp);
 }
 
 const FALLBACK_TYPE = "application/octet-stream";
@@ -120,7 +137,7 @@ export function notAttachedText(refused: readonly string[]): string | null {
 export function admitFiles(
   current: readonly PickedFile[],
   incoming: readonly File[],
-  mintKey: () => string = () => crypto.randomUUID(),
+  mintKey: () => string = () => mintFileKey(),
 ): { readonly files: readonly PickedFile[]; readonly refused: readonly string[]; readonly notice: string | null } {
   const files = [...current];
   const refused: string[] = [];
@@ -166,17 +183,23 @@ export function manifestOf(files: readonly PickedFile[]): readonly AttachmentRef
 export function notRestoredText(dropped: number): string | null {
   if (dropped === 0) return null;
   const one = dropped === 1;
-  return `${one ? "1 file" : `${dropped} files`} from before the reload ${one ? "was" : "were"} uploaded too long ago or couldn't be read; attach ${one ? "it" : "them"} again.`;
+  return `${one ? "1 file" : `${dropped} files`} from before the reload ${one ? "was" : "were"} too old or couldn't be kept on this device; attach ${one ? "it" : "them"} again.`;
 }
 
-/** A manifest entry back on the form after a reload, stored at `at`, its bytes gone. */
-export function restoredFile(
-  ref: AttachmentRef,
-  at: number,
-  mintKey: () => string = () => crypto.randomUUID(),
-): PickedFile {
+/** A manifest entry back on the form after a reload, stored at `at`, its bytes not yet read back. */
+export function restoredFile(ref: AttachmentRef, at: number, key: string = mintFileKey()): PickedFile {
   const { id, name, type, size, hash } = ref;
-  return { key: mintKey(), file: null, name, type, size, upload: { kind: "stored", id, hash, at } };
+  return { key, file: null, name, type, size, upload: { kind: "stored", id, hash, at } };
+}
+
+/** A file that hadn't uploaded before a reload, back on the form, waiting for its bytes (`Store.restoreBytes`). */
+export function restoredPending({
+  key,
+  name,
+  type,
+  size,
+}: Pick<PickedFile, "key" | "name" | "type" | "size">): PickedFile {
+  return { key, file: null, name, type, size, upload: { kind: "waiting" } };
 }
 
 /** The chip's label for a file's kind: its extension, upper-cased ("PNG"); null without one. */
@@ -229,4 +252,14 @@ export function uploadRefusalText(refusal: AttachmentRefusal): string {
     default:
       return `The relay refused an upload (${refusal.code}). Update the app and the relay to matching versions.${tail}`;
   }
+}
+
+/** A list as it is kept at rest: a progress tick or a failure changes the list but not this, so it costs no write. */
+export function fileListShape(files: readonly PickedFile[]): string {
+  return files.map((f) => (f.upload.kind === "stored" ? `${f.key}:${f.upload.id}` : f.key)).join(",");
+}
+
+/** Whether two lists keep the same at rest: the bytes and an upload's progress aren't kept. */
+export function sameFiles(a: readonly PickedFile[], b: readonly PickedFile[]): boolean {
+  return a === b || fileListShape(a) === fileListShape(b);
 }

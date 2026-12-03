@@ -275,19 +275,11 @@ export function shareMarker(search: string): ShareMarker {
   return value === SHARE_UNREADABLE ? "unreadable" : "received";
 }
 
-/** Sentences for what a share's reload cost: unpersisted files, and a submit cut short. */
+/**
+ * Sentences for what a share's reload cost: a submit cut short. Files on the form come back with
+ * their bytes, and the form names any that don't (`notRestoredText`).
+ */
 export function reloadCostText(before: FormBeforeShare | null): readonly string[] {
-  if (before === null) return [];
-  const problems: string[] = [];
-  if (before.files > 0) {
-    const one = before.files === 1;
-    const files = one ? "1 file that was" : `${before.files} files that were`;
-    problems.push(
-      `${files} on the form before the share ${one ? "was" : "were"} removed; add ${one ? "it" : "them"} again.`,
-    );
-  }
-  if (before.submitting) {
-    problems.push("A Queue was in progress when the share arrived; check the Work screen before queueing again.");
-  }
-  return problems;
+  if (before?.submitting !== true) return [];
+  return ["A Queue was in progress when the share arrived; check the Work screen before queueing again."];
 }

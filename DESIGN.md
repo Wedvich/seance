@@ -6430,8 +6430,9 @@ Where the build adds to or departs from the wording above:
   id when its bytes are on the form, and fails one restored without them (`stale`), which a
   later press never puts back in line. Setup's save of a new PSK or relay URL clears the key
   (`dropFormAttachments`): objects stored under the old ones would not open or not be found.
-  Files still waiting or uploading are lost to a reload, and a share's reload counts only
-  those (`trackFormFiles`, `reloadCostText`). Files leave the form when a task carrying them
+  It also puts a held task's stored files back to pending, so they upload again at send from
+  their kept bytes. Since 2026-12-03 files still waiting or uploading survive a reload too, and
+  stored ones get their previews back ("The PWA: files across a reload", below). Files leave the form when a task carrying them
   is stored, matched by id, and that write clears them from storage too. The prompt's write
   stays debounced, so a kill inside that window can bring back a just-queued prompt without
   its files (as it already brought back the prompt alone); and, like the form, the key is one
@@ -6516,8 +6517,9 @@ with files queues as soon as its last upload ends, and a refusal shows before th
   "Checking leader…", and the press goes on when attaching is offered again, also when
   every file had already stored, since the create needs the same leader. It gives up
   after 10 s with nothing uploading (`VERIFY_WAIT_MS`), or at once when a verified leader
-  lacks `attachments`, and the verdict says which (`attachmentsRefusal`: update seanced,
-  files go only while connected, or the leader couldn't be confirmed).
+  lacks `attachments`, and the verdict says which (`attachmentsRefusal`: update seanced, the
+  connection dropped (queue again to hold it with its files), or the leader couldn't be confirmed).
+  A press made while disconnected doesn't wait at all: it holds the task with its files.
   The form stays live during the wait, so once the uploads settle the checks run again
   and the task is built from the form as it then stands (prompt, pins, deps), not as it
   was at the press; one that no longer resolves a repo stops it with a verdict. It is
@@ -6544,6 +6546,48 @@ with files queues as soon as its last upload ends, and a refusal shows before th
   object no task names until the lifecycle rule expires it (30 days), counted against
   the allowance. Accepted: deleting needs a principal the relay
   doesn't have (Rejected alternatives, "Deleting at task end").
+
+### The PWA: files across a reload (2026-12-03)
+
+Before, a reload kept only stored files, without previews, and a share's reload cost the rest.
+Now every file on the form comes back with its bytes, and a task with files can be held offline
+("Queue works with the relay unreachable", under Clients).
+
+- **The list** stays `seance:form-attachments` (`persist.ts`), now every file in order. Each
+  carries its key, minted `<Date.now()>-<uuid>` (`mintFileKey`) so its age reads off the key, as
+  the share inbox's do. A stored file is its manifest entry stamped with its `201`; one not yet
+  stored is its name, type and size, stamped with its key's time and held to `admitFiles`' rules
+  on read. The read is all or nothing: one malformed entry, a repeated key or a list past the
+  task's limits restores no file. An entry an earlier build wrote (stored, no key) gets a fresh
+  key and so no bytes. Upload progress costs no write.
+- **The bytes** go in Cache Storage, `seance-form-files`, one entry per file at
+  `/form-files/<key>`, the `Blob` as the body (`form-bytes.ts`). `trackFormBytes` writes a file's
+  bytes when it joins the form and deletes them once it is on neither the form nor a held task,
+  whether removed, carried by a stored task, or its held task landed, was discarded or was dropped.
+  Its writes run one at a time, so a delete never overtakes the write it undoes. At boot the list
+  restores with no bytes (`PickedFile.file` null). After the first render `restoreFormBytes`
+  reads them back and hands them to `Store.restoreBytes`. A waiting file whose bytes are gone
+  then leaves the form, counted in the `notRestoredText` notice. A stored one without them stays,
+  previewless, as before. The pump skips a waiting file with no bytes until then, so nothing
+  uploads an empty body. Plaintext on this device like the prompt beside it; the uploaded
+  objects stay sealed under the PSK.
+- **Cache Storage, not IndexedDB.** The share inbox already keeps files there (`share-inbox.ts`),
+  with the same structural types and a test fake (`pwa/test/fake-cache.ts`). It stores a `Blob`
+  as a body without reading it into memory, and needs no dependency or schema version. IndexedDB
+  would add a second store and an upgrade path for a key-to-blob map, which Cache Storage
+  already is.
+- **Eviction**: a file's bytes go when it leaves the form and every held task (above). The list's
+  age bound (`STORED_MAX_AGE_MS`, applied to every entry) drops a file at boot, and its bytes
+  become an orphan. After each restore, an entry no live file names is swept once its key is a day
+  old (`ORPHAN_BYTES_MIN_AGE_MS`, the share inbox's rule): another tab may still hold it, and tabs
+  can't be asked. A path that isn't a key is never touched. A write the browser refuses (quota)
+  leaves that file in memory only, and after a reload the form says it didn't come back. No
+  Cache Storage at all (an insecure origin) keeps the list but no bytes. Accepted: disk use is
+  bounded by the form's 100 MiB plus `HELD_MAX` held tasks' 100 MiB each, all freed as tasks
+  send.
+- **Several tabs**: the list is one key per origin, so the last tab to change its files wins it,
+  as for the form. Bytes are keyed per file, so no tab's write replaces another's. The day-old
+  sweep is what keeps a losing tab's bytes for its next write.
 
 ### Share target (`pwa/src/share*.ts`) — built 2026-11-02
 
@@ -6591,9 +6635,10 @@ plain bookmark ignore the manifest member, and nothing replaces it there.
   handler and is lost: nothing server-side takes a `POST`.
 - **Attaching not offered**: shared files are listed like any others, so the existing
   "Not offered, files listed" rule applies; nothing waits for leadership to settle.
-- **A share reloads the document**, so files already on the form drop and a submit in
-  flight is cut off. `persist.ts` keeps the form's file count and a submitting flag under
-  `seance:form-files` (apart from the form), and a share boot names both in the notice.
+- **A share reloads the document**, so a submit in flight is cut off. `persist.ts` keeps a
+  submitting flag under `seance:form-files` (apart from the form), and a share boot names it in
+  the notice. Files already on the form come back since 2026-12-03 ("The PWA: files across a
+  reload"); before, the flag sat beside their count, and the notice named that too.
   The facts are stamped and restamped on `pagehide`, and read only within a minute: a
   cold-start share after the app was closed long ago replaced no document.
 - **`/share` must keep answering `303`** even if the feature is ever removed, until every
@@ -11582,11 +11627,25 @@ as the default.
   outlives only a dropped connection. Rejected: one list rewritten whole and merged on adopt (last
   writer wins, so two tabs holding at once lost a task). A Start now held this way is a plain queue,
   since a `run-now` fired whenever the app next reconnects would skip the caps at a
-  moment nobody chose. A task with files is never held: files upload at the tap and
-  go only to a leader verified to advertise `attachments`, which a dropped socket
-  can't verify, so the form refuses to queue them until they are removed (they can still be
-  picked, and wait pending to upload once connected: "Upload at pick"), and `readHeld`
-  drops a stored one carrying a manifest. Only the create is held: every other write is a leader op
+  moment nobody chose. **A task with files is held with them** (since 2026-12-03; before, the
+  form refused to queue files while disconnected). The held task carries no manifest. It
+  carries the files (`HeldTask.files`), whatever upload state they reached on the form, and
+  their bytes stay in Cache Storage ("The PWA: files across a reload"). It is stored under its
+  own prefix, `seance:held-files:<id>`, so a rolled-back build that reads only `seance:held:`
+  never sends it without them. `heldNeedsLeader` passes it over until a leader is verified.
+  At send (`#uploadHeld`), a verified leader without `attachments` (or `codexAttachments` for a
+  Codex task) fails it. Otherwise its unstored files upload one at a time, from memory or read
+  back from Cache Storage. Each `201` is kept on the entry, and so across a reload. A file
+  whose bytes this phone didn't keep fails the task (`HELD_FILE_UNREAD`). An upload with no
+  answer leaves it unfailed for the next socket, and any other refusal fails it with the
+  form's text. The create goes, with the manifest, only once every file answered `201 stored`
+  and a verified leader still advertises `attachments`, checked again after the uploads. So
+  the rule (`.claude/rules/attachments.md`) holds for a held task as for the form. `readHeld`
+  still drops a stored entry carrying a manifest, and one whose files don't all read back.
+  Accepted: a held task's uploads can run beside the form's (two at once, not one); two tabs
+  sending the same adopted task can each upload its files, spending allowance twice while the
+  create stays one task by its id; and a socket that drops after the uploads leaves the files
+  stored on the entry, so the next socket sends only the create. Only the create is held: every other write is a leader op
   under the replay window, or an account overwrite at a version, and neither keeps.
   Rejected: sealing held tasks at rest (the key is usable by anything running in
   the origin, which is the reader that matters; the draft beside it is plaintext

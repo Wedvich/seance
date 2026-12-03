@@ -19,6 +19,7 @@ import {
   writeForm,
 } from "./persist.ts";
 import { deriveAccountKey, FLEET_QUOTA_INTERVAL_MS, RelayClient } from "@seance/shared";
+import { formBytesReader, restoreFormBytes, trackFormBytes } from "./form-bytes.ts";
 import { browserNetwork } from "./network.ts";
 import { loadPsk, loadPskBase, readBearer, readRelayUrl } from "./relay/keys.ts";
 import "./screen.css";
@@ -83,8 +84,11 @@ if (key === null || token === null) {
     network: browserNetwork,
     ...(accountKey === null ? {} : { accountKey }),
   });
-  const store = new Store(client, readForm(), readHeld(), readFormAttachments());
+  const cacheStorage = "caches" in globalThis ? caches : undefined;
+  const store = new Store(client, readForm(), readHeld(), readFormAttachments(), formBytesReader(cacheStorage));
   trackFormAttachments(store);
+  // From the start, so a file picked before the read-back below is kept too.
+  trackFormBytes(store, cacheStorage);
 
   // Read before the first write below: it is the replaced document's, and only a share boot reports it.
   const before = readFormFiles();
@@ -118,5 +122,7 @@ if (key === null || token === null) {
 
   // After the form's writer, so appended share text is saved. The form is up first: Cache Storage
   // can stall, and the files stay in the inbox for a later boot, never dropped.
-  void deliverShare("caches" in globalThis ? caches : undefined, marker, before, (share) => store.receiveShare(share));
+  void deliverShare(cacheStorage, marker, before, (share) => store.receiveShare(share));
+  // After the first render for the same reason: a restored file shows as pending until its bytes are back.
+  void restoreFormBytes(store, cacheStorage);
 }
