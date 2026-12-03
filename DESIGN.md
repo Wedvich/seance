@@ -8168,7 +8168,7 @@ of this section built.
     program that does not resolve (`not_found`) are `unknown` (the daemon cannot say), which still
     routes, as unread auth does. The program is resolved on each run: a bare name through
     `Bun.which` over the daemon's PATH with the home directory as cwd, a path as given. A resolved
-    path is never kept (CLAUDE.md, `process.execPath`). `exec` runs it as an argv array with
+    path is never kept (`.claude/rules/install.md`, `process.execPath`). `exec` runs it as an argv array with
     `killGroup`, `killAfterMs` 1 s, stdout and stderr both discarded (`discardStdout`, `discardStderr`:
     ignored at the file descriptor, never piped, so a flood costs no memory) and a hard deadline of the
     timeout plus 2 s past which the run is abandoned, so a probe that ignores SIGKILL cannot hold the

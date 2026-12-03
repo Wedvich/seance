@@ -148,7 +148,7 @@ async function systemctl(args: readonly string[]): Promise<void> {
 
 /**
  * Everything the units record is resolved for the target user, never from
- * root's own environment (CLAUDE.md, "The daemon never runs as root"; the same
+ * root's own environment (.claude/rules/install.md, "The daemon never runs as root"; the same
  * holds here). Refuses, before writing anything, whatever would leave a unit that
  * fails at start and restarts every five seconds: no config, or no blob PID 1
  * can unseal — unlike the daemon, the archivist has no keyless mode to come up in.

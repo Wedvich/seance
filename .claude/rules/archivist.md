@@ -27,7 +27,7 @@ item 2 and its "Archivist" section (A1–A38) are the record. CLAUDE.md's recurr
 - When a daemon module it needs sits beside one it must not load, move the module (as `config-checks.ts`
   was), never copy it, and never widen the forbidden list's exceptions.
 - `seance-archivist install --system` / `uninstall --system` (`archivist/src/install.ts`) follow
-  CLAUDE.md's "The daemon never runs as root", reusing `daemon/src/target-user.ts` and the daemon's unit
+  install.md's "The daemon never runs as root", reusing `daemon/src/target-user.ts` and the daemon's unit
   helpers rather than copying them.
 
 ## Its answers and its archives

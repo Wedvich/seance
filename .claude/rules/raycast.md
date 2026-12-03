@@ -20,5 +20,8 @@ paths:
   version has all four, so the version alone answers nothing). `shared/` uses both as globals, so
   `raycast/src/lib/runtime.ts` installs them and the extension carries a `ws` dependency for it. Don't
   add injectable crypto/socket seams to `shared/` for this.
-- It is installed by `bun install` as a workspace member, never npm (CLAUDE.md, "Two TypeScript versions
-  on purpose").
+- **Two TypeScript versions on purpose.** The root is on TS 7 (the native port, a different API surface);
+  `raycast/` pins `typescript@^5.9` because `ray` resolves tsc from the extension and cannot drive TS 7.
+  Bun's isolated linker contains the divergence, so the extension is installed by `bun install` as a
+  workspace member and never by npm (`workspace:*` is not a valid npm spec, and npm would flatten the tree
+  the containment depends on).
