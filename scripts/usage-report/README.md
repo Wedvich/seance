@@ -140,6 +140,23 @@ works from the repo root:
 from the Data dashboard type it names. Do steps 8.2–8.3 without `if_version`, and also set `datasets/pricing`
 from `pricing.csv` (title "Pricing"). Put its URL in `config.json`.
 
+## Into séance's own store
+
+Séance counts usage itself now (docs/usage.md), from the transcripts still on disk when each machine's daemon
+first read them. The days before that live only in these snapshots, so put them in séance's store once per
+machine; the Fleet usage screen will read them from there. On each machine, once it runs a build with `seance usage` and
+its daemon has logged `usage: first whole read of this machine's transcripts done`:
+
+1. **Get the files there**: that machine's snapshots and `config.json` (for its `projects` rules). A snapshot's
+   `machine` must be the machine's séance name (`--machine` in steps 2–3), or the import refuses it.
+2. **Dry run.** `seance usage import <snapshot> --projects <config.json> --dry-run` lists each day it would
+   replace, with the store's tokens and the snapshot's: a day whose snapshot holds more than the store does.
+3. **Import.** The same without `--dry-run`. Do it for each of the machine's snapshots, in any order: per day
+   the larger count wins, so a second run, or an older snapshot, changes nothing the store already holds whole.
+
+Each day lands at its noon hour, under séance's names for harness, account and project. A project séance knows no
+repo for is filed under `(other)`, never by its path. DESIGN.md, Daemon, "Token usage", has the decisions.
+
 ## What the numbers are (caveats)
 
 - **History is bounded by transcript retention.** Claude Code deletes a transcript that has gone untouched for

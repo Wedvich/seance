@@ -38,6 +38,7 @@ export const COMMANDS = [
   "mod",
   "adapter",
   "codex",
+  "usage",
   "session-event",
   "inbox",
   "custodian",
@@ -348,6 +349,22 @@ export const COMMAND_SPECS: Readonly<Record<CommandName, CommandSpec>> = {
       status: { summary: "probe the login now: health, account, quota and credits" },
       pair: { summary: "pair the home with your phone's ChatGPT app: prints a code to enter there" },
       unpair: { summary: "revoke every phone paired with the home" },
+    },
+  },
+  usage: {
+    summary: "this machine's token usage: import the interim usage report's snapshot of it",
+    usage: "import <snapshot.json> [--projects <config.json>] [--dry-run]",
+    details: [
+      "import fills the days whose transcripts were deleted before the daemon first read them; days it holds whole stay",
+    ],
+    verbs: {
+      import: {
+        summary: "import this machine's usage-<machine>.json from scripts/usage-report/",
+        flags: [
+          { flag: "--projects", value: "config.json", help: "the report's config.json: its projects rules name paths" },
+          { flag: "--dry-run", help: "say which days it would replace, change nothing" },
+        ],
+      },
     },
   },
   "session-event": {

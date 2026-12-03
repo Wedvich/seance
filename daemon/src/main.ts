@@ -85,6 +85,7 @@ const RUN: Record<
   mod: (cli, rest) => cli.cmdMod(rest),
   adapter: async (_cli, rest) => (await import("./adapter-cli.ts")).cmdAdapter(rest),
   codex: async (_cli, rest) => (await import("./codex/codex-cli.ts")).cmdCodex(rest),
+  usage: async (_cli, rest) => (await import("./usage-cli.ts")).cmdUsage(rest),
   raycast: (cli, rest) => cli.cmdRaycast(rest),
 };
 
