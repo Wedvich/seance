@@ -92,7 +92,15 @@ import {
 import { AccountStore } from "./account-store.ts";
 import { ARCHIVE_NO_ANSWER, ARCHIVE_UNDELIVERED, ARCHIVE_UNREADABLE, ArchiveStore } from "./archivist-store.ts";
 import { OlderStore } from "./older-store.ts";
-import { admitFiles, manifestOf, notAttachedText, notRestoredText } from "./attachments.ts";
+import {
+  admitFiles,
+  manifestOf,
+  notAttachedText,
+  notRestoredText,
+  sameFiles,
+  uploadRefusalText,
+  type PickedFile,
+} from "./attachments.ts";
 import type { RestoredAttachments } from "./persist.ts";
 import type { ReceivedShare } from "./share-inbox.ts";
 import { accountSeries } from "./chart.ts";
@@ -332,6 +340,16 @@ const unqueued = (message: string): Verdict => ({ kind: "unqueued", message, may
 
 const LOCKED_NOTICE = "Files can't be added once Queue is pressed.";
 
+/** A held task's file whose bytes this phone didn't keep (storage full, or cleared): the task can't go as queued. */
+export const HELD_FILE_UNREAD =
+  "A file of this task couldn't be read back from this phone. Discard it and queue it again with the file attached.";
+
+const HELD_ATTACHMENTS_UNAVAILABLE =
+  "The scheduler's leader doesn't take attachments yet. Update seanced on its machine and try again, or discard it.";
+
+const HELD_CODEX_ATTACHMENTS_UNAVAILABLE =
+  "The scheduler's leader can't give Codex tasks files yet. Update seanced on its machine and try again, or discard it.";
+
 const NOTHING_RESTORED: RestoredAttachments = { files: [], dropped: 0 };
 
 export class Store {
@@ -395,14 +413,21 @@ export class Store {
   readonly #archive: ArchiveStore;
   readonly #older: OlderStore;
   readonly #uploads: UploadQueue;
+  /** Files from before the reload that didn't come back, for the one notice that counts them all. */
+  #restoredDropped: number;
+  /** A held file's kept bytes, for an upload in a tab that doesn't hold them (`formBytesReader`). */
+  readonly #readBytes: (key: string) => Promise<Blob | null>;
 
   constructor(
     client: RelayClient,
     form: PersistedForm = DEFAULT_FORM,
     held: readonly HeldTask[] = [],
     restored: RestoredAttachments = NOTHING_RESTORED,
+    readBytes: (key: string) => Promise<Blob | null> = async () => null,
   ) {
     this.#client = client;
+    this.#restoredDropped = restored.dropped;
+    this.#readBytes = readBytes;
     this.#queue = new SchedulerStore(
       client,
       () => this.#state,
@@ -860,6 +885,30 @@ export class Store {
     if (before.length === 0 && next.length > 0) void this.refreshPreview();
     // A refused pick admits nothing, so it is no reason to try a halted upload again.
     if (next.length > before.length) this.#uploads.onAdded();
+  }
+
+  /**
+   * The bytes of files restored after a reload, read back from this device (`restoreFormBytes`): each
+   * found goes onto its file, so a stored one previews again and a waiting one can upload. A waiting
+   * file whose bytes weren't kept leaves the form, counted in the notice with the boot's own drops.
+   */
+  restoreBytes(found: ReadonlyMap<string, Blob>): void {
+    const lost = (f: PickedFile): boolean => f.file === null && f.upload.kind !== "stored" && !found.has(f.key);
+    const before = this.#state.attachments;
+    const dropped = before.filter(lost).length;
+    const next = before.flatMap((f) => {
+      if (lost(f)) return [];
+      const file = f.file === null ? found.get(f.key) : undefined;
+      return [file === undefined ? f : { ...f, file }];
+    });
+    if (next.every((f, i) => f === before[i]) && dropped === 0) return;
+    this.#restoredDropped += dropped;
+    this.#patch({
+      attachments: next,
+      ...(dropped === 0 ? {} : { attachNotice: notRestoredText(this.#restoredDropped) }),
+    });
+    if (before.length > 0 && next.length === 0) void this.refreshPreview();
+    this.#uploads.onAdded();
   }
 
   /** Also mid-upload, which it aborts, and while Queue waits on uploads; never once the create is out. */
@@ -1687,7 +1736,8 @@ export class Store {
     }
     let prepared = first;
     let attachments: readonly AttachmentRef[] | undefined;
-    if (first.attaching) {
+    // A held task's files upload when it is sent, under the leader verified then.
+    if (first.attaching && !first.holding) {
       const waited = await this.#awaitUploads();
       if (waited === null) return;
       // The wait can be long and the form stays live: whatever changed in it (prompt, pins, deps) or in the
@@ -1706,11 +1756,14 @@ export class Store {
         return;
       }
       prepared = again;
-      attachments = waited;
+      // A socket that dropped once the uploads were done holds the task: its stored files go with it, no manifest.
+      attachments = again.holding ? undefined : waited;
     }
     const task = queuedTask(prepared.spec(attachments), Date.now());
-    if (prepared.holding) this.#hold(task);
-    else await this.#enqueue(task, runNow);
+    if (prepared.holding) {
+      this.#patch({ spawning: false });
+      this.#hold(task, prepared.attaching ? this.#state.attachments : []);
+    } else await this.#enqueue(task, runNow);
   }
 
   /**
@@ -1754,7 +1807,8 @@ export class Store {
     const codex = deriveCodexProblem(this.#state);
     if (codex !== null) return refused(`${codex.text}.`);
     const attaching = this.#state.attachments.length > 0;
-    if (attaching && !deriveAttachmentsAvailability(relay)) {
+    // A held task's files are checked when it is sent (`#sendOne`), like `requires`.
+    if (attaching && !holding && !deriveAttachmentsAvailability(relay)) {
       return refused(`${attachmentsRefusal(relay)}.`);
     }
     // A held task is checked when it is sent (`#sendOne`): no leader to ask now, and the registry may be stale.
@@ -1841,8 +1895,12 @@ export class Store {
     return unreachableTraits(spec, relay.machines).reachable ? null : unreachableTraitsText(spec, relay.machines);
   }
 
-  /** Keeps `task` on this phone, clearing the form as a stored one does; it is sent when a registry next settles. */
-  #hold(task: Task): void {
+  /**
+   * Keeps `task` on this phone, clearing the form as a stored one does; it is sent when a registry next
+   * settles. `files` leave the form with it, as they stand: a stored one stays stored, the rest wait
+   * (an upload in flight is cut off, and goes again at the send).
+   */
+  #hold(task: Task, files: readonly PickedFile[]): void {
     const { held } = this.#state;
     if (held.length >= HELD_MAX) {
       this.#showVerdict({
@@ -1853,8 +1911,16 @@ export class Store {
       return;
     }
     this.#queue.stopFollowing();
-    this.#patch({ held: [...held, { task, failure: null, sending: false }] });
+    const taken = files.map((f) =>
+      f.upload.kind === "stored" || f.upload.kind === "waiting" ? f : { ...f, upload: { kind: "waiting" as const } },
+    );
+    this.#patch({ held: [...held, { task, files: taken, failure: null, sending: false }] });
     this.#clearFormFor(task);
+    if (taken.length > 0) {
+      this.#patch({ attachments: [] });
+      for (const { key } of taken) this.#uploads.onRemoved(key);
+      void this.refreshPreview();
+    }
     this.#showVerdict({ kind: "held", task });
   }
 
@@ -1916,19 +1982,20 @@ export class Store {
             entry.failure === null &&
             !entry.sending &&
             !tried.has(entry.task.id) &&
-            (verified || !heldNeedsLeader(entry.task)),
+            (verified || !heldNeedsLeader(entry)),
         );
         if (next === undefined) return;
         tried.add(next.task.id);
         // oxlint-disable-next-line no-await-in-loop -- sequential on purpose: batch order, one create at a time
-        await this.#sendOne(next.task);
+        await this.#sendOne(next);
       }
     } finally {
       this.#sendingHeld = false;
     }
   }
 
-  async #sendOne(task: Task): Promise<void> {
+  async #sendOne(entry: HeldTask): Promise<void> {
+    const { task } = entry;
     if (settlesOnReport(task) && !deriveReportedAvailability(this.#state.relay)) {
       this.#heldFailed(task, `${REPORTED_UNAVAILABLE} Try again once it does, or discard it.`);
       return;
@@ -1964,10 +2031,15 @@ export class Store {
         return;
       }
     }
-    this.#patchHeld(task.id, { sending: true });
+    let sent = task;
+    if (entry.files.length > 0) {
+      const manifest = await this.#uploadHeld(entry);
+      if (manifest === null) return;
+      sent = { ...task, spec: { ...task.spec, attachments: manifest } };
+    } else this.#patchHeld(task.id, { sending: true });
     let reply: TaskCreated | StoreRefusal | null;
     try {
-      reply = await this.#client.createTask(task);
+      reply = await this.#client.createTask(sent);
     } catch {
       // Timed out or dropped: it may have landed, and the resend on the next socket says which.
       this.#patchHeld(task.id, { sending: false });
@@ -1975,7 +2047,73 @@ export class Store {
     }
     if (reply === null) this.#heldFailed(task, STORE_UNREADABLE);
     else if (!reply.ok) this.#heldFailed(task, this.#refusalText(reply.code));
-    else this.#heldLanded(task);
+    else this.#heldLanded(sent);
+  }
+
+  /**
+   * A held task's files, uploaded one at a time where not yet stored, each `201` kept on the held
+   * entry (and so across a reload): the manifest once every file is stored and a verified leader still
+   * advertises `attachments`, else null with the task failed, or left as it was to go on a later socket
+   * (no answer, or a leader no longer verified). A file whose bytes this phone didn't keep fails the
+   * task: it can't be sent as queued.
+   */
+  async #uploadHeld(entry: HeldTask): Promise<readonly AttachmentRef[] | null> {
+    const { task } = entry;
+    const { relay } = this.#state;
+    // Checked here as the form could not: no leader to ask when the task was held.
+    if (!deriveAttachmentsAvailability(relay)) {
+      // Reached only under a verified leader (`heldNeedsLeader`), so this one positively takes no files.
+      this.#heldFailed(task, HELD_ATTACHMENTS_UNAVAILABLE);
+      return null;
+    }
+    if (task.spec.agent !== undefined && !deriveCodexAttachmentsAvailability(relay)) {
+      this.#heldFailed(task, HELD_CODEX_ATTACHMENTS_UNAVAILABLE);
+      return null;
+    }
+    this.#patchHeld(task.id, { sending: true });
+    for (const file of entry.files) {
+      if (file.upload.kind === "stored") continue;
+      // oxlint-disable-next-line no-await-in-loop -- one upload at a time, as the form's
+      const bytes = file.file ?? (await this.#readBytes(file.key));
+      let data: Uint8Array<ArrayBuffer> | null = null;
+      try {
+        // oxlint-disable-next-line no-await-in-loop -- one upload at a time, as the form's
+        if (bytes !== null) data = new Uint8Array(await bytes.arrayBuffer());
+      } catch {
+        data = null;
+      }
+      if (data === null) {
+        this.#heldFailed(task, HELD_FILE_UNREAD);
+        return null;
+      }
+      // oxlint-disable-next-line no-await-in-loop -- one upload at a time, as the form's
+      const reply = await this.#client.uploadAttachment(data);
+      if (!reply.ok) {
+        // No answer: the network that failed it is likely the socket's too, and the next socket sends it again.
+        if (reply.code === "unreachable" || reply.code === "aborted") this.#patchHeld(task.id, { sending: false });
+        else this.#heldFailed(task, uploadRefusalText(reply));
+        return null;
+      }
+      const stored = { kind: "stored" as const, id: reply.id, hash: reply.hash, at: Date.now() };
+      this.#patchHeldFile(task.id, file.key, stored);
+    }
+    const files = this.#state.held.find((held) => held.task.id === task.id)?.files ?? [];
+    const manifest = manifestOf(files);
+    // The uploads take time: the create goes only while a verified leader still takes files.
+    if (manifest === null || manifest.length === 0 || !deriveAttachmentsAvailability(this.#state.relay)) {
+      this.#patchHeld(task.id, { sending: false });
+      return null;
+    }
+    return manifest;
+  }
+
+  #patchHeldFile(taskId: string, key: string, upload: PickedFile["upload"]): void {
+    const held = this.#state.held.map((entry) =>
+      entry.task.id === taskId
+        ? { ...entry, files: entry.files.map((f) => (f.key === key ? { ...f, upload } : f)) }
+        : entry,
+    );
+    this.#patch({ held });
   }
 
   /** Drops held tasks past the age limit, failed or waiting, and names them in `heldDropped`. */
@@ -2016,15 +2154,28 @@ export class Store {
     const current = this.#state.held;
     const sending = new Set(current.filter((entry) => entry.sending).map((entry) => entry.task.id));
     const ids = new Set(incoming.map((entry) => entry.task.id));
+    // The bytes this tab holds for a file stay with it: what was read from storage has none.
+    const blobs = new Map(
+      current.flatMap((entry) => entry.files.flatMap((f) => (f.file === null ? [] : [[f.key, f.file] as const]))),
+    );
+    const withBlobs = (entry: HeldTask): HeldTask =>
+      entry.files.some((f) => f.file === null && blobs.has(f.key))
+        ? { ...entry, files: entry.files.map((f) => ({ ...f, file: f.file ?? blobs.get(f.key) ?? null })) }
+        : entry;
     const held = [
-      ...incoming.map((entry) => (sending.has(entry.task.id) ? { ...entry, sending: true } : entry)),
+      ...incoming.map((entry) => withBlobs(sending.has(entry.task.id) ? { ...entry, sending: true } : entry)),
       ...current.filter((entry) => entry.sending && !ids.has(entry.task.id)),
     ].toSorted(heldOrder);
     const same =
       held.length === current.length &&
       held.every((entry, i) => {
         const was = current[i];
-        return was !== undefined && was.task.id === entry.task.id && was.failure === entry.failure;
+        return (
+          was !== undefined &&
+          was.task.id === entry.task.id &&
+          was.failure === entry.failure &&
+          sameFiles(was.files, entry.files)
+        );
       });
     if (!same) this.#setHeld(held);
     void this.#sendHeld();

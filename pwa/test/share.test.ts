@@ -1,5 +1,6 @@
 import { ATTACHMENT_LIMITS } from "@seance/shared";
 import { beforeEach, describe, expect, test } from "bun:test";
+import { FakeStorage, ORIGIN } from "./fake-cache.ts";
 import { pastTotalText, tooLargeText, tooManyText } from "../src/attachments.ts";
 import { matchShare, receiveShare } from "../src/share-handler.ts";
 import {
@@ -21,53 +22,6 @@ import {
   SHARE_MARKER,
   SHARE_UNREADABLE,
 } from "../src/share.ts";
-
-/** The worker's scope: Cache Storage resolves a relative key against it. */
-const ORIGIN = "https://pwa.test";
-
-/**
- * Cache Storage is a browser boundary Bun does not provide. Bodies are kept as blobs, and
- * keys come back absolute, as the real `keys()` returns them.
- */
-class FakeCache {
-  readonly bodies = new Map<string, Blob>();
-  refusePut: (url: string) => boolean = () => false;
-
-  async put(request: string, response: Response): Promise<void> {
-    const url = new URL(request, ORIGIN).href;
-    if (this.refusePut(url)) throw new Error("QuotaExceededError");
-    this.bodies.set(url, await response.blob());
-  }
-
-  async match(request: string): Promise<Response | undefined> {
-    const body = this.bodies.get(new URL(request, ORIGIN).href);
-    return body === undefined ? undefined : new Response(body);
-  }
-
-  async keys(): Promise<readonly { readonly url: string }[]> {
-    return [...this.bodies.keys()].map((url) => ({ url }));
-  }
-
-  async delete(request: string): Promise<boolean> {
-    return this.bodies.delete(new URL(request, ORIGIN).href);
-  }
-
-  paths(): readonly string[] {
-    return [...this.bodies.keys()].map((url) => new URL(url).pathname).toSorted();
-  }
-}
-
-class FakeStorage {
-  readonly opened: string[] = [];
-  readonly cache = new FakeCache();
-  failOpen = false;
-
-  async open(name: string): Promise<FakeCache> {
-    if (this.failOpen) throw new Error("SecurityError");
-    this.opened.push(name);
-    return this.cache;
-  }
-}
 
 let storage = new FakeStorage();
 beforeEach(() => {
@@ -263,7 +217,7 @@ describe("drainShareInbox", () => {
   });
 
   test("deliverShare reports the reload's cost only on a share boot, and never throws", async () => {
-    const before = { files: 2, submitting: false };
+    const before = { submitting: true };
     const got: ReceivedShare[] = [];
     await deliverShare(storage, null, before, (share) => void got.push(share));
     expect(got).toEqual([]);
@@ -364,14 +318,10 @@ describe("share text and markers", () => {
     expect(shareMarker(`?${SHARE_MARKER}=${SHARE_UNREADABLE}`)).toBe("unreadable");
   });
 
-  test("reloadCostText names what the replaced document held", () => {
+  test("reloadCostText names a submit the share cut off; the files come back by themselves", () => {
     expect(reloadCostText(null)).toEqual([]);
-    expect(reloadCostText({ files: 0, submitting: false })).toEqual([]);
-    expect(reloadCostText({ files: 1, submitting: false })).toEqual([
-      "1 file that was on the form before the share was removed; add it again.",
-    ]);
-    expect(reloadCostText({ files: 3, submitting: true })).toEqual([
-      "3 files that were on the form before the share were removed; add them again.",
+    expect(reloadCostText({ submitting: false })).toEqual([]);
+    expect(reloadCostText({ submitting: true })).toEqual([
       "A Queue was in progress when the share arrived; check the Work screen before queueing again.",
     ]);
   });

@@ -28,6 +28,7 @@ import {
   type IdleTaskRef,
   type UnreadableTaskRef,
 } from "@seance/shared";
+import type { PickedFile } from "./attachments.ts";
 
 /** Offered models. The wire keeps `model` a free string so this can change without a daemon deploy. */
 export const MODELS = ["fable", "opus", "sonnet", "haiku"] as const;
@@ -262,6 +263,13 @@ export type Verdict =
  */
 export interface HeldTask {
   readonly task: Task;
+  /**
+   * The form's files, taken at the tap (empty for none). `task` carries no manifest while held: the
+   * send uploads each file not yet stored, keeping where it got, and only then creates the task with
+   * the manifest, under a verified leader advertising `attachments`. Bytes stay in Cache Storage under
+   * each key (`form-bytes.ts`), read back at the upload when this tab doesn't hold them.
+   */
+  readonly files: readonly PickedFile[];
   readonly failure: string | null;
   readonly sending: boolean;
 }

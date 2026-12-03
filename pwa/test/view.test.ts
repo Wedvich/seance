@@ -195,6 +195,7 @@ describe("banner and button", () => {
     };
     const held = Array.from({ length: HELD_MAX }, (_, i) => ({
       task: { ...task, id: `t-${i}` },
+      files: [],
       failure: null,
       sending: false,
     }));
@@ -212,10 +213,20 @@ describe("banner and button", () => {
       createdAt: 1,
     };
     const held = [
-      { task, failure: null, sending: false },
-      { task: { ...task, id: "t-2", spec: { ...task.spec, prompt: "" } }, failure: "Refused.", sending: false },
+      { task, files: [], failure: null, sending: false },
+      {
+        task: { ...task, id: "t-2", spec: { ...task.spec, prompt: "" } },
+        files: [],
+        failure: "Refused.",
+        sending: false,
+      },
       // Named as the Work screen names it: the first line with text, not a blank one.
-      { task: { ...task, id: "t-3", spec: { ...task.spec, prompt: "\n  then this" } }, failure: null, sending: false },
+      {
+        task: { ...task, id: "t-3", spec: { ...task.spec, prompt: "\n  then this" } },
+        files: [],
+        failure: null,
+        sending: false,
+      },
     ];
     const view = deriveView(state({ relay: relay({ status: "retrying" }), held }), NOW);
     expect(view.held).toEqual([

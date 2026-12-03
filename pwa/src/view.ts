@@ -670,9 +670,9 @@ export const ATTACHMENTS_UNAVAILABLE =
 /** Files wait on a leader not yet verified (a re-dial) rather than being told it lacks attachments. */
 export const ATTACHMENTS_VERIFYING = "Checking that the scheduler's leader takes attachments…";
 
-// Files upload only while a leader verified to take them leads, so a held task carries none: they wait on the form.
-export const ATTACHMENTS_NOT_HELD =
-  "Files upload once connected. Queue then, or remove them to keep the task on this phone";
+// A press made while connected whose socket dropped as its files uploaded: a new press holds the task with them.
+export const ATTACHMENTS_DISCONNECTED =
+  "The connection dropped before the files uploaded. Queue again to keep the task on this phone with its files";
 
 /** A press or retry that outlasted the check: nothing says the leader lacks attachments, only that it isn't verified. */
 export const ATTACHMENTS_UNVERIFIED =
@@ -683,12 +683,12 @@ export function leaderVerified(relay: RelayState): boolean {
 }
 
 /**
- * Why files block the queue: a re-dial still settling is only checking; past it the task would be
- * held, and a held task carries none.
+ * Why files can't go now: a re-dial still settling is only checking; past it the task is held with its
+ * files (`holding`, no block), and they upload when it is sent.
  */
-export function attachmentsBlock(relay: RelayState): "unavailable" | "verifying" | "not_held" {
+export function attachmentsBlock(relay: RelayState): "unavailable" | "verifying" | "holding" {
   if (leaderVerified(relay)) return "unavailable";
-  return canHold(relay) && !relay.settling ? "not_held" : "verifying";
+  return canHold(relay) && !relay.settling ? "holding" : "verifying";
 }
 
 /** Why a task with files can't go now, as a verdict's opening; read only while attaching isn't offered. */
@@ -696,8 +696,8 @@ export function attachmentsRefusal(relay: RelayState): string {
   switch (attachmentsBlock(relay)) {
     case "unavailable":
       return ATTACHMENTS_UNAVAILABLE;
-    case "not_held":
-      return ATTACHMENTS_NOT_HELD;
+    case "holding":
+      return ATTACHMENTS_DISCONNECTED;
     case "verifying":
       return ATTACHMENTS_UNVERIFIED;
   }
@@ -1124,16 +1124,16 @@ function deriveFormStatus(state: AppState, machine: Machine | null, problem: Pin
   if (problem !== null) return problem.text;
   const codex = deriveCodexProblem(state);
   if (codex !== null) return codex.text;
-  if (state.attachments.length > 0 && !deriveAttachmentsAvailability(state.relay)) {
-    const block = attachmentsBlock(state.relay);
-    if (block === "not_held") return ATTACHMENTS_NOT_HELD;
-    return block === "unavailable" ? ATTACHMENTS_UNAVAILABLE : ATTACHMENTS_VERIFYING;
+  const fileBlock = state.attachments.length > 0 && !deriveAttachmentsAvailability(state.relay);
+  // Holding is no block: the held line below speaks for the files too.
+  if (fileBlock && attachmentsBlock(state.relay) !== "holding") {
+    return attachmentsBlock(state.relay) === "unavailable" ? ATTACHMENTS_UNAVAILABLE : ATTACHMENTS_VERIFYING;
   }
   if (holding && state.held.length >= HELD_MAX)
     return `${HELD_MAX} tasks are held already. Discard one to hold another`;
   // The settle window is a resume's re-dial: a task held in it goes out within a second, so it isn't news.
   if (holding && !state.relay.settling)
-    return `${state.relay.status === "offline" ? "Offline" : "Not connected"} — a task you queue waits on this phone`;
+    return `${state.relay.status === "offline" ? "Offline" : "Not connected"} — a task you queue waits on this phone${state.attachments.length > 0 ? " with its files, which upload when it is sent" : ""}`;
   // The tile says "Unknown machine" here, so the status line must not claim the scheduler picks.
   if (state.form.machine !== null && machine === null) return "The pinned machine isn't listed";
   if (machine !== null && !machine.connected) return `${machine.name} is offline — the task waits for it`;
@@ -1177,10 +1177,9 @@ function deriveButton(
   if (problem !== null) return blocked(problem.label);
   const codex = deriveCodexProblem(state);
   if (codex !== null) return blocked(codex.label);
-  if (state.attachments.length > 0 && !deriveAttachmentsAvailability(relay)) {
-    const block = attachmentsBlock(relay);
-    if (block === "not_held") return blocked("Files wait to upload");
-    return blocked(block === "verifying" ? "Checking leader…" : "Can't attach files");
+  const fileBlock = state.attachments.length > 0 && !deriveAttachmentsAvailability(relay);
+  if (fileBlock && attachmentsBlock(relay) !== "holding") {
+    return blocked(attachmentsBlock(relay) === "verifying" ? "Checking leader…" : "Can't attach files");
   }
   if (repo === null) return blocked("No repo to run");
   if (holding && state.held.length >= HELD_MAX) return blocked("Too many held");
@@ -1208,11 +1207,12 @@ function deriveIgnoredNote(relay: RelayState): string | null {
 
 /**
  * Whether a held task asks something of the leader that only a verified one can answer (a done
- * report, an account pin, an agent): it waits for one rather than failing on a leader that is only asleep or
- * not yet verified.
+ * report, an account pin, an agent, files): it waits for one rather than failing on a leader that is only
+ * asleep or not yet verified.
  */
-export function heldNeedsLeader(task: Task): boolean {
+export function heldNeedsLeader({ task, files }: Pick<HeldTask, "task" | "files">): boolean {
   return (
+    files.length > 0 ||
     settlesOnReport(task) ||
     task.spec.pin?.account !== undefined ||
     task.spec.requires !== undefined ||
@@ -1235,7 +1235,7 @@ function heldDroppedText(titles: readonly string[]): string | null {
 function heldRow(entry: HeldTask, relay: RelayState): HeldRow {
   const { task, failure, sending } = entry;
   const waiting =
-    relay.status === "open" && heldNeedsLeader(task) && !leaderVerified(relay)
+    relay.status === "open" && heldNeedsLeader(entry) && !leaderVerified(relay)
       ? "Waiting for the scheduler's leader"
       : "Waiting for the relay";
   return {

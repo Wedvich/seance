@@ -1,8 +1,8 @@
 import { beforeEach, describe, expect, test } from "bun:test";
-import { CODEX_MODELS, parseTask } from "@seance/shared";
+import { ATTACHMENT_LIMITS, CODEX_MODELS, parseTask } from "@seance/shared";
 // Type-only, so erased: the module itself loads below, after the localStorage fake.
 import type { HeldTask } from "../src/state.ts";
-import type { PickedFile } from "../src/attachments.ts";
+import { mintFileKey, type PickedFile } from "../src/attachments.ts";
 
 /**
  * localStorage is an external boundary Bun does not provide, so it is faked here
@@ -42,7 +42,7 @@ const {
   writeFormFiles,
   writeHeld,
 } = await import("../src/persist.ts");
-const { STORED_MAX_AGE_MS } = await import("../src/attachments.ts");
+const { fileKeyTime, STORED_MAX_AGE_MS } = await import("../src/attachments.ts");
 const { DEFAULT_FORM, HELD_MAX, HELD_MAX_AGE_MS, WORKTREE_REPOS_MAX } = await import("../src/state.ts");
 
 beforeEach(() => store.clear());
@@ -197,6 +197,7 @@ describe("held tasks", () => {
       state: "queued",
       createdAt,
     },
+    files: [],
     failure,
     sending: true,
   });
@@ -251,6 +252,43 @@ describe("held tasks", () => {
     expect(readHeld().map((entry) => entry.task.id)).toEqual([TASK]);
   });
 
+  // Under their own prefix, so a rolled-back build that knows only `seance:held:` never sends one without its files.
+  test("one with files round-trips under its own key, each file as it stood, the bytes kept elsewhere", () => {
+    const filesKey = `seance:held-files:${TASK}`;
+    const before = { ...held(TASK), files: [storedFile(1, 1_500), pendingFile(2, { kind: "uploading", percent: 3 })] };
+    writeHeld([], [before]);
+    expect([...store.keys()]).toEqual([filesKey]);
+    expect(store.get(filesKey)).not.toContain("percent");
+    const read = (): unknown[] =>
+      readHeld(2_000).flatMap((entry) => entry.files.map((f) => [f.key, f.upload.kind, f.file]));
+    expect(read()).toEqual([
+      [keyOf(1), "stored", null],
+      [keyOf(2), "waiting", null],
+    ]);
+
+    // An upload's 201 is kept as it lands; the send that lands the task clears its key.
+    const after = { ...before, files: [storedFile(1, 1_500), storedFile(2, 1_600)] };
+    writeHeld([before], [after]);
+    expect(read()).toEqual([
+      [keyOf(1), "stored", null],
+      [keyOf(2), "stored", null],
+    ]);
+    writeHeld([after], []);
+    expect(store.size).toBe(0);
+  });
+
+  test("skip one with files when any file doesn't read back, it has none, or it sits under the other prefix", () => {
+    const third = "7b0e4c1d-2f3a-4b5c-9d6e-000000000003";
+    const fourth = "7b0e4c1d-2f3a-4b5c-9d6e-000000000004";
+    writeHeld([], [{ ...held(TASK), files: [pendingFile(1)] }]);
+    const entry = JSON.parse(store.get(`seance:held-files:${TASK}`) ?? "null");
+    const as = (id: string, files: unknown): string => JSON.stringify({ ...entry, task: { ...entry.task, id }, files });
+    store.set(`seance:held-files:${OTHER}`, as(OTHER, []));
+    store.set(key(third), as(third, entry.files));
+    store.set(`seance:held-files:${fourth}`, as(fourth, [...entry.files, { key: keyOf(2), name: 7 }]));
+    expect(readHeld(2_000).map((e) => e.task.id)).toEqual([TASK]);
+  });
+
   test("stop at the cap", () => {
     const ids = Array.from({ length: HELD_MAX + 2 }, (_, i) => `${TASK.slice(0, -2)}${String(i).padStart(2, "0")}`);
     writeHeld(
@@ -299,6 +337,7 @@ describe("tracking held tasks across tabs", () => {
   }
   const entry = (id: string): HeldTask => ({
     task: { id, spec: { repo: "github.com/acme/app", mode: "worktree", prompt: "p" }, state: "queued", createdAt: 1 },
+    files: [],
     failure: null,
     sending: false,
   });
@@ -318,6 +357,12 @@ describe("tracking held tasks across tabs", () => {
 
     t.fire("seance:form");
     expect(t.adopted).toHaveLength(1);
+
+    // A task with files, under its own prefix, is adopted the same way.
+    const files = `seance:held-files:${TASK}`;
+    writeHeld([], [{ ...entry(TASK), files: [{ ...pendingFile(1), key: mintFileKey() }] }]);
+    t.fire(files);
+    expect(t.adopted.at(-1)?.flatMap((e) => e.files.map((f) => f.name))).toEqual(["note-1.txt"]);
   });
 
   // The race a single list had: each tab writing its whole list over the other's.
@@ -359,59 +404,70 @@ describe("the legacy hidden-machine list", () => {
   });
 });
 
-describe("the form's files before a share", () => {
+describe("a submit before a share", () => {
   test("round-trip, apart from the form", () => {
     writeForm(DEFAULT_FORM);
-    writeFormFiles({ files: 2, submitting: true });
-    expect(readFormFiles()).toEqual({ files: 2, submitting: true });
+    writeFormFiles({ submitting: true });
+    expect(readFormFiles()).toEqual({ submitting: true });
     expect(readForm()).toEqual(DEFAULT_FORM);
   });
 
-  test("read as nothing when absent or malformed", () => {
+  test("read as nothing when absent or malformed; an earlier build's file count is ignored", () => {
     expect(readFormFiles()).toBeNull();
-    store.set("seance:form-files", JSON.stringify({ files: -1, submitting: false, at: Date.now() }));
+    store.set("seance:form-files", JSON.stringify({ submitting: "yes", at: Date.now() }));
     expect(readFormFiles()).toBeNull();
     store.set("seance:form-files", "{");
     expect(readFormFiles()).toBeNull();
+    store.set("seance:form-files", JSON.stringify({ files: 2, submitting: false, at: Date.now() }));
+    expect(readFormFiles()).toEqual({ submitting: false });
   });
 
   test("a closed document's facts are not a share's cost", () => {
-    writeFormFiles({ files: 3, submitting: true }, 1_000);
-    expect(readFormFiles(1_000 + FORM_FILES_FRESH_MS)).toEqual({ files: 3, submitting: true });
+    writeFormFiles({ submitting: true }, 1_000);
+    expect(readFormFiles(1_000 + FORM_FILES_FRESH_MS)).toEqual({ submitting: true });
     expect(readFormFiles(1_001 + FORM_FILES_FRESH_MS)).toBeNull();
-    store.set("seance:form-files", JSON.stringify({ files: 3, submitting: true }));
+    store.set("seance:form-files", JSON.stringify({ submitting: true }));
     expect(readFormFiles()).toBeNull();
   });
 
   test("tracks the form, and restamps on hide", () => {
-    let attachments: readonly Pick<PickedFile, "upload">[] = [];
     let spawning = false;
     const listeners: (() => void)[] = [];
     let flush = (): void => {};
     trackFormFiles(
       {
         subscribe: (listener) => void listeners.push(listener),
-        getState: () => ({ attachments, spawning }),
+        getState: () => ({ spawning }),
       },
       (hide) => {
         flush = hide;
       },
     );
-    expect(readFormFiles()).toEqual({ files: 0, submitting: false });
-    // A stored file comes back after the reload, so it is no cost of one.
-    attachments = [{ upload: { kind: "waiting" } }, { upload: { kind: "uploading", percent: 3 } }, storedFile(0)];
+    expect(readFormFiles()).toEqual({ submitting: false });
     spawning = true;
     for (const listener of listeners) listener();
-    expect(readFormFiles()).toEqual({ files: 2, submitting: true });
+    expect(readFormFiles()).toEqual({ submitting: true });
     store.clear();
     flush();
-    expect(readFormFiles()).toEqual({ files: 2, submitting: true });
+    expect(readFormFiles()).toEqual({ submitting: true });
   });
 });
 
+/** A key as `mintFileKey` makes one, stamped at `1_000 + i`. */
+function keyOf(i: number): string {
+  return `${1_000 + i}-0000000${i}-0000-4000-8000-000000000000`;
+}
+
+/** A file not yet stored, picked at `1_000 + i`. */
+const WAITING: PickedFile["upload"] = { kind: "waiting" };
+
+function pendingFile(i: number, upload: PickedFile["upload"] = WAITING): PickedFile {
+  return { key: keyOf(i), file: new Blob(["x"]), name: `note-${i}.txt`, type: "text/plain", size: 1, upload };
+}
+
 function storedFile(i: number, at: number = Date.now()): PickedFile {
   return {
-    key: `k${i}`,
+    key: keyOf(i),
     file: new Blob(["x"]),
     name: `shot-${i}.png`,
     type: "image/png",
@@ -429,7 +485,7 @@ function writeRaw(value: unknown): void {
   store.set("seance:form-attachments", JSON.stringify(value));
 }
 
-describe("the form's stored files across a reload", () => {
+describe("the form's files across a reload", () => {
   function track(initial: readonly PickedFile[]): { set(next: readonly PickedFile[]): void } {
     let attachments = initial;
     const listeners: (() => void)[] = [];
@@ -445,33 +501,40 @@ describe("the form's stored files across a reload", () => {
     };
   }
 
-  test("only stored files come back, as stored chips without bytes", () => {
+  test("every file comes back in order under its key, stored ones stored, the rest waiting for their bytes", () => {
     const form = track([]);
-    const waiting: PickedFile = { ...storedFile(1), upload: { kind: "waiting" } };
-    form.set([storedFile(0, 5_000), waiting, storedFile(2, 6_000)]);
+    const failed = pendingFile(3, { kind: "failed", code: "unreachable", short: "unreachable", message: "m" });
+    form.set([storedFile(0, 5_000), pendingFile(1, { kind: "uploading", percent: 40 }), storedFile(2, 6_000), failed]);
     const { files: back, dropped } = readFormAttachments(7_000);
     expect(dropped).toBe(0);
     const hash = "h".repeat(43);
-    expect(back.map((f) => [f.name, f.file, f.upload])).toEqual([
-      ["shot-0.png", null, { kind: "stored", id: "00000000-0000-4000-8000-000000000000", hash, at: 5_000 }],
-      ["shot-2.png", null, { kind: "stored", id: "00000002-0000-4000-8000-000000000000", hash, at: 6_000 }],
+    expect(back.map((f) => [f.key, f.name, f.file, f.upload])).toEqual([
+      [keyOf(0), "shot-0.png", null, { kind: "stored", id: "00000000-0000-4000-8000-000000000000", hash, at: 5_000 }],
+      [keyOf(1), "note-1.txt", null, { kind: "waiting" }],
+      [keyOf(2), "shot-2.png", null, { kind: "stored", id: "00000002-0000-4000-8000-000000000000", hash, at: 6_000 }],
+      [keyOf(3), "note-3.txt", null, { kind: "waiting" }],
     ]);
-    expect(new Set(back.map((f) => f.key)).size).toBe(2);
   });
 
-  test("removing the last stored file, or queueing it, clears the key", () => {
+  test("removing the last file, or queueing it, clears the key", () => {
     const form = track([]);
-    form.set([storedFile(0)]);
+    form.set([pendingFile(0)]);
     expect(store.has("seance:form-attachments")).toBe(true);
     form.set([]);
     expect(store.has("seance:form-attachments")).toBe(false);
   });
 
-  test("a progress tick costs no write", () => {
-    const form = track([storedFile(0)]);
+  test("a progress tick or a failure costs no write; a pick and a 201 do", () => {
+    const form = track([storedFile(0), pendingFile(1)]);
     store.delete("seance:form-attachments");
-    form.set([storedFile(0), { ...storedFile(1), upload: { kind: "uploading", percent: 40 } }]);
+    form.set([storedFile(0), pendingFile(1, { kind: "uploading", percent: 40 })]);
+    form.set([storedFile(0), pendingFile(1, { kind: "failed", code: "x", short: "x", message: "x" })]);
     expect(store.has("seance:form-attachments")).toBe(false);
+    form.set([storedFile(0), { ...storedFile(1), name: "note-1.txt" }]);
+    expect(readFormAttachments().files.map((f) => f.upload.kind)).toEqual(["stored", "stored"]);
+    store.delete("seance:form-attachments");
+    form.set([storedFile(0), storedFile(1), pendingFile(2)]);
+    expect(store.has("seance:form-attachments")).toBe(true);
   });
 
   test("a file past the age bound, or stamped ahead, is dropped, and the boot write clears it", () => {
@@ -479,16 +542,26 @@ describe("the form's stored files across a reload", () => {
       { ...refOf(storedFile(0)), at: 1_000 },
       { ...refOf(storedFile(1)), at: 1_000 + STORED_MAX_AGE_MS },
       { ...refOf(storedFile(2)), at: 3_000 + STORED_MAX_AGE_MS },
+      { key: keyOf(3), name: "a.txt", type: "text/plain", size: 1, at: 1_500 },
     ]);
     const { files, dropped } = readFormAttachments(2_000 + STORED_MAX_AGE_MS);
     expect(files.map((f) => f.name)).toEqual(["shot-1.png"]);
-    expect(dropped).toBe(2);
+    expect(dropped).toBe(3);
     track(readFormAttachments(10 * STORED_MAX_AGE_MS).files);
     expect(store.has("seance:form-attachments")).toBe(false);
   });
 
-  test("anything the manifest parser would refuse restores nothing, and says how many", () => {
-    const at = Date.now();
+  test("an earlier build's stored entry, which has no key, comes back under a fresh one", () => {
+    writeRaw([{ ...refOf(storedFile(0)), key: undefined, at: 1_000 }]);
+    const [file] = readFormAttachments(2_000).files;
+    expect(file?.upload.kind).toBe("stored");
+    expect(file?.key).not.toBe(keyOf(0));
+    expect(fileKeyTime(file?.key ?? "")).not.toBeNull();
+  });
+
+  test("anything a pick or the manifest parser would refuse restores nothing, and says how many", () => {
+    const at = 1_500;
+    const pending = { key: keyOf(5), name: "a.txt", type: "text/plain", size: 1, at };
     const bad: unknown[] = [
       [{ ...refOf(storedFile(0)), at, hash: "short" }],
       [
@@ -496,21 +569,46 @@ describe("the form's stored files across a reload", () => {
         { ...refOf(storedFile(0)), at },
       ],
       [{ ...refOf(storedFile(0)), at: "now" }],
+      [{ ...pending, name: "a\u0000.txt" }],
+      [{ ...pending, type: "Text/Plain; charset=x" }],
+      [{ ...pending, size: ATTACHMENT_LIMITS.fileBytes + 1 }],
+      [{ ...pending, key: "k1" }],
+      [{ ...pending, key: undefined }],
+      [pending, { ...pending, name: "b.txt" }],
+      Array.from({ length: ATTACHMENT_LIMITS.files + 1 }, (_, i) => ({ ...pending, key: keyOf(i) })),
       [null],
       { not: "a list" },
     ];
     for (const value of bad) {
       writeRaw(value);
-      expect(readFormAttachments()).toEqual({ files: [], dropped: Array.isArray(value) ? value.length : 1 });
+      expect(readFormAttachments(2_000)).toEqual({ files: [], dropped: Array.isArray(value) ? value.length : 1 });
     }
     // Unparseable storage holds nothing it could count.
     store.set("seance:form-attachments", "{");
     expect(readFormAttachments()).toEqual({ files: [], dropped: 0 });
   });
 
-  test("a new key or relay clears the stored files", () => {
-    track([storedFile(0)]);
+  test("a new key or relay clears the list", () => {
+    track([storedFile(0), pendingFile(1)]);
     dropFormAttachments();
     expect(readFormAttachments()).toEqual({ files: [], dropped: 0 });
+  });
+
+  // Their objects are sealed under the old key, or on the old relay: the kept bytes go again at send.
+  test("a new key or relay puts a held task's stored files back to pending, keeping the task", () => {
+    const task = {
+      id: TASK,
+      spec: { repo: "github.com/acme/app", mode: "worktree", prompt: "p" },
+      state: "queued",
+      createdAt: 1_500,
+    } as const;
+    writeHeld([], [{ task, files: [storedFile(1, 1_600), pendingFile(2)], failure: null, sending: false }]);
+    dropFormAttachments();
+    const [entry] = readHeld(2_000);
+    expect(entry?.task.id).toBe(TASK);
+    expect(entry?.files.map((f) => [f.key, f.name, f.upload.kind])).toEqual([
+      [keyOf(1), "shot-1.png", "waiting"],
+      [keyOf(2), "note-2.txt", "waiting"],
+    ]);
   });
 });
