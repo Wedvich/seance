@@ -635,3 +635,12 @@ Sources: Google's transition post
 
 The launcher is not where the cost is. Every new task field takes the sealer, sentinel and
 capability dance the invariants require, and a second credential store widens the threat model.
+
+## T3 Code as a backend — not started (owner, 2026-12-02)
+
+The T3 Code comparison (docs/t3-borrows.md) proposed an opt-in `--agent t3:<provider>` that would launch work through a
+local `t3 serve`'s MCP (`t3_thread_launch`, `t3_thread_wait`) and so reach Cursor, OpenCode and ACP agents without a
+driver each. **The owner decided not to start it (2026-12-02).** Such sessions run on the Agent SDK, so they would leave
+Remote Control and the official apps, and their transcripts would sit in T3's per-machine store. Both run against
+DESIGN.md's opening decision. A new agent still comes in through a driver (`daemon/src/agents/`, DESIGN.md "Agent
+drivers").

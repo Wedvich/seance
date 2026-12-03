@@ -500,6 +500,10 @@ muddies the signal.
 
 ### Milestones 4 and 5: open, for milestone 3's evidence
 
+**Input from the T3 Code comparison (2026-12-02): docs/durable-orchestrator.md**, a run kept as the task graph and
+the orchestrator as a stateless round, with recommendations on Q12–Q18. **The owner decided the same day that it is input
+to these questions only: milestones 4 and 5 are still not to be built.**
+
 **Q12.** Standing session or a round on a timer (the last alternative)?
 
 **Q13.** What fences an orchestrator, and who sets it: per orchestrator at start, or the machine's `config.json` as
