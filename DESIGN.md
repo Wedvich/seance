@@ -11034,11 +11034,11 @@ decision is recorded here.
   round dir (`roundDirFor`): `<root>/.seance-custodian` for a named one, `stateDir()/custodian/cwd` for `default`.
   Claude Code stops at its trust dialog in a dir that is not trusted, which nobody in a round answers, so the daemon reads
   the trust (`isDirTrusted`, `trust.ts`: the dir's own `projects[<path>].hasTrustDialogAccepted` or an ancestor's)
-  and skips an exclave that lacks it; `seance doctor` names it with the one-time fix (`mkdir -p <dir> && cd <dir> &&
+  and skips an exclave that lacks it; `seance doctor` names it with the one-time fix (`mkdir -p -m 700 <dir> && cd <dir> &&
   claude`). **The daemon never writes a `.claude.json` for the custodian**: it races every running session's own
   rewrite of the file. The check is read-only, silent, and walks the uncreated path's real path (the deepest existing ancestor realpath'd) and its ancestors,
   and only that spelling: Claude Code keys `projects` by the real cwd, a round runs there, and trust recorded under a symlinked spelling is
-  trust it would not see, so the pick touches no disk until an exclave is chosen: only then is the round dir made (0700, `ensureRoundDir`) and
+  trust it would not see, so the pick touches no disk until an exclave is chosen: only then is the round dir made, or tightened, to 0700 (`ensureRoundDir`) and
   its real path compared again with `exclaveOf`. `roundDirPlanted` refuses a dir holding `.claude/settings.json` or
   `.claude/agents` (`--setting-sources project` still loads a project `settings.json`, and a project agent of the
   same name may outrank `--agents`; `.claude/` itself is Claude Code's own and is never refused as a whole), and a

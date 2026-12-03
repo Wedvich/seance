@@ -99,7 +99,7 @@ export async function custodianChecks(o: {
     } else if (issue === "round dir untrusted") {
       checks.push({
         level: "warn",
-        message: `exclave ${exclave.id}: ${tildify(dir, o.home)} is not trusted in ${tildify(exclave.configFile, o.home)} — rounds skip it; trust it once: mkdir -p ${dir} && cd ${dir} && claude`,
+        message: `exclave ${exclave.id}: ${tildify(dir, o.home)} is not trusted in ${tildify(exclave.configFile, o.home)} — rounds skip it; trust it once: mkdir -p -m 700 ${dir} && cd ${dir} && claude`,
       });
     } else {
       checks.push({ level: "warn", message: `exclave ${exclave.id}: ${issue} — rounds skip it` });
