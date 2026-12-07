@@ -9,6 +9,7 @@ import {
   knownAccounts,
   lastHeardAt,
   originLabel,
+  pickOfRepeat,
   refTags,
   sentence,
   TASK_SPEC_LIMITS,
@@ -55,6 +56,7 @@ import {
 } from "./state.ts";
 import { needsAttention } from "./asleep.ts";
 import { formatBytes, typeLabel, type PickedFile } from "./attachments.ts";
+import { formRepeat, REPEAT_KIND_LABELS, repeatLabel, type FormRepeat, type RepeatDraft } from "./repeat-form.ts";
 import { taskTitle } from "./task-title.ts";
 import type { Moment } from "./timed.ts";
 
@@ -205,6 +207,9 @@ export interface ViewModel {
   readonly autonomyTile: Tile;
   /** The time before which the task is not placed; "Now" with none. The choice resolves at submit, so this is what it means at this render. */
   readonly notBeforeTile: Tile;
+  /** Null while the leader repeats no task and Repeat is off: there is nothing to pick. */
+  readonly repeatTile: Tile | null;
+  readonly repeat: RepeatView;
   /** The authoring tile: the tasks this one waits on. */
   readonly afterTile: Tile;
   /** Null while no machine declares a trait and the form requires none: there is nothing to pick. */
@@ -267,6 +272,8 @@ export interface AppState {
   readonly autonomy: AutonomyLevel;
   /** The next task's not-before choice; transient as `autonomy` is. */
   readonly notBefore: NotBeforeChoice | null;
+  /** The next task's Repeat draft, null when off; transient as `autonomy` is. */
+  readonly repeat: RepeatDraft | null;
   /** The next task's ref (`creator.ref` and its URL); transient as `autonomy` is. */
   readonly ref: RefDraft;
   /** The task whose label dialog is open on the Work screen, a layer; null when none. */
@@ -748,6 +755,103 @@ function deriveAttachments(state: AppState): AttachmentsView {
   };
 }
 
+/**
+ * `repeat` is written only to a verified leader that advertises `repeat`: an older one holds a repeating record
+ * unreadable (the dep sentinel) and refuses the amend key (DESIGN.md, Scheduler, "Repeating tasks").
+ */
+export function deriveRepeatAvailability(relay: RelayState): boolean {
+  return verifiedLeaderAdvertises(relay, CAPABILITIES.repeat);
+}
+
+export const REPEAT_UNAVAILABLE = "The scheduler's leader can't repeat a task yet. Update seanced on its machine";
+
+/** The Repeat sheet as data: the draft converted, its first three runs and why it can't be queued, if so. */
+export interface RepeatView {
+  readonly draft: RepeatDraft | null;
+  /** The draft as the tile and the sheet name it; null when off or not yet a schedule. */
+  readonly label: string | null;
+  /** The label is the rule's RRULE text (no picker makes it), set as code. */
+  readonly ruleText: boolean;
+  /** "Next: now · Tue 8 Dec, 14:17 · …"; null when off or not yet a schedule. */
+  readonly runs: string | null;
+  /** Why it can't be queued as it stands (no full stop); null when it can, or when off. */
+  readonly problem: string | null;
+}
+
+/** The form's Repeat draft converted at `now`, Not before resolved as the press would. */
+export function deriveFormRepeat(state: Pick<AppState, "repeat" | "notBefore">, now: number): FormRepeat | null {
+  if (state.repeat === null) return null;
+  const notBefore = state.notBefore === null ? null : resolveNotBeforeChoice(state.notBefore, now);
+  return formRepeat(state.repeat, notBefore, now);
+}
+
+/**
+ * Why the form's Repeat can't be queued as it stands, with the button's short label; null when off or when it can.
+ * Never held: a held task is sent with no leader to ask now and by whichever build loads next, so a series waits for
+ * a connection that can confirm it.
+ */
+export function deriveRepeatProblem(
+  state: Pick<AppState, "repeat" | "notBefore" | "attachments" | "relay">,
+  now: number,
+): { readonly text: string; readonly label: string } | null {
+  const converted = deriveFormRepeat(state, now);
+  if (converted === null) return null;
+  if (!converted.ok) return { text: converted.error, label: "Fix the schedule" };
+  if (state.attachments.length > 0) {
+    return { text: "A repeating task can't carry files. Remove them, or turn Repeat off", label: "Can't repeat files" };
+  }
+  if (canHold(state.relay)) {
+    return {
+      text: "A repeating task is queued only while connected. Turn Repeat off to keep it on this phone",
+      label: "Can't hold a repeat",
+    };
+  }
+  if (!deriveRepeatAvailability(state.relay)) {
+    return leaderVerified(state.relay)
+      ? { text: `${REPEAT_UNAVAILABLE}, or turn Repeat off`, label: "Can't repeat" }
+      : { text: "Checking that the scheduler's leader repeats tasks…", label: "Checking leader…" };
+  }
+  return null;
+}
+
+function deriveRepeat(state: AppState, now: number): RepeatView {
+  const converted = deriveFormRepeat(state, now);
+  const problem = deriveRepeatProblem(state, now)?.text ?? null;
+  if (converted === null || !converted.ok) {
+    return { draft: state.repeat, label: null, ruleText: false, runs: null, problem };
+  }
+  const runs = converted.runs.map((at) => (at === null ? "now" : formatNotBefore(at)));
+  return {
+    draft: state.repeat,
+    label: repeatLabel(converted.repeat),
+    ruleText: pickOfRepeat(converted.repeat) === null,
+    runs: `Next: ${runs.join(" · ")}`,
+    problem,
+  };
+}
+
+function deriveRepeatTile(state: AppState, repeat: RepeatView): Tile | null {
+  if (state.repeat === null) {
+    return deriveRepeatAvailability(state.relay)
+      ? { label: "REPEAT", value: "Off", mono: false, dot: null, tag: null }
+      : null;
+  }
+  return {
+    label: "REPEAT",
+    value: repeat.label ?? REPEAT_KIND_LABELS[state.repeat.kind],
+    mono: repeat.ruleText,
+    dot: repeat.problem === null ? null : "off",
+    tag: null,
+  };
+}
+
+/** Whether the form's first run waits on a time: Not before, or a Repeat whose first run is its first slot. */
+export function formDeferred(state: Pick<AppState, "repeat" | "notBefore">, now: number): boolean {
+  if (state.notBefore !== null) return true;
+  const converted = deriveFormRepeat(state, now);
+  return converted?.ok === true && converted.firstRun !== null;
+}
+
 function verifiedLeaderAdvertises(relay: RelayState, capability: Capability): boolean {
   const { scheduler } = relay;
   if (relay.status !== "open" || scheduler.kind !== "ready") return false;
@@ -1117,13 +1221,20 @@ function formModelLabel(form: AppState["form"]): string {
 }
 
 /** An offline pin is not a block: the task waits for the machine, as `resolvePlacement` notes. */
-function deriveFormStatus(state: AppState, machine: Machine | null, problem: PinProblem | null): string | null {
+function deriveFormStatus(
+  state: AppState,
+  machine: Machine | null,
+  problem: PinProblem | null,
+  now: number,
+): string | null {
   const { reason, note } = deriveAutoAvailability(state.relay);
   const holding = canHold(state.relay);
   if (!holding && reason !== null) return reason;
   if (problem !== null) return problem.text;
   const codex = deriveCodexProblem(state);
   if (codex !== null) return codex.text;
+  const repeat = deriveRepeatProblem(state, now);
+  if (repeat !== null) return repeat.text;
   const fileBlock = state.attachments.length > 0 && !deriveAttachmentsAvailability(state.relay);
   // Holding is no block: the held line below speaks for the files too.
   if (fileBlock && attachmentsBlock(state.relay) !== "holding") {
@@ -1150,6 +1261,7 @@ function deriveButton(
   machine: Machine | null,
   repo: AutoRepo | null,
   problem: PinProblem | null,
+  now: number,
 ): PrimaryButton {
   const { relay } = state;
 
@@ -1177,6 +1289,8 @@ function deriveButton(
   if (problem !== null) return blocked(problem.label);
   const codex = deriveCodexProblem(state);
   if (codex !== null) return blocked(codex.label);
+  const repeat = deriveRepeatProblem(state, now);
+  if (repeat !== null) return blocked(repeat.label);
   const fileBlock = state.attachments.length > 0 && !deriveAttachmentsAvailability(relay);
   if (fileBlock && attachmentsBlock(relay) !== "holding") {
     return blocked(attachmentsBlock(relay) === "verifying" ? "Checking leader…" : "Can't attach files");
@@ -1260,6 +1374,7 @@ export function deriveView(state: AppState, now: number): ViewModel {
   const known = formAccounts(relay.machines, form);
   const signedIn = account !== null && relay.machines.some((m) => hasAccount(m, account));
   const autoDot = presenceDot(relay, availability.available ? "auto" : "off");
+  const repeatView = deriveRepeat(state, now);
 
   return {
     meta: deriveMeta(state),
@@ -1328,6 +1443,8 @@ export function deriveView(state: AppState, now: number): ViewModel {
       dot: null,
       tag: null,
     },
+    repeatTile: deriveRepeatTile(state, repeatView),
+    repeat: repeatView,
     afterTile: {
       label: "AFTER",
       value: afterValue(form.after),
@@ -1363,10 +1480,10 @@ export function deriveView(state: AppState, now: number): ViewModel {
     reportedHint: reportedHint(form.until, deriveReportedOffered(relay)),
     worktree,
     worktreeHint: worktree ? "Branches off the default branch on origin" : "Runs in the repo as it stands",
-    formStatus: deriveFormStatus(state, machine, problem),
-    button: deriveButton(state, machine, repo, problem),
+    formStatus: deriveFormStatus(state, machine, problem, now),
+    button: deriveButton(state, machine, repo, problem, now),
     // A deferred task has no use for the split: Start now would contradict the time just chosen.
-    startNow: deriveRunNowAvailability(relay) && state.notBefore === null,
+    startNow: deriveRunNowAvailability(relay) && !formDeferred(state, now),
     startNowPastPause: deriveRunNowPastPause(relay),
     ignoredNote: deriveIgnoredNote(relay),
     machine,

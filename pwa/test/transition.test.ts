@@ -39,6 +39,7 @@ function state(overrides: Partial<AppState> = {}): AppState {
     form: DEFAULT_FORM,
     autonomy: "checkpoint",
     notBefore: null,
+    repeat: null,
     ref: { ref: "", url: "" },
     labelling: null,
     promptUndo: null,

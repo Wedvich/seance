@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { deriveFleet } from "../src/fleet-view.ts";
+import type { PickedFile } from "../src/attachments.ts";
+import { REPEAT_DRAFT } from "../src/repeat-form.ts";
 import { CAPABILITIES, type ExclaveInfo, type Machine, type RelayState } from "@seance/shared";
 import {
   CLOSED_OLDER,
@@ -84,6 +86,7 @@ function state(overrides: Partial<AppState> = {}, form: Partial<PersistedForm> =
     form: { ...DEFAULT_FORM, ...form },
     autonomy: "checkpoint",
     notBefore: null,
+    repeat: null,
     ref: { ref: "", url: "" },
     labelling: null,
     promptUndo: null,
@@ -970,5 +973,59 @@ describe("the not-before choice on the form", () => {
     expect(chosen.previewShown).toBe(false);
     expect(previewAsked(DEFAULT_FORM, null)).toBe(true);
     expect(previewAsked(DEFAULT_FORM, { kind: "in", ms: 1 })).toBe(false);
+  });
+});
+
+describe("the Repeat control", () => {
+  const leading = { kind: "ready", deviceId: "dev-1", term: 1 } as const;
+  const repeating = (capabilities: string[] = [CAPABILITIES.repeat], overrides: Partial<RelayState> = {}): RelayState =>
+    relay({ machines: [machine({ capabilities })], scheduler: leading, ...overrides });
+  const both = [CAPABILITIES.repeat, CAPABILITIES.runNow];
+  const daily = { ...REPEAT_DRAFT, kind: "daily", at: "09:00" } as const;
+  const file: PickedFile = {
+    key: "k",
+    file: null,
+    name: "a.png",
+    type: "image/png",
+    size: 1,
+    upload: { kind: "waiting" },
+  };
+
+  test("is offered only while the verified leader advertises repeat, and reads Off until set", () => {
+    expect(deriveView(state({ relay: repeating() }), NOW).repeatTile).toMatchObject({ value: "Off", dot: null });
+    expect(deriveView(state({ relay: repeating([]) }), NOW).repeatTile).toBeNull();
+    const unverified = { kind: "unverified", deviceId: "dev-1", term: 1 } as const;
+    const tile = deriveView(state({ relay: repeating([CAPABILITIES.repeat], { scheduler: unverified }) }), NOW);
+    expect(tile.repeatTile).toBeNull();
+  });
+
+  test("names the schedule and its next three runs; a daily one hides Start now, hours keep it", () => {
+    const view = deriveView(state({ relay: repeating(both), repeat: daily }), NOW);
+    expect(view.repeatTile).toMatchObject({ value: "Daily at 09:00", dot: null });
+    expect(view.repeat.runs?.split(" · ")).toHaveLength(3);
+    expect(view.repeat.problem).toBeNull();
+    expect(view.button).toMatchObject({ enabled: true });
+    expect(view.startNow).toBe(false);
+    const hours = { ...REPEAT_DRAFT, kind: "hours", every: "4" } as const;
+    const atOnce = deriveView(state({ relay: repeating(both), repeat: hours }), NOW);
+    expect(atOnce.repeat.runs).toMatch(/^Next: now · /u);
+    expect(atOnce.startNow).toBe(true);
+  });
+
+  test("blocks the button beside files, under a leader that can't, offline, and on a bad schedule", () => {
+    const button = (overrides: Partial<AppState>): unknown =>
+      deriveView(state({ repeat: daily, ...overrides }), NOW).button;
+    expect(button({ relay: repeating(), attachments: [file] })).toMatchObject({
+      label: "Can't repeat files",
+      enabled: false,
+    });
+    expect(button({ relay: repeating([]) })).toMatchObject({ label: "Can't repeat", enabled: false });
+    expect(button({ relay: repeating([CAPABILITIES.repeat], { status: "offline" }) })).toMatchObject({
+      label: "Can't hold a repeat",
+      enabled: false,
+    });
+    const bad = { ...REPEAT_DRAFT, kind: "cron", cron: "not cron" } as const;
+    expect(button({ relay: repeating(), repeat: bad })).toMatchObject({ label: "Fix the schedule", enabled: false });
+    expect(deriveView(state({ relay: repeating([]), repeat: daily }), NOW).repeatTile).toMatchObject({ dot: "off" });
   });
 });

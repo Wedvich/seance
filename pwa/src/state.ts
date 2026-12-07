@@ -143,7 +143,8 @@ export type SheetKind =
   | "after"
   | "requires"
   | "ref"
-  | "notBefore";
+  | "notBefore"
+  | "repeat";
 
 /**
  * The Not before choice, kept as what was picked and resolved at submit (`resolveNotBefore`): an "in 2 h"
@@ -578,7 +579,7 @@ export interface LabellingState {
 /** A task's action on its way to the leader (a continue: to the store; a pass: the leader, which pushes first and answers last); the row shows it busy. */
 export interface TaskAction {
   readonly taskId: string;
-  readonly op: "cancel" | "mark-done" | "run-now" | "continue" | "pass";
+  readonly op: "cancel" | "mark-done" | "run-now" | "continue" | "pass" | "stop-repeating";
 }
 
 export type HistoryResult =

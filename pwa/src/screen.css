@@ -1589,6 +1589,39 @@
   color: var(--fg2);
 }
 
+/* The Repeat sheet: fields labelled as the Ref sheet's, a weekday row of toggles and two selects side by side. */
+.repeat-days {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.repeat-day {
+  min-width: 44px;
+  min-height: 36px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--bg);
+  color: var(--fg);
+  font: inherit;
+}
+
+.repeat-day[aria-pressed="true"] {
+  border-color: var(--acc);
+  background: var(--acc);
+  color: var(--bg);
+}
+
+.repeat-pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+}
+
+.repeat-text {
+  font-family: var(--mono);
+}
+
 /* Its height is set inline on open, so filtering can't drop the field down the screen; this cap is what shortens it
    under the keyboard. 100% is the scrim's content box, which the viewport padding shrinks to the visible area; 48px
    leaves scrim to tap, and the top inset keeps that strip clear of a translucent iOS status bar. No CSS height here: a

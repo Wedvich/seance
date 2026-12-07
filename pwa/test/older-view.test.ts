@@ -75,6 +75,7 @@ function state(
     form: DEFAULT_FORM,
     autonomy: "checkpoint",
     notBefore: null,
+    repeat: null,
     ref: { ref: "", url: "" },
     labelling: null,
     promptUndo: null,

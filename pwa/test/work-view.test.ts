@@ -22,6 +22,7 @@ import {
   LIMITS_UNREADABLE,
   parseLimitDraft,
   primaryAction,
+  repeatLine,
   sectionOf,
   type WorkRow,
 } from "../src/work-view.ts";
@@ -36,7 +37,15 @@ import {
   RESCAN_IDLE,
   type QueueState,
 } from "../src/state.ts";
-import { CAPABILITIES, FLEET_LIMIT_MAX, reasonText, WORKTREE_AND_BRANCH_GONE, type SessionEntry } from "@seance/shared";
+import {
+  CAPABILITIES,
+  FLEET_LIMIT_MAX,
+  formatNotBefore,
+  REPEAT_LIMITS,
+  reasonText,
+  WORKTREE_AND_BRANCH_GONE,
+  type SessionEntry,
+} from "@seance/shared";
 import { deriveView, failedBody, type AppState } from "../src/view.ts";
 
 const NOW = 1_800_000_000_000;
@@ -83,6 +92,7 @@ function state(
     form: DEFAULT_FORM,
     autonomy: "checkpoint",
     notBefore: null,
+    repeat: null,
     ref: { ref: "", url: "" },
     labelling: null,
     promptUndo: null,
@@ -2075,5 +2085,65 @@ describe("sessions on the Work screen", () => {
     expect(armTap({ id: "session:dev-a:%1" }, "close", first.armed)).toEqual({ fire: true, armed: null });
     expect(disarmRow("session:dev-a:%1", first.armed)).toBeNull();
     expect(disarmRow("other", first.armed)).toBe(first.armed);
+  });
+});
+
+describe("a run of a repeating series", () => {
+  const DAILY = {
+    start: "2026-12-07T09:00:00",
+    timeZone: "Europe/Oslo",
+    recurrenceRules: [{ frequency: "daily" }],
+  } as const;
+  const SLOT = NOW + 3_600_000;
+  const run = (fields: Partial<Task> = {}): Task =>
+    task("r", { state: "queued", spec: { repo: ORIGIN, mode: "worktree", repeat: DAILY, notBefore: SLOT }, ...fields });
+  const rowOf = (t: Task, capabilities: readonly string[] = [CAPABILITIES.repeat]): WorkRow | undefined =>
+    deriveWork(state(ok([t]), {}, { machines: [machine({ capabilities })] }), NOW)
+      .sections.flatMap((section) => section.rows)
+      .find((row) => row.id === t.id);
+
+  test("a waiting run shows its schedule and its slot, once, and not the plain deferred line", () => {
+    const row = rowOf(run());
+    expect(repeatLine(run(), "Europe/Oslo")).toBe(`Repeats daily at 09:00 · this run's slot ${formatNotBefore(SLOT)}`);
+    expect(row?.repeat).toMatch(/^Repeats daily at 09:00.* · this run's slot /u);
+    expect(lineText(row?.body ?? [])).not.toContain("Not placed before");
+    const running = rowOf(run({ state: "running", assignment: placedAt }));
+    expect(running?.repeat).toMatch(/^Repeats daily at 09:00/u);
+    expect(running?.repeat).not.toContain("slot");
+  });
+
+  test("a finished run names the next one, or why the series ended", () => {
+    const next = { slot: SLOT + 86_400_000, task: "r-2" };
+    expect(repeatLine(run({ state: "done", doneBy: "session", repeatNext: next }), "Europe/Oslo")).toBe(
+      `Repeats daily at 09:00 · next run ${formatNotBefore(next.slot)}`,
+    );
+    expect(repeatLine(run({ state: "done", doneBy: "session" }))).toBeNull();
+    expect(repeatLine(run({ state: "cancelled", repeatEnd: "cancelled" }))).toBe(
+      "Stopped repeating: a run was cancelled",
+    );
+    expect(repeatLine(run({ state: "failed", repeatEnd: "failures" }))).toBe(
+      `Stopped repeating: ${REPEAT_LIMITS.failures + 1} runs in a row failed`,
+    );
+    expect(repeatLine(run({ repeatEnd: "cleared" }))).toBe("Stops repeating after this run");
+    expect(repeatLine(run({ state: "done", doneBy: "session", repeatEnd: "cleared" }))).toBe("Stopped repeating");
+    expect(repeatLine(task("plain"))).toBeNull();
+  });
+
+  test("cancel asks twice and says it ends the series; Stop repeating only under a leader that repeats", () => {
+    const row = rowOf(run());
+    expect(row).toMatchObject({ cancelEndsSeries: true, canStopRepeating: true });
+    if (row === undefined) throw new Error("no row");
+    const first = armTap(row, "cancel", null);
+    expect(first).toEqual({ fire: false, armed: "cancel:r" });
+    expect(armTap(row, "cancel", first.armed)).toEqual({ fire: true, armed: null });
+
+    expect(rowOf(run(), [])).toMatchObject({ cancelEndsSeries: true, canStopRepeating: false });
+    const finished = rowOf(run({ state: "done", doneBy: "session" }));
+    expect(finished).toMatchObject({ cancelEndsSeries: false, canStopRepeating: false });
+    expect(rowOf(task("plain", { state: "queued" }))).toMatchObject({
+      cancelEndsSeries: false,
+      canStopRepeating: false,
+      repeat: null,
+    });
   });
 });

@@ -22,6 +22,9 @@ import {
   type PrState,
   type Task,
   FLEET_LIMIT_MAX,
+  formatNotBefore,
+  REPEAT_LIMITS,
+  type RepeatEnd,
   BACKGROUND_KINDS,
   CAPABILITIES,
   parseSessionLive,
@@ -53,6 +56,7 @@ import {
   type SessionRow,
   type SessionTagGroup,
 } from "./fleet-view.ts";
+import { repeatLabel } from "./repeat-form.ts";
 import { AUTONOMY_LABELS } from "./state.ts";
 import { taskTagLines } from "./task-tags.ts";
 import { taskTitle } from "./task-title.ts";
@@ -65,6 +69,7 @@ import {
   deriveLimitsAvailability,
   derivePassAvailability,
   deriveCodexPassAvailability,
+  deriveRepeatAvailability,
   deriveReportedOffered,
   deriveRunNowAvailability,
   deriveRunNowPastPause,
@@ -103,11 +108,12 @@ export function armKey(op: ArmOp, rowId: string): string {
 }
 
 /** A session row has no task, so neither flag: only its Close arms. */
-export type ArmRow = Pick<WorkRow, "id"> & Partial<Pick<WorkRow, "cancelEndsSession" | "markDoneEndsSession">>;
+export type ArmRow = Pick<WorkRow, "id"> &
+  Partial<Pick<WorkRow, "cancelEndsSession" | "cancelEndsSeries" | "markDoneEndsSession">>;
 
 /**
- * An act that closes a session asks twice: a first tap only arms (`fire` false, and the menu stays
- * open to relabel), a second within the arm window fires. `armed` is what the screen holds next.
+ * An act that closes a session, or a cancel that ends a series, asks twice: a first tap only arms (`fire` false, and
+ * the menu stays open to relabel), a second within the arm window fires. `armed` is what the screen holds next.
  */
 export function armTap(
   row: ArmRow,
@@ -120,7 +126,8 @@ export function armTap(
     op === "pass" ||
     op === "close" ||
     (op === "cancel" ? row.cancelEndsSession === true : row.markDoneEndsSession === true);
-  if (endsSession && armed !== key) return { fire: false, armed: key };
+  const endsSeries = op === "cancel" && row.cancelEndsSeries === true;
+  if ((endsSession || endsSeries) && armed !== key) return { fire: false, armed: key };
   return { fire: true, armed: null };
 }
 
@@ -151,6 +158,15 @@ export interface WorkRow {
   readonly canMarkDone: boolean;
   /** Cancelling despawns a session: the button asks twice. */
   readonly cancelEndsSession: boolean;
+  /** Cancelling a run of a series ends the series (B1): the button asks twice and says so. */
+  readonly cancelEndsSeries: boolean;
+  /**
+   * Stop repeating (`amend` with `repeat: null`): an unfinished run of a series, while the verified leader advertises
+   * `repeat`. The run goes on; none follows it.
+   */
+  readonly canStopRepeating: boolean;
+  /** Its schedule, and on a waiting run its slot, or how its series ended; null for a task that never repeated. */
+  readonly repeat: string | null;
   /** Mark done may despawn a session (live, or `lost` with its machine back; the PWA can't tell which): asks twice. */
   readonly markDoneEndsSession: boolean;
   /** Offered while the task can still be waited on; a finished one has nothing left to wait for. "Follow up" prefills the form's After. */
@@ -451,7 +467,8 @@ function bodyLine(
     return "Settles when its machine wakes; cancel or mark done to give up on it";
   }
   const deferred = notBeforeLine(task, now + skew);
-  if (deferred !== null) return deferred.replace(/^until/u, "Not placed before");
+  // A waiting run's slot is on its schedule line (`repeatLine`).
+  if (deferred !== null && task.spec.repeat === undefined) return deferred.replace(/^until/u, "Not placed before");
   const waiting = waitingText(task);
   if (waiting !== null) return `Waiting: ${waiting}`;
   if (task.state === "failed") {
@@ -714,6 +731,39 @@ function batchLine(task: Task): string | null {
   return batch === undefined ? null : `Batch #${batch.index}`;
 }
 
+/** How a series ended, on the run it ended at (`Task.repeatEnd`). `cleared` on an unfinished run is the amend's. */
+const SERIES_END: Record<RepeatEnd, string> = {
+  cancelled: "Stopped repeating: a run was cancelled",
+  cleared: "Stopped repeating",
+  collision: "Stopped repeating: the next run's id was already taken",
+  no_slot: "Stopped repeating: the schedule has no time left",
+  failures: `Stopped repeating: ${REPEAT_LIMITS.failures + 1} runs in a row failed`,
+  limit: `Not repeated: ${REPEAT_LIMITS.liveSeries} series were repeating already`,
+};
+
+/**
+ * A run's schedule line (docs/triggers.md, "Clients"): the rule in words, the zone named when not this device's, and
+ * on a waiting run its slot; on the run a series ended at, why; on a finished one that minted, the next run's slot.
+ */
+export function repeatLine(task: Task, timeZone?: string): string | null {
+  const { repeat, notBefore } = task.spec;
+  const phase = TASK_PHASES[task.state];
+  if (task.repeatEnd !== undefined) {
+    return task.repeatEnd === "cleared" && phase !== "finished"
+      ? "Stops repeating after this run"
+      : SERIES_END[task.repeatEnd];
+  }
+  if (repeat === undefined) return null;
+  const label = repeatLabel(repeat, timeZone);
+  // A picker's words read on after "Repeats"; RRULE text keeps its case.
+  const schedule = `Repeats ${/^[A-Z][a-z]/u.test(label) ? `${label.slice(0, 1).toLowerCase()}${label.slice(1)}` : label}`;
+  if (phase === "waiting" && notBefore !== undefined)
+    return `${schedule} · this run's slot ${formatNotBefore(notBefore)}`;
+  if (phase !== "finished") return schedule;
+  // A superseded run's successor carries the series; a finished one names its next run once minted.
+  return task.repeatNext === undefined ? null : `${schedule} · next run ${formatNotBefore(task.repeatNext.slot)}`;
+}
+
 function placementLine(task: Task, state: AppState, now: number): Timed | null {
   const { machines } = state.relay;
   const parts = [
@@ -782,6 +832,9 @@ function rowOf(
     canCancel: actionable,
     canMarkDone: actionable,
     cancelEndsSession: phase === "placed",
+    cancelEndsSeries: actionable && task.spec.repeat !== undefined,
+    canStopRepeating: phase !== "finished" && task.spec.repeat !== undefined && deriveRepeatAvailability(state.relay),
+    repeat: repeatLine(task),
     markDoneEndsSession: task.state === "running" || task.state === "needs-input" || task.state === "lost",
     canFollowUp,
     canContinue,

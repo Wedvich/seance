@@ -40,6 +40,8 @@ import {
   deriveCodexPassAvailability,
   deriveRunNowAvailability,
   deriveTaskTagsAvailability,
+  deriveRepeatAvailability,
+  REPEAT_UNAVAILABLE,
   deriveTraitsAvailability,
   deriveCodexAttachmentsAvailability,
   deriveCodexAvailability,
@@ -892,6 +894,11 @@ export class SchedulerStore {
     return this.#actOnTask({ taskId, op: "cancel" });
   }
 
+  /** Clears a run's schedule (`amend` with `repeat: null`): the run goes on, and no run follows it. */
+  stopRepeating(taskId: string): Promise<void> {
+    return this.#actOnTask({ taskId, op: "stop-repeating" });
+  }
+
   markDone(taskId: string): Promise<void> {
     return this.#actOnTask({ taskId, op: "mark-done" });
   }
@@ -937,6 +944,18 @@ export class SchedulerStore {
     if (reply === null || "ok" in reply) return actionReplyText(reply);
     this.#mergeTask(reply.task);
     if (reply.successor !== null) this.#mergeTask(reply.successor);
+    return null;
+  }
+
+  /**
+   * Offered only to a verified leader advertising `repeat` (the menu item is gated on it); the leader may have changed
+   * since the tap, and an older one refuses the key (`invalid_request`).
+   */
+  async #stopRepeating(taskId: string): Promise<string | null> {
+    if (!deriveRepeatAvailability(this.#state.relay)) return `${REPEAT_UNAVAILABLE}.`;
+    const reply = await this.#client.amend({ taskId, repeat: null });
+    if (reply === null || "ok" in reply) return actionReplyText(reply);
+    this.#mergeTask(reply.task);
     return null;
   }
 
@@ -1006,6 +1025,11 @@ export class SchedulerStore {
       }
       if (action.op === "pass") {
         notice = await this.#pass(action.taskId);
+        this.#patch({ taskAction: null, workNotice: notice });
+        return;
+      }
+      if (action.op === "stop-repeating") {
+        notice = await this.#stopRepeating(action.taskId);
         this.#patch({ taskAction: null, workNotice: notice });
         return;
       }

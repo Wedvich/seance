@@ -26,6 +26,8 @@ import type {
 } from "@seance/shared";
 import {
   ATTACHMENT_LIMITS,
+  REPEAT_LIMITS,
+  utf8Length,
   closedAt,
   DEFAULT_AUTONOMY,
   failureReasonText,
@@ -108,6 +110,7 @@ import { SchedulerStore, STORE_UNREADABLE } from "./scheduler-store.ts";
 import { UploadQueue } from "./upload-queue.ts";
 import { taskTitle } from "./task-title.ts";
 import type { AppState, CloseKind } from "./view.ts";
+import type { RepeatDraft } from "./repeat-form.ts";
 import {
   attachmentsRefusal,
   canDrainNow,
@@ -127,6 +130,9 @@ import {
   deriveCodexProblem,
   deriveTraitsAvailability,
   heldNeedsLeader,
+  deriveFormRepeat,
+  deriveRepeatProblem,
+  formDeferred,
   leaderVerified,
   resolveRepo,
   scopedRepos,
@@ -458,6 +464,7 @@ export class Store {
       form,
       autonomy: DEFAULT_AUTONOMY,
       notBefore: null,
+      repeat: null,
       ref: EMPTY_REF,
       labelling: null,
       promptUndo: null,
@@ -1028,6 +1035,11 @@ export class Store {
     void this.refreshPreview();
   }
 
+  /** Sets the Repeat draft as typed, or turns Repeat off with `null`. */
+  setRepeat(draft: RepeatDraft | null): void {
+    this.#patch({ repeat: draft });
+  }
+
   /** Sets the next task's ref as typed; checked at the press, shown as it is typed on the Ref sheet. */
   setRef(ref: string, url: string): void {
     this.#patch({ ref: { ref, url } });
@@ -1152,6 +1164,10 @@ export class Store {
 
   runNow(taskId: string): Promise<void> {
     return this.#queue.runNow(taskId);
+  }
+
+  stopRepeating(taskId: string): Promise<void> {
+    return this.#queue.stopRepeating(taskId);
   }
 
   passTask(taskId: string): Promise<void> {
@@ -1711,8 +1727,14 @@ export class Store {
   async #submit(runNow: boolean): Promise<void> {
     const { relay } = this.#state;
     // The form hides the split while a time is set, so this is unreachable from it.
-    if (runNow && this.#state.notBefore !== null) {
-      this.#showVerdict(unqueued("Start now and a not-before time contradict each other."));
+    if (runNow && formDeferred(this.#state, Date.now())) {
+      this.#showVerdict(
+        unqueued(
+          this.#state.notBefore === null
+            ? "Start now and a schedule's first time contradict each other."
+            : "Start now and a not-before time contradict each other.",
+        ),
+      );
       return;
     }
     const holding = canHold(relay);
@@ -1824,11 +1846,19 @@ export class Store {
       return refused(`${TASK_TAGS_UNAVAILABLE}, or clear the ref.`);
     }
     const { autonomy, notBefore } = this.#state;
+    const pressed = Date.now();
     // Resolved at the press, so "in 2 h" means 2 h from now however long the form sat open.
-    const startAt = notBefore === null ? null : resolveNotBeforeChoice(notBefore, Date.now());
-    if (notBefore?.kind === "at" && startAt !== null && startAt <= Date.now()) {
+    const notBeforeAt = notBefore === null ? null : resolveNotBeforeChoice(notBefore, pressed);
+    if (notBefore?.kind === "at" && notBeforeAt !== null && notBeforeAt <= pressed) {
       return refused("That time has already passed.");
     }
+    // Converted at the press too, and held to the same checks the form shows (files, connection, the leader's flag).
+    const repeatProblem = deriveRepeatProblem(this.#state, pressed);
+    if (repeatProblem !== null) return refused(`${repeatProblem.text}.`);
+    const repeated = deriveFormRepeat(this.#state, pressed);
+    const repeat = repeated?.ok === true ? repeated.repeat : null;
+    // A schedule's first run is its first slot from Not before on (or Not before itself, for every N hours).
+    const startAt = repeated?.ok === true ? repeated.firstRun : notBeforeAt;
     const level = withAutonomy<Pick<TaskSpec, "autonomy" | "plan">>(autonomy === DEFAULT_AUTONOMY ? {} : { autonomy });
     // The form has no `plan` of its own, so the level can't contradict it; refused rather than dropped if it ever does.
     if (level === null) return refused(`${AUTONOMY_LABELS[autonomy]} can't be sent with this task's plan mode.`);
@@ -1839,13 +1869,23 @@ export class Store {
     // Appended here so the length below is the one the leader reads; it never rewrites a prompt.
     const prompt = reported && request.prompt !== undefined ? withReportInstruction(request.prompt) : request.prompt;
     const length = prompt?.length ?? 0;
-    // A task carrying files takes a shorter prompt: the manifest shares the record's create cap.
-    const bound = attaching ? ATTACHMENT_LIMITS.prompt : TASK_REQUEST_LIMITS.prompt;
+    // A task carrying files or a schedule takes a shorter prompt: either shares the record's create cap.
+    const bound = attaching
+      ? ATTACHMENT_LIMITS.prompt
+      : repeat !== null
+        ? REPEAT_LIMITS.prompt
+        : TASK_REQUEST_LIMITS.prompt;
+    const instruction = reported ? " (with the instruction to report, which is added)" : "";
     if (length > bound) {
-      const instruction = reported ? " (with the instruction to report, which is added)" : "";
-      const files = attaching ? " beside attached files" : "";
+      const beside = attaching ? " beside attached files" : repeat !== null ? " on a repeating task" : "";
       return refused(
-        `The prompt is ${length} characters${instruction}; the scheduler takes at most ${bound}${files}. Shorten it, or use \`seance spawn --now\` on the machine.`,
+        `The prompt is ${length} characters${instruction}; the scheduler takes at most ${bound}${beside}. Shorten it, or use \`seance spawn --now\` on the machine.`,
+      );
+    }
+    // The series' prompt rides beside a pass's on a repeating successor, so its bytes are bounded too.
+    if (repeat !== null && prompt !== undefined && utf8Length(prompt) > REPEAT_LIMITS.promptBytes) {
+      return refused(
+        `The prompt is ${utf8Length(prompt)} bytes${instruction}; a repeating task takes at most ${REPEAT_LIMITS.promptBytes}, which non-ASCII characters use up faster. Shorten it.`,
       );
     }
     // Only ids: an alias or email is display text and never goes in a record.
@@ -1870,6 +1910,7 @@ export class Store {
         ...(reported ? { until: form.until } : {}),
         ...(attachments === undefined ? {} : { attachments }),
         ...(startAt === null ? {} : { notBefore: startAt }),
+        ...(repeat === null ? {} : { repeat }),
       }),
     };
   }
@@ -1942,6 +1983,7 @@ export class Store {
       },
       autonomy: DEFAULT_AUTONOMY,
       notBefore: null,
+      repeat: null,
       ref: EMPTY_REF,
       promptUndo: null,
       attachments: this.#state.attachments.filter((f) => f.upload.kind !== "stored" || !sent.has(f.upload.id)),
