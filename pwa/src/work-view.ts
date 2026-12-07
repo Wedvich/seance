@@ -42,7 +42,9 @@ import {
   pinLine,
   notBeforeLine,
   requiresLine,
+  accountPart,
   cardHeadline,
+  taskAccount,
   taskHeadline,
   waitingText,
   type StartNowItem,
@@ -60,7 +62,7 @@ import { repeatLabel } from "./repeat-form.ts";
 import { AUTONOMY_LABELS } from "./state.ts";
 import { taskTagLines } from "./task-tags.ts";
 import { taskTitle } from "./task-title.ts";
-import { plain, timed, type Moment, type Timed } from "./timed.ts";
+import { plain, timed, type AccountPart, type Moment, type Timed } from "./timed.ts";
 import {
   deriveContinueAvailability,
   deriveContinueHandoffAvailability,
@@ -243,6 +245,11 @@ export interface WorkRow {
   } | null;
   /** Its session's claude.ai page, which the title links to; null until its machine reported a Remote Control id. */
   readonly session: string | null;
+  /**
+   * The account `session` reaches the session under, as the card names it, for the links' labels (`openLabel`): Séance
+   * cannot choose the account a link opens under, so the label names it (docs/session-view.md D6). Null when unknown.
+   */
+  readonly sessionAccount: string | null;
   /** The card's "Answer in Claude": `session` while the task waits for input there, else null. */
   readonly answer: string | null;
   /** Its autonomy level for the meta line's chip; null at `checkpoint`, the default, as `describeTask` leaves it out. */
@@ -282,6 +289,11 @@ export interface SessionWorkRow {
   readonly kind: string;
   /** Its machine, then its repo where known. */
   readonly where: string;
+  /**
+   * Its agent's logo and account (docs/session-view.md D6): a Codex session the machine's Codex login, any other the
+   * exclave its daemon read by folder, said "by folder". Null where neither is known (an older daemon).
+   */
+  readonly account: Timed | null;
   /** What its `live` says, or that there is none. */
   readonly state: Timed;
   readonly close: CloseTarget | null;
@@ -289,6 +301,8 @@ export interface SessionWorkRow {
   readonly rename: SessionRow["rename"];
   /** Its `agent.remote` page on claude.ai; null without one. */
   readonly session: string | null;
+  /** As `WorkRow.sessionAccount`. */
+  readonly sessionAccount: string | null;
   readonly tags: readonly SessionTagGroup[];
 }
 
@@ -571,6 +585,16 @@ function sessionOf(task: Task, read: ReadSession | undefined): string | null {
   return remoteLink(read === undefined ? undefined : liveRemote(read.entry), task.remoteSession);
 }
 
+/** A session link's label: "Open in Claude · Claude One", naming the account it reaches the session under. */
+export function openLabel(account: string | null): string {
+  return account === null ? "Open in Claude" : `Open in Claude · ${account}`;
+}
+
+/** The Answer link's label, as `openLabel`. */
+export function answerLabel(account: string | null): string {
+  return account === null ? "Answer in Claude" : `Answer in Claude · ${account}`;
+}
+
 function remoteLink(...remotes: readonly (string | undefined)[]): string | null {
   const remote = remotes.find((id) => id !== undefined);
   return remote === undefined ? null : `https://claude.ai/code/${remote}`;
@@ -810,6 +834,7 @@ function rowOf(
   const item = startNowFor(task, deriveRunNowPastPause(state.relay), now + skew);
   const startNow = waiting ? { ...item, enabled: item.enabled && deriveRunNowAvailability(state.relay) } : null;
   const session = sessionOf(task, read);
+  const account = taskAccount(task, state.relay.machines, state.accounts.aliases);
   const autonomy = autonomyOf(task.spec);
   const tags = taskTagLines(task);
   const body = bodyOf(
@@ -856,6 +881,7 @@ function rowOf(
     busy: state.taskAction?.taskId === task.id,
     pr: prOf(task, now, skew),
     session,
+    sessionAccount: session === null ? null : (account?.text ?? null),
     // `needs-input` only: a `lost` task keeps `needsInputSince` too, but its machine is not there to take an answer.
     answer: task.state === "needs-input" || asks ? session : null,
     autonomy: autonomy === DEFAULT_AUTONOMY ? null : AUTONOMY_LABELS[autonomy],
@@ -961,9 +987,30 @@ function sessionSection(read: ReadSession): string {
   return read.live?.state === "idle" ? IDLE_SECTION : RUNNING_SECTION;
 }
 
+/**
+ * A session row's account (docs/session-view.md D6): a Codex session's is the machine's Codex login; any other's the
+ * exclave its daemon read by folder, read only from a machine advertising `sessionAccount` and only when the machine's
+ * own sealed blob lists it. Null when neither holds.
+ */
+function sessionAccountOf(
+  read: ReadSession,
+  aliases: Readonly<Record<string, string>>,
+): { readonly part: AccountPart; readonly byFolder: boolean } | null {
+  const { machine, entry } = read;
+  // No exclave: a Codex login is the machine's, whatever exclave holds the folder.
+  if (parseTags(entry.tags, { scope: "session" })?.["agent.kind"]?.value === "codex") {
+    return { part: accountPart(machine, "", "codex", aliases), byFolder: false };
+  }
+  if (machine.capabilities?.includes(CAPABILITIES.sessionAccount) !== true) return null;
+  const exclave = machine.exclaves?.find((e) => e.id === entry.exclave);
+  if (exclave === undefined) return null;
+  return { part: accountPart(machine, exclave.id, undefined, aliases), byFolder: true };
+}
+
 function sessionRowOf(
   read: ReadSession,
   tasks: readonly Task[],
+  aliases: Readonly<Record<string, string>>,
   relayOpen: boolean,
   now: number,
   listed: boolean,
@@ -973,6 +1020,8 @@ function sessionRowOf(
   // One entry in, one row out: the per-namespace view's model, kept for this surface.
   const [row] = sessionRows([entry], tasks, renameable, now);
   const tasked = entry.taskId !== undefined;
+  const account = sessionAccountOf(read, aliases);
+  const session = remoteLink(liveRemote(entry));
   return {
     id: sessionRowId(machine.deviceId, entry),
     deviceId: machine.deviceId,
@@ -981,10 +1030,12 @@ function sessionRowOf(
     tasked,
     kind: !tasked ? "Not a task" : listed ? "Another session of a task" : "Task not listed",
     where: entry.repo === null ? machine.name : `${machine.name} · ${entry.repo}`,
+    account: account === null ? null : account.byFolder ? timed`${account.part}, by folder` : [account.part],
     state: sessionStateLine(read.live, now),
     close: closeOf(read, relayOpen),
     rename: row?.rename ?? null,
-    session: remoteLink(liveRemote(entry)),
+    session,
+    sessionAccount: session === null ? null : (account?.part.text ?? null),
     tags: row?.tags ?? [],
   };
 }
@@ -1025,7 +1076,7 @@ export function deriveWork(state: AppState, now: number): WorkScreenView {
   for (const read of unjoined) {
     const title = sessionSection(read);
     const listed = read.entry.taskId !== undefined && byId.has(read.entry.taskId);
-    placed.set(title, [...(placed.get(title) ?? []), sessionRowOf(read, tasks, relayOpen, now, listed)]);
+    placed.set(title, [...(placed.get(title) ?? []), sessionRowOf(read, tasks, state.accounts.aliases, relayOpen, now, listed)]);
   }
 
   const sections = SECTIONS.map(({ title, pick, oldestFirst }) => {

@@ -546,10 +546,11 @@ function renderSessions(reply: SessionsResponse | ErrorResponse): ToolResult {
 
 /**
  * A session as another agent's context may see it: its tags cut to the allowlist (DESIGN.md, "Tags and session
- * identity"), and never its `live` state (docs/work.md WS6: what one session may learn of another's is docs/doing.md's).
+ * identity"), and never its `live` state (docs/work.md WS6: what one session may learn of another's is docs/doing.md's)
+ * nor its folder-derived `exclave`, a card's display label that no tool needs (docs/session-view.md D6).
  */
 function agentVisibleSession(entry: SessionEntry): SessionEntry {
-  const { tags, live: _live, ...rest } = entry;
+  const { tags, live: _live, exclave: _exclave, ...rest } = entry;
   const visible = agentVisibleTags(tags);
   return visible === undefined ? rest : { ...rest, tags: visible };
 }

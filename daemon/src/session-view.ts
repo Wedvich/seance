@@ -1,25 +1,29 @@
 import type { SessionEntry, SessionLive } from "@seance/shared";
 import type { ProcessView, SessionTagsSource } from "./conversations.ts";
+import { exclaveOf, type Exclave } from "./exclaves.ts";
 
 /**
  * An app's view of a session list (docs/work.md, "Wire"): each entry joined with its pane's session tags and its newest
- * live `claude`'s state from the conversation table, as held now (the caller sweeps first, or not). The one join both the
+ * live `claude`'s state from the conversation table, as held now (the caller sweeps first, or not), and with the exclave
+ * its path lies in (docs/session-view.md D6), by the rule spawns and the clone scan use. The one join both the
  * `sessions` reply (`handlers.ts`) and the status's session generation (which sweeps first too) read, so `sg` moves
  * when the reply's view does.
- * Never for a scheduler-sealed reply, and MCP strips `live` (WS6).
+ * Never for a scheduler-sealed reply, and MCP strips `live` (WS6) and `exclave`.
  */
 export function appSessionView(
   source: Omit<SessionTagsSource, "sweep"> | undefined,
   sessions: readonly SessionEntry[],
+  exclaves?: readonly Exclave[],
 ): readonly SessionEntry[] {
-  if (source === undefined) return sessions;
   return sessions.map((entry) => {
-    if (entry.id === undefined) return entry;
-    const tags = source.tagsFor(entry.id);
-    const view = source.process(entry.id);
+    // By folder: a hand-started `claude` that set its own `CLAUDE_CONFIG_DIR` is mislabelled, and the card says so.
+    const placed = exclaves === undefined ? entry : { ...entry, exclave: exclaveOf(entry.path, exclaves) };
+    if (source === undefined || placed.id === undefined) return placed;
+    const tags = source.tagsFor(placed.id);
+    const view = source.process(placed.id);
     const live = view === null ? undefined : liveOf(view);
-    if (tags === undefined && live === undefined) return entry;
-    return { ...entry, ...(tags === undefined ? {} : { tags }), ...(live === undefined ? {} : { live }) };
+    if (tags === undefined && live === undefined) return placed;
+    return { ...placed, ...(tags === undefined ? {} : { tags }), ...(live === undefined ? {} : { live }) };
   });
 }
 

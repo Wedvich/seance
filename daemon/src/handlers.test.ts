@@ -716,6 +716,32 @@ describe("a task's launch is recorded before it runs", () => {
   });
 });
 
+describe("a session's exclave on the sessions reply", () => {
+  const work = { id: "work", root: "/home/u/work", configDir: "/home/u/.claude-work", configFile: "" };
+  const listed: SessionBackend = {
+    spawn: () => Promise.reject(new Error("unused")),
+    sessions: () =>
+      Promise.resolve([
+        { id: "%1", window: "a", repo: null, path: "/home/u/work/r/.claude/worktrees/x" },
+        { id: "%2", window: "b", repo: null, path: "/home/u/workshop" },
+      ]),
+    doctor: () => Promise.resolve([]),
+  };
+  const handle = createHandler({ ...ctx, backend: listed, exclaves: () => [work] });
+
+  test("an app's reply names each by folder, the rest of home default; the scheduler's names none", async () => {
+    const app = await sessionsOf(handle, "app");
+    expect(app.sessions.map((s) => s.exclave)).toEqual(["work", "default"]);
+    const scheduler = await sessionsOf(handle);
+    expect(scheduler.sessions.map((s) => s.exclave)).toEqual([undefined, undefined]);
+  });
+
+  test("a daemon given no exclaves names none", async () => {
+    const reply = await sessionsOf(createHandler({ ...ctx, backend: listed }), "app");
+    expect(reply.sessions.map((s) => s.exclave)).toEqual([undefined, undefined]);
+  });
+});
+
 const bytesOf = (reply: SessionsResponse): number => Buffer.byteLength(JSON.stringify(reply), "utf8");
 
 const noted = (taskId: string, at: number, merged = false): TaskProgress => ({

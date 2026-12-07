@@ -1082,6 +1082,13 @@ export interface SessionEntry {
    * `CAPABILITIES.sessionLive`.
    */
   readonly live?: SessionLive;
+  /**
+   * The exclave the session's path lies in (docs/session-view.md D6), by `exclaveOf`, the rule spawns and the clone scan
+   * use: by folder, so a hand-started `claude` that set its own `CLAUDE_CONFIG_DIR` is mislabelled, and the card says
+   * "by folder". Sent only to an app, never on a scheduler-sealed `sessions` and never in MCP `get_sessions`;
+   * display-only, never routes, binds or places. Absent from daemons without `CAPABILITIES.sessionAccount`.
+   */
+  readonly exclave?: string;
 }
 
 export const SESSION_LIVE_STATES = ["busy", "idle", "needs-input"] as const;
@@ -1359,6 +1366,9 @@ export interface MachineInfo {
  * (`REPEAT_LIMITS.liveSeries`) and takes `AmendRequest.repeat` (DESIGN.md, Scheduler, "Repeating tasks"). Leader half
  * only: a run is an ordinary task to every daemon. A client writes `repeat`, at create or by amend, only to a verified
  * leader advertising it: an older leader holds the record unreadable and refuses the amend key.
+ * `sessionAccount`: as a daemon, sends `SessionEntry.exclave` on an app's `sessions` (docs/session-view.md D6).
+ * Advertised unconditionally: the exclave scan always runs. The PWA names an untasked session's account only on a
+ * machine advertising it, and reads an entry's `exclave` from no other.
  */
 export const CAPABILITIES = {
   metrics: "metrics",
@@ -1402,6 +1412,7 @@ export const CAPABILITIES = {
   codexAttachments: "codexAttachments",
   usage: "usage",
   repeat: "repeat",
+  sessionAccount: "sessionAccount",
 } as const;
 
 export type Capability = (typeof CAPABILITIES)[keyof typeof CAPABILITIES];

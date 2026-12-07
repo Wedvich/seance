@@ -475,6 +475,8 @@ export async function startDaemon(opts: RunOpts = {}): Promise<DaemonHandle> {
         CAPABILITIES.codexAttachments,
         // As `sessionTag`: `live` and `sg` read the same table, which always runs.
         CAPABILITIES.sessionLive,
+        // Unconditional: every app `sessions` reply joins `exclave` from the scan this daemon always holds.
+        CAPABILITIES.sessionAccount,
         ...(usageStore === null ? [] : [CAPABILITIES.usage]),
       ],
     };
@@ -741,6 +743,7 @@ export async function startDaemon(opts: RunOpts = {}): Promise<DaemonHandle> {
       sessionTags.current?.label(pane, id, value) ?? Promise.reject(new Error("session events have not started")),
     backend: opts.backend ?? createBackend(config, { home }),
     getRepos: () => state.repos,
+    exclaves: () => exclaveScan.exclaves,
     rescan,
     auditSink: daemonSink,
     metrics: (request) => metrics.query(request),
@@ -765,7 +768,7 @@ export async function startDaemon(opts: RunOpts = {}): Promise<DaemonHandle> {
   // The status's `sg`, over the app's view of the status loop's own sessions read (the table late-bound, as above).
   const sessionGeneration = createSessionGeneration({
     seed: now(),
-    view: (sessions) => appSessionView(handlerCtx.conversations, sessions),
+    view: (sessions) => appSessionView(handlerCtx.conversations, sessions, exclaveScan.exclaves),
     prepare: async () => {
       await handlerCtx.conversations?.sweep();
     },

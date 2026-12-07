@@ -9799,8 +9799,8 @@ session-chosen text. The reader joins, since no single process holds both scopes
 | ------------------------------------------ | ------------------------------------------------------------------------------------ |
 | PWA (Work, task details)                   | a task's label and ref; on the Work screen, each session's joined tags and `live`    |
 | `seance close --wait`, MCP `list_machines` | an untasked stuck pane's window (and MCP: its pane id), never a label or `self.name` |
-| `sessions` op to an app                    | session tags (`SessionEntry.tags`), adapter tags included, and `live`                |
-| `sessions` op sealed from the scheduler    | none, and no `live`                                                                  |
+| `sessions` op to an app                    | session tags (`SessionEntry.tags`), adapter tags included, `live` and `exclave`      |
+| `sessions` op sealed from the scheduler    | none, and no `live` or `exclave`                                                     |
 | MCP `get_sessions`, `get_queue`            | `AGENT_VISIBLE_TAG_KEYS` only (below)                                                |
 | adapter `Session`                          | session tags but other adapters' `adapter.*`, plus the dispatched ref                |
 | custodian `sessions` verb                  | no tag                                                                               |
@@ -9847,6 +9847,21 @@ wire, beside the tags and from the same table:
   state to adapters, `ADAPTER_SESSION_STATES`, so a PSK holder learns nothing new). Nothing is run, sent, routed or
   decided on `live` or `sg`; neither reaches a log, an audit line, argv or a web push, and `sg` is a counter, no
   text. No new act, frame or op.
+
+**A session's account: `SessionEntry.exclave`** (built 2026-12-07, docs/session-view.md D6, build step V1b;
+`daemon/src/session-view.ts`). A Work card names the account its session runs under, and an untasked session has no
+placement to name it from, so the daemon names the exclave its pane's path lies in:
+
+- **`SessionEntry.exclave`**: `exclaveOf(path)` over the machine's last exclave scan, the rule spawns and the clone
+  scan use (longest named root, else `default`), joined by `appSessionView` beside `tags` and `live`, so `sg` moves
+  with it. On an app's `sessions` only: never a scheduler-sealed reply, and MCP `get_sessions` strips it (no tool
+  needs it). It is by folder, so a hand-started `claude` that set its own `CLAUDE_CONFIG_DIR` is mislabelled; the card
+  says "by folder". _Rejected:_ reading the process's environment (macOS gives no other process's).
+- **`CAPABILITIES.sessionAccount`**: advertised unconditionally, the scan always runs. The PWA reads `exclave` only
+  from a machine advertising it, and only an id that machine's own sealed register blob lists in `exclaves`.
+- **Threat model.** Display-only: a folder-derived label the app already sees for tasks (`Task.assignment.exclave`
+  against the blob). Nothing binds, routes, places or decides on it; it reaches no log, audit line, argv or push, and
+  no session reads it. No new act, frame or op.
 
 **Another agent's context: by writer, not by reader, and narrow.** `AGENT_VISIBLE_TAG_KEYS` is `agent.kind`,
 `creator.ref` and `owner.label`. Not `creator.ref-url` or an opaque `creator.*` key (when a session enqueued, those are
@@ -12367,7 +12382,7 @@ as the default.
   task". A session that is not a task is a `claude` in a pane of the daemon's tmux server with no `@seance-task` (a
   hand-started session, or an old `spawnUntracked`); one in a plain terminal or an IDE binds to nothing and never
   shows, and the custodian's round is never a session. A session row is named by `displayName`, carries Rename
-  (`CAPABILITIES.sessionTag`), Close (the owner's graceful despawn), Open on claude.ai and Tags, never Continue, Pass,
+  (`CAPABILITIES.sessionTag`), Close (the owner's graceful despawn), Open in Claude and Tags, never Continue, Pass,
   Mark done or Cancel (those need a record), and its id is `session:<deviceId>:<pane or window>` (`sessionRowId`),
   which focus and a drain line's link use. Sections by `live` (WS2, WS4): `needs-input` to Needs you, `busy` or no
   `live` to Running ("state unknown"), `idle` to Idle, an asleep machine's to Asleep; a task row without `live` keeps
@@ -12379,6 +12394,16 @@ as the default.
   Queue button (it queues a task) keeps its name. `live` reaches no log, audit line
   or push, and Close is the existing owner despawn: no new act. No push alert for an untasked session waiting on you
   (WS5), and `live` stays off MCP (WS6). What follows describes the task rows.
+- **Account and agent on every card, account-aware links** (2026-12-07, docs/session-view.md D6). A session row's
+  meta line names its agent's logo and account after its machine and repo: a Codex session (`agent.kind`) the
+  machine's Codex login, any other its `SessionEntry.exclave` ("Thad · seance · Claude One, by folder"), named as a
+  task's card names its account (`accountPart`: the alias, else the exclave id); no account where the machine sends
+  none. A placed task's meta line already named both (WS8). Séance cannot choose the account a claude.ai link opens
+  under, and a link opened in an app signed into another account does not reach the session, so every link names
+  its account: "Open in Claude · Claude One" (menu item and the title link's tooltip) and "Answer in Claude · Claude
+  One", the bare verb where the account is unknown. _Rejected:_ a per-device "this device is signed into" setting
+  (the owner, 2026-12-07): the PWA cannot read which account the phone's Claude app holds, so a setting would only
+  restate a guess.
 - **The Work screen is `work` in code too** (2026-12-02, TAXONOMY.md). "Queue" means the leader's list of tasks, so a
   screen that also lists sessions under that name read as two things. `Screen` key and `AppState.work`, `WorkScreen`,
   `work.tsx`, `work-view.ts`, `deriveWork`, `openWork`, `WorkRow`, `WorkCard` and the `work-*` classes follow the
@@ -12430,7 +12455,7 @@ as the default.
   none; Follow up, Mark done and Cancel are never inline (2026-10-27) — Follow up starts another
   task rather than acting on this one, so it lives only in the menu. Every action the card allows sits
   behind a ⋯ in its head (the shared `Menu`, `menu.tsx`), the inline one included: Follow up (a right arrow), Start now,
-  Continue, Open on claude.ai (the title's link), then past a divider Mark done and, last, Cancel in
+  Continue, Open in Claude (the title's link, its label naming the account), then past a divider Mark done and, last, Cancel in
   `--err`; one the relay can't serve right now shows greyed rather than hidden. **Cancel** and **Mark done** are offered where the leader allows
   them. Mark done sets the task `done` by hand, ending its session first when it is running,
   `needs-input` or `lost`. Either one that ends a live session takes a second tap within four

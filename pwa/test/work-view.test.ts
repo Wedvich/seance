@@ -14,12 +14,14 @@ import {
   type Task,
 } from "@seance/shared";
 import {
+  answerLabel,
   armTap,
   deriveAfterSheet,
   deriveWork,
   disarmRow,
   idleClause,
   LIMITS_UNREADABLE,
+  openLabel,
   parseLimitDraft,
   primaryAction,
   repeatLine,
@@ -1907,6 +1909,104 @@ describe("sessions on the Work screen", () => {
       ["session:dev-a:%3", "win-%3", "(window)", "Not a task", "Mac", "Idle since 12m ago", null, false],
     ]);
     expect(view.empty).toBeNull();
+  });
+
+  describe("a session row's agent and account (session-view D6)", () => {
+    const exclaveInfo = (id: string, accountId: string | null) => ({
+      id,
+      accountId,
+      extraUsageEnabled: null,
+      authOk: accountId !== null,
+      skills: [],
+    });
+    const accounted = (overrides: Partial<Machine> = {}): Machine =>
+      machine({
+        capabilities: [CAPABILITIES.sessionAccount],
+        exclaves: [exclaveInfo("default", "org:one"), exclaveInfo("work", "org:two")],
+        logins: [{ agent: "codex", accountId: "acct-x", email: "x@example.test", authOk: true }],
+        ...overrides,
+      });
+    const remote = { "agent.remote": { value: REMOTE, at: NOW, scope: "process" as const } };
+    const rowOf = (fields: Partial<SessionEntry>, m: Machine = accounted(), aliases: Record<string, string> = {}) => {
+      const view = deriveWork(
+        state(
+          ok([]),
+          { sessions: read([entry("%1", fields)]), accounts: { ...state(null).accounts, aliases } },
+          {
+            machines: [m],
+          },
+        ),
+        NOW,
+      );
+      return view.sections.flatMap((s) => s.sessions)[0];
+    };
+    const shown = (row: ReturnType<typeof rowOf>) => [
+      row?.account === null || row?.account === undefined ? null : lineText(row.account),
+      row?.account?.flatMap((p) => (typeof p === "object" && "agent" in p ? [p.agent.kind] : [])),
+      row?.sessionAccount,
+    ];
+
+    test("a Claude session names its folder's exclave by alias, else its id, said by folder", () => {
+      expect(shown(rowOf({ exclave: "work", tags: remote }, accounted(), { "org:two": "Claude Two" }))).toEqual([
+        "Claude Two, by folder",
+        ["claude"],
+        "Claude Two",
+      ]);
+      expect(shown(rowOf({ exclave: "work", tags: remote }))).toEqual(["work, by folder", ["claude"], "work"]);
+      // No link, no link label.
+      expect(shown(rowOf({ exclave: "default" }))).toEqual(["default, by folder", ["claude"], null]);
+    });
+
+    test("a Codex session names the machine's Codex login, not by folder, whatever its exclave", () => {
+      const codex = { "agent.kind": { value: "codex", at: NOW, scope: "conversation" as const } };
+      expect(shown(rowOf({ exclave: "work", tags: codex }, accounted(), { "acct-x": "Codex X" }))).toEqual([
+        "Codex X",
+        ["codex"],
+        null,
+      ]);
+      expect(shown(rowOf({ tags: codex }, accounted({ capabilities: [] })))).toEqual(["Codex", ["codex"], null]);
+    });
+
+    test("no account from a machine not advertising sessionAccount, nor for an exclave its blob does not list", () => {
+      expect(shown(rowOf({ exclave: "work", tags: remote }, accounted({ capabilities: [] })))).toEqual([
+        null,
+        undefined,
+        null,
+      ]);
+      expect(shown(rowOf({ exclave: "elsewhere", tags: remote }))).toEqual([null, undefined, null]);
+      expect(shown(rowOf({ tags: remote }))).toEqual([null, undefined, null]);
+    });
+
+    test("the link labels name the account, and fall back to the bare verb", () => {
+      expect([openLabel("Claude Two"), answerLabel("Claude Two"), openLabel(null), answerLabel(null)]).toEqual([
+        "Open in Claude · Claude Two",
+        "Answer in Claude · Claude Two",
+        "Open in Claude",
+        "Answer in Claude",
+      ]);
+    });
+  });
+
+  test("a task row's link names the account its placement bills; unplaced, none", () => {
+    const m = machine({
+      exclaves: [{ id: "main", accountId: "org:one", extraUsageEnabled: null, authOk: true, skills: [] }],
+    });
+    const rowOf = (fields: Partial<Task>) =>
+      deriveWork(
+        state(
+          ok([task("t", fields)]),
+          { accounts: { ...state(null).accounts, aliases: { "org:one": "Claude One" } } },
+          {
+            machines: [m],
+          },
+        ),
+        NOW,
+      ).sections[0]?.rows[0];
+    expect(rowOf({ state: "running", assignment: at, remoteSession: REMOTE })?.sessionAccount).toBe("Claude One");
+    expect(rowOf({ state: "running", assignment: at })?.sessionAccount).toBeNull();
+    expect(rowOf({ state: "needs-input", needsInputSince: NOW - 60_000, remoteSession: REMOTE })?.sessionAccount).toBe(
+      null,
+    );
   });
 
   test("a session row is placed by live: needs-input, busy, idle, none (Running, unknown), and Asleep off a sleeping machine", () => {

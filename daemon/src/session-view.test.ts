@@ -62,6 +62,29 @@ describe("appSessionView", () => {
     expect(joined[2]?.tags?.["agent.kind"]?.value).toBe("claude");
     expect(appSessionView(undefined, [pane("%1")])).toEqual([pane("%1")]);
   });
+
+  test("names each entry's exclave by its path's longest root, with or without a table", () => {
+    const exclave = (id: string, root: string) => ({ id, root, configDir: "", configFile: "" });
+    const exclaves = [exclave("work", "/h/work"), exclave("deep", "/h/work/deep"), exclave("default", "/h")];
+    const entries = [
+      pane("%1", { path: "/h/work/r" }),
+      pane("%2", { path: "/h/work/deep/r" }),
+      pane("%3", { path: "/h/other" }),
+      { ...pane("x", { path: "/h/work" }), id: undefined },
+    ];
+    expect(appSessionView(undefined, entries, exclaves).map((e) => e.exclave)).toEqual([
+      "work",
+      "deep",
+      "default",
+      "work",
+    ]);
+    expect(appSessionView(table().source, entries, exclaves).map((e) => e.exclave)).toEqual([
+      "work",
+      "deep",
+      "default",
+      "work",
+    ]);
+  });
 });
 
 describe("the session generation", () => {
