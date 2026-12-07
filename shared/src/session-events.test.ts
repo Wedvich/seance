@@ -1,0 +1,186 @@
+import { describe, expect, test } from "bun:test";
+import {
+  EVENT_BATCH_MAX,
+  MESSAGE_TEXT_BYTES,
+  messageText,
+  parseDigestClaim,
+  parsePlan,
+  parsePlanCounts,
+  parseSessionDigestRequest,
+  parseSessionDigestResponse,
+  parseSessionEvents,
+} from "./session-events.ts";
+import { PLAN_STEP_BYTES, PLAN_STEPS_MAX } from "./tool-summary.ts";
+
+const bytes = (text: string): number => new TextEncoder().encode(text).length;
+
+describe("parseDigestClaim", () => {
+  test("keeps a plan and a tool, each scrubbed to one line within its cap", () => {
+    const claim = parseDigestClaim({
+      plan: {
+        steps: [
+          { text: "Write\nthe‮tests", status: "active" },
+          { text: "Ship", status: "pending" },
+        ],
+      },
+      tool: { name: "Bash", class: "shell", summary: "Run\ttests", status: "running" },
+    });
+    expect(claim).toEqual({
+      plan: {
+        steps: [
+          { text: "Write the tests", status: "active" },
+          { text: "Ship", status: "pending" },
+        ],
+      },
+      tool: { name: "Bash", class: "shell", summary: "Run tests", status: "running" },
+    });
+  });
+
+  test("drops each part alone, and is undefined when nothing is left", () => {
+    expect(parseDigestClaim({ plan: 3, tool: { name: "Bash", class: "shell", status: "ok" } })).toEqual({
+      tool: { name: "Bash", class: "shell", status: "ok" },
+    });
+    expect(parseDigestClaim({ tool: { name: "Bash", class: "nope", status: "ok" } })).toBeUndefined();
+    expect(parseDigestClaim({ tool: { name: " \u0000 ", class: "shell", status: "ok" } })).toBeUndefined();
+    expect(parseDigestClaim("x")).toBeUndefined();
+  });
+
+  test("an empty plan is a plan: every step was deleted", () => {
+    expect(parseDigestClaim({ plan: { steps: [] } })).toEqual({ plan: { steps: [] } });
+  });
+});
+
+describe("parsePlan", () => {
+  test("cuts each step on a code point to its byte cap", () => {
+    const plan = parsePlan({ steps: [{ text: "é".repeat(100), status: "done" }] });
+    const text = plan?.steps[0]?.text ?? "";
+    expect(bytes(text)).toBeLessThanOrEqual(PLAN_STEP_BYTES);
+    expect(text).toBe("é".repeat(60));
+  });
+
+  test("past the cap, done steps go first and are counted in `more`", () => {
+    const steps = [
+      ...Array.from({ length: 10 }, (_, i) => ({ text: `done ${i}`, status: "done" })),
+      ...Array.from({ length: 20 }, (_, i) => ({ text: `todo ${i}`, status: "pending" })),
+    ];
+    const plan = parsePlan({ steps, more: 2 });
+    expect(plan?.steps).toHaveLength(PLAN_STEPS_MAX);
+    expect(plan?.more).toBe(2 + 6);
+    expect(plan?.steps[0]).toEqual({ text: "done 6", status: "done" });
+    expect(plan?.steps.at(-1)).toEqual({ text: "todo 19", status: "pending" });
+  });
+
+  test("a step with an unknown status or no text is dropped alone", () => {
+    expect(
+      parsePlan({
+        steps: [
+          { text: "a", status: "in_progress" },
+          { text: "", status: "done" },
+          null,
+          { text: "b", status: "done" },
+        ],
+      }),
+    ).toEqual({ steps: [{ text: "b", status: "done" }] });
+  });
+});
+
+describe("parseSessionEvents", () => {
+  test("parses each kind into a fresh value, dropping a malformed one alone", () => {
+    const events = parseSessionEvents([
+      { seq: 1, at: 10, kind: "state", state: "needs-input", reason: "permission", tool: "Bash" },
+      { seq: 2, at: 11, kind: "turn-start", turn: "t-1" },
+      { seq: 3, at: 12, kind: "turn-end", turn: "t-1", status: "completed" },
+      { seq: 4, at: 13, kind: "plan", steps: [{ text: "x", status: "done" }] },
+      { seq: 5, at: 14, kind: "tool", id: "toolu_1", name: "Read", class: "read", status: "ok", summary: "a.ts" },
+      { seq: 6, at: 15, kind: "message", role: "assistant", turn: "t-1", part: "final", text: "line 1\nline 2" },
+      { seq: 7, at: 16, kind: "diff", files: 1, insertions: 2, deletions: 3, ahead: 4, dirty: 0 },
+      { seq: 8, at: 17, kind: "state", state: "done" },
+      { seq: 9, at: 18, kind: "turn-start", turn: "has space" },
+      { seq: -1, at: 19, kind: "turn-start", turn: "t" },
+      { seq: 10, at: 20, kind: "reasoning", text: "x" },
+    ]);
+    expect(events?.map((e) => e.seq)).toEqual([1, 2, 3, 4, 5, 6, 7]);
+    expect(events?.[5]).toEqual({
+      seq: 6,
+      at: 15,
+      kind: "message",
+      role: "assistant",
+      turn: "t-1",
+      part: "final",
+      text: "line 1\nline 2",
+    });
+  });
+
+  test("refuses a batch past its caps", () => {
+    const many = Array.from({ length: EVENT_BATCH_MAX + 1 }, (_, i) => ({
+      seq: i,
+      at: 1,
+      kind: "turn-start",
+      turn: "t",
+    }));
+    expect(parseSessionEvents(many)).toBeNull();
+    const big = [{ seq: 1, at: 1, kind: "message", role: "user", turn: "t", part: "final", text: "x".repeat(40_000) }];
+    expect(parseSessionEvents(big)).toBeNull();
+    expect(parseSessionEvents({})).toBeNull();
+  });
+});
+
+test("messageText keeps line breaks and tabs, drops other controls and bidi overrides, and marks a cut", () => {
+  expect(messageText("a\nb\tc\u0007d‮e⁦f\u0085g")).toBe("a\nb\tcdefg");
+  const cut = messageText("😀".repeat(2000));
+  expect(bytes(cut)).toBeLessThanOrEqual(MESSAGE_TEXT_BYTES);
+  expect(cut.endsWith(" […]")).toBe(true);
+});
+
+test("parseSessionDigestRequest takes exactly a pane id", () => {
+  expect(parseSessionDigestRequest({ pane: "%12" })).toEqual({ pane: "%12" });
+  expect(parseSessionDigestRequest({ pane: "%12", extra: 1 })).toBeNull();
+  expect(parseSessionDigestRequest({ pane: "12" })).toBeNull();
+  expect(parseSessionDigestRequest(null)).toBeNull();
+});
+
+test("parsePlanCounts takes [done, total] with done at most total", () => {
+  expect(parsePlanCounts([2, 5])).toEqual([2, 5]);
+  expect(parsePlanCounts([6, 5])).toBeUndefined();
+  expect(parsePlanCounts([1])).toBeUndefined();
+  expect(parsePlanCounts([1.5, 2])).toBeUndefined();
+});
+
+describe("parseSessionDigestResponse", () => {
+  test("re-holds every part, dropping a malformed one alone", () => {
+    const parsed = parseSessionDigestResponse({
+      ok: true,
+      digest: {
+        at: 5,
+        agent: "claude",
+        plan: { steps: [{ text: "a\nb", status: "active" }], at: 3 },
+        tool: { name: "Bash", class: "shell", status: "ok", at: 4 },
+        git: { files: 1, insertions: 2, deletions: 3, ahead: 1, dirty: 0, at: 5 },
+        background: { shell: 2, nope: 3, agent: 500 },
+      },
+    });
+    expect(parsed).toEqual({
+      ok: true,
+      digest: {
+        at: 5,
+        agent: "claude",
+        plan: { steps: [{ text: "a b", status: "active" }], at: 3 },
+        tool: { name: "Bash", class: "shell", status: "ok", at: 4 },
+        git: { files: 1, insertions: 2, deletions: 3, ahead: 1, dirty: 0, at: 5 },
+        background: { shell: 2 },
+      },
+    });
+    const partial = parseSessionDigestResponse({ ok: true, digest: { at: 1, agent: "codex", git: { files: -1 } } });
+    expect(partial).toEqual({ ok: true, digest: { at: 1, agent: "codex" } });
+  });
+
+  test("a code it does not know, or a digest with no agent, reads as a failure", () => {
+    expect(parseSessionDigestResponse({ ok: false, code: "not_found", message: "gone" })).toEqual({
+      ok: false,
+      code: "not_found",
+      message: "gone",
+    });
+    expect(parseSessionDigestResponse({ ok: false, code: "what", message: "x" })).toBeNull();
+    expect(parseSessionDigestResponse({ ok: true, digest: { at: 1 } })).toBeNull();
+  });
+});

@@ -1,19 +1,30 @@
-import { describe, expect, test } from "claude-code/testing";
+import { describe, expect, mock, test } from "claude-code/testing";
 import type { Engine } from "claude-code/testing";
 import type { ModelCompleteInput, ModelCompleteResult, On, SessionEndReason, ToolCheckDecision } from "claude-code";
 import { daemonMain, prUrlFrom, readsAsAsking } from "./register.ts";
 
-/** `agent` apart from the rest: every report carries it, and only the tests about it read it. */
-type Sent = { readonly argv: readonly string[]; readonly report: unknown; readonly agent: unknown }[];
+/**
+ * `agent` and `digest` apart from the rest: every report carries the one and a tool call adds the other, and only the
+ * tests about each read it. A digest-only frame (no state) is kept in `sent` with `report` empty.
+ */
+type Sent = {
+  readonly argv: readonly string[];
+  readonly report: unknown;
+  readonly agent: unknown;
+  readonly digest: unknown;
+}[];
 
 const SESSION = "0b3f5e0a-1c2d-4e5f-8a9b-0c1d2e3f4a5b";
 
-function parseSent(stdin: string | undefined): { readonly report: unknown; readonly agent: unknown } {
+function parseSent(stdin: string | undefined): {
+  readonly report: unknown;
+  readonly agent: unknown;
+  readonly digest: unknown;
+} {
   const parsed: unknown = JSON.parse(stdin ?? "null");
-  if (typeof parsed !== "object" || parsed === null || !("agent" in parsed))
-    return { report: parsed, agent: undefined };
-  const { agent, ...report } = parsed;
-  return { report, agent };
+  if (typeof parsed !== "object" || parsed === null) return { report: parsed, agent: undefined, digest: undefined };
+  const { agent, digest, ...report } = { agent: undefined, digest: undefined, ...parsed };
+  return { report, agent, digest };
 }
 
 const NO_USAGE = { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 };
@@ -472,7 +483,13 @@ describe("reports", () => {
     });
     const b = $.tool.call({ tool: "Bash", command: "x", tool_use_id: "p-1" });
     await settled(sent, 1);
-    const e = $.tool.call({ tool: "Edit", tool_use_id: "p-2" });
+    const e = $.tool.call({
+      tool: "Edit",
+      file_path: "/repo/a.ts",
+      old_string: "a",
+      new_string: "b",
+      tool_use_id: "p-2",
+    });
     await settled(sent, 2);
     bash.release();
     await b;
@@ -905,5 +922,228 @@ describe("reports", () => {
     await $.turn.complete(answered);
     await settled(sent, 2);
     expect(sent.map((s) => s.report)).toEqual([{ state: "busy" }, { state: "idle", turnEnded: true }]);
+  });
+});
+
+/**
+ * Core's part of the plan tools and of any other call, as Claude Code 2.1.337 answers them: `TaskCreate` numbers its
+ * tasks from 1, `TaskUpdate` succeeds for a known id, `TaskList` lists them, `TodoWrite` echoes `newTodos`. The cwd
+ * is `/repo`. `fails` names a tool whose call comes back errored; `denies` one whose call is denied.
+ */
+function planTools(
+  on: On,
+  { fails = "", denies = "" }: { readonly fails?: string; readonly denies?: string } = {},
+): void {
+  const tasks = new Map<string, { id: string; subject: string; status: string; blockedBy: string[] }>();
+  on("session.cwd", () => ({ value: "/repo" }));
+  on("tool.call", (_$, e) => {
+    if (e.tool === denies) return { deny: "The user denied this call" };
+    if (e.tool === fails) return { result: undefined, text: "failed", isError: true };
+    if (e.tool === "TaskCreate") {
+      const id = String(tasks.size + 1);
+      tasks.set(id, { id, subject: e.subject, status: "pending", blockedBy: [] });
+      return { result: { task: { id, subject: e.subject } } };
+    }
+    if (e.tool === "TaskUpdate") {
+      const task = tasks.get(e.taskId);
+      if (task === undefined) return { result: { success: false, taskId: e.taskId, updatedFields: [] } };
+      if (e.status === "deleted") tasks.delete(e.taskId);
+      else tasks.set(e.taskId, { ...task, ...(e.status === undefined ? {} : { status: e.status }) });
+      return { result: { success: true, taskId: e.taskId, updatedFields: ["status"] } };
+    }
+    if (e.tool === "TaskList") return { result: { tasks: [...tasks.values()] } };
+    if (e.tool === "TodoWrite") return { result: { oldTodos: [], newTodos: e.todos } };
+    return { result: { stdout: "", stderr: "", interrupted: false } };
+  });
+}
+
+/** The digests the mod sent, in order: each frame's own, state report or not. */
+const digests = (sent: Sent): unknown[] => sent.filter((s) => s.digest !== undefined).map((s) => s.digest);
+
+describe("the session digest", () => {
+  test("a plan rides the next state report, whole, its steps moving as the session moves them", async ($, on) => {
+    mock.clock(on, { now: 1_000_000 });
+    const sent = record(on);
+    planTools(on);
+    await $.turn.start({ ...turn, text: "hi" });
+    await settled(sent, 1);
+    await $.tool.call({ tool: "TaskCreate", subject: "Write\nthe tests", description: "secret detail" });
+    await settled(sent, 2);
+    await $.tool.call({ tool: "TaskCreate", subject: "Ship", description: "x" });
+    await $.tool.call({ tool: "TaskUpdate", taskId: "1", status: "completed" });
+    await $.tool.call({ tool: "TaskUpdate", taskId: "2", status: "in_progress" });
+    await $.turn.complete(answered);
+    await settled(sent, 3);
+    expect(sent.map((s) => s.report)).toEqual([{ state: "busy" }, {}, { state: "idle", turnEnded: true }]);
+    // The first change went out at once; the rest waited out the interval and rode the turn's end.
+    expect(digests(sent)).toEqual([
+      { plan: { steps: [{ text: "Write the tests", status: "pending" }] } },
+      {
+        plan: {
+          steps: [
+            { text: "Write the tests", status: "done" },
+            { text: "Ship", status: "active" },
+          ],
+        },
+      },
+    ]);
+    // Nothing of a task's description leaves the session.
+    expect(JSON.stringify(sent)).not.toContain("secret detail");
+  });
+
+  test("a digest-only frame goes out at most once per interval, with one trailing send for the newest", async ($, on) => {
+    const clock = mock.clock(on, { now: 1_000_000 });
+    const sent = record(on);
+    planTools(on);
+    await $.tool.call({ tool: "TaskCreate", subject: "a", description: "" });
+    await settled(sent, 1);
+    await $.tool.call({ tool: "TaskCreate", subject: "b", description: "" });
+    await $.tool.call({ tool: "TaskCreate", subject: "c", description: "" });
+    await clock.advance(9_999);
+    // A non-event cannot be polled for: wait as long as a send takes to land above.
+    await settled(sent, 2);
+    expect(sent).toHaveLength(1);
+    await clock.advance(1);
+    await settled(sent, 2);
+    // Neither frame carries a state: a repeated idle would read as a second turn end.
+    expect(sent.map((s) => s.report)).toEqual([{}, {}]);
+    expect(digests(sent)).toEqual([
+      { plan: { steps: [{ text: "a", status: "pending" }] } },
+      {
+        plan: {
+          steps: [
+            { text: "a", status: "pending" },
+            { text: "b", status: "pending" },
+            { text: "c", status: "pending" },
+          ],
+        },
+      },
+    ]);
+    // Unchanged since: the next interval sends nothing.
+    await clock.advance(20_000);
+    // A non-event cannot be polled for: wait as long as a send takes to land above.
+    await settled(sent, 3);
+    expect(sent).toHaveLength(2);
+  });
+
+  test("the last tool is named by its summary, never its input, with how it ended", async ($, on) => {
+    const clock = mock.clock(on, { now: 1_000_000 });
+    const sent = record(on);
+    planTools(on, { fails: "Read", denies: "Write" });
+    /** One call, then the interval: its running reading went out at once or trails, and its end trails. */
+    const call = async (input: Parameters<typeof $.tool.call>[0], count: number): Promise<unknown> => {
+      await $.tool.call(input);
+      await clock.advance(10_000);
+      await settled(sent, count);
+      return digests(sent).at(-1);
+    };
+    expect(
+      await call({ tool: "Bash", command: "curl -H 'Authorization: token hunter2' x", description: "Fetch it" }, 2),
+    ).toEqual({ tool: { name: "Bash", class: "shell", summary: "Fetch it", status: "ok" } });
+    expect(digests(sent)[0]).toEqual({
+      tool: { name: "Bash", class: "shell", summary: "Fetch it", status: "running" },
+    });
+    expect(await call({ tool: "Bash", command: "TOKEN=hunter2 gh pr checks 12" }, 3)).toEqual({
+      tool: { name: "Bash", class: "shell", summary: "gh pr checks", status: "ok" },
+    });
+    expect(await call({ tool: "Read", file_path: "/repo/src/a.ts" }, 4)).toEqual({
+      tool: { name: "Read", class: "read", summary: "src/a.ts", status: "error" },
+    });
+    expect(await call({ tool: "Write", file_path: "/etc/x", content: "hunter2" }, 5)).toEqual({
+      tool: { name: "Write", class: "edit", summary: "/etc/x", status: "denied" },
+    });
+    expect(JSON.stringify(sent)).not.toContain("hunter2");
+  });
+
+  test("a plan tool is never the last tool, and a subagent's TodoWrite is not the session's plan", async ($, on) => {
+    mock.clock(on, { now: 1_000_000 });
+    const sent = record(on);
+    planTools(on);
+    // A subagent's TaskCreate writes the session's one task list.
+    await $.tool.call({ tool: "TaskCreate", subject: "from a subagent", description: "", agentId: "a1" });
+    await settled(sent, 1);
+    await $.tool.call({
+      tool: "TodoWrite",
+      todos: [{ content: "its own list", status: "in_progress", activeForm: "x" }],
+      agentId: "a1",
+    });
+    await $.turn.start({ ...turn, text: "hi" });
+    await settled(sent, 2);
+    expect(sent.map((s) => s.report)).toEqual([{}, { state: "busy" }]);
+    expect(digests(sent)).toEqual([{ plan: { steps: [{ text: "from a subagent", status: "pending" }] } }]);
+  });
+
+  test("TaskList and the main loop's TodoWrite replace the plan; a failed call leaves it", async ($, on) => {
+    const clock = mock.clock(on, { now: 1_000_000 });
+    const sent = record(on);
+    planTools(on, { fails: "TaskUpdate" });
+    await $.tool.call({
+      tool: "TodoWrite",
+      todos: [
+        { content: "one", status: "completed", activeForm: "x" },
+        { content: "two", status: "in_progress", activeForm: "x" },
+      ],
+    });
+    await settled(sent, 1);
+    await $.tool.call({ tool: "TaskUpdate", taskId: "todo-0", status: "pending" });
+    await clock.advance(10_000);
+    // A non-event cannot be polled for: wait as long as a send takes to land above.
+    await settled(sent, 2);
+    expect(sent).toHaveLength(1);
+    expect(digests(sent)).toEqual([
+      {
+        plan: {
+          steps: [
+            { text: "one", status: "done" },
+            { text: "two", status: "active" },
+          ],
+        },
+      },
+    ]);
+    // TaskList is the session's whole task list: what TodoWrite left there is gone.
+    await $.tool.call({ tool: "TaskCreate", subject: "three", description: "" });
+    await $.tool.call({ tool: "TaskList" });
+    await clock.advance(10_000);
+    await settled(sent, 3);
+    expect(digests(sent).at(-1)).toEqual({ plan: { steps: [{ text: "three", status: "pending" }] } });
+  });
+
+  test("past the cap, done steps go first, counted in more, as the daemon cuts them", async ($, on) => {
+    mock.clock(on, { now: 1_000_000 });
+    const sent = record(on);
+    planTools(on);
+    const todos = Array.from({ length: 30 }, (_, i) => ({
+      content: `step ${i}`,
+      status: i < 10 ? ("completed" as const) : ("pending" as const),
+      activeForm: "x",
+    }));
+    await $.tool.call({ tool: "TodoWrite", todos });
+    await settled(sent, 1);
+    const digest = JSON.stringify(digests(sent)[0]);
+    expect(digests(sent)[0]).toMatchObject({ plan: { more: 6 } });
+    expect(digest).not.toContain('"step 5"');
+    expect(digest).toContain('"step 6"');
+    expect(digest).toContain('"step 29"');
+  });
+
+  test("ended carries no digest and nothing follows it; a /clear empties the plan", async ($, on) => {
+    const clock = mock.clock(on, { now: 1_000_000 });
+    const sent = record(on);
+    planTools(on);
+    await $.tool.call({ tool: "TaskCreate", subject: "a", description: "" });
+    await settled(sent, 1);
+    await end($, "clear");
+    await clock.advance(10_000);
+    await settled(sent, 2);
+    expect(digests(sent).at(-1)).toEqual({ plan: { steps: [] } });
+    // Inside the interval: this one would trail, and `ended` cancels it.
+    await $.tool.call({ tool: "TaskCreate", subject: "b", description: "" });
+    await end($, "prompt_input_exit");
+    await settled(sent, 3);
+    await clock.advance(10_000);
+    // A non-event cannot be polled for: wait as long as a send takes to land above.
+    await settled(sent, 4);
+    expect(sent.map((s) => s.report)).toEqual([{}, {}, { state: "ended" }]);
+    expect(sent.at(-1)?.digest).toBeUndefined();
   });
 });

@@ -8,6 +8,7 @@ import { openSubscriptions } from "../src/adapter-subscriptions.ts";
 import { createConversations, SETTLE_MS, type Conversations } from "../src/conversations.ts";
 import type { Exclave } from "../src/exclaves.ts";
 import { createHandler, type HandlerContext } from "../src/handlers.ts";
+import { createSessionDigests } from "../src/session-digest.ts";
 import { SESSION_EVENT_KIND, SESSION_EVENT_VERSION } from "../src/session-event-frame.ts";
 import { createSessionEvents, EndedTasks, listPanePids, type SessionEvents } from "../src/session-events.ts";
 import { tmuxOk } from "../src/tmux.ts";
@@ -560,5 +561,110 @@ describe("the owner's label (session-tag)", () => {
     // The idle pane's own read verifies it again, with no report.
     await restarted.table.sweep();
     expect(restarted.table.tagsFor(p)?.["owner.label"]?.value).toBe("kept across");
+  });
+});
+
+describe("the session digest", () => {
+  const plan = {
+    steps: [
+      { text: "Read the spec", status: "done" },
+      { text: "Write the parser", status: "active" },
+    ],
+  };
+  const tool = { name: "Bash", class: "shell", summary: "Run the tests", status: "running" };
+
+  /** A handler over this table, with a git that fails: the digest outside a scanned repo never runs one. */
+  function digestCtx(sessions: readonly SessionEntry[]): HandlerContext {
+    const backend: SessionBackend = {
+      spawn: () => Promise.reject(new Error("not in this suite")),
+      sessions: () => Promise.resolve(sessions),
+      doctor: () => Promise.resolve([]),
+    };
+    return {
+      backend,
+      getRepos: () => [],
+      rescan: () => Promise.resolve([]),
+      auditSink: () => {},
+      tasks: new EndedTasks(),
+      conversations: table,
+      sessionDigest: createSessionDigests({
+        sessions: () => backend.sessions([]),
+        repos: () => [],
+        digest: table.digest,
+        background: events.background,
+        stackedOn: () => undefined,
+        git: () => Promise.reject(new Error("no git outside a repo")),
+      }).read,
+    };
+  }
+  const ask = async (
+    ctx: HandlerContext,
+    op: "sessions" | "session-digest",
+    payload: object,
+    from: string,
+  ): Promise<unknown> => {
+    const request: Plain = { id: crypto.randomUUID(), ts: Date.now(), op, payload };
+    return (await createHandler(ctx)(request, from))?.payload;
+  };
+  const planOf = async (ctx: HandlerContext, p: string, from: string): Promise<unknown> => {
+    const payload = await ask(ctx, "sessions", {}, from);
+    const sessions = isRecord(payload) ? payload["sessions"] : undefined;
+    if (!Array.isArray(sessions)) throw new Error("no sessions in the reply");
+    return sessions.filter(isRecord).find((entry) => entry["id"] === p)?.["plan"];
+  };
+
+  test("a digest-only frame is held: its counts ride an app's sessions, its text the app's session-digest alone", async () => {
+    const { pane: p, pid } = await claudePane();
+    const ctx = digestCtx([{ id: p, window: "w", repo: null, path: base }]);
+    await report(pid, claim(id(40)));
+    await report(pid, { digest: { plan, tool } });
+    await pollUntil(() => (table.digest(p)?.tool ?? null) !== null, "the digest retained");
+    expect(table.process(p)?.plan).toEqual([1, 2]);
+    expect(table.process(p)?.state).toBe("busy");
+
+    expect(await planOf(ctx, p, "app")).toEqual([1, 2]);
+    expect(await planOf(ctx, p, SCHEDULER_ID)).toBeUndefined();
+
+    const reply = await ask(ctx, "session-digest", { pane: p }, "app");
+    expect(reply).toMatchObject({ ok: true, digest: { agent: "claude", plan, tool } });
+    // Outside a scanned repo git never runs, so the reply carries no stat.
+    expect(isRecord(reply) && isRecord(reply["digest"]) && "git" in reply["digest"]).toBe(false);
+    expect(await ask(ctx, "session-digest", { pane: p }, SCHEDULER_ID)).toMatchObject({ ok: false, code: "refused" });
+    expect(await ask(ctx, "session-digest", { pane: "%999999" }, "app")).toMatchObject({
+      ok: false,
+      code: "not_found",
+    });
+
+    // The next frame replaces each part it carries and keeps the other; an empty plan clears it.
+    await report(pid, { digest: { plan, tool: { ...tool, status: "ok" } } });
+    await pollUntil(() => table.digest(p)?.tool?.status === "ok", "the tool replaced");
+    await report(pid, { digest: { plan: { steps: [] } } });
+    await pollUntil(() => table.digest(p)?.plan === null, "the plan cleared");
+    expect(table.process(p)?.plan).toBeNull();
+    expect(table.digest(p)?.tool?.status).toBe("ok");
+    expect(await planOf(ctx, p, "app")).toBeUndefined();
+
+    // Ended, the process and its digest are gone.
+    await report(pid, { state: "ended" });
+    await pollUntil(() => table.digest(p) === null, "the digest dropped at ended");
+    expect(await ask(ctx, "session-digest", { pane: p }, "app")).toMatchObject({ ok: false, code: "not_found" });
+  });
+
+  test("a digest bound through the frame's pane is dropped, and a pane that never reported has none", async () => {
+    const fallback = boot({ hostNamesPeers: false });
+    const { pane: p } = await claudePane();
+    expect(await report(null, { ...claim(id(41)), pane: p, digest: { plan, tool } }, fallback.events)).toEqual({
+      ok: true,
+    });
+    await pollUntil(() => sessionOf(p, fallback.table) !== null, "the fallback claim");
+    expect(fallback.table.digest(p)).toMatchObject({ plan: null, tool: null });
+    expect(fallback.table.process(p)?.plan).toBeNull();
+
+    const quiet = await claudePane();
+    const ctx = digestCtx([{ id: quiet.pane, window: "q", repo: null, path: base }]);
+    expect(await ask(ctx, "session-digest", { pane: quiet.pane }, "app")).toMatchObject({
+      ok: false,
+      code: "not_found",
+    });
   });
 });

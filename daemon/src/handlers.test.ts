@@ -2179,3 +2179,39 @@ describe("a task's spawn and the ref it carries", () => {
     expect(tasks.ref(TASK)).toEqual({ ref: "linear:ENG-1" });
   });
 });
+
+describe("the session-digest op", () => {
+  const PANE = { pane: "%3" };
+  const ask = (payload: unknown = PANE): Plain => request("session-digest", payload);
+  const digest = {
+    at: 1,
+    agent: "claude",
+    plan: { steps: [{ text: "secret plan step", status: "active" }], at: 1 },
+  } as const;
+
+  test("only an app on the relay leg reads it; a malformed pane, no source and a throw answer their codes", async () => {
+    const reads: string[] = [];
+    const sessionDigest = (pane: string) => {
+      reads.push(pane);
+      return Promise.resolve({ ok: true as const, digest });
+    };
+    const handle = createHandler({ ...ctx, sessionDigest });
+    expect((await handle(ask(), APP_ID))?.payload).toEqual({ ok: true, digest });
+    for (const from of [SCHEDULER_ID, undefined]) {
+      expect((await handle(ask(), from))?.payload).toMatchObject({ ok: false, code: "refused" });
+    }
+    const local = createHandler({ ...ctx, sessionDigest }, "local");
+    expect((await local(ask(), APP_ID))?.payload).toMatchObject({ ok: false, code: "refused" });
+    for (const bad of [{}, { pane: "3" }, { pane: "%3", extra: 1 }, "nope"]) {
+      expect((await handle(ask(bad), APP_ID))?.payload).toMatchObject({ ok: false, code: "invalid_request" });
+    }
+    expect(reads).toEqual(["%3"]);
+    expect((await createHandler(ctx)(ask(), APP_ID))?.payload).toMatchObject({ ok: false, code: "unsupported" });
+    const broken = createHandler({ ...ctx, sessionDigest: () => Promise.reject(new Error("tmux gone")) });
+    expect((await broken(ask(), APP_ID))?.payload).toMatchObject({ ok: false, code: "internal_error" });
+    // Session text never reaches a log: the request line names the op alone.
+    expect(logged()).toContain('op="session-digest"');
+    expect(logged()).not.toContain("secret plan step");
+    expect(logged()).not.toContain("%3");
+  });
+});

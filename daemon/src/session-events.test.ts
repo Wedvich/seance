@@ -47,6 +47,33 @@ describe("parseSessionEventFrame", () => {
     expect(parseSessionEventFrame({ v: 2, kind: "session-event", state: "busy" })).toBeNull();
   });
 
+  test("`digest` keeps each part its parser passes, may ride alone, and a malformed one drops the field, never the frame", () => {
+    const plan = { steps: [{ text: "Write it", status: "active" }] } as const;
+    const tool = { name: "Bash", class: "shell", summary: "Run the tests", status: "ok" } as const;
+    expect(parseSessionEventFrame(frame({ digest: { plan, tool }, pane: "%1" }))).toEqual({
+      v: 1,
+      kind: "session-event",
+      pane: "%1",
+      digest: { plan, tool },
+    });
+    expect(parseSessionEventFrame(frame({ digest: { plan, tool: { ...tool, class: "rocket" } } }))).toEqual({
+      v: 1,
+      kind: "session-event",
+      digest: { plan },
+    });
+    expect(parseSessionEventFrame(frame({ digest: { plan: { steps: [] } } }))).toEqual({
+      v: 1,
+      kind: "session-event",
+      digest: { plan: { steps: [] } },
+    });
+    expect(parseSessionEventFrame(frame({ digest: "junk" }))).toBeNull();
+    expect(parseSessionEventFrame(frame({ state: "busy", digest: { tool: { name: "Bash" } } }))).toEqual({
+      v: 1,
+      kind: "session-event",
+      state: "busy",
+    });
+  });
+
   test("an older mod's rate-limit report is read as bare activity, its numbers never kept", () => {
     const legacy = frame({ rateLimits: [{ kind: "five_hour", percentUsed: 50 }], pane: "%1" });
     expect(parseSessionEventFrame(legacy)).toEqual({ v: 1, kind: "session-event", pane: "%1" });

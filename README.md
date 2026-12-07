@@ -436,6 +436,11 @@ running when it ended. That last one lets the Work screen say an idle task is "w
 its background work (1 shell)", such as a CI watch, rather than just sitting at its prompt.
 Only séance's own entries are touched, and `seance mod uninstall` removes them.
 
+A session's row in the app can also show its **session digest**: its plan, its last tool and its diff stat. The
+plan comes from Claude Code's plan tools, which an interactive session on a current model has only when its
+settings turn them on. Set it once per config directory, in `settings.json`:
+`"env": { "CLAUDE_CODE_ENABLE_TODO_TOOLS": "1" }`. Without it the digest shows no plan; séance sets nothing.
+
 It also installs **inbox**, which delivers messages other Séance sessions send to
 this one (`send_message`: a note, a question or a request, addressed by task id, or an answer to something this
 session sent) and adds a

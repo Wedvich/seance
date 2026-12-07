@@ -1,6 +1,7 @@
 # The session view — spec
 
-**Status: draft 2026-12-02, nothing built.** This spec covers an on-demand view of one session in the PWA, built on
+**Status: draft 2026-12-02; V1a built 2026-12-07 (the session digest's daemon side, DESIGN.md "Session events",
+"The session digest"); V1b, V1c and V2 not built.** This spec covers an on-demand view of one session in the PWA, built on
 docs/session-events.md's event model. The target is the full view. The progress digest is its first step (v1).
 It follows the owner's steering of 2026-12-02. This file is the working record until the code lands; each part folds into DESIGN.md as it is built.
 
@@ -41,7 +42,8 @@ rendered from events streamed only while it is open.
 `TaskList` and `TaskGet`; `TodoWrite` is legacy. They are enabled when `CLAUDE_CODE_ENABLE_TASKS !== false` and
 any one of these holds: print/SDK mode, a host opt-in, an older model on a fixed list, or
 `CLAUDE_CODE_ENABLE_TODO_TOOLS=1`. **An interactive session on a current model has none.** This session (Opus
-5.5, spawned by Séance) has neither `TaskCreate` nor `TodoWrite`.
+5.5, spawned by Séance) has neither `TaskCreate` nor `TodoWrite`. The owner turns them on for every Claude session
+through Claude settings `env` `CLAUDE_CODE_ENABLE_TODO_TOOLS=1`, outside Séance (open question 1).
 
 ## The target: the full view
 
@@ -120,7 +122,7 @@ or path is ever on `sessions`.
 
 **D2.1 The plan** is docs/session-events.md's `plan` kind. Claude's comes from the mod's `tool.call` on the plan
 tools, Codex's from `turn/plan/updated`. Neither costs an extra process. A Claude session without plan tools
-has no plan, and `self.doing` stands in (open question 1).
+has no plan, and `self.doing` stands in (open question 1, decided: the owner sets the env, Séance nothing).
 
 **D2.2 The last tool's summary** never carries a raw input:
 
@@ -147,7 +149,7 @@ worktree's config and `.gitattributes` are session-writable and a driver is a co
 - `diff --shortstat HEAD`.
 
 Each run has a 5 s timeout, and a failure omits `git`. The base is the launch's base from the ledger (for a
-stacked task, the parent's branch), else `origin/<default>`. An untasked session uses `origin/HEAD`. The reply
+stacked task, the start commit the ledger noted, `stackedOn`, on the parent's branch), else `origin/<default>`. An untasked session uses `origin/HEAD`. The reply
 carries numbers only. The branch-state pass is untouched.
 
 **D2.4 Background** is the daemon's held `Stop` note, copied into the reply.
@@ -288,16 +290,15 @@ New ops are a threat-model change. They are recorded in DESIGN.md, Threat model,
 
 ## Build plan
 
-1. **V1a, daemon** (`sessionDigest`, with docs/session-events.md E1 to E3): ingest and retention, the
+1. **V1a, daemon** (built 2026-12-07 with E1 and E2; E3 stays open) (`sessionDigest`): ingest and retention, the
    `session-digest` op, the git read, `SessionEntry.plan`, and the DESIGN.md and rules text.
 2. **V1b, accounts** (`sessionAccount`): `SessionEntry.exclave`, the cards' agent and account, the link labels
    and the per-device setting.
 3. **V1c, PWA**: the Progress block in the row details (`<details>`, beside `session-tags` in
    `pwa/src/components/work.tsx`), and the `n/m` count.
-4. **V1d** (if open question 1 is yes): `CLAUDE_CODE_ENABLE_TODO_TOOLS=1` in tasked spawns' environment.
-5. **V2a, daemon** (`sessionView`, with E4 and E5): the leases and the stream.
-6. **V2b, PWA**: the panel, the timeline and the composer slot.
-7. **V3** (if open question 5 says so) (`sessionBackfill`).
+4. **V2a, daemon** (`sessionView`, with E4 and E5): the leases and the stream.
+5. **V2b, PWA**: the panel, the timeline and the composer slot.
+6. **V3** (if open question 5 says so) (`sessionBackfill`).
 
 ## Seams
 
@@ -311,14 +312,16 @@ New ops are a threat-model change. They are recorded in DESIGN.md, Threat model,
 ## Open questions
 
 1. **Turn Claude's plan tools on for tasked spawns** (`CLAUDE_CODE_ENABLE_TODO_TOOLS=1`)? Without it, the plan is
-   empty for nearly every Claude row. _Recommendation: yes, tasked spawns only, measured a week later._
+   empty for nearly every Claude row. _Decided 2026-12-07 by the owner:_ on for every Claude session through Claude settings `env`,
+   set outside Séance. V1d is dropped: Séance sets nothing, and README's setup says the digest shows no plan without
+   it. This also settles docs/session-events.md open question 1._
 2. **Keep the last tool, and summarise Bash by its `description` first?** docs/doing.md rejected tool-derived status
    for `doing`. The digest never shows as `doing`, and a raw input never leaves the process tree.
-   _Recommendation: keep it, with `description` first and the grammar as the fallback._
+   _Decided 2026-12-07 by the owner:_ keep it, with `description` first and the grammar as the fallback._
 3. **Show tool output in v2?** _Recommendation: no. Output is where secrets and bulk live, and it
    is claude.ai/code's job._
-4. **The custodian or peer sessions** (docs/doing.md §2): should they get plan counts? _Recommendation: not in v1.
-   Numbers only if ever._
+4. **The custodian or peer sessions** (docs/doing.md §2): should they get plan counts? _Decided 2026-12-07 by the owner:_ not in
+   v1. MCP's `get_sessions` strips `plan`._
 5. **v3 backfill.** Should opening the view backfill from the agent's own local history? For Codex that is
    `thread/turns/list` on the held connection, a documented call. For Claude it is the transcript JSONL, an
    undocumented format. Neither keeps a copy. _Recommendation: Codex yes, behind `sessionBackfill`. Claude no,
@@ -327,5 +330,6 @@ New ops are a threat-model change. They are recorded in DESIGN.md, Threat model,
    cannot be read from the app, and it is per-device by nature._
 7. **Lease length and caps** (60 s; 4 per pane; 16 per daemon; 32 KiB per batch, 2 batches a second).
    _Recommendation: as written, measured on the WSL machine with three viewers._
-8. **The name "digest"**, which also means a hash in code. _Recommendation: keep it for v1's op and reading only.
-   "Progress" is taken._
+8. **The name "digest"**, which also means a hash in code. _Decided 2026-12-07 by the owner:_ "session digest": `SessionDigest`,
+   op `session-digest`, `CAPABILITIES.sessionDigest`. New code never uses a bare `digest` for it; TAXONOMY.md has
+   the term._

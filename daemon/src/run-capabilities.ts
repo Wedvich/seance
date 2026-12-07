@@ -203,11 +203,19 @@ export interface Started {
   readonly custodianHost?: () => CustodianHost;
   /** Session identity and tags, once session events run: an app's `sessions` and `session-tag` read it late (`run.ts`). */
   readonly conversations?: SessionTagsSource & Pick<Conversations, "label">;
+  /** What the owner's `session-digest` reads once session events run (`run.ts`, late): text, for that op alone. */
+  readonly sessionDigest?: SessionDigestSource;
   /** Run once the local op socket is up (`run.ts`): what must not start before a session's `seance` can reach it. */
   readonly afterLocal?: () => void;
 }
 
 export type CustodianHost = "starting" | "failed" | "ready";
+
+/** The session digest's held parts: the process entry's readings and the held `Stop` note's background counts. */
+export interface SessionDigestSource {
+  readonly digest: Conversations["digest"];
+  readonly background: SessionEvents["background"];
+}
 
 /** One optional subsystem `startDaemon` wires once the relay client exists. */
 export type DaemonCapability = (ctx: WiringCtx) => Started;
@@ -491,6 +499,7 @@ const sessionEvents: DaemonCapability = (ctx) => {
     messages,
     watches,
     conversations,
+    sessionDigest: { digest: conversations.digest, background: events.background },
     ...(drainAsk === undefined ? {} : { drainAsk }),
   };
 };
@@ -1137,6 +1146,7 @@ export interface StartedCapabilities {
   readonly custodianPoke?: () => void;
   readonly custodianHost?: () => CustodianHost;
   readonly conversations?: Started["conversations"];
+  readonly sessionDigest?: Started["sessionDigest"];
   readonly local: LocalSurfaces;
   /** Every capability's `afterLocal`, in start order. */
   readonly afterLocal: () => void;
@@ -1164,6 +1174,7 @@ export function startEach<C>(ctx: C, capabilities: readonly ((ctx: C) => Started
     let custodianPoke: Started["custodianPoke"];
     let custodianHost: Started["custodianHost"];
     let conversations: Started["conversations"];
+    let sessionDigest: Started["sessionDigest"];
     for (const capability of capabilities) {
       const entry = capability(ctx);
       started.push(entry);
@@ -1177,6 +1188,7 @@ export function startEach<C>(ctx: C, capabilities: readonly ((ctx: C) => Started
       custodianPoke ??= entry.custodianPoke;
       custodianHost ??= entry.custodianHost;
       conversations ??= entry.conversations;
+      sessionDigest ??= entry.sessionDigest;
     }
     const afterLocal = (): void => {
       for (const entry of started) entry.afterLocal?.();
@@ -1194,6 +1206,7 @@ export function startEach<C>(ctx: C, capabilities: readonly ((ctx: C) => Started
       ...(custodianPoke === undefined ? {} : { custodianPoke }),
       ...(custodianHost === undefined ? {} : { custodianHost }),
       ...(conversations === undefined ? {} : { conversations }),
+      ...(sessionDigest === undefined ? {} : { sessionDigest }),
     };
   } catch (err) {
     // Already-started ones hold timers and sockets nothing else will stop.

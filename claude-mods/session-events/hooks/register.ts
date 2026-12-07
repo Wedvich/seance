@@ -1,4 +1,15 @@
-import type { EngineInterface, Register } from "claude-code";
+import type { EngineInterface, Register, Timer } from "claude-code";
+import {
+  DIGEST_MIN_INTERVAL_MS,
+  fitBytes,
+  fitPlan,
+  PLAN_STEP_BYTES,
+  PLAN_STEPS_MAX,
+  TOOL_NAME_BYTES,
+  toolClassOf,
+  toolSummary,
+} from "./tool-summary";
+import type { PlanStepStatus, ToolClass, ToolStatus } from "./tool-summary";
 
 /**
  * Tells the local seanced what this session is doing, for séance's scheduler
@@ -59,6 +70,14 @@ import type { EngineInterface, Register } from "claude-code";
  * hand-off's or pass's close, the drain ask) still sees one; the session reads
  * busy, as it was, until then, and a turn begun meanwhile drops the verdict.
  *
+ * The session digest (docs/session-events.md, level 1; docs/session-view.md D2): the plan the session keeps
+ * through its plan tools (`TaskCreate`/`TaskUpdate`/`TaskList` from any loop, since a subagent writes the
+ * session's one task list; `TodoWrite` from the main loop) and its last other tool call, named by `toolSummary`
+ * (never a raw input). A report carries `digest`, the whole snapshot, when it changed since the last one sent:
+ * free on a state report due anyway, else on a frame of its own with no state (a repeated idle would read as a
+ * second turn end), at most once per `DIGEST_MIN_INTERVAL_MS` on `$.clock`, with one trailing send for the newest.
+ * Display-only: the daemon binds and decides nothing by it.
+ *
  * Fire-and-forget throughout: no hook waits on the daemon, and a missing
  * `bun`, a stopped daemon or a slow one costs the session nothing.
  */
@@ -76,6 +95,26 @@ interface Report {
   readonly reason?: "question" | "permission";
   /** Only beside `reason: "permission"`: the one open prompt's tool. */
   readonly tool?: string;
+  /** The session digest's whole snapshot, newest wins; with no state, a digest-only frame. */
+  readonly digest?: Digest;
+}
+
+interface Step {
+  readonly text: string;
+  readonly status: PlanStepStatus;
+}
+
+/** The last tool call that was not a plan tool's, named as docs/session-view.md D2.2 says. */
+interface ToolReading {
+  readonly name: string;
+  readonly class: ToolClass;
+  readonly summary?: string;
+  readonly status: ToolStatus;
+}
+
+interface Digest {
+  readonly plan?: { readonly steps: readonly Step[]; readonly more?: number };
+  readonly tool?: ToolReading;
 }
 
 /** Who is reporting, as this process sees it at the report: claims the daemon verifies, never trusts (DESIGN.md, "Session identity"). */
@@ -199,6 +238,7 @@ function merge(older: Report | null, newer: Report): Report {
   const asks = newer.state === undefined ? older?.asks : newer.asks;
   const reason = newer.state === undefined ? older?.reason : newer.reason;
   const tool = newer.state === undefined ? older?.tool : newer.tool;
+  const digest = newer.digest ?? older?.digest;
   return {
     ...(state === undefined ? {} : { state }),
     ...(prUrl === undefined ? {} : { prUrl }),
@@ -206,6 +246,7 @@ function merge(older: Report | null, newer: Report): Report {
     ...(asks === true ? { asks } : {}),
     ...(reason === undefined ? {} : { reason }),
     ...(tool === undefined ? {} : { tool }),
+    ...(digest === undefined ? {} : { digest }),
   };
 }
 
@@ -252,6 +293,20 @@ interface Tracker {
   bridge: string | undefined;
   /** `bridge` when the last report went out: one that changed since is news even in an unchanged state. */
   lastBridge: string | undefined;
+  /** The plan by task id, in the order the session made it; null until a plan tool ran. */
+  plan: Map<string, Step> | null;
+  /** The last tool call that was not a plan tool's. */
+  tool: ToolReading | undefined;
+  /** Bumped at each such call's start: only the newest call may settle `tool`, so a parallel one's end can't hide it. */
+  toolCalls: number;
+  /** The digest last handed to `send`, as JSON: an equal one is not news. */
+  lastDigest: string;
+  /** `$.clock` time of the last digest-only frame. */
+  lastDigestAt: number | undefined;
+  /** The trailing digest-only send, due once the interval has passed. */
+  trailing: Timer | undefined;
+  /** `ended` went out: nothing may follow it. */
+  over: boolean;
 }
 
 function newTracker(): Tracker {
@@ -274,6 +329,13 @@ function newTracker(): Tracker {
     anonymous: 0,
     bridge: undefined,
     lastBridge: undefined,
+    plan: null,
+    tool: undefined,
+    toolCalls: 0,
+    lastDigest: "{}",
+    lastDigestAt: undefined,
+    trailing: undefined,
+    over: false,
   };
 }
 
@@ -298,8 +360,12 @@ function send($: EngineInterface, t: Tracker, body: Report): void {
   if (body.state === "ended") {
     // Terminal, so it skips the queue: it must not wait out a wedged daemon's
     // timeouts, and whatever was pending is stale. A pending prUrl rides along.
-    const last = merge(t.pending, body);
+    // The daemon drops the process entry, digest and all, at `ended`.
+    const { digest: _stale, ...last } = merge(t.pending, body);
     t.pending = null;
+    t.over = true;
+    t.trailing?.cancel();
+    t.trailing = undefined;
     report($, last).catch(() => {
       // As above: nothing for the session to do about it.
     });
@@ -311,6 +377,143 @@ function send($: EngineInterface, t: Tracker, body: Report): void {
       // report() already swallows; this only keeps a bug here from going unhandled.
     });
   }
+}
+
+/** The plan as a frame holds it: within `PLAN_STEPS_MAX`, what was cut counted in `more`, as the daemon cuts it. */
+function planOf(plan: ReadonlyMap<string, Step>): NonNullable<Digest["plan"]> {
+  const all = [...plan.values()];
+  const steps = fitPlan(all, PLAN_STEPS_MAX);
+  const more = all.length - steps.length;
+  return { steps, ...(more > 0 ? { more } : {}) };
+}
+
+function digestOf(t: Tracker): Digest {
+  return {
+    ...(t.plan === null ? {} : { plan: planOf(t.plan) }),
+    ...(t.tool === undefined ? {} : { tool: t.tool }),
+  };
+}
+
+/** The digest when it changed since the last one handed to `send`, which this counts as sent; else undefined. */
+function freshDigest(t: Tracker): Digest | undefined {
+  const digest = digestOf(t);
+  const key = JSON.stringify(digest);
+  if (key === t.lastDigest) return undefined;
+  t.lastDigest = key;
+  return digest;
+}
+
+/**
+ * Sends a changed digest on a frame of its own, at most once per `DIGEST_MIN_INTERVAL_MS`: inside the interval it
+ * arms one trailing send, which sends the digest as it is then (or nothing, when a state report carried it first).
+ * The frame carries no state: the daemon's state handling sees nothing new. A clock that cannot be read sends
+ * nothing; the digest waits for the next state report.
+ */
+async function noteDigest($: EngineInterface, t: Tracker): Promise<void> {
+  if (t.over || t.trailing !== undefined || JSON.stringify(digestOf(t)) === t.lastDigest) return;
+  const now = await $.clock.now();
+  if (t.over || t.trailing !== undefined) return;
+  const wait = t.lastDigestAt === undefined ? 0 : t.lastDigestAt + DIGEST_MIN_INTERVAL_MS - now;
+  if (wait > 0) {
+    t.trailing = $.clock.after(wait, () => {
+      t.trailing = undefined;
+      noteDigest($, t).catch(() => {
+        // As below: the next state report carries it.
+      });
+    });
+    return;
+  }
+  const digest = freshDigest(t);
+  if (digest === undefined) return;
+  t.lastDigestAt = now;
+  send($, t, { digest });
+}
+
+/** `noteDigest`, unawaited as every report is. */
+function digestChanged($: EngineInterface, t: Tracker): void {
+  noteDigest($, t).catch(() => {
+    // The clock unreadable or the timer refused: the next state report carries the digest.
+  });
+}
+
+const PLAN_TOOLS: ReadonlySet<string> = new Set(["TaskCreate", "TaskUpdate", "TaskList", "TodoWrite"]);
+
+/** A plan tool's status as the digest's; `deleted` and anything unknown are null. */
+function stepStatus(status: unknown): PlanStepStatus | null {
+  if (status === "pending") return "pending";
+  if (status === "in_progress") return "active";
+  if (status === "completed") return "done";
+  return null;
+}
+
+/** A step's text on one line within its cap; the daemon scrubs it again (`displayLine`). */
+function stepText(text: unknown): string | null {
+  if (typeof text !== "string") return null;
+  const flat = text.replaceAll(/\s+/gu, " ").trim();
+  return flat === "" ? null : fitBytes(flat, PLAN_STEP_BYTES);
+}
+
+function field(value: unknown, key: string): unknown {
+  return typeof value === "object" && value !== null && Object.hasOwn(value, key) ? Reflect.get(value, key) : undefined;
+}
+
+/**
+ * Applies a plan tool call that succeeded to the plan (shapes as of Claude Code 2.1.337, docs/session-events.md E2):
+ * `TaskCreate` adds its result's task; `TaskUpdate` moves or renames one, or drops it at `deleted`; `TaskList` and
+ * `TodoWrite` replace the whole list. Whether anything changed; a shape it does not know changes nothing.
+ */
+function applyPlanTool(t: Tracker, tool: string, input: unknown, result: unknown): boolean {
+  if (tool === "TaskList" || tool === "TodoWrite") {
+    const list = tool === "TaskList" ? field(result, "tasks") : field(result, "newTodos");
+    if (!Array.isArray(list)) return false;
+    const plan = new Map<string, Step>();
+    list.forEach((item: unknown, i) => {
+      const text = stepText(field(item, tool === "TaskList" ? "subject" : "content"));
+      const status = stepStatus(field(item, "status"));
+      const id = tool === "TaskList" ? field(item, "id") : `todo-${i}`;
+      if (text !== null && status !== null && typeof id === "string") plan.set(id, { text, status });
+    });
+    t.plan = plan;
+    return true;
+  }
+  if (tool === "TaskCreate") {
+    const task = field(result, "task");
+    const id = field(task, "id");
+    const text = stepText(field(task, "subject") ?? field(input, "subject"));
+    if (typeof id !== "string" || text === null) return false;
+    t.plan ??= new Map();
+    t.plan.set(id, { text, status: "pending" });
+    return true;
+  }
+  if (tool !== "TaskUpdate" || field(result, "success") !== true) return false;
+  const id = field(input, "taskId");
+  const step = typeof id === "string" ? t.plan?.get(id) : undefined;
+  if (typeof id !== "string" || t.plan === null || step === undefined) return false;
+  if (field(input, "status") === "deleted") {
+    t.plan.delete(id);
+    return true;
+  }
+  t.plan.set(id, {
+    text: stepText(field(input, "subject")) ?? step.text,
+    status: stepStatus(field(input, "status")) ?? step.status,
+  });
+  return true;
+}
+
+/** The reading of a tool call that is not a plan tool's; `summary` from its input, never the input. */
+function toolReading(
+  tool: string,
+  input: Readonly<Record<string, unknown>>,
+  cwd: string,
+  status: ToolStatus,
+): ToolReading {
+  const summary = toolSummary(tool, input, cwd);
+  return {
+    name: fitBytes(tool, TOOL_NAME_BYTES),
+    class: toolClassOf(tool),
+    ...(summary === undefined ? {} : { summary }),
+    status,
+  };
 }
 
 function current(t: Tracker): State {
@@ -344,12 +547,14 @@ function sendCurrent($: EngineInterface, t: Tracker, prUrl?: string): void {
   t.lastAsks = asks;
   t.lastWait = waitKey;
   t.lastBridge = t.bridge;
+  const digest = freshDigest(t);
   send($, t, {
     state,
     ...(prUrl === undefined ? {} : { prUrl }),
     ...(turnEnded ? { turnEnded } : {}),
     ...(asks ? { asks } : {}),
     ...wait,
+    ...(digest === undefined ? {} : { digest }),
   });
 }
 
@@ -474,6 +679,24 @@ export const register: Register = (on) => {
       .catch(() => {
         // noteBridge already swallows; this only keeps a bug here from going unhandled.
       });
+    // The digest: a plan tool moves the plan once it succeeded, any other call is the last tool. A subagent's
+    // TodoWrite is its own list, not the session's plan.
+    const planTool = PLAN_TOOLS.has(e.tool);
+    const tracksPlan = planTool && (e.tool !== "TodoWrite" || e.agentId === undefined);
+    const call = planTool ? 0 : ++t.toolCalls;
+    const cwd = planTool ? Promise.resolve("") : $.session.cwd().catch(() => "");
+    const reading = (status: ToolStatus): void => {
+      cwd
+        .then((dir) => {
+          if (t.toolCalls !== call) return;
+          t.tool = toolReading(e.tool, e, dir, status);
+          digestChanged($, t);
+        })
+        .catch(() => {
+          // toolReading does not throw; this only keeps a bug here from going unhandled.
+        });
+    };
+    if (!planTool) reading("running");
     /** Closes `id`; a dialog closing or a PR found reports the state the session is in now. */
     const finish = (prUrl?: string): void => {
       const wasOpen = id !== undefined && t.outstanding.delete(id);
@@ -489,6 +712,7 @@ export const register: Register = (on) => {
     const settled = async <R>(run: Promise<R>): Promise<R> =>
       run.catch((err: unknown) => {
         finish();
+        if (!planTool) reading("error");
         throw err;
       });
     // Narrowed before `next`, so it resolves to Bash's own record.
@@ -507,10 +731,19 @@ export const register: Register = (on) => {
         // A result of a shape this mod does not know: no PR to report.
       }
       finish(prUrl);
+      reading(ran.deny !== undefined ? "denied" : ran.isError === true ? "error" : "ok");
       return ran;
     }
     const ran = await settled(next(e));
     finish();
+    if (!planTool) reading(ran.deny !== undefined ? "denied" : ran.isError === true ? "error" : "ok");
+    else if (tracksPlan && ran.deny === undefined && ran.isError !== true) {
+      try {
+        if (applyPlanTool(t, e.tool, e, ran.result)) digestChanged($, t);
+      } catch {
+        // A result of a shape this mod does not know: the plan stays as it was.
+      }
+    }
     return ran;
   }).catch(($, e, next) => next(e));
   // Unawaited like the rest, so it may not outlive a fast exit; the daemon's
@@ -527,6 +760,11 @@ export const register: Register = (on) => {
     }
     if (!CONTINUES.has(e.reason)) {
       send($, t, { state: "ended", ...(t.lastPrUrl === undefined ? {} : { prUrl: t.lastPrUrl }) });
+    } else if (t.plan !== null && t.plan.size > 0) {
+      // The next conversation keeps a task list of its own: an empty plan clears the old one; a `/resume`'s
+      // TaskList brings its own back.
+      t.plan = new Map();
+      digestChanged($, t);
     }
     return next(e);
   }).catch(($, e, next) => next(e));
