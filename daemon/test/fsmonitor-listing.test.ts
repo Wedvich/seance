@@ -30,7 +30,7 @@ describe.skipIf(seams === null || Bun.which("lsof") === null)("fsmonitor listing
       '#!/bin/sh\n[ "$1" = warm ] && exit 0\nexec 4<"$STANDIN_ROOT"\necho ready\nexec >/dev/null\nwhile :; do sleep 1; done\n',
     );
     await chmod(script, 0o755);
-    // macOS scans a never-executed file on first exec, queued machine-wide behind other shards' (CLAUDE.md, Testing): pay it here, outside the test.
+    // macOS scans a never-executed file on first exec, queued machine-wide behind other shards' (.claude/rules/testing.md): pay it here, outside the test.
     await Bun.spawn([script, "warm"], { stdout: "ignore", stderr: "ignore" }).exited;
     const child = Bun.spawn([script, "fsmonitor--daemon", "run", "--detach", "--ipc-threads=8"], {
       env: { ...process.env, STANDIN_ROOT: root },

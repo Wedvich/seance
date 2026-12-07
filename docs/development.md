@@ -265,7 +265,7 @@ claude-mods shards; `tmux` and `git` are.
 
 ## Why the testing rules hold
 
-CLAUDE.md's Testing section states each rule; this is the evidence behind it.
+CLAUDE.md's Testing section and `.claude/rules/testing.md` state each rule; this is the evidence behind it.
 
 - **Sharding, not `--parallel`.** `--parallel` implies `--isolate`, which re-evaluates modules per file:
   neither `globalThis` nor `process.env` carries across files, so no in-process cache (the relay's
@@ -392,7 +392,7 @@ product code touched:
 
 - **A deep scan queue.** macOS scans each never-executed file on its first exec,
   one at a time machine-wide, which a full run's shards queue behind each other
-  (CLAUDE.md, Testing). `bun scripts/scan-flood.ts [workers]` keeps that queue
+  (.claude/rules/testing.md). `bun scripts/scan-flood.ts [workers]` keeps that queue
   deep, so one suite run beside it meets the full run's wait every time: under
   16 workers, `auth-health.test.ts`'s nine scripts written in `beforeAll` timed
   the hook out 10/10. It slows only first execs of new files, never a re-exec or
@@ -487,5 +487,5 @@ and stay local-only.
 stub job reports the required `test (macos-latest)` check without running tests.
 Turning it back on is the revert described in `ci.yml`.
 
-`CLAUDE.md` carries the conventions and the portability scars worth knowing before
-changing test infrastructure; `DESIGN.md` is the decision record for everything else.
+`CLAUDE.md` and `.claude/rules/testing.md` carry the conventions and the portability scars worth
+knowing before changing test infrastructure; `DESIGN.md` is the decision record for everything else.

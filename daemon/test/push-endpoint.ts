@@ -28,7 +28,7 @@ export interface PushEndpoint {
  * A stand-in for a Web Push service (RFC 8030): records what a sender POSTs and
  * answers with a chosen status. It reads nothing — decrypting the payload
  * (RFC 8291) or checking the VAPID header is the test's business, with what
- * `requests()` hands back. Plain http on 127.0.0.1 (CLAUDE.md, Testing), so a
+ * `requests()` hands back. Plain http on 127.0.0.1 (.claude/rules/testing.md), so a
  * sender that only allows https push hosts reaches it through an injected fetch.
  */
 export function startPushEndpoint(): PushEndpoint {

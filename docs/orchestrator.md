@@ -2,7 +2,7 @@
 
 **Status: milestone 1 is built (2026-11-26; DESIGN.md, "Amending a waiting task"). Milestones 2 and 3 are a spec,
 decided by the owner 2026-11-26 (Q5–Q9 and Q11; Q10, the dry run's project, is picked before the run). Milestones 4
-and 5 are a draft, their questions (Q12–Q18) open for milestone 3's evidence.** Drafted 2026-11-13 from the owner's voice memo of 2026-11-12; milestones 1–3 specced 2026-11-26
+and 5 are a draft, not to be built, their questions (Q12–Q18) open for milestone 3's evidence.** Drafted 2026-11-13 from the owner's voice memo of 2026-11-12; milestones 1–3 specced 2026-11-26
 from the owner's brief of that day and settled in an interview the same day. What the owner said and the decided
 questions are the owner's; the rest is the plan built on them. Milestones 1–3 may be built from; milestones 4 and 5
 may not. As a milestone lands, its decisions move into DESIGN.md as "Decided by the owner (date)" and its section here

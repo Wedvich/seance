@@ -1171,7 +1171,7 @@ describe("branch-state emitter: what a steady pass costs", () => {
     await mkdir(shimDir, { recursive: true });
     await writeFile(join(shimDir, "git"), `#!/bin/sh\nprintf '%s\\n' "$*" >> '${calls}'\nexec '${real}' "$@"\n`);
     await chmod(join(shimDir, "git"), 0o755);
-    // First exec outside any timed window (CLAUDE.md, "Testing").
+    // First exec outside any timed window (.claude/rules/testing.md).
     await exec([join(shimDir, "git"), "--version"]);
   });
 
