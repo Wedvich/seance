@@ -36,9 +36,10 @@ threat model are recorded in DESIGN.md (index below); what stays here is the own
   is the card's only sign of a Codex task. A sleeping machine's running task keeps the sentence, which says it slept; the
   verdict and After sheets keep it too (`cardHeadline` vs `taskHeadline`, `pwa/src/decision-view.ts`).
 - **WS10. Every card names its agent and account, and every link its account (2026-12-07, docs/session-view.md D6).**
-  An untasked session's meta line carries its agent's logo and account after its machine and repo: a Codex session
-  the machine's Codex login, any other the exclave its folder lies in (`SessionEntry.exclave`, from a machine
-  advertising `CAPABILITIES.sessionAccount`), said "by folder" ("Thad · seance · Claude One, by folder"). A link
+  An untasked session's meta line carries its agent's logo and account after its machine and repo
+  (`SessionEntry.accountId`, from a machine advertising `CAPABILITIES.sessionAccount`): a Codex session the machine's
+  Codex login, any other the login of the exclave its folder lies in, said "by folder" ("Thad · seance · Claude One,
+  by folder"). A link
   reaches a Claude session only from an app signed into its account, which the PWA cannot see, so the links name it:
   "Open in Claude · Claude One", "Answer in Claude · Claude One". No per-device "signed into" setting (the owner).
 

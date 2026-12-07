@@ -9799,8 +9799,8 @@ session-chosen text. The reader joins, since no single process holds both scopes
 | ------------------------------------------ | ------------------------------------------------------------------------------------ |
 | PWA (Work, task details)                   | a task's label and ref; on the Work screen, each session's joined tags and `live`    |
 | `seance close --wait`, MCP `list_machines` | an untasked stuck pane's window (and MCP: its pane id), never a label or `self.name` |
-| `sessions` op to an app                    | session tags (`SessionEntry.tags`), adapter tags included, `live` and `exclave`      |
-| `sessions` op sealed from the scheduler    | none, and no `live` or `exclave`                                                     |
+| `sessions` op to an app                    | session tags (`SessionEntry.tags`), adapter tags included, `live` and `accountId`    |
+| `sessions` op sealed from the scheduler    | none, and no `live` or `accountId`                                                   |
 | MCP `get_sessions`, `get_queue`            | `AGENT_VISIBLE_TAG_KEYS` only (below)                                                |
 | adapter `Session`                          | session tags but other adapters' `adapter.*`, plus the dispatched ref                |
 | custodian `sessions` verb                  | no tag                                                                               |
@@ -9848,20 +9848,25 @@ wire, beside the tags and from the same table:
   decided on `live` or `sg`; neither reaches a log, an audit line, argv or a web push, and `sg` is a counter, no
   text. No new act, frame or op.
 
-**A session's account: `SessionEntry.exclave`** (built 2026-12-07, docs/session-view.md D6, build step V1b;
+**A session's account: `SessionEntry.accountId`** (built 2026-12-07, docs/session-view.md D6, build step V1b;
 `daemon/src/session-view.ts`). A Work card names the account its session runs under, and an untasked session has no
-placement to name it from, so the daemon names the exclave its pane's path lies in:
+placement to name it from, so the daemon names it:
 
-- **`SessionEntry.exclave`**: `exclaveOf(path)` over the machine's last exclave scan, the rule spawns and the clone
-  scan use (longest named root, else `default`), joined by `appSessionView` beside `tags` and `live`, so `sg` moves
-  with it. On an app's `sessions` only: never a scheduler-sealed reply, and MCP `get_sessions` strips it (no tool
-  needs it). It is by folder, so a hand-started `claude` that set its own `CLAUDE_CONFIG_DIR` is mislabelled; the card
-  says "by folder". _Rejected:_ reading the process's environment (macOS gives no other process's).
-- **`CAPABILITIES.sessionAccount`**: advertised unconditionally, the scan always runs. The PWA reads `exclave` only
-  from a machine advertising it, and only an id that machine's own sealed register blob lists in `exclaves`.
-- **Threat model.** Display-only: a folder-derived label the app already sees for tasks (`Task.assignment.exclave`
-  against the blob). Nothing binds, routes, places or decides on it; it reaches no log, audit line, argv or push, and
-  no session reads it. No new act, frame or op.
+- **`SessionEntry.accountId`** (`sessionAccountOf`): a Codex session's (`agent.kind`) is the machine's Codex login's
+  `AgentLogin.accountId`; any other's the `ExclaveInfo.accountId` of the exclave its pane's path lies in, by
+  `exclaveOf` over the last scan, the rule spawns and the clone scan use (longest named root, else `default`).
+  Absent while that login is signed out. Joined by `appSessionView` beside `tags` and `live`, so `sg` moves with it.
+  On an app's `sessions` only: never a scheduler-sealed reply, and MCP `get_sessions` strips it (no tool needs it). A
+  Claude session's is by folder, so a hand-started `claude` that set its own `CLAUDE_CONFIG_DIR` is mislabelled; the
+  card says "by folder". _Rejected:_ reading the process's environment (macOS gives no other process's); sending the
+  exclave and resolving it in the PWA, as a task's placement does (a card shows an account, and the daemon already
+  holds both the folder rule and the logins, Codex's included).
+- **`CAPABILITIES.sessionAccount`**: advertised unconditionally, the scan always runs. The PWA reads `accountId` only
+  from a machine advertising it, and only an id that machine's own sealed register blob lists (an exclave's or a
+  login's).
+- **Threat model.** Display-only: an account id the app already sees in every machine's blob. Nothing binds, routes,
+  places or decides on it; it reaches no log, audit line, argv or push, and no session reads it. No new act, frame or
+  op.
 
 **Another agent's context: by writer, not by reader, and narrow.** `AGENT_VISIBLE_TAG_KEYS` is `agent.kind`,
 `creator.ref` and `owner.label`. Not `creator.ref-url` or an opaque `creator.*` key (when a session enqueued, those are
@@ -12395,10 +12400,10 @@ as the default.
   or push, and Close is the existing owner despawn: no new act. No push alert for an untasked session waiting on you
   (WS5), and `live` stays off MCP (WS6). What follows describes the task rows.
 - **Account and agent on every card, account-aware links** (2026-12-07, docs/session-view.md D6). A session row's
-  meta line names its agent's logo and account after its machine and repo: a Codex session (`agent.kind`) the
-  machine's Codex login, any other its `SessionEntry.exclave` ("Thad · seance · Claude One, by folder"), named as a
-  task's card names its account (`accountPart`: the alias, else the exclave id); no account where the machine sends
-  none. A placed task's meta line already named both (WS8). Séance cannot choose the account a claude.ai link opens
+  meta line names its agent's logo and account after its machine and repo, from `SessionEntry.accountId` ("Thad ·
+  seance · Claude One, by folder"; a Codex login's carries Codex's logo and no "by folder"), named as the app names an
+  account everywhere (`accountDisplayName`: the alias, else the email, else a short id); no account where the machine
+  sends none. A placed task's meta line already named both (WS8). Séance cannot choose the account a claude.ai link opens
   under, and a link opened in an app signed into another account does not reach the session, so every link names
   its account: "Open in Claude · Claude One" (menu item and the title link's tooltip) and "Answer in Claude · Claude
   One", the bare verb where the account is unknown. _Rejected:_ a per-device "this device is signed into" setting

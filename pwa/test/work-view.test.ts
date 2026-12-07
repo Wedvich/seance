@@ -1912,9 +1912,10 @@ describe("sessions on the Work screen", () => {
   });
 
   describe("a session row's agent and account (session-view D6)", () => {
-    const exclaveInfo = (id: string, accountId: string | null) => ({
+    const exclaveInfo = (id: string, accountId: string | null, email?: string) => ({
       id,
       accountId,
+      ...(email === undefined ? {} : { email }),
       extraUsageEnabled: null,
       authOk: accountId !== null,
       skills: [],
@@ -1922,20 +1923,16 @@ describe("sessions on the Work screen", () => {
     const accounted = (overrides: Partial<Machine> = {}): Machine =>
       machine({
         capabilities: [CAPABILITIES.sessionAccount],
-        exclaves: [exclaveInfo("default", "org:one"), exclaveInfo("work", "org:two")],
-        logins: [{ agent: "codex", accountId: "acct-x", email: "x@example.test", authOk: true }],
+        exclaves: [exclaveInfo("default", "org:one"), exclaveInfo("work", "org:two", "two@example.test")],
+        logins: [{ agent: "codex", accountId: "codex:x:u", email: "x@example.test", authOk: true }],
         ...overrides,
       });
     const remote = { "agent.remote": { value: REMOTE, at: NOW, scope: "process" as const } };
     const rowOf = (fields: Partial<SessionEntry>, m: Machine = accounted(), aliases: Record<string, string> = {}) => {
       const view = deriveWork(
-        state(
-          ok([]),
-          { sessions: read([entry("%1", fields)]), accounts: { ...state(null).accounts, aliases } },
-          {
-            machines: [m],
-          },
-        ),
+        state(ok([]), { sessions: read([entry("%1", fields)]), accounts: { ...state(null).accounts, aliases } }, {
+          machines: [m],
+        }),
         NOW,
       );
       return view.sections.flatMap((s) => s.sessions)[0];
@@ -1946,34 +1943,36 @@ describe("sessions on the Work screen", () => {
       row?.sessionAccount,
     ];
 
-    test("a Claude session names its folder's exclave by alias, else its id, said by folder", () => {
-      expect(shown(rowOf({ exclave: "work", tags: remote }, accounted(), { "org:two": "Claude Two" }))).toEqual([
+    test("a Claude session's account is named as everywhere (alias, else email), said by folder", () => {
+      expect(shown(rowOf({ accountId: "org:two", tags: remote }, accounted(), { "org:two": "Claude Two" }))).toEqual([
         "Claude Two, by folder",
         ["claude"],
         "Claude Two",
       ]);
-      expect(shown(rowOf({ exclave: "work", tags: remote }))).toEqual(["work, by folder", ["claude"], "work"]);
+      expect(shown(rowOf({ accountId: "org:two", tags: remote }))).toEqual([
+        "two@example.test, by folder",
+        ["claude"],
+        "two@example.test",
+      ]);
       // No link, no link label.
-      expect(shown(rowOf({ exclave: "default" }))).toEqual(["default, by folder", ["claude"], null]);
+      expect(shown(rowOf({ accountId: "org:two" }))?.[2]).toBeNull();
     });
 
-    test("a Codex session names the machine's Codex login, not by folder, whatever its exclave", () => {
-      const codex = { "agent.kind": { value: "codex", at: NOW, scope: "conversation" as const } };
-      expect(shown(rowOf({ exclave: "work", tags: codex }, accounted(), { "acct-x": "Codex X" }))).toEqual([
+    test("a Codex login's account carries Codex's logo and is not by folder", () => {
+      expect(shown(rowOf({ accountId: "codex:x:u" }, accounted(), { "codex:x:u": "Codex X" }))).toEqual([
         "Codex X",
         ["codex"],
         null,
       ]);
-      expect(shown(rowOf({ tags: codex }, accounted({ capabilities: [] })))).toEqual(["Codex", ["codex"], null]);
     });
 
-    test("no account from a machine not advertising sessionAccount, nor for an exclave its blob does not list", () => {
-      expect(shown(rowOf({ exclave: "work", tags: remote }, accounted({ capabilities: [] })))).toEqual([
+    test("no account from a machine not advertising sessionAccount, nor one its blob does not list", () => {
+      expect(shown(rowOf({ accountId: "org:two", tags: remote }, accounted({ capabilities: [] })))).toEqual([
         null,
         undefined,
         null,
       ]);
-      expect(shown(rowOf({ exclave: "elsewhere", tags: remote }))).toEqual([null, undefined, null]);
+      expect(shown(rowOf({ accountId: "org:elsewhere", tags: remote }))).toEqual([null, undefined, null]);
       expect(shown(rowOf({ tags: remote }))).toEqual([null, undefined, null]);
     });
 

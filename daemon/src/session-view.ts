@@ -1,29 +1,48 @@
-import type { SessionEntry, SessionLive } from "@seance/shared";
+import type { AgentLogin, SessionEntry, SessionLive } from "@seance/shared";
 import type { ProcessView, SessionTagsSource } from "./conversations.ts";
-import { exclaveOf, type Exclave } from "./exclaves.ts";
+import { exclaveOf, type ExclaveScan } from "./exclaves.ts";
+
+/** The account a session runs under, from its path and its `agent.kind` (docs/session-view.md D6); null when unknown. */
+export type SessionAccountOf = (path: string, agent: string | undefined) => string | null;
+
+/**
+ * `SessionAccountOf` over this machine's own state: a Codex session's account is the machine's Codex login's; any
+ * other's the login of the exclave its path lies in, by `exclaveOf`, the rule spawns and the clone scan use. By folder,
+ * so a hand-started `claude` that set its own `CLAUDE_CONFIG_DIR` is mislabelled, and the card says so.
+ */
+export function sessionAccountOf(scan: () => ExclaveScan, codex: () => AgentLogin | null): SessionAccountOf {
+  return (path, agent) => {
+    if (agent === "codex") return codex()?.accountId ?? null;
+    const { exclaves, info } = scan();
+    const id = exclaveOf(path, exclaves);
+    return info[exclaves.findIndex((exclave) => exclave.id === id)]?.accountId ?? null;
+  };
+}
 
 /**
  * An app's view of a session list (docs/work.md, "Wire"): each entry joined with its pane's session tags and its newest
- * live `claude`'s state from the conversation table, as held now (the caller sweeps first, or not), and with the exclave
- * its path lies in (docs/session-view.md D6), by the rule spawns and the clone scan use. The one join both the
- * `sessions` reply (`handlers.ts`) and the status's session generation (which sweeps first too) read, so `sg` moves
- * when the reply's view does.
- * Never for a scheduler-sealed reply, and MCP strips `live` (WS6) and `exclave`.
+ * live `claude`'s state from the conversation table, as held now (the caller sweeps first, or not), and with the
+ * account it runs under (`accountOf`, docs/session-view.md D6). The one join both the `sessions` reply (`handlers.ts`)
+ * and the status's session generation (which sweeps first too) read, so `sg` moves when the reply's view does.
+ * Never for a scheduler-sealed reply, and MCP strips `live` (WS6) and `accountId`.
  */
 export function appSessionView(
   source: Omit<SessionTagsSource, "sweep"> | undefined,
   sessions: readonly SessionEntry[],
-  exclaves?: readonly Exclave[],
+  accountOf?: SessionAccountOf,
 ): readonly SessionEntry[] {
   return sessions.map((entry) => {
-    // By folder: a hand-started `claude` that set its own `CLAUDE_CONFIG_DIR` is mislabelled, and the card says so.
-    const placed = exclaves === undefined ? entry : { ...entry, exclave: exclaveOf(entry.path, exclaves) };
-    if (source === undefined || placed.id === undefined) return placed;
-    const tags = source.tagsFor(placed.id);
-    const view = source.process(placed.id);
+    const tags = source === undefined || entry.id === undefined ? undefined : source.tagsFor(entry.id);
+    const view = source === undefined || entry.id === undefined ? null : source.process(entry.id);
     const live = view === null ? undefined : liveOf(view);
-    if (tags === undefined && live === undefined) return placed;
-    return { ...placed, ...(tags === undefined ? {} : { tags }), ...(live === undefined ? {} : { live }) };
+    const accountId = accountOf?.(entry.path, tags?.["agent.kind"]?.value) ?? null;
+    if (tags === undefined && live === undefined && accountId === null) return entry;
+    return {
+      ...entry,
+      ...(tags === undefined ? {} : { tags }),
+      ...(live === undefined ? {} : { live }),
+      ...(accountId === null ? {} : { accountId }),
+    };
   });
 }
 

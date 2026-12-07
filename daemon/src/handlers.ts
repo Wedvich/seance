@@ -87,8 +87,7 @@ import { log } from "./log.ts";
 import type { Messages } from "./messages.ts";
 import type { Watches } from "./watches.ts";
 import type { Conversations, SessionTagsSource } from "./conversations.ts";
-import { appSessionView } from "./session-view.ts";
-import type { Exclave } from "./exclaves.ts";
+import { appSessionView, type SessionAccountOf } from "./session-view.ts";
 import { PUSH_START_DEADLINE_MS, pushTaskBranch, type PushOptions } from "./push-branch.ts";
 import { LaunchesClosed, type SettleLaunch } from "./session-events.ts";
 import type { AvailabilityOutcome, CloseMode } from "./state.ts";
@@ -136,8 +135,8 @@ export interface HandlerContext {
   readonly watches?: Pick<Watches, "onEvent">;
   /** Session identity and tags (`conversations.ts`), for an app's `sessions` only; absent, no entry carries `tags`. */
   readonly conversations?: SessionTagsSource;
-  /** This machine's exclaves as last scanned, for an app's `SessionEntry.exclave`; absent, no entry carries one. */
-  readonly exclaves?: () => readonly Exclave[];
+  /** The account a session runs under (`sessionAccountOf`), for an app's `SessionEntry.accountId`; absent, none. */
+  readonly accountOf?: SessionAccountOf;
   /**
    * The owner's label on an untasked conversation (`Conversations.label`), for the `session-tag` op; absent, answered
    * `unsupported`. Throws when the pane listing or `conversations.json` cannot be written.
@@ -1057,7 +1056,7 @@ async function listSessions(ctx: HandlerContext, scheduler: boolean): Promise<Se
   const at = Date.now();
   // Tags and `live` never on a scheduler-sealed reply: the leader has no use for them, and they would reach no one
   // else through it.
-  if (!scheduler) return { sessions: await withTags(ctx.conversations, sessions, ctx.exclaves?.()), at };
+  if (!scheduler) return { sessions: await withTags(ctx.conversations, sessions, ctx.accountOf), at };
   if (ctx.tasks === undefined) return { sessions, at };
   const { ended, ledgerSince, interrupted } = ctx.tasks.report(new Set(sessions.flatMap((s) => s.taskId ?? [])));
   const base: SessionsResponse = {
@@ -1073,11 +1072,11 @@ async function listSessions(ctx: HandlerContext, scheduler: boolean): Promise<Se
 async function withTags(
   source: SessionTagsSource | undefined,
   sessions: readonly SessionEntry[],
-  exclaves: readonly Exclave[] | undefined,
+  accountOf: SessionAccountOf | undefined,
 ): Promise<readonly SessionEntry[]> {
   // Tags and live state are display: a failed sweep shows what the table already held, never fails the reply.
   await source?.sweep().catch(() => {});
-  return appSessionView(source, sessions, exclaves);
+  return appSessionView(source, sessions, accountOf);
 }
 
 const PROGRESS_KEY_BYTES = Buffer.byteLength(',"progress":[]', "utf8");

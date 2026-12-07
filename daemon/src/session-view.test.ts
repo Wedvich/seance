@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { SessionEntry, SessionTag } from "@seance/shared";
 import type { ProcessView } from "./conversations.ts";
-import { appSessionView, createSessionGeneration } from "./session-view.ts";
+import { appSessionView, createSessionGeneration, sessionAccountOf } from "./session-view.ts";
 
 const pane = (id: string, extra: Partial<SessionEntry> = {}): SessionEntry => ({
   id,
@@ -63,27 +63,50 @@ describe("appSessionView", () => {
     expect(appSessionView(undefined, [pane("%1")])).toEqual([pane("%1")]);
   });
 
-  test("names each entry's exclave by its path's longest root, with or without a table", () => {
+  test("names each entry's account: its folder's exclave's login, a Codex session's the machine's Codex login", () => {
     const exclave = (id: string, root: string) => ({ id, root, configDir: "", configFile: "" });
-    const exclaves = [exclave("work", "/h/work"), exclave("deep", "/h/work/deep"), exclave("default", "/h")];
+    const info = (id: string, accountId: string | null) => ({
+      id,
+      accountId,
+      extraUsageEnabled: null,
+      authOk: accountId !== null,
+      skills: [],
+    });
+    const scan = {
+      exclaves: [exclave("work", "/h/work"), exclave("deep", "/h/work/deep"), exclave("default", "/h")],
+      info: [info("work", "org:work"), info("deep", null), info("default", "org:home")],
+      rejected: [],
+    };
+    let codex: { agent: "codex"; accountId: string | null; authOk: boolean } | null = {
+      agent: "codex",
+      accountId: "codex:a:u",
+      authOk: true,
+    };
+    const accountOf = sessionAccountOf(
+      () => scan,
+      () => codex,
+    );
+    const t = table();
+    t.tags.set("%4", { "agent.kind": { value: "codex", at: 1, scope: "conversation" } });
     const entries = [
       pane("%1", { path: "/h/work/r" }),
       pane("%2", { path: "/h/work/deep/r" }),
-      pane("%3", { path: "/h/other" }),
+      pane("%3", { path: "/elsewhere" }),
+      pane("%4", { path: "/h/work/r" }),
       { ...pane("x", { path: "/h/work" }), id: undefined },
     ];
-    expect(appSessionView(undefined, entries, exclaves).map((e) => e.exclave)).toEqual([
-      "work",
-      "deep",
-      "default",
-      "work",
+    // Signed out ("deep") names none; outside every root is `default`'s.
+    expect(appSessionView(t.source, entries, accountOf).map((e) => e.accountId)).toEqual([
+      "org:work",
+      undefined,
+      "org:home",
+      "codex:a:u",
+      "org:work",
     ]);
-    expect(appSessionView(table().source, entries, exclaves).map((e) => e.exclave)).toEqual([
-      "work",
-      "deep",
-      "default",
-      "work",
-    ]);
+    codex = null;
+    expect(appSessionView(t.source, entries, accountOf)[3]?.accountId).toBeUndefined();
+    // No table: no `agent.kind`, so every session reads by folder.
+    expect(appSessionView(undefined, entries, accountOf)[3]?.accountId).toBe("org:work");
   });
 });
 

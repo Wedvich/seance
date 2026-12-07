@@ -42,9 +42,8 @@ import {
   pinLine,
   notBeforeLine,
   requiresLine,
-  accountPart,
   cardHeadline,
-  taskAccount,
+  taskAccountId,
   taskHeadline,
   waitingText,
   type StartNowItem,
@@ -52,6 +51,7 @@ import {
 import { settlingInput } from "./input-debounce.ts";
 import {
   accountDisplayName,
+  agentMark,
   formatUntil,
   sessionRowId,
   sessionRows,
@@ -246,8 +246,9 @@ export interface WorkRow {
   /** Its session's claude.ai page, which the title links to; null until its machine reported a Remote Control id. */
   readonly session: string | null;
   /**
-   * The account `session` reaches the session under, as the card names it, for the links' labels (`openLabel`): Séance
-   * cannot choose the account a link opens under, so the label names it (docs/session-view.md D6). Null when unknown.
+   * The account `session` reaches the session under, named as everywhere in the app (`accountDisplayName`), for the
+   * links' labels (`openLabel`): Séance cannot choose the account a link opens under, so the label names it
+   * (docs/session-view.md D6). Null when unknown.
    */
   readonly sessionAccount: string | null;
   /** The card's "Answer in Claude": `session` while the task waits for input there, else null. */
@@ -290,8 +291,8 @@ export interface SessionWorkRow {
   /** Its machine, then its repo where known. */
   readonly where: string;
   /**
-   * Its agent's logo and account (docs/session-view.md D6): a Codex session the machine's Codex login, any other the
-   * exclave its daemon read by folder, said "by folder". Null where neither is known (an older daemon).
+   * Its agent's logo and account (docs/session-view.md D6, `SessionEntry.accountId`), a Claude one said "by folder".
+   * Null where the machine sends none (an older daemon, a signed-out login).
    */
   readonly account: Timed | null;
   /** What its `live` says, or that there is none. */
@@ -807,6 +808,7 @@ function rowOf(
   tasks: readonly Task[],
   ctx: PickContext,
   read: ReadSession | undefined,
+  known: readonly KnownAccount[],
 ): WorkRow {
   const phase = TASK_PHASES[task.state];
   const live = ctx.live.get(task.id);
@@ -834,7 +836,7 @@ function rowOf(
   const item = startNowFor(task, deriveRunNowPastPause(state.relay), now + skew);
   const startNow = waiting ? { ...item, enabled: item.enabled && deriveRunNowAvailability(state.relay) } : null;
   const session = sessionOf(task, read);
-  const account = taskAccount(task, state.relay.machines, state.accounts.aliases);
+  const accountId = taskAccountId(task, state.relay.machines);
   const autonomy = autonomyOf(task.spec);
   const tags = taskTagLines(task);
   const body = bodyOf(
@@ -881,7 +883,7 @@ function rowOf(
     busy: state.taskAction?.taskId === task.id,
     pr: prOf(task, now, skew),
     session,
-    sessionAccount: session === null ? null : (account?.text ?? null),
+    sessionAccount: session === null || accountId === null ? null : accountDisplayName(known, accountId, state.accounts.aliases),
     // `needs-input` only: a `lost` task keeps `needsInputSince` too, but its machine is not there to take an answer.
     answer: task.state === "needs-input" || asks ? session : null,
     autonomy: autonomy === DEFAULT_AUTONOMY ? null : AUTONOMY_LABELS[autonomy],
@@ -988,28 +990,29 @@ function sessionSection(read: ReadSession): string {
 }
 
 /**
- * A session row's account (docs/session-view.md D6): a Codex session's is the machine's Codex login; any other's the
- * exclave its daemon read by folder, read only from a machine advertising `sessionAccount` and only when the machine's
- * own sealed blob lists it. Null when neither holds.
+ * A session row's account (docs/session-view.md D6), read only from a machine advertising `sessionAccount` and only
+ * when the machine's own sealed blob lists it: a Codex login's is the machine's own; an exclave's is by folder.
  */
 function sessionAccountOf(
   read: ReadSession,
+  known: readonly KnownAccount[],
   aliases: Readonly<Record<string, string>>,
 ): { readonly part: AccountPart; readonly byFolder: boolean } | null {
   const { machine, entry } = read;
-  // No exclave: a Codex login is the machine's, whatever exclave holds the folder.
-  if (parseTags(entry.tags, { scope: "session" })?.["agent.kind"]?.value === "codex") {
-    return { part: accountPart(machine, "", "codex", aliases), byFolder: false };
-  }
   if (machine.capabilities?.includes(CAPABILITIES.sessionAccount) !== true) return null;
-  const exclave = machine.exclaves?.find((e) => e.id === entry.exclave);
-  if (exclave === undefined) return null;
-  return { part: accountPart(machine, exclave.id, undefined, aliases), byFolder: true };
+  const id = entry.accountId;
+  if (typeof id !== "string") return null;
+  const text = accountDisplayName(known, id, aliases);
+  const login = machine.logins?.find((l) => l.accountId === id);
+  if (login !== undefined) return { part: { text, agent: agentMark(login.agent) }, byFolder: false };
+  if (machine.exclaves?.some((e) => e.accountId === id) !== true) return null;
+  return { part: { text, agent: agentMark(null) }, byFolder: true };
 }
 
 function sessionRowOf(
   read: ReadSession,
   tasks: readonly Task[],
+  known: readonly KnownAccount[],
   aliases: Readonly<Record<string, string>>,
   relayOpen: boolean,
   now: number,
@@ -1020,7 +1023,7 @@ function sessionRowOf(
   // One entry in, one row out: the per-namespace view's model, kept for this surface.
   const [row] = sessionRows([entry], tasks, renameable, now);
   const tasked = entry.taskId !== undefined;
-  const account = sessionAccountOf(read, aliases);
+  const account = sessionAccountOf(read, known, aliases);
   const session = remoteLink(liveRemote(entry));
   return {
     id: sessionRowId(machine.deviceId, entry),
@@ -1056,6 +1059,9 @@ export function deriveWork(state: AppState, now: number): WorkScreenView {
   // Only while running: a task the reply's list outlived (settled by an action's own reply) is what it now is.
   const running = new Set(tasks.filter((t) => t.state === "running").map((t) => t.id));
   const idle = new Map((ok?.idle ?? []).filter((r) => running.has(r.taskId)).map((r) => [r.taskId, r]));
+  // Once for every hold and card: a held account no machine reports still counts as a twin.
+  const heldIds = (ok?.holds ?? []).flatMap((hold) => (hold.account === undefined ? [] : [hold.account]));
+  const known = knownAccounts(state.relay.machines, heldIds);
 
   const reads = readSessions(state);
   const joined = joinByTask(reads, byId);
@@ -1076,7 +1082,7 @@ export function deriveWork(state: AppState, now: number): WorkScreenView {
   for (const read of unjoined) {
     const title = sessionSection(read);
     const listed = read.entry.taskId !== undefined && byId.has(read.entry.taskId);
-    placed.set(title, [...(placed.get(title) ?? []), sessionRowOf(read, tasks, state.accounts.aliases, relayOpen, now, listed)]);
+    placed.set(title, [...(placed.get(title) ?? []), sessionRowOf(read, tasks, known, state.accounts.aliases, relayOpen, now, listed)]);
   }
 
   const sections = SECTIONS.map(({ title, pick, oldestFirst }) => {
@@ -1087,14 +1093,11 @@ export function deriveWork(state: AppState, now: number): WorkScreenView {
       .toSorted((a, b) => a.rank - b.rank || (oldestFirst ? a.task.createdAt - b.task.createdAt : 0));
     return {
       title,
-      rows: members.map(({ task }) => rowOf(task, state, now, skew, titles, tasks, ctx, joined.get(task.id))),
+      rows: members.map(({ task }) => rowOf(task, state, now, skew, titles, tasks, ctx, joined.get(task.id), known)),
       sessions: placed.get(title) ?? [],
     };
   }).filter((section) => section.rows.length + section.sessions.length > 0);
 
-  // Once for every hold: a held account no machine reports still counts as a twin.
-  const heldIds = (ok?.holds ?? []).flatMap((hold) => (hold.account === undefined ? [] : [hold.account]));
-  const known = knownAccounts(state.relay.machines, heldIds);
   const holds = (ok?.holds ?? []).map((hold) => holdRow(hold, state, known, now));
 
   // A list already read stays up while the leader is away: the status line says it may be stale.

@@ -716,8 +716,7 @@ describe("a task's launch is recorded before it runs", () => {
   });
 });
 
-describe("a session's exclave on the sessions reply", () => {
-  const work = { id: "work", root: "/home/u/work", configDir: "/home/u/.claude-work", configFile: "" };
+describe("a session's account on the sessions reply", () => {
   const listed: SessionBackend = {
     spawn: () => Promise.reject(new Error("unused")),
     sessions: () =>
@@ -727,18 +726,19 @@ describe("a session's exclave on the sessions reply", () => {
       ]),
     doctor: () => Promise.resolve([]),
   };
-  const handle = createHandler({ ...ctx, backend: listed, exclaves: () => [work] });
+  const accountOf = (path: string): string | null => (path.startsWith("/home/u/work/") ? "org:work" : null);
+  const handle = createHandler({ ...ctx, backend: listed, accountOf });
 
-  test("an app's reply names each by folder, the rest of home default; the scheduler's names none", async () => {
+  test("an app's reply names each session's account where known; the scheduler's names none", async () => {
     const app = await sessionsOf(handle, "app");
-    expect(app.sessions.map((s) => s.exclave)).toEqual(["work", "default"]);
+    expect(app.sessions.map((s) => s.accountId)).toEqual(["org:work", undefined]);
     const scheduler = await sessionsOf(handle);
-    expect(scheduler.sessions.map((s) => s.exclave)).toEqual([undefined, undefined]);
+    expect(scheduler.sessions.map((s) => s.accountId)).toEqual([undefined, undefined]);
   });
 
-  test("a daemon given no exclaves names none", async () => {
+  test("a daemon with no account resolver names none", async () => {
     const reply = await sessionsOf(createHandler({ ...ctx, backend: listed }), "app");
-    expect(reply.sessions.map((s) => s.exclave)).toEqual([undefined, undefined]);
+    expect(reply.sessions.map((s) => s.accountId)).toEqual([undefined, undefined]);
   });
 });
 

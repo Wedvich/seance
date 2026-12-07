@@ -379,29 +379,29 @@ export function notBeforeLine(task: Task, leaderNow: number): string | null {
   return `until ${formatNotBefore(at)}`;
 }
 
-/** The account a placed task bills (`accountPart`), as its card names it; null before it is placed. */
-export function taskAccount(
-  task: Task,
-  machines: readonly Machine[],
-  aliases: Readonly<Record<string, string>>,
-): AccountPart | null {
+/**
+ * The account a placed task bills, as `accountPart` reads it, by id: null before it is placed, or while its machine's
+ * blob names no signed-in login for it.
+ */
+export function taskAccountId(task: Task, machines: readonly Machine[]): string | null {
   const at = task.assignment;
   if (at === undefined) return null;
-  return accountPart(
-    machines.find((m) => m.deviceId === at.deviceId),
-    at.exclave,
-    task.spec.agent,
-    aliases,
-  );
+  const machine = machines.find((m) => m.deviceId === at.deviceId);
+  const agent = task.spec.agent;
+  const id =
+    agent === undefined
+      ? machine?.exclaves?.find((e) => e.id === at.exclave)?.accountId
+      : machine?.logins?.find((l) => l.agent === agent)?.accountId;
+  return id ?? null;
 }
 
 /**
  * The account a placed task bills, as the scheduler's `accountOf` reads it: a Claude task its exclave's login, any
  * other agent the machine's own login of that agent, whatever exclave supplies the clone. Named by the account's
  * alias, else the exclave's id or the agent's name, as its account card is titled: never the email, too long for a
- * headline. An untasked session's card names its account the same way (docs/session-view.md D6).
+ * headline.
  */
-export function accountPart(
+function accountPart(
   machine: Machine | undefined,
   exclave: string,
   agent: AgentLoginKind | undefined,

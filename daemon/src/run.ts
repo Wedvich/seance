@@ -56,7 +56,7 @@ import { codexHome } from "./codex/home.ts";
 import { createTraitProbes, hasProbe, type TraitProbesDeps } from "./trait-probes.ts";
 import { createLateDrainAsk } from "./drain-ask.ts";
 import { createDrainEmptyWatch, watchedSessions } from "./drain-empty.ts";
-import { appSessionView, createSessionGeneration } from "./session-view.ts";
+import { appSessionView, createSessionGeneration, sessionAccountOf } from "./session-view.ts";
 import { createLeadFallback } from "./lead-fallback.ts";
 import {
   adaptersSettled,
@@ -475,7 +475,7 @@ export async function startDaemon(opts: RunOpts = {}): Promise<DaemonHandle> {
         CAPABILITIES.codexAttachments,
         // As `sessionTag`: `live` and `sg` read the same table, which always runs.
         CAPABILITIES.sessionLive,
-        // Unconditional: every app `sessions` reply joins `exclave` from the scan this daemon always holds.
+        // Unconditional: every app `sessions` reply joins `accountId` from the scan this daemon always holds.
         CAPABILITIES.sessionAccount,
         ...(usageStore === null ? [] : [CAPABILITIES.usage]),
       ],
@@ -713,6 +713,11 @@ export async function startDaemon(opts: RunOpts = {}): Promise<DaemonHandle> {
       return run;
     },
   };
+  // Late-bound: a rescan replaces `exclaveScan`, and the Codex login changes as it signs in and out.
+  const sessionAccount = sessionAccountOf(
+    () => exclaveScan,
+    () => codexAccount?.login() ?? null,
+  );
   const handlerCtx: HandlerContext = {
     availability,
     // Only where this daemon runs a seat: elsewhere the op answers `unsupported`, never an act nothing reads.
@@ -743,7 +748,7 @@ export async function startDaemon(opts: RunOpts = {}): Promise<DaemonHandle> {
       sessionTags.current?.label(pane, id, value) ?? Promise.reject(new Error("session events have not started")),
     backend: opts.backend ?? createBackend(config, { home }),
     getRepos: () => state.repos,
-    exclaves: () => exclaveScan.exclaves,
+    accountOf: sessionAccount,
     rescan,
     auditSink: daemonSink,
     metrics: (request) => metrics.query(request),
@@ -768,7 +773,7 @@ export async function startDaemon(opts: RunOpts = {}): Promise<DaemonHandle> {
   // The status's `sg`, over the app's view of the status loop's own sessions read (the table late-bound, as above).
   const sessionGeneration = createSessionGeneration({
     seed: now(),
-    view: (sessions) => appSessionView(handlerCtx.conversations, sessions, exclaveScan.exclaves),
+    view: (sessions) => appSessionView(handlerCtx.conversations, sessions, sessionAccount),
     prepare: async () => {
       await handlerCtx.conversations?.sweep();
     },
