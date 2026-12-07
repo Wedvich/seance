@@ -2,7 +2,12 @@ import {
   CAPABILITIES,
   creatorTaskTags,
   displayLine,
+  formatNotBefore,
+  localTimeZone,
+  nextSlot,
   refTags,
+  repeatFromFlags,
+  repeatText,
   resolveNotBefore,
   withAutonomy,
   type AmendDraft,
@@ -29,6 +34,7 @@ import {
   startQueuedAuto,
   taskTagsGateError,
   codexGateError,
+  repeatGateError,
   traitsGateError,
   requiresCheck,
   type AutoEnqueued,
@@ -156,8 +162,22 @@ export async function spawnAuto(
   audit: AuditSink,
   opts: SpawnAutoOpts = {},
 ): Promise<AutoEnqueued> {
-  const deferred = args.at === undefined && args.in === undefined ? null : resolveNotBefore(withTime(args), Date.now());
+  const now = Date.now();
+  const deferred = args.at === undefined && args.in === undefined ? null : resolveNotBefore(withTime(args), now);
   if (deferred !== null && !deferred.ok) return failed(`spawn refused: ${deferred.error}`);
+  const repeated =
+    args.repeat === undefined ? null : repeatFromFlags(args.repeat, deferred?.at ?? now, localTimeZone(), now);
+  if (repeated !== null && !repeated.ok) return failed(`spawn refused: ${repeated.error}`);
+  const repeat = repeated?.repeat;
+  // The broker takes no repeat (B4): say so here, not after the round trip it would refuse.
+  if (repeat !== undefined && opts.keyless === true) {
+    return failed("spawn refused: a repeating task needs this shell to read the PSK — the daemon's broker queues none");
+  }
+  // `--every` with no `--at` runs first now; every other schedule's first run is its first slot from then on.
+  const firstRun =
+    repeat === undefined || (args.repeat?.every !== undefined && deferred === null)
+      ? deferred?.at
+      : (nextSlot(repeat, (deferred?.at ?? now) - 1) ?? undefined);
   const written = args.ref === undefined ? null : creatorTaskTags(refTags(args.ref, args.refUrl));
   if (written?.ok === false) {
     return failed("spawn refused: --ref must be source:id (e.g. linear:ENG-123) and --ref-url an https: URL");
@@ -173,7 +193,8 @@ export async function spawnAuto(
     ...(args.agent === undefined ? {} : { agent: args.agent }),
     ...(args.requires === undefined ? {} : { requires: args.requires }),
     ...refFields,
-    ...(deferred === null ? {} : { notBefore: deferred.at }),
+    ...(firstRun === undefined ? {} : { notBefore: firstRun }),
+    ...(repeat === undefined ? {} : { repeat }),
   };
   // `steer` is sealed with `plan: true`, for a leader that drops `autonomy`. Never null: the CLI takes no `plan`.
   const spec = withAutonomy(fields) ?? fields;
@@ -208,6 +229,8 @@ export async function spawnAuto(
     if (tagsGate !== null) return failed(tagsGate);
     const codexGate = spec.agent === undefined ? null : codexGateError(leg, "spawn", "--agent", spec);
     if (codexGate !== null) return failed(codexGate);
+    const repeatGate = repeat === undefined ? null : repeatGateError(leg, "spawn", "--every/--daily/--rrule/--cron");
+    if (repeatGate !== null) return failed(repeatGate);
     const placed = await resolvePlacement(leg.machines, leg.scheduler.accounts, placement.input, CLI_PLACEMENT_NAMES);
     if ("error" in placed) return failed(`spawn refused: ${placed.error}`);
     const resolved = resolveOrigin(placed.machines, args.repo, placed.scope);
@@ -224,7 +247,14 @@ export async function spawnAuto(
     const enqueued = await enqueueAuto(lease.scheduler, resolvedSpec, audit, "cli", id);
     if (!enqueued.ok) return enqueued;
     const started = args.start === true ? (await startQueuedAuto(leg, id, "cli", opts.startPolls)).text : null;
-    return { ...enqueued, text: [enqueued.text, placed.echo, started].filter((line) => line !== null).join("\n") };
+    const schedule =
+      repeat === undefined
+        ? null
+        : `repeats ${repeatText(repeat)}; first run ${firstRun === undefined ? "now" : formatNotBefore(firstRun, repeat.timeZone, { withOffset: true })}`;
+    return {
+      ...enqueued,
+      text: [enqueued.text, schedule, placed.echo, started].filter((line) => line !== null).join("\n"),
+    };
   } finally {
     lease.release();
   }

@@ -891,6 +891,7 @@ describe("daemon ↔ relay integration", () => {
         "successorAuto",
         "amend",
         "amendDeps",
+        "repeat",
         "limits",
         "close",
         "drain",

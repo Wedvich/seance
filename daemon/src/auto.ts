@@ -1,6 +1,8 @@
 import {
   AMEND_CLIENT_REFUSALS,
   amendedFields,
+  repeatSurfaceAllowed,
+  repeatText,
   parseAmendDraft,
   type AmendDraft,
   CAPABILITIES,
@@ -157,7 +159,7 @@ function overBound(
 export type AutoSpec = TaskRequest &
   Pick<
     TaskSpec,
-    "deps" | "batch" | "until" | "linear" | "pin" | "avoid" | "continues" | "requires" | "notBefore" | "tags"
+    "deps" | "batch" | "until" | "linear" | "pin" | "avoid" | "continues" | "requires" | "notBefore" | "tags" | "repeat"
   >;
 
 /**
@@ -642,6 +644,27 @@ export function taskTagsGateError(lease: SchedulerLease, label: string, field: s
 }
 
 /**
+ * B4's one check at a request's entry (docs/triggers.md): `repeat` only from a surface `REPEAT_SURFACES` lists. Every
+ * enqueue and amend this daemon's clients make passes here, so adding MCP later is that list's entry (and its tool
+ * schema's field), never a second check.
+ */
+export function repeatSurfaceError(repeat: unknown, surface: EnqueueSurface): string | null {
+  if (repeat === undefined || repeatSurfaceAllowed(surface)) return null;
+  return "repeat is offered only from the app and `seance spawn`/`seance amend`";
+}
+
+/**
+ * The submit-time half of the `repeat` gate (the record's `REPEAT_DEP_SENTINEL` is the other): an older leader holds a
+ * repeating record unreadable, so `repeat` is written only to a verified leader advertising `CAPABILITIES.repeat`.
+ */
+export function repeatGateError(lease: SchedulerLease, label: string, field: string): string | null {
+  if (leaderAdvertises(lease, CAPABILITIES.repeat)) return null;
+  return lease.scheduler.availability().kind === "ready"
+    ? `${label} refused: the scheduler's leader cannot repeat a task yet — its daemon needs \`seance update\`; retry without ${field}`
+    : `${label} refused: no verified scheduler is leading, so it cannot be confirmed to repeat tasks — try again once one leads, or retry without ${field}`;
+}
+
+/**
  * The submit-time half of the `codex` gate (the record's `AGENT_DEP_SENTINEL` is the other): an older leader holds a
  * Codex record unreadable, so `agent` is written only to a verified leader advertising `CAPABILITIES.codex` — never to
  * none, which cannot say. A Codex task at `checkpoint` (`codexNeedsCheckpointLeader`, the default level) also needs
@@ -882,8 +905,9 @@ export const AMEND_DEPS_UNSUPPORTED = `the scheduler's leader cannot change what
 /** Why `draft` would be refused as malformed, in a caller's words, or null. The leader's parser is the authority. */
 export function amendDraftError(draft: AmendDraft): string | null {
   const limits = TASK_REQUEST_LIMITS;
-  const { prompt, title, model, effort, notBefore, deps } = draft;
+  const { prompt, title, model, effort, notBefore, deps, repeat } = draft;
   if (
+    repeat === undefined &&
     deps === undefined &&
     prompt === undefined &&
     title === undefined &&
@@ -891,7 +915,17 @@ export function amendDraftError(draft: AmendDraft): string | null {
     effort === undefined &&
     notBefore === undefined
   ) {
-    return "nothing to amend: give a prompt, title, model, effort, not-before time or dependency change";
+    return "nothing to amend: give a prompt, title, model, effort, not-before time, dependency change or repeat";
+  }
+  const waitingOnly =
+    deps !== undefined ||
+    prompt !== undefined ||
+    title !== undefined ||
+    model !== undefined ||
+    effort !== undefined ||
+    notBefore !== undefined;
+  if (repeat !== undefined && waitingOnly) {
+    return "a repeat change goes alone: it is taken in any unfinished state, the other fields only while the task waits";
   }
   if (prompt !== undefined && prompt.text.length > limits.prompt) {
     return `the prompt text is past the ${limits.prompt}-character bound`;
@@ -929,6 +963,8 @@ export async function amendAuto(
   if (!isTaskId(taskId)) return failed(`${label} refused: ${shown} is not a task id`);
   const malformed = amendDraftError(draft);
   if (malformed !== null) return failed(`${label} refused: ${malformed}`);
+  const offSurface = repeatSurfaceError(draft.repeat, surface);
+  if (offSurface !== null) return failed(`${label} refused: ${offSurface}`);
   if (!leaderAdvertises(lease, CAPABILITIES.amend)) {
     return failed(
       `${label} refused: ${
@@ -941,6 +977,8 @@ export async function amendAuto(
   if (draft.deps !== undefined && !leaderAdvertises(lease, CAPABILITIES.amendDeps)) {
     return failed(`${label} refused: ${AMEND_DEPS_UNSUPPORTED}`);
   }
+  const repeatGate = draft.repeat === undefined ? null : repeatGateError(lease, label, "the repeat change");
+  if (repeatGate !== null) return failed(repeatGate);
   const mayHave = `the amend may have landed anyway — ${AMEND_CHECK[surface]}`;
   let reply: Awaited<ReturnType<SchedulerLeg["amend"]>>;
   try {
@@ -980,6 +1018,13 @@ export async function amendAuto(
   const edges = reply.task.spec.deps?.length ?? 0;
   const waits = draft.deps === undefined ? "" : `, it now waits on ${edges} ${edges === 1 ? "task" : "tasks"}`;
   const state = draft.deps === undefined ? `it is still ${reply.task.state}` : `it is ${reply.task.state}`;
+  if (draft.repeat !== undefined) {
+    return done(
+      draft.repeat === null
+        ? `task ${taskId}: stops repeating; it is ${reply.task.state}, and no run follows it`
+        : `task ${taskId}: repeats ${repeatText(draft.repeat)}; it is ${reply.task.state}`,
+    );
+  }
   return done(`task ${taskId}: amended (${fields})${timing}${waits}; ${state} and starts with the amended spec`);
 }
 
@@ -1088,6 +1133,8 @@ export async function enqueueAuto(
   surface: EnqueueSurface,
   id?: string,
 ): Promise<AutoEnqueued> {
+  const offSurface = repeatSurfaceError(request.repeat, surface);
+  if (offSurface !== null) return failed(`spawn refused: ${offSurface}`);
   const task = queuedTask({ ...request, client: surface satisfies SpawnClient }, Date.now(), id);
   const audited = enqueueAudit(audit, surface);
   const followUp = FOLLOW_UP[surface];

@@ -35,7 +35,7 @@ import {
   type SessionState,
 } from "@seance/shared";
 import type { AppRelay } from "./app-relay.ts";
-import { admitAudit, daemonSink } from "./audit.ts";
+import { admitAudit, daemonSink, repeatAudit } from "./audit.ts";
 import type { LocalOps } from "./handlers.ts";
 import { createMachineAlertWatch } from "./machine-alerts.ts";
 import {
@@ -372,6 +372,7 @@ export function alertToPush(alert: SchedulerAlert, at: number): PushAlert {
 const ADMITTED: ReadonlySet<Task["state"]> = new Set(["ready", "blocked", "failed"]);
 
 const admitted = admitAudit(daemonSink);
+const repeated = repeatAudit(daemonSink);
 
 /** Alerts held for a settings load still pending; a pass raises few, and a stuck load must not grow without bound. */
 const PARKED_ALERTS_MAX = 32;
@@ -842,6 +843,9 @@ function startTerm(term: number, opts: LeaderOpts, demote: (demotion: Demotion) 
     create: successorCreate(relay, isLive),
     prHead: (prUrl) => readPrHead(prUrl, opts.prStatus),
     log: (line) => log.info(line),
+    onRepeat: (event) => {
+      repeated(event).catch(fail);
+    },
     onAlert: (alert) => {
       log.warn(`scheduler: ${alert.message}`);
       sendPush(alertToPush(alert, now()));

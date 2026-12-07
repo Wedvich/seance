@@ -85,15 +85,18 @@ export function readsPrWhileWaiting(task: Pick<Task, "state" | "prUrl" | "spec">
  * the machine is the copy from when the task ran; one that never ran has none
  * (DESIGN.md, Threat model, "Assets"). Its attachment manifest goes too: names
  * are prompt text, and a continuation finds its files by worktree, not manifest.
+ * A repeating run's prompt goes on the write that links its next run, not the
+ * one that finishes it (DESIGN.md, Scheduler, "Repeating tasks").
  * Returns `task` itself when there is nothing to drop, so callers can tell.
  * Here rather than in the scheduler library so the archivist, which may not
  * load `scheduler/`, applies the same rule before it writes a row.
  */
 export function forgetPrompt(task: Task): Task {
   const { spec } = task;
-  if (TASK_PHASES[task.state] !== "finished" || (spec.prompt === undefined && spec.attachments === undefined)) {
-    return task;
-  }
-  const { prompt: _prompt, attachments: _attachments, ...rest } = spec;
+  if (TASK_PHASES[task.state] !== "finished") return task;
+  if (spec.prompt === undefined && spec.attachments === undefined && spec.seriesPrompt === undefined) return task;
+  // A run stamped for its next run keeps the prompt that run copies until the link lands, so a takeover can still mint.
+  if (task.repeatNext !== undefined && task.repeatNext.task === undefined) return task;
+  const { prompt: _prompt, attachments: _attachments, seriesPrompt: _seriesPrompt, ...rest } = spec;
   return { ...task, spec: rest };
 }

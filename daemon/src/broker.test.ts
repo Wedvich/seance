@@ -339,6 +339,15 @@ describe("parseBrokerRequest on scheduler frames", () => {
     expect(parsedRequest(enqueue({ client: "cli" }))).toMatchObject({ spec: { client: "cli" } });
   });
 
+  test("B4: repeat is not brokered, on an enqueue or an amend", () => {
+    const repeat = { start: "2026-12-07T09:00:00", timeZone: "Europe/Oslo", recurrenceRules: [{ frequency: "daily" }] };
+    expect(refusedCode(enqueue({ repeat }))).toBe("invalid_request");
+    expect(refusedCode(frame({ schedulerOp: "amend", amend: { taskId: TASK_ID, repeat } }))).toBe("invalid_request");
+    expect(refusedCode(frame({ schedulerOp: "amend", amend: { taskId: TASK_ID, repeat: null } }))).toBe(
+      "invalid_request",
+    );
+  });
+
   test("a continue spec parses with its continues, and lineage beside it is still refused", () => {
     const spec = { mode: "continue", continues: CONTINUES };
     expect(parsedRequest(enqueue(spec))["spec"]).toEqual({

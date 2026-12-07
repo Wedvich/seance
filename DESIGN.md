@@ -1493,6 +1493,15 @@ nothing checked it. The last is the gap they leave.
   waits on (`deps`, a whole list at its own basis, offered only under `amendDeps`): the leader refuses an unknown,
   unreadable, ended or self edge, a loop and a successor's edge with nothing written, so no amend can fail a task,
   and its audit line carries the edge count, never an edge's id.
+- **A repeat** (built 2026-12-07, a threat-model change; Scheduler, "Repeating tasks"): **the leader creates a task
+  nobody asked for at that moment**, from a spec a person sealed earlier. It extends the successor's act (leader-made,
+  app-role leg, `expect: 0`, link after) to a clock. The mint copies only the sealed spec's own fields
+  (`repeatRunSpec`), never anything a session wrote since; `series` it takes only from the run it finishes, and a
+  record at the run's id not of that series ends the series, never overwritten. A record carrying a series field
+  always carries `REPEAT_DEP_SENTINEL`. No client but the owner's surfaces (`REPEAT_SURFACES`: the PWA and a keyed
+  `seance spawn`/`amend`) offers `repeat`; MCP and the broker refuse it at entry (B4). Three failures in a row end a
+  series and at most 16 stand live, so standing work is bounded; every mint, end and refused create is audited under
+  origin `repeat`, with no slot, zone or prompt.
 - **An adapter is the owner's code at the owner's uid, not contained** (built 2026-11-18, Daemon, "Adapters").
   It can read whatever the owner can, so these bound what Séance grants it, not what it can
   do, and are no sandbox:
@@ -5805,6 +5814,73 @@ for the lot with its own `gh`.
   fact only one reader needs. Webhooks: the relay is blind and holds no secrets worth a
   GitHub-facing endpoint; later, if polling's latency ever matters. REST per PR: one call each,
   three for checks, against one per fifty.
+
+### Repeating tasks — built 2026-12-07 (docs/triggers.md, Part 1, build step 1)
+
+A repeating task is an ordinary task carrying `TaskSpec.repeat`. When a run finishes, the leader creates the next run,
+a fresh task waiting on its `notBefore`. No schedule record, no store prefix, no clock outside the leader. The spec
+(docs/triggers.md, Part 1) holds the design and the owner's B1–B5; this section is what was built and where it
+departs from the spec.
+
+- **The field** (`shared/src/repeat.ts`, `parseRepeat`): an RRULE subset as JSCalendar JSON (`start` local in
+  `timeZone`, 1–4 `recurrenceRules`), refused outside the subset, with an unknown zone, a bad `start` or a rule no date
+  satisfies. Beside it, leader-written on a run: `series` (the first run's id) and `failures` (1–2; absent is 0).
+  Sealed through the one task sealer with `REPEAT_DEP_SENTINEL` (`{ task: "", after: "repeat" }`), which the parser
+  drops only beside one of the series fields (`DepGuards.repeated`) and nulls the spec over without them, so an older
+  leader holds the record unreadable rather than run it once and stop.
+- **`nextSlot` lives in `shared/`, not `scheduler/`** (a departure): clients name the first slot and refuse a rule with
+  none, so the one implementation is shared; `scheduler/src/repeat.ts` re-exports it. Pure, clock-free: hourly counts
+  elapsed time from `start`, daily and longer count the calendar in `timeZone` (a skipped local time runs at the first
+  instant after the gap, a repeated one at its first occurrence), earliest across the rules, searching
+  `REPEAT_LIMITS.horizonYears` (8) ahead and answering null past that.
+- **The stamp** (`repeatStamp`, applied in `Scheduler#update`, the one put path): on the write that takes a run
+  carrying `repeat` from unfinished to `done`, `failed` or `cancelled`, whatever finished it, the same write sets
+  `repeatNext: { slot }` (the first slot after the later of now and the run's own slot plus `REPEAT_FLOOR_MS`, 1 h) or
+  `repeatEnd`. A `superseded` run stamps nothing: its successor carries the series.
+- **The mint** (`#mintRepeats`, each pass before admission and in the drain after a session's `ended`): for every run
+  stamped `repeatNext` without `task`, create `<series>.<slot>` (slot in epoch minutes, base 36) through the app-role
+  leg at `expect: 0`, spec from `repeatRunSpec` (the series' prompt, title, repo, mode, model, effort, autonomy or plan,
+  skill, `requires`, `until`, `agent`, `creator.*` tags, `repeat`, `series`, `failures` counted on `failed` and reset
+  on `done`; never deps, batch, a pin, `avoid`, lineage, base, `continues`, `succeeds` or attachments), then link
+  `repeatNext.task`. A record at the id carrying the same `series` and `repeat` is a takeover's earlier create and is
+  linked; anything else, or an unreadable record, ends the series `collision`, never overwritten. A refused create is
+  retried each pass and audited once per run. A takeover resumes from the stamp with the same id, so a double create
+  conflicts. A minted run is admitted to `ready`, waiting on `notBefore`.
+- **The end** (`Task.repeatEnd`, `REPEAT_ENDS`): `cancelled` (B1: a cancel of any run, waiting or running);
+  `cleared` (amend `repeat: null`, stamped on the task at the amend in any unfinished state, so the run goes on and
+  nothing follows it; a departure, since the spec stamped it at the finish; a new rule takes the clear back);
+  `collision`; `no_slot`; `failures` (B3: the third failed run in a row); and `limit` (a departure: a first run refused
+  at admission by the cap, so it mints nothing). Every end is audited once, on the write that set it.
+- **B2**: a run whose `notBefore` passed while no leader was up runs once when one returns; its stamp counts from that
+  finish, so at most one late run, never a burst. A run longer than its interval skips the slots it covered.
+- **The cap**: at most `REPEAT_LIMITS.liveSeries` (16) unfinished tasks carrying `repeat`. Enforced at admission
+  (`capSeries` in `scheduler/src/deps.ts`), since a client's create never passes the leader: a first run (`repeat`, no
+  `series`) admitted over it fails `repeat_limit`, oldest first admitted first. A minted run or a successor is never
+  refused. An amend adding a rule to a task that did not repeat is refused `repeat_limit` at the same count.
+- **Prune** keeps a finished run stamped `repeatNext` without `task`: the stamp is the mint's write-ahead.
+- **Passes**: `successorSpec` copies `repeat`, `series`, `failures`, and `seriesPrompt` (a departure, the owner's
+  decision 2026-12-07): the successor's `prompt` is the pass's, so the series' own prompt rides beside it and the run
+  minted at the successor's finish runs the series' task (`seriesPromptOf`). A continuation never carries the series.
+- **Byte budgets** (a departure): a repeating successor's record carries two prompts (the pass's and `seriesPrompt`),
+  so a repeating task's prompt is held to `REPEAT_LIMITS.prompt` (4608 units) and `promptBytes` (9216 UTF-8 bytes),
+  and a repeating successor's composed prompt to `successorBytes` (12800) less its series' prompt; `parse.test.ts`
+  proves both fit the store's create cap with a full PR list. Refused beside `attachments` (B4).
+- **Amend** `repeat` (a rule, or `null`) in any unfinished state, alone or beside `ownerTags`; refused `finished`,
+  `repeat_invalid` (beside attachments, a successor that did not repeat, a prompt over the bounds, a task id longer
+  than `REPEAT_LIMITS.seriesId`), or `repeat_limit`. `repeat_invalid` is an amend and client refusal, never a task
+  failure code (a departure: a malformed rule already nulls the spec at parse).
+- **Surfaces (B4)**: `REPEAT_SURFACES` (`pwa`, `cli`) is the one allowlist; `repeatSurfaceAllowed` refuses `repeat` on
+  MCP's `spawn_session`/`queue_batch` and on the broker (enqueue and amend) at the request's entry, so `seance spawn`
+  with a repeat needs a shell that holds the PSK. Clients write it only to a verified leader advertising
+  `CAPABILITIES.repeat` (`repeatGateError`).
+- **CLI**: `seance spawn --every 5h|3d | --daily HH:MM [--days mon-fri] | --rrule '<RRULE>' | --cron '<expr>'` and
+  `seance amend <id> --repeat none` or the same flags, converted by `shared/src/repeat-convert.ts` in the machine's
+  zone. `--every` is anchored at now, or at `--at`/`--in`, and runs first at once unless one is given; the others run
+  first at their first slot and refuse `--at`/`--in`. A repeat is refused beside `--now` and `--start`. The
+  confirmation line names the schedule (RRULE text) and the first run.
+- **Audit**: origin `repeat` (`repeatAudit`), `op=minted|ended|refused`, the run and series ids quoted, a reason enum;
+  never a slot, zone or prompt.
+- **Not built**: the PWA (build step 2).
 
 ## Attachments — built 2026-10-28
 

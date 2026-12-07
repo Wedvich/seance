@@ -15,6 +15,7 @@ import {
   ensureAuditLog,
   enqueueAudit,
   queueAudit,
+  repeatAudit,
   messageAudit,
   watchAudit,
   spawnAudit,
@@ -189,6 +190,21 @@ describe("drain ask audit lines", () => {
       'audit drain origin=drain task="t-1" outcome=typed',
       'audit drain origin=drain task="t\\"2" outcome=interrupted',
       'audit drain origin=drain task="t-3" outcome=skipped',
+    ]);
+  });
+});
+
+describe("repeat audit lines", () => {
+  test("one line per act: origin repeat, the quoted run and series, an enumerated reason, never a slot or zone", async () => {
+    const out: string[] = [];
+    const audit = repeatAudit((line) => void out.push(line));
+    await audit({ op: "minted", task: "first.abc", series: "first" });
+    await audit({ op: "ended", task: 't"2', series: "s", reason: "cancelled" });
+    await audit({ op: "refused", task: "s.x", series: "s", reason: "create_failed" });
+    expect(out).toEqual([
+      'audit repeat origin=repeat op=minted task="first.abc" series="first"',
+      'audit repeat origin=repeat op=ended task="t\\"2" series="s" reason=cancelled',
+      'audit repeat origin=repeat op=refused task="s.x" series="s" reason=create_failed',
     ]);
   });
 });

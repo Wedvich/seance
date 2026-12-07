@@ -53,6 +53,12 @@ leader's parser refuses.
   one), `owner.*` changes only through `amend` from the PWA, in any state, and adapters write none, and no
   tag is ever in a push, a log or an audit line.
 - **`succeeds`**: `SUCCESSOR_DEP_SENTINEL`, scheduler.md "Successors and passes".
+- **`repeat`, `series`, `failures`, `seriesPrompt`**: the sealer appends `REPEAT_DEP_SENTINEL` to its deps for an
+  older leader to refuse, and the parser drops that sentinel only beside one of those fields and nulls the spec over
+  the sentinel without them, over `failures` without `series`, and over a rule outside the subset (`parseRepeat`).
+  `Task.repeatNext` and `repeatEnd` are leader-written, and a malformed one nulls the record. A client writes
+  `repeat` only to a verified leader advertising `CAPABILITIES.repeat`, only from `REPEAT_SURFACES`, and never
+  `series` or `failures` (scheduler.md "Repeating tasks").
 - **`agent`**: the sealer appends `AGENT_DEP_SENTINEL` to its deps for an older leader to refuse, and the parser
   drops that sentinel only beside `agent`, drops a stored `"claude"` (so no Claude record changes by a byte) and nulls
   the spec over the sentinel without it or an agent it does not know. A client writes `agent` only to a verified

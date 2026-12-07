@@ -7,6 +7,7 @@ import { chainTags, displayLine, taskTagEntries } from "./tags.ts";
 import { REPORT_DONE_INSTRUCTION } from "./task-record.ts";
 import {
   CAPABILITIES,
+  REPEAT_LIMITS,
   SUCCESSOR_PROMPT_BYTES,
   TASK_REQUEST_LIMITS,
   type Assignment,
@@ -92,7 +93,8 @@ export function passOffer(
  * effort, skill, autonomy, plan, title), what it needs of a machine (`requires`: the work depends on the
  * capability, so the successor must land where the old task could), what settles it (`until`, `linear`, `avoid`) and its
  * `creator.*` tags (the leader copies `owner.*` at admission, since this create is version 1 and a client's create seals
- * `creator.*` alone; never `scheduler.*`), and
+ * `creator.*` alone; never `scheduler.*`), its series (`repeat`, `series` — the first run's id — `failures`, and the
+ * series' prompt as `seriesPrompt`, since its own prompt is the pass's), and
  * nothing that places or orders it: no `pin` (an account pin is the old account by definition),
  * `deps` (already satisfied), `batch`, `lineage`, `base`, `continues`, `attachments` or `notBefore`
  * (DESIGN.md, "Not before"). The mode is
@@ -135,6 +137,15 @@ export function successorSpec(
     ...(creator === undefined ? {} : { tags: creator }),
     // Never another agent: a successor runs what its predecessor ran, and routing places a Codex one only where `codexPass` is.
     ...(spec.agent === undefined ? {} : { agent: spec.agent }),
+    // The series goes on with the work: the successor mints the next run at its finish, from the series' own prompt.
+    ...(spec.repeat === undefined
+      ? {}
+      : {
+          repeat: spec.repeat,
+          series: spec.series ?? task.id,
+          ...(spec.failures === undefined ? {} : { failures: spec.failures }),
+          ...(seriesPromptOf(spec) === undefined ? {} : { seriesPrompt: seriesPromptOf(spec) }),
+        }),
     succeeds: {
       task: task.id,
       account,
@@ -143,6 +154,11 @@ export function successorSpec(
       ...(trigger === "quota" && since !== undefined ? { since } : {}),
     },
   };
+}
+
+/** The prompt a repeating task's next run copies: a successor's `seriesPrompt`, else its own. */
+export function seriesPromptOf(spec: TaskSpec): string | undefined {
+  return spec.seriesPrompt ?? spec.prompt;
 }
 
 /** What a successor prompt is built from. `record` is what the old session wrote (the self path, not built here). */
@@ -268,12 +284,15 @@ export function successorPrompt(input: SuccessorPromptInput): SuccessorPrompt {
   const ref = taskTagEntries(task.spec, 0)["creator.ref"]?.value;
   const refLine = ref === undefined ? "" : `\n\nRef: ${displayLine(ref)}`;
   const tail = reported ? reportTail : "";
+  // A repeating successor also carries the series' prompt (`seriesPrompt`) in the one create: the two share a budget.
+  const series = task.spec.repeat === undefined ? undefined : seriesPromptOf(task.spec);
+  const bytes =
+    series === undefined ? SUCCESSOR_PROMPT_BYTES : Math.max(0, REPEAT_LIMITS.successorBytes - utf8Length(series));
   const room = (fixed: string): { readonly units: number; readonly bytes: number } => ({
     units: Math.max(0, TASK_REQUEST_LIMITS.prompt - fixed.length),
-    bytes: Math.max(0, SUCCESSOR_PROMPT_BYTES - utf8Length(fixed)),
+    bytes: Math.max(0, bytes - utf8Length(fixed)),
   });
-  const fits = (text: string): boolean =>
-    text.length <= TASK_REQUEST_LIMITS.prompt && utf8Length(text) <= SUCCESSOR_PROMPT_BYTES;
+  const fits = (text: string): boolean => text.length <= TASK_REQUEST_LIMITS.prompt && utf8Length(text) <= bytes;
   const compose = (recordText: string | undefined, oldText: string | undefined): string =>
     preamble +
     (recordText === undefined ? "" : RECORD_HEAD + recordText) +

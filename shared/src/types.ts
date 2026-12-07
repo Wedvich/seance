@@ -1354,6 +1354,11 @@ export interface MachineInfo {
  * a verified leader advertising it. One build does both halves.
  * `usage`: the `usage` op (DESIGN.md, Daemon, "Token usage"); a daemon without it drops the op, so the archivist
  * pulls only from a machine advertising it.
+ * `repeat`: as a leader, parses, keeps and re-seals `TaskSpec.repeat`, `series` and `failures` behind
+ * `REPEAT_DEP_SENTINEL`, mints a series' next run when one finishes, caps live series at admission
+ * (`REPEAT_LIMITS.liveSeries`) and takes `AmendRequest.repeat` (DESIGN.md, Scheduler, "Repeating tasks"). Leader half
+ * only: a run is an ordinary task to every daemon. A client writes `repeat`, at create or by amend, only to a verified
+ * leader advertising it: an older leader holds the record unreadable and refuses the amend key.
  */
 export const CAPABILITIES = {
   metrics: "metrics",
@@ -1396,6 +1401,7 @@ export const CAPABILITIES = {
   codexCheckpoint: "codexCheckpoint",
   codexAttachments: "codexAttachments",
   usage: "usage",
+  repeat: "repeat",
 } as const;
 
 export type Capability = (typeof CAPABILITIES)[keyof typeof CAPABILITIES];
@@ -3311,6 +3317,108 @@ export const TAGS_DEP_SENTINEL = { task: "", after: "tags" } as const;
  */
 export const AGENT_DEP_SENTINEL = { task: "", after: "agent" } as const;
 
+/**
+ * Sealed into `spec.deps` whenever a spec carries `repeat`, `series` or `failures` (`taskRecordAtRest`), as
+ * `AGENT_DEP_SENTINEL` is: an older leader's dep parser refuses the empty `task` (and `after: "repeat"`, outside
+ * `DEP_AFTER`), so it holds a repeating record unreadable rather than run it once, seal it back without the rule and
+ * end the series without a word. This build's parser drops it only beside one of the three, and refuses it without.
+ */
+export const REPEAT_DEP_SENTINEL = { task: "", after: "repeat" } as const;
+
+/** A repeat rule's frequency (docs/triggers.md, "The field"): RFC 5545's, cut to these four. */
+export const REPEAT_FREQUENCIES = ["hourly", "daily", "weekly", "monthly"] as const;
+
+export type RepeatFrequency = (typeof REPEAT_FREQUENCIES)[number];
+
+/** JSCalendar's weekday names, in week order from Monday (`firstDayOfWeek` is fixed at `mo`). */
+export const REPEAT_WEEKDAYS = ["mo", "tu", "we", "th", "fr", "sa", "su"] as const;
+
+export type RepeatWeekday = (typeof REPEAT_WEEKDAYS)[number];
+
+/** A `byDay` entry: a weekday, and in a monthly rule alone which one of the month (±1…±5; −1 the last). */
+export interface RepeatDay {
+  readonly day: RepeatWeekday;
+  readonly nthOfPeriod?: number;
+}
+
+/**
+ * One recurrence rule, RFC 8984's property names without `@type`. Per frequency, `byHour` limits an hourly rule and
+ * expands the rest; `byDay` limits hourly and daily rules and expands weekly and monthly ones; `byMonthDay` (monthly
+ * only, never beside `byDay`) expands; `byMonth` (`"1"`…`"12"`, JSCalendar's strings) limits every rule. An absent
+ * expanding key takes `start`'s value. `interval` absent is 1.
+ */
+export interface RepeatRule {
+  readonly frequency: RepeatFrequency;
+  readonly interval?: number;
+  readonly byHour?: readonly number[];
+  readonly byDay?: readonly RepeatDay[];
+  readonly byMonthDay?: readonly number[];
+  readonly byMonth?: readonly string[];
+}
+
+/**
+ * `TaskSpec.repeat`: the one stored form of a schedule, whichever surface made it (B5). `start` is a local date-time
+ * (`YYYY-MM-DDTHH:MM:00`) in `timeZone`, the anchor every interval counts from and the minute of every slot;
+ * `timeZone` an IANA name; 1 to `REPEAT_LIMITS.rules` rules, any rule's slot a slot. `nextSlot`
+ * (`shared/src/repeat.ts`) reads it.
+ */
+export interface Repeat {
+  readonly start: string;
+  readonly timeZone: string;
+  readonly recurrenceRules: readonly RepeatRule[];
+}
+
+/**
+ * Repeat's bounds. `prompt`: beside `repeat` a prompt is held to this many UTF-16 units, as beside attachments, so a
+ * rule at every bound fits the create cap (measured in parse.test.ts). `seriesId`: a series id (its first run's id) is
+ * at most this long, so `<series>.<slot>` fits `ROUTING_ID_MAX_LENGTH` (slot 8 base-36 chars). `failures`: the most
+ * consecutive failed runs a run may follow; one more ends the series (B3). `liveSeries`: unfinished tasks carrying
+ * `repeat` at most, enforced at admission (`repeat_limit`). `horizonYears`: how far `nextSlot` searches.
+ * `promptBytes`: the series' prompt (a run's `prompt`, a successor's `seriesPrompt`) in UTF-8 bytes, `prompt` in
+ * two-byte text, so three-byte text cannot outgrow what was measured. `successorBytes`: a repeating successor's
+ * composed prompt and `seriesPrompt` together in UTF-8 bytes (`successorPrompt` cuts to it), since both ride in the one
+ * create; at least 3584 bytes over `promptBytes`, so a preamble at its longest (five branch names, eight PR URLs) still
+ * fits beside a series' prompt at its bound. `prompt` is lower than attachments' so that one does (parse.test.ts).
+ */
+export const REPEAT_LIMITS = {
+  rules: 4,
+  interval: 999,
+  byHour: 24,
+  byDay: 14,
+  byMonthDay: 31,
+  byMonth: 12,
+  timeZone: 64,
+  prompt: 4_608,
+  promptBytes: 9_216,
+  successorBytes: 12_800,
+  seriesId: 55,
+  failures: 2,
+  liveSeries: 16,
+  horizonYears: 8,
+} as const;
+
+/** No two runs of a series are placed less than this apart (the 1 h floor). */
+export const REPEAT_FLOOR_MS = 60 * 60 * 1000;
+
+/**
+ * Why a series ended (`Task.repeatEnd`). `cancelled`: a person cancelled a run (B1). `cleared`: `repeat` was cleared
+ * by amend (B1). `collision`: the next run's id was held by a record not of this series. `no_slot`: `nextSlot` found
+ * none in its horizon. `failures`: a third consecutive failed run (B3). `limit`: a first run refused at admission
+ * because `REPEAT_LIMITS.liveSeries` were live (`repeat_limit`), so the refused run mints nothing.
+ */
+export const REPEAT_ENDS = ["cancelled", "cleared", "collision", "no_slot", "failures", "limit"] as const;
+
+export type RepeatEnd = (typeof REPEAT_ENDS)[number];
+
+/**
+ * `Task.repeatNext`: the leader's write-ahead stamp on the write that finishes a run, `slot` the next run's epoch ms
+ * (its `notBefore`, and its id's suffix); `task` the next run's id, written only after its create, as `successor` is.
+ */
+export interface RepeatNext {
+  readonly slot: number;
+  readonly task?: string;
+}
+
 /** What a session may send as the record of a pass, UTF-16 units: the successor's prompt below the preamble. */
 export const SUCCESSOR_RECORD_MAX = 7_168;
 
@@ -3476,6 +3584,22 @@ export interface TaskSpec extends TaskRequest {
    * successor or continuation. `run-now` ignores it. DESIGN.md, "Not before".
    */
   readonly notBefore?: number;
+  /**
+   * The schedule this task repeats on (DESIGN.md, Scheduler, "Repeating tasks"): when it finishes `done` or `failed`
+   * the leader creates the next run. Never beside `attachments`, and only on a task whose id fits
+   * `REPEAT_LIMITS.seriesId`. An older leader holds the record unreadable (`REPEAT_DEP_SENTINEL`); a client writes it
+   * only when the verified leader advertises `CAPABILITIES.repeat`, and only from the surfaces `REPEAT_SURFACES` names.
+   */
+  readonly repeat?: Repeat;
+  /** On a run the leader minted (or a successor of a run): the series' first run's id. Never on a first run. */
+  readonly series?: string;
+  /** On a minted run: consecutive failed runs before it, 1 to `REPEAT_LIMITS.failures`; absent is 0. Only beside `series`. */
+  readonly failures?: number;
+  /**
+   * On a successor of a run alone (`succeeds` beside `repeat`): the series' own prompt, which its `prompt` (the pass's)
+   * replaced, so the run minted at its finish runs the series' task, not the pass. At most `REPEAT_LIMITS.prompt`.
+   */
+  readonly seriesPrompt?: string;
 }
 
 /**
@@ -4008,6 +4132,16 @@ export interface Task {
    */
   readonly drained?: DrainedStamp;
   /**
+   * The leader's write-ahead stamp of a series' next run, set by the write that finishes this run (`done` or
+   * `failed`) and linked once the next run exists; prune keeps the run until then. Only on a finished task.
+   */
+  readonly repeatNext?: RepeatNext;
+  /**
+   * Why this task's series ended here (`RepeatEnd`): written in place of `repeatNext` by the finishing write, or by the
+   * amend that cleared `repeat` (`cleared`, on a task still unfinished).
+   */
+  readonly repeatEnd?: RepeatEnd;
+  /**
    * What its worktree started from (`TaskStack`), written by the leader with the `running` its spawn's `ok`
    * confirmed, only for a task with a stacking predecessor, and dropped on a return to `ready` (the next
    * dispatch reads it afresh). Display-only: no reader routes, settles or binds by it. Dropped, never fatal,
@@ -4390,6 +4524,8 @@ export type ArchivistSilence =
  * (`TaskSpec.succeeds`) whose predecessor finished any way but `superseded` naming it
  * (cancelled, failed, done by its own report, or superseded to another task), or is gone
  * past `DEP_MISSING_GRACE_MS`: it would run beside, or without, work that moved on.
+ * `repeat_limit`: a series' first run admitted while `REPEAT_LIMITS.liveSeries` series were live; it never runs and
+ * its series ends `limit`.
  */
 export const TASK_FAILURE_CODES = [
   "dispatch_unconfirmed",
@@ -4404,6 +4540,7 @@ export const TASK_FAILURE_CODES = [
   "pin_expired",
   "session_closed",
   "pass_abandoned",
+  "repeat_limit",
 ] as const;
 
 export type TaskFailureCode = (typeof TASK_FAILURE_CODES)[number];
@@ -4685,6 +4822,12 @@ export interface AmendRequest {
    * `CAPABILITIES.taskTags`; `parseAmendDraft` refuses it, so the broker, MCP and the CLI never carry it.
    */
   readonly ownerTags?: Readonly<Record<string, string>>;
+  /**
+   * A new schedule, or `null` to stop repeating after the current run. Alone it is taken in any unfinished state, as
+   * `ownerTags` is; beside another field it meets that field's state rules. Sent only to a verified leader advertising
+   * `CAPABILITIES.repeat`, and only from the surfaces `REPEAT_SURFACES` names.
+   */
+  readonly repeat?: Repeat | null;
 }
 
 /**

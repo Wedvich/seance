@@ -93,6 +93,20 @@ the branch push are github.md; the drain's own ask is drain.md.
 - A daemon sends no pass for a caller whose connection has closed (an interrupted call: checked before and
   after the push) and marks a pane for one close only (a pass outranks a hand-off).
 
+## Repeating tasks
+
+- The stamp (`repeatNext` or `repeatEnd`) is set only by `repeatStamp` inside `Scheduler#update`, on the write that
+  finishes a run carrying `repeat` (or `cleared` by an amend), never by a client; it is computed once and read
+  thereafter.
+- A run is minted only by the leader's app-role leg at `expect: 0`, sealed through the one task sealer, id
+  `<series>.<slot>` from the stamp, spec from `repeatRunSpec` alone (never anything a session wrote since); the link
+  `repeatNext.task` is written only after the run is held. A record at the id not of this series (`isSeriesRun`), or
+  unreadable, ends the series `collision`: never overwritten.
+- Prune keeps a run stamped `repeatNext` without `task`. The cap (`REPEAT_LIMITS.liveSeries`) is enforced at
+  admission, never at the client, and never refuses a minted run or a successor.
+- `repeat` is refused on MCP and the broker at the request's entry (`repeatSurfaceAllowed`), never by a parser or
+  record difference, and its audit lines (origin `repeat`) carry ids and enums only.
+
 ## Events from daemons
 
 - A `branch-state` is never accepted from an app, nor a `session-message` (from a daemon only).
@@ -114,6 +128,9 @@ the branch push are github.md; the drain's own ask is drain.md.
   audit line.
 - Its `owner.*` tags change alone by the same write in any state (`ownerTags`, no `basis`, no forgotten
   decision), never from `amend_task` or the broker.
+- Its `repeat` changes by the same write in any unfinished state (a rule, or `null`, which stamps `repeatEnd:
+  "cleared"` so the current run finishes and nothing follows), alone or beside `ownerTags`, never from `amend_task`
+  or the broker.
 - Its `deps` change by the same write, as the whole list at a `basis` of the list it replaces, never beside
   `ownerTags`, and sent by a client only to a verified leader advertising `CAPABILITIES.amendDeps`. **Refuse, don't
   fail:** an edge to the task itself, to a task not held after one store read, to an unreadable record or to one

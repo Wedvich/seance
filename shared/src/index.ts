@@ -29,3 +29,5 @@ export * from "./tags.ts";
 export * from "./adapter-protocol.ts";
 export * from "./watch.ts";
 export * from "./codex.ts";
+export * from "./repeat.ts";
+export * from "./repeat-convert.ts";

@@ -1,7 +1,8 @@
 # Roadmap: the 2026-12 specs — index
 
-**Status: index of drafts (2026-12-02). Nothing built.** Repeat (docs/triggers.md, Part 1) is the one spec the owner
-cleared to build; every other spec waits on its open questions. This file holds the owner's decisions that span these
+**Status: index of drafts (2026-12-02).** Repeat (docs/triggers.md, Part 1) is the one spec the owner cleared to
+build; its step 1 (the record, the leader, the CLI) is built (2026-12-07), its PWA step ahead. Every other spec waits
+on its open questions. This file holds the owner's decisions that span these
 specs and points at them. Each spec is the record for its own design.
 
 ## Scope
@@ -39,17 +40,17 @@ third-party telemetry, a Full-access default (Séance's stays `checkpoint`), and
 
 ## The specs
 
-| Area                                  | Spec                         | State                    | Open Qs | Flags it adds                                                       |
-| ------------------------------------- | ---------------------------- | ------------------------ | ------- | ------------------------------------------------------------------- |
-| Work lifecycle, Undo, Cmd+K palette   | docs/work-lifecycle.md       | draft                    | 12      | `sessionShelf`, `taskIfState`, `ownerKeepOpen`                      |
-| Session events: the model             | docs/session-events.md       | draft                    | 5       | `sessionDigest`, `sessionView` (levels 1 and 2)                     |
-| Session view: v1 digest, v2 live view | docs/session-view.md         | draft                    | 8       | `sessionDigest`, `sessionAccount`, `sessionView`, `sessionBackfill` |
-| Reply from the PWA                    | docs/pwa-reply.md            | draft                    | 7       | `ownerReply`                                                        |
-| Durable orchestrator                  | docs/durable-orchestrator.md | input to Q12–Q18 only    | 9       | `gates` (a proposal)                                                |
-| Repeat and hooks                      | docs/triggers.md             | repeat: build; hooks: no | 0 block | `repeat`; `hooks` (not to be built)                                 |
-| Fan-out across models                 | docs/variants.md             | draft                    | 11      | `variants`, `continueVariant` (if its Q3 is taken)                  |
-| PR-watch stop rules                   | docs/watch-comments.md       | draft                    | 6       | `watchComments`                                                     |
-| Another orchestrator as a backend     | docs/agents.md               | not started              | —       | —                                                                   |
+| Area                                  | Spec                         | State                        | Open Qs | Flags it adds                                                       |
+| ------------------------------------- | ---------------------------- | ---------------------------- | ------- | ------------------------------------------------------------------- |
+| Work lifecycle, Undo, Cmd+K palette   | docs/work-lifecycle.md       | draft                        | 12      | `sessionShelf`, `taskIfState`, `ownerKeepOpen`                      |
+| Session events: the model             | docs/session-events.md       | draft                        | 5       | `sessionDigest`, `sessionView` (levels 1 and 2)                     |
+| Session view: v1 digest, v2 live view | docs/session-view.md         | draft                        | 8       | `sessionDigest`, `sessionAccount`, `sessionView`, `sessionBackfill` |
+| Reply from the PWA                    | docs/pwa-reply.md            | draft                        | 7       | `ownerReply`                                                        |
+| Durable orchestrator                  | docs/durable-orchestrator.md | input to Q12–Q18 only        | 9       | `gates` (a proposal)                                                |
+| Repeat and hooks                      | docs/triggers.md             | repeat: 1/2 built; hooks: no | 0 block | `repeat` (built); `hooks` (not to be built)                         |
+| Fan-out across models                 | docs/variants.md             | draft                        | 11      | `variants`, `continueVariant` (if its Q3 is taken)                  |
+| PR-watch stop rules                   | docs/watch-comments.md       | draft                        | 6       | `watchComments`                                                     |
+| Another orchestrator as a backend     | docs/agents.md               | not started                  | —       | —                                                                   |
 
 Repeat's remaining questions (N1–N3) and hooks' (H1–H3) block nothing.
 

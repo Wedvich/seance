@@ -1,5 +1,6 @@
 import {
   AGENT_DEP_SENTINEL,
+  REPEAT_DEP_SENTINEL,
   AT_REST_OPS,
   ATTACHMENTS_DEP_SENTINEL,
   REQUIRES_DEP_SENTINEL,
@@ -80,9 +81,9 @@ export function sealTaskRecord(key: CryptoKey, from: string, record: TaskRecord)
 
 /**
  * The record as it is sealed: a spec carrying `pin.account` or `avoid` gains
- * `pin.exclave: PIN_SENTINEL`, and one carrying `attachments`, `requires`, `succeeds`, `tags` or `agent` gains
- * `ATTACHMENTS_DEP_SENTINEL`, `REQUIRES_DEP_SENTINEL`, `SUCCESSOR_DEP_SENTINEL`, `TAGS_DEP_SENTINEL` or
- * `AGENT_DEP_SENTINEL` in its deps. An older leader's parser refuses
+ * `pin.exclave: PIN_SENTINEL`, and one carrying `attachments`, `requires`, `succeeds`, `tags`, `agent` or any of
+ * `repeat`/`series`/`failures`/`seriesPrompt` gains `ATTACHMENTS_DEP_SENTINEL`, `REQUIRES_DEP_SENTINEL`, `SUCCESSOR_DEP_SENTINEL`,
+ * `TAGS_DEP_SENTINEL`, `AGENT_DEP_SENTINEL` or `REPEAT_DEP_SENTINEL` in its deps. An older leader's parser refuses
  * each, so it holds the record unreadable instead of re-sealing it without
  * them. Here, in the one sealer, so the app's create and every leader write
  * emit them alike.
@@ -95,13 +96,19 @@ export function taskRecordAtRest(record: TaskRecord): unknown {
   const succeeding = spec.succeeds !== undefined;
   const tagged = spec.tags !== undefined;
   const agented = spec.agent !== undefined;
-  if (!pinned && !attached && !required && !succeeding && !tagged && !agented) return record;
+  const repeating =
+    spec.repeat !== undefined ||
+    spec.series !== undefined ||
+    spec.failures !== undefined ||
+    spec.seriesPrompt !== undefined;
+  if (!pinned && !attached && !required && !succeeding && !tagged && !agented && !repeating) return record;
   const gates = [
     ...(attached ? [ATTACHMENTS_DEP_SENTINEL] : []),
     ...(required ? [REQUIRES_DEP_SENTINEL] : []),
     ...(succeeding ? [SUCCESSOR_DEP_SENTINEL] : []),
     ...(tagged ? [TAGS_DEP_SENTINEL] : []),
     ...(agented ? [AGENT_DEP_SENTINEL] : []),
+    ...(repeating ? [REPEAT_DEP_SENTINEL] : []),
   ];
   const sealed = {
     ...spec,

@@ -8,6 +8,7 @@ import {
   isTaskId,
   MACHINES_ID,
   parseAmendDraft,
+  repeatSurfaceAllowed,
   parseQueueRequest,
   parseTaskRef,
   sendAmend,
@@ -166,12 +167,21 @@ function cleanDespawn(p: DespawnRequest): DespawnRequest {
  * `mcp` or `cli` — the peer's unverifiable claim, since the daemon cannot tell
  * the two apart, kept in the record and audited as `claimed_client`. It may
  * continue a task (`mode: "continue"` with `continues`, paired by the parser), and defer one (`notBefore`, carried as the parser keeps it). Never
- * `pwa`, `raycast` or `scheduler`. `cancel`, `run-now` and `pass` take a task id alone (a leader
+ * `pwa`, `raycast` or `scheduler`, and never `repeat`, `series` or `failures`, at create or by amend (B4). `cancel`, `run-now` and `pass` take a task id alone (a leader
  * without `runNow` or `successor` refuses that op as unknown, so it needs no gate here), `amend` a
  * draft held to the leader's own checks (`parseAmendDraft`), `queue` an optional `tasks` filter
  * (`parseQueueRequest`), `accounts` no payload, and
  * whatever else the frame carries is never forwarded.
  */
+/**
+ * B4: the broker's peer is any keyless local process, whose claimed client it cannot verify, so it carries no repeat,
+ * by the same allowlist every surface checks (`REPEAT_SURFACES`).
+ */
+const REPEAT_NOT_BROKERED: Parsed = {
+  code: "invalid_request",
+  message: "repeat is not brokered: start a repeating task from the app, or from a shell that holds the key",
+};
+
 function parseSchedulerRequest(raw: Record<string, unknown>, id: string): Parsed {
   const schedulerOp = raw["schedulerOp"];
   if (!isBrokerSchedulerOp(schedulerOp)) {
@@ -195,6 +205,7 @@ function parseSchedulerRequest(raw: Record<string, unknown>, id: string): Parsed
   if (schedulerOp === "amend") {
     const amend = parseAmendDraft(raw["amend"]);
     if (amend === null) return { code: "invalid_request", message: "malformed amendment" };
+    if (amend.repeat !== undefined && !repeatSurfaceAllowed("broker")) return REPEAT_NOT_BROKERED;
     return { request: { ...head, schedulerOp, amend } };
   }
   if (!isTaskId(taskId)) return { code: "invalid_request", message: "taskId is not a task id" };
@@ -210,6 +221,8 @@ function parseSchedulerRequest(raw: Record<string, unknown>, id: string): Parsed
   if (spec.lineage !== undefined || spec.base !== undefined) {
     return { code: "invalid_request", message: "lineage and base are not brokered" };
   }
+  const repeating = spec.repeat !== undefined || spec.series !== undefined || spec.failures !== undefined;
+  if (repeating && !repeatSurfaceAllowed("broker")) return REPEAT_NOT_BROKERED;
   // As `specError`'s: the leader would hold it and place it nowhere, so it is refused before a write.
   const unsupported = codexSpecRefusal(spec);
   if (unsupported !== null) {

@@ -405,6 +405,16 @@ describe("continuationSpec", () => {
     expect(continuationSpec(failed(), at)).not.toHaveProperty("tags");
   });
 
+  test("never carries the series: a continuation is one more session of that run, not a run of its own", () => {
+    const repeat = {
+      start: "2026-12-07T09:00:00",
+      timeZone: "Europe/Oslo",
+      recurrenceRules: [{ frequency: "daily" as const }],
+    };
+    const spec = continuationSpec(failed({}, { repeat, series: "s", failures: 1 }), at);
+    for (const field of ["repeat", "series", "failures", "seriesPrompt"]) expect(spec).not.toHaveProperty(field);
+  });
+
   test("never carries notBefore", () => {
     expect(continuationSpec(failed({}, { notBefore: 1_900_000_000_000 }), at)).not.toHaveProperty("notBefore");
   });

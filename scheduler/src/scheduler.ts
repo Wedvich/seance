@@ -13,6 +13,7 @@ import {
   promptBasis,
   queuedTask,
   quote,
+  REPEAT_LIMITS,
   successorPrompt,
   successorSpec,
   type AgentLoginKind,
@@ -29,6 +30,7 @@ import {
   type PassResponse,
   type QuotaAlertReason,
   type PrStatus,
+  type RepeatEnd,
   type PauseHold,
   type PauseRequest,
   type ResumeRequest,
@@ -104,6 +106,7 @@ import {
 export { sourceOf } from "./settle.ts";
 import { advance, FINISHED, forgetPrompt, PLACED, type Reservation, type Task, type TaskSpec } from "./task.ts";
 import { traitsHolding, type TraitHold } from "./traits.ts";
+import { isSeriesRun, repeatRunIdOf, repeatRunSpec, repeatStamp, seriesOf } from "./repeat.ts";
 
 export type { SessionSource } from "./settle.ts";
 export type { PauseResult } from "./pause.ts";
@@ -168,7 +171,24 @@ export interface SchedulerOptions {
    * `successor placed`, `pass create unconfirmed`): never a branch name, a PR head or a record.
    */
   readonly log?: (line: string) => void;
+  /**
+   * One repeat act, for the host's audit (origin `repeat`): a run minted, a series ended (`RepeatEnd`), a mint the
+   * store refused (`create_failed`, tried again next pass, told once per run) or a first run refused at admission (`limit`). Ids and an
+   * enum only: never the slot, the zone or the prompt. A throw goes to `onError`.
+   */
+  readonly onRepeat?: (event: RepeatEvent) => void;
 }
+
+/** What `SchedulerOptions.onRepeat` is told. `task` is the run minted, ended or refused; `series` its series' id. */
+export type RepeatEvent =
+  | { readonly op: "minted"; readonly task: string; readonly series: string }
+  | { readonly op: "ended"; readonly task: string; readonly series: string; readonly reason: RepeatEnd }
+  | {
+      readonly op: "refused";
+      readonly task: string;
+      readonly series: string;
+      readonly reason: "create_failed" | "limit";
+    };
 
 /**
  * `cancel` and `markDone`: the task as written, or why not (`#byHand`).
@@ -219,6 +239,7 @@ export type AmendResult =
         | "deps_changed"
         | DepsAmendRefusal
         | AmendRefusal
+        | "repeat_limit"
         | "conflict";
     };
 
@@ -380,6 +401,11 @@ export class Scheduler {
   readonly #create: SchedulerOptions["create"];
   readonly #prHead: SchedulerOptions["prHead"];
   readonly #log: (line: string) => void;
+  readonly #onRepeat: (event: RepeatEvent) => void;
+  /** Runs whose next run's create is out (`#mintRepeats`), so a pass that overlaps it does not create twice. */
+  readonly #minting = new Set<string>();
+  /** Run ids whose refused create was audited: a store refusing every pass writes one line, not one a pass. */
+  readonly #mintRefused = new Set<string>();
   readonly #held = new Map<string, Held>();
   readonly #pause: PauseRecord;
   readonly #limits: LimitsRecord;
@@ -550,6 +576,7 @@ export class Scheduler {
     this.#create = options.create;
     this.#prHead = options.prHead;
     this.#log = options.log ?? (() => {});
+    this.#onRepeat = options.onRepeat ?? (() => {});
     this.#pause = new PauseRecord(this.#store, this.#now, this.#onError);
     this.#limits = new LimitsRecord(this.#store, this.#onError);
     this.#spills = new SpillAlerts(this.#config.resetGraceMs);
@@ -1427,8 +1454,9 @@ export class Scheduler {
    */
   async amend(request: AmendRequest): Promise<AmendResult> {
     const { taskId } = request;
+    // `ownerTags` and `repeat` are taken in any state (`repeat` in any unfinished one), and only beside each other.
     const tagsOnly =
-      request.ownerTags !== undefined &&
+      (request.ownerTags !== undefined || request.repeat !== undefined) &&
       request.prompt === undefined &&
       request.title === undefined &&
       request.model === undefined &&
@@ -1436,7 +1464,7 @@ export class Scheduler {
       request.notBefore === undefined &&
       request.deps === undefined;
     const task = this.task(taskId);
-    const early = tagsOnly ? this.#missing(task) : this.#unamendable(task, taskId);
+    const early = tagsOnly ? this.#anyState(task, request) : this.#unamendable(task, taskId);
     if (early !== null) return early;
     const against = task?.spec.prompt;
     if (request.basis !== undefined && (await promptBasis(against)) !== request.basis) {
@@ -1512,7 +1540,7 @@ export class Scheduler {
         const moved = request.basis !== undefined && current.spec.prompt !== against;
         const depsMoved = list !== undefined && !isDeepStrictEqual(current.spec.deps, depsAgainst);
         const refused = tagsOnly
-          ? this.#missing(current)
+          ? this.#anyState(current, request)
           : (this.#unamendable(current, taskId) ??
             (moved ? PROMPT_CHANGED : null) ??
             (depsMoved ? DEPS_CHANGED : null) ??
@@ -1530,7 +1558,7 @@ export class Scheduler {
           outcome = { ok: true, task: current };
           return null;
         }
-        const amended = { ...current, spec };
+        const amended = withRepeatAmend({ ...current, spec }, request.repeat);
         if (list === undefined || current.state === "queued") return amended;
         const met = depsReleased(list, this.tasks());
         if (current.state === "ready" && !met) return advance(amended, "blocked");
@@ -1541,14 +1569,29 @@ export class Scheduler {
         tooLarge = code === "too_large";
       },
     );
-    // A label alone sent no prompt: the store's refusal is about the record's room for it.
-    if (next === null) return tooLarge ? { ok: false, code: tagsOnly ? "tags_full" : "prompt_too_long" } : outcome;
+    // A label alone sent no prompt: the store's refusal is about the record's room for it, or for the rule.
+    const roomCode = request.repeat !== undefined ? "repeat_invalid" : tagsOnly ? "tags_full" : "prompt_too_long";
+    if (next === null) return tooLarge ? { ok: false, code: roomCode } : outcome;
     if (!tagsOnly) this.#forgetDecision(taskId);
     return { ok: true, task: next };
   }
 
-  #missing(task: Task | undefined): AmendFailure | null {
-    return task === undefined ? { ok: false, code: "not_found" } : null;
+  /**
+   * Why an amend of `ownerTags` or `repeat` alone cannot apply to `task`, or null. `repeat` needs an unfinished task
+   * (a finished run's series is settled); a new rule needs a task id a run id can extend (a first run's) and, on a task
+   * that did not repeat, room under `REPEAT_LIMITS.liveSeries`, as admission's cap would refuse its create.
+   */
+  #anyState(task: Task | undefined, request: AmendRequest): AmendFailure | null {
+    if (task === undefined) return { ok: false, code: "not_found" };
+    const { repeat } = request;
+    if (repeat === undefined) return null;
+    if (FINISHED.includes(task.state)) return { ok: false, code: "finished" };
+    if (repeat === null || task.spec.repeat !== undefined) return null;
+    if (task.spec.series === undefined && task.id.length > REPEAT_LIMITS.seriesId) {
+      return { ok: false, code: "repeat_invalid" };
+    }
+    const live = this.tasks().filter((t) => t.spec.repeat !== undefined && !FINISHED.includes(t.state)).length;
+    return live >= REPEAT_LIMITS.liveSeries ? { ok: false, code: "repeat_limit" } : null;
   }
 
   /** Why `task` cannot be amended now, or null: only the three states before a reservation take one. */
@@ -2040,6 +2083,7 @@ export class Scheduler {
     await this.#closePasses();
     await this.#triggerDrain();
     await this.#triggerQuota();
+    await this.#mintRepeats();
     // A check ticks again once its answer is settled, so a predecessor it settled releases or fails its dependents then.
     await this.#admit();
     // Again: a task admission just released may already be past its bound, and must not launch.
@@ -2501,7 +2545,12 @@ export class Scheduler {
           const untouched = this.#held.get(id)?.version === 1;
           const chained = current.state === "queued" && untouched ? chainOwnerTags(current, byId) : null;
           const from = chained === null ? current : { ...current, spec: chained };
-          if (move.state === "failed") return advance(from, move.state, { failure: move.failure });
+          if (move.state === "failed") {
+            if (move.failure.code === "repeat_limit") {
+              this.#tellRepeat({ op: "refused", task: id, series: seriesOf(from), reason: "limit" });
+            }
+            return advance(from, move.state, { failure: move.failure });
+          }
           // A successor whose predecessor merged while it waited: its work is done, and nothing was placed.
           if (move.state === "done") return advance(from, move.state, { doneBy: move.doneBy });
           return advance(from, move.state);
@@ -2805,9 +2854,11 @@ export class Scheduler {
       for (let attempt = 0; attempt < WRITE_ATTEMPTS; attempt += 1) {
         const held = this.#held.get(id);
         if (held === undefined) return null;
-        const proposed = change(held.task);
-        if (proposed === null) return null;
+        const asked = change(held.task);
+        if (asked === null) return null;
         const now = this.#now();
+        // Before `lean`: a run stamped for its next run keeps its prompt until the link (`forgetPrompt`).
+        const proposed = repeatStamp(held.task, asked, now);
         const changed = lean(
           endClock(held.task, inputClock(idleBound(held.task, prBound(held.task, proposed)), now), now),
         );
@@ -2819,6 +2870,7 @@ export class Scheduler {
           // A stay at the prompt ends with `running`: one back from `lost` starts its grace over. Its stamp went in `idleBound`.
           if (held.task.state !== "running" || next.state !== "running") this.#idleSince.delete(id);
           this.#noteSuccessor(held.task, next);
+          this.#noteRepeatEnd(held.task, next);
           return next;
         }
         // Only a cut that changes the record is worth the second write: the same bytes would be refused again.
@@ -2841,6 +2893,7 @@ export class Scheduler {
           this.#held.set(id, { version: fresh.version, task: next });
           if (held.task.state !== "running" || next.state !== "running") this.#idleSince.delete(id);
           this.#noteSuccessor(held.task, next);
+          this.#noteRepeatEnd(held.task, next);
           return next;
         }
         this.#keep(fresh);
@@ -2872,6 +2925,81 @@ export class Scheduler {
     this.#log(`successor settled task=${quote(after.id)} state=${after.state}${by}${why}`);
   }
 
+  /** A series' end, audited once: on the write that set `repeatEnd`. */
+  #noteRepeatEnd(before: Task, after: Task): void {
+    if (after.repeatEnd === undefined || before.repeatEnd === after.repeatEnd) return;
+    this.#tellRepeat({ op: "ended", task: after.id, series: seriesOf(after), reason: after.repeatEnd });
+  }
+
+  #tellRepeat(event: RepeatEvent): void {
+    try {
+      this.#onRepeat(event);
+    } catch (err) {
+      this.#onError(err);
+    }
+  }
+
+  /**
+   * The mint's create and link (DESIGN.md, Scheduler, "Repeating tasks"), for every finished run stamped
+   * `repeatNext` with no `task` yet: the stamp's own write, a takeover's resume and a create a pass left unsure all
+   * meet here, under the same id, so a second create meets the first. A record found at the id that is not this
+   * series' next run (`isSeriesRun`), or one unreadable, ends the series `collision` and is never overwritten; a
+   * create refused, or unanswered and not seen on a read-back, is tried again next pass. The link is written only
+   * after the run is held, as `successor` is.
+   */
+  async #mintRepeats(): Promise<void> {
+    const create = this.#create;
+    if (create === undefined) return;
+    const due = this.tasks().filter(
+      (t) => t.repeatNext !== undefined && t.repeatNext.task === undefined && !this.#minting.has(t.id),
+    );
+    for (const run of due) {
+      this.#minting.add(run.id);
+      try {
+        // oxlint-disable-next-line no-await-in-loop -- one create at a time: each is a relay round trip
+        await this.#mint(create, run);
+      } finally {
+        this.#minting.delete(run.id);
+      }
+    }
+  }
+
+  async #mint(create: (task: Task) => Promise<TaskCreateResult>, run: Task): Promise<void> {
+    const slot = run.repeatNext?.slot;
+    if (slot === undefined) return;
+    const id = repeatRunIdOf(run, slot);
+    const series = seriesOf(run);
+    if (this.task(id) === undefined && !this.#unreadable.has(id)) {
+      const made = await create(queuedTask(repeatRunSpec(run, slot, SCHEDULER_CLIENT), this.#now(), id));
+      try {
+        // Held now, not at the store's nudge, and read back after an unanswered create: only a record seen counts.
+        await this.refresh(id);
+      } catch (err) {
+        if (err instanceof StoreRevoked) throw err;
+        return;
+      }
+      if (!made.ok && this.task(id) === undefined && !this.#unreadable.has(id)) {
+        if (made.unconfirmed !== true && !this.#mintRefused.has(id)) {
+          this.#mintRefused.add(id);
+          this.#tellRepeat({ op: "refused", task: id, series, reason: "create_failed" });
+        }
+        return;
+      }
+      // An `ok` the read did not see (a store that answered before it held it) waits for the next pass's look.
+      if (this.task(id) === undefined && !this.#unreadable.has(id)) return;
+    }
+    const found = this.task(id);
+    const ours = found !== undefined && isSeriesRun(found, run);
+    const linked = await this.#update(run.id, (current) => {
+      if (current.repeatNext?.slot !== slot || current.repeatNext.task !== undefined) return null;
+      if (ours) return { ...current, repeatNext: { slot, task: id } };
+      const { repeatNext: _next, ...rest } = current;
+      return { ...rest, repeatEnd: "collision" };
+    });
+    this.#mintRefused.delete(id);
+    if (linked !== null && ours) this.#tellRepeat({ op: "minted", task: id, series });
+  }
+
   /** A record as read: held when it opened, set aside with its reason when it did not. */
   #keep(entry: StoreEntry): void {
     if (entry.body === undefined) {
@@ -2887,6 +3015,16 @@ export class Scheduler {
   #refused(id: string, op: string, write: Extract<StoreWrite, { readonly ok: false }>): void {
     this.#onError(new Error(`store refused ${op} of task ${id}: ${write.code}`));
   }
+}
+
+/**
+ * The amended task with its series' mark: clearing `repeat` stamps `repeatEnd: "cleared"` on the task (B1: the run
+ * goes on, nothing follows it); a new rule takes back an earlier clear.
+ */
+function withRepeatAmend(task: Task, repeat: AmendRequest["repeat"]): Task {
+  if (repeat === undefined) return task;
+  const { repeatEnd: _end, ...rest } = task;
+  return repeat === null ? { ...rest, repeatEnd: "cleared" } : rest;
 }
 
 /**
