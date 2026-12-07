@@ -1,4 +1,12 @@
-import { formatLocalDateTime, isTimeZone, localTime, nextSlot, parseRepeat, type LocalTime } from "./repeat.ts";
+import {
+  formatLocalDateTime,
+  isTimeZone,
+  localTime,
+  nextSlot,
+  parseRepeat,
+  zonedInstant,
+  type LocalTime,
+} from "./repeat.ts";
 import {
   REPEAT_LIMITS,
   REPEAT_WEEKDAYS,
@@ -326,4 +334,129 @@ export function repeatFromFlags(
   if (flags.rrule !== undefined) return rruleRepeat(flags.rrule, from, timeZone, now);
   if (flags.cron !== undefined) return cronRepeat(flags.cron, timeZone, now);
   return null;
+}
+
+/**
+ * The PWA's Repeat pickers (docs/triggers.md, "Clients"), one shape per row of "What the clients convert", and the two
+ * text forms. `at` is `HH:MM` local; `every` 1–999; a month's `day` 1–31 or −1 (the last); `nth` 1–5 or −1 (the last).
+ */
+export type RepeatPick =
+  | { readonly kind: "hours"; readonly every: number }
+  | { readonly kind: "days"; readonly every: number; readonly at: string }
+  | { readonly kind: "daily"; readonly at: string }
+  | { readonly kind: "weekdays"; readonly at: string }
+  | {
+      readonly kind: "weekly";
+      readonly every: number;
+      readonly days: readonly RepeatWeekday[];
+      readonly at: string;
+    }
+  | { readonly kind: "monthly-day"; readonly day: number; readonly at: string }
+  | { readonly kind: "monthly-nth"; readonly nth: number; readonly day: RepeatWeekday; readonly at: string }
+  | { readonly kind: "cron"; readonly text: string }
+  | { readonly kind: "rrule"; readonly text: string };
+
+export type RepeatPickKind = RepeatPick["kind"];
+
+const WORK_WEEK: readonly RepeatWeekday[] = ["mo", "tu", "we", "th", "fr"];
+
+/** `today` moved by `days` calendar days, its clock kept. */
+function addDays(today: LocalTime, days: number): LocalTime {
+  const date = new Date(Date.UTC(today.y, today.mo - 1, today.d + days));
+  return { ...today, y: date.getUTCFullYear(), mo: date.getUTCMonth() + 1, d: date.getUTCDate() };
+}
+
+function intervalOf(every: number): { readonly interval?: number } | null {
+  if (!Number.isInteger(every) || every < 1 || every > REPEAT_LIMITS.interval) return null;
+  return every === 1 ? {} : { interval: every };
+}
+
+/**
+ * Whether a pick's first run is at once (or at Not before) rather than at its first slot: every N hours counts from
+ * when it is queued, as `--every` does; every other schedule names its own times.
+ */
+export function pickRunsAtOnce(pick: RepeatPick): boolean {
+  return pick.kind === "hours";
+}
+
+/**
+ * A picker's choice as the one stored form, anchored at `from` (when the first run may start: now, or Not before).
+ * Every N days starts on the first day from `from` whose time is still ahead, so "every 3 days at 09:00" picked at
+ * 10:00 runs first tomorrow, not in three days; the calendar picks count weeks from `from`'s date.
+ */
+export function pickedRepeat(pick: RepeatPick, from: number, timeZone: string, now: number): RepeatConversion {
+  if (pick.kind === "cron") return cronRepeat(pick.text, timeZone, now);
+  if (pick.kind === "rrule") return rruleRepeat(pick.text, from, timeZone, now);
+  if (!isTimeZone(timeZone)) return refuse(`unknown time zone: ${timeZone}`);
+  if (pick.kind === "hours") {
+    const interval = intervalOf(pick.every);
+    if (interval === null) return refuse(`every takes a number of hours from 1 to ${REPEAT_LIMITS.interval}`);
+    return build(startNow(from, timeZone), timeZone, [{ frequency: "hourly", ...interval }], now);
+  }
+  const m = CLOCK_PATTERN.exec(pick.at.trim());
+  if (m === null) return refuse("the time must be HH:MM (09:00)");
+  const today = { ...startNow(from, timeZone), h: Number(m[1]), mi: Number(m[2]) };
+  switch (pick.kind) {
+    case "days": {
+      const interval = intervalOf(pick.every);
+      if (interval === null) return refuse(`every takes a number of days from 1 to ${REPEAT_LIMITS.interval}`);
+      const start = zonedInstant(today, timeZone) > from ? today : addDays(today, 1);
+      return build(start, timeZone, [{ frequency: "daily", ...interval }], now);
+    }
+    case "daily":
+      return build(today, timeZone, [{ frequency: "daily" }], now);
+    case "weekdays":
+      return build(today, timeZone, [{ frequency: "weekly", byDay: WORK_WEEK.map((day) => ({ day })) }], now);
+    case "weekly": {
+      const interval = intervalOf(pick.every);
+      if (interval === null) return refuse(`every takes a number of weeks from 1 to ${REPEAT_LIMITS.interval}`);
+      const days = REPEAT_WEEKDAYS.filter((day) => pick.days.includes(day));
+      if (days.length === 0) return refuse("pick at least one day of the week");
+      return build(today, timeZone, [{ frequency: "weekly", ...interval, byDay: days.map((day) => ({ day })) }], now);
+    }
+    case "monthly-day":
+      return build(today, timeZone, [{ frequency: "monthly", byMonthDay: [pick.day] }], now);
+    case "monthly-nth":
+      return build(today, timeZone, [{ frequency: "monthly", byDay: [{ day: pick.day, nthOfPeriod: pick.nth }] }], now);
+  }
+}
+
+/**
+ * A stored rule as the picker that makes it, or null when none does (several rules, a limit, a monthly interval): the
+ * PWA then shows its RRULE text (`repeatText`). The inverse of `pickedRepeat`, up to `start`'s date.
+ */
+export function pickOfRepeat(repeat: Repeat): RepeatPick | null {
+  const [rule, ...more] = repeat.recurrenceRules;
+  if (rule === undefined || more.length > 0) return null;
+  if (rule.byHour !== undefined || rule.byMonth !== undefined) return null;
+  const every = rule.interval ?? 1;
+  const at = repeat.start.slice(11, 16);
+  const byDay = rule.byDay ?? [];
+  const byMonthDay = rule.byMonthDay ?? [];
+  switch (rule.frequency) {
+    case "hourly":
+      return byDay.length === 0 ? { kind: "hours", every } : null;
+    case "daily":
+      if (byDay.length > 0) return null;
+      return every === 1 ? { kind: "daily", at } : { kind: "days", every, at };
+    case "weekly": {
+      if (byDay.length === 0 || byDay.some((d) => d.nthOfPeriod !== undefined)) return null;
+      const days = REPEAT_WEEKDAYS.filter((day) => byDay.some((d) => d.day === day));
+      if (days.length !== byDay.length) return null;
+      if (every === 1 && days.join() === WORK_WEEK.join()) return { kind: "weekdays", at };
+      return { kind: "weekly", every, days, at };
+    }
+    case "monthly": {
+      if (every !== 1) return null;
+      const [monthDay, ...moreDays] = byMonthDay;
+      if (monthDay !== undefined && moreDays.length === 0 && byDay.length === 0) {
+        return { kind: "monthly-day", day: monthDay, at };
+      }
+      const [nth, ...moreNth] = byDay;
+      if (nth?.nthOfPeriod !== undefined && moreNth.length === 0 && byMonthDay.length === 0) {
+        return { kind: "monthly-nth", nth: nth.nthOfPeriod, day: nth.day, at };
+      }
+      return null;
+    }
+  }
 }

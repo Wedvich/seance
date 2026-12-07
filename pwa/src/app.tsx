@@ -116,6 +116,7 @@ export function App(props: { store: Store; push: PushClient }): JSX.Element {
           onRenameSession={(deviceId, pane, session, text) => store.renameSession(deviceId, pane, session, text)}
           labelling={state.labelling}
           onOpenLabel={(id) => store.openLabel(id)}
+          onStopRepeating={(id) => void store.stopRepeating(id)}
           onCloseLabel={() => store.closeLabel()}
           onLabel={(id, label) => store.labelTask(id, label)}
           onPause={() => void store.pauseQueue()}
@@ -366,6 +367,7 @@ function usePromptActions(store: Store): PromptActions {
       toggleRequires: (trait) => store.toggleRequires(trait),
       setRef: (ref, url) => store.setRef(ref, url),
       setNotBefore: (choice) => store.setNotBefore(choice),
+      setRepeat: (draft) => store.setRepeat(draft),
       addFiles: (files) => store.addFiles(files),
       removeFile: (key) => store.removeFile(key),
       retryHeld: (taskId) => store.retryHeld(taskId),

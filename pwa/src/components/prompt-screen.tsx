@@ -3,7 +3,9 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/ho
 import {
   AUTONOMY_LEVELS,
   parseDateTime,
+  REPEAT_WEEKDAYS,
   TASK_SPEC_LIMITS,
+  type RepeatPickKind,
   type AutonomyLevel,
   type DepAfter,
   type Machine,
@@ -29,6 +31,7 @@ import {
 } from "../state.ts";
 import { matchesFilter, splitMatch } from "../sheet-filter.ts";
 import { completeSkill, matchSkills, promptSegments, skillIndex, skillToken } from "../skills.ts";
+import { REPEAT_DRAFT, REPEAT_KIND_LABELS, WEEKDAY_LABELS, type RepeatDraft } from "../repeat-form.ts";
 import { seen, type AttachmentChip, type AttachmentsView, type ViewModel } from "../view.ts";
 import { DecisionCard } from "./decision.tsx";
 import { AgentLogo } from "./icons.tsx";
@@ -50,6 +53,7 @@ const SHEET_TITLES: Record<SheetKind, string> = {
   requires: "Which traits must it have?",
   ref: "What is it for?",
   notBefore: "Not before when?",
+  repeat: "Repeat how often?",
 };
 
 /** The quick choices on the Not before sheet: what is stored is the choice, resolved when the task is queued. */
@@ -95,6 +99,8 @@ export interface PromptActions {
   readonly setRef: (ref: string, url: string) => void;
   /** Sets the not-before choice, or clears it with `null`. */
   readonly setNotBefore: (choice: NotBeforeChoice | null) => void;
+  /** Sets the Repeat draft as typed, or turns Repeat off with `null`. */
+  readonly setRepeat: (draft: RepeatDraft | null) => void;
   /** Picked, pasted or dropped files; the store applies the limits. */
   readonly addFiles: (files: readonly File[]) => void;
   readonly removeFile: (key: string) => void;
@@ -661,6 +667,10 @@ function ActiveSheet(props: {
     return <RefSheet actions={actions} view={view} closing={closing} onExited={onExited} />;
   }
 
+  if (kind === "repeat") {
+    return <RepeatSheet actions={actions} view={view} closing={closing} onExited={onExited} />;
+  }
+
   if (kind === "after") {
     return (
       <Sheet title={SHEET_TITLES.after} closing={closing} onExited={onExited} onClose={close}>
@@ -773,6 +783,202 @@ function NotBeforeSheet(props: {
         {choice === null
           ? "It starts as soon as it can."
           : `Not placed before ${view.notBeforeTile.value}. Start now is not offered while a time is set.`}
+      </p>
+    </Sheet>
+  );
+}
+
+const REPEAT_KINDS: readonly RepeatPickKind[] = [
+  "hours",
+  "days",
+  "daily",
+  "weekdays",
+  "weekly",
+  "monthly-day",
+  "monthly-nth",
+  "cron",
+  "rrule",
+];
+
+/** Which weekday of the month, as Monthly on a weekday offers it. */
+const NTH_LABELS: readonly { readonly nth: number; readonly label: string }[] = [
+  { nth: 1, label: "1st" },
+  { nth: 2, label: "2nd" },
+  { nth: 3, label: "3rd" },
+  { nth: 4, label: "4th" },
+  { nth: 5, label: "5th" },
+  { nth: -1, label: "Last" },
+];
+
+const MONTH_DAYS: readonly string[] = [...Array.from({ length: 31 }, (_, i) => String(i + 1)), "-1"];
+
+/** A note's lines as one paragraph, each ending in a full stop unless it already ends a sentence. */
+function sentences(lines: readonly (string | null)[]): string {
+  return lines
+    .filter((line): line is string => line !== null)
+    .map((line) => (/[.…]$/u.test(line) ? line : `${line}.`))
+    .join(" ");
+}
+
+/**
+ * The Repeat sheet (docs/triggers.md, "Clients"): a kind, its fields, and the first three runs the draft names, in
+ * this device's zone. Each edit goes to the store as typed; the view converts it.
+ */
+function RepeatSheet(props: {
+  actions: PromptActions;
+  view: ViewModel;
+  closing: boolean;
+  onExited: () => void;
+}): JSX.Element {
+  const { actions, view, closing, onExited } = props;
+  const { draft, runs, problem } = view.repeat;
+  const set = (patch: Partial<RepeatDraft>): void => actions.setRepeat({ ...(draft ?? REPEAT_DRAFT), ...patch });
+  const kind = draft?.kind ?? null;
+  const unit = kind === "hours" ? "hours" : kind === "days" ? "days" : kind === "weekly" ? "weeks" : null;
+  const timed = kind !== null && kind !== "hours" && kind !== "cron" && kind !== "rrule";
+  const text = kind === "cron" ? draft?.cron : kind === "rrule" ? draft?.rrule : undefined;
+  return (
+    <Sheet title={SHEET_TITLES.repeat} closing={closing} onExited={onExited} onClose={actions.dismissLayer}>
+      <label className="sheet-note">
+        Repeat
+        <select
+          className="rename-input"
+          value={kind ?? "off"}
+          onChange={(event) => {
+            const picked = REPEAT_KINDS.find((k) => k === event.currentTarget.value);
+            actions.setRepeat(picked === undefined ? null : { ...(draft ?? REPEAT_DRAFT), kind: picked });
+          }}
+        >
+          <option value="off">Off</option>
+          {REPEAT_KINDS.map((k) => (
+            <option key={k} value={k}>
+              {REPEAT_KIND_LABELS[k]}
+            </option>
+          ))}
+        </select>
+      </label>
+      {unit !== null && (
+        <label className="sheet-note">
+          Every how many {unit}
+          <input
+            type="text"
+            inputMode="numeric"
+            className="rename-input"
+            maxLength={3}
+            value={draft?.every ?? ""}
+            onInput={(event) => set({ every: event.currentTarget.value })}
+          />
+        </label>
+      )}
+      {kind === "weekly" && (
+        <div className="sheet-note repeat-days" role="group" aria-label="On which days">
+          {REPEAT_WEEKDAYS.map((day) => {
+            const days = draft?.days ?? [];
+            const on = days.includes(day);
+            return (
+              <button
+                key={day}
+                type="button"
+                className="repeat-day"
+                aria-pressed={on}
+                onClick={() => set({ days: on ? days.filter((d) => d !== day) : [...days, day] })}
+              >
+                {WEEKDAY_LABELS[day]}
+              </button>
+            );
+          })}
+        </div>
+      )}
+      {kind === "monthly-day" && (
+        <label className="sheet-note">
+          On day
+          <select
+            className="rename-input"
+            value={draft?.monthDay ?? "1"}
+            onChange={(event) => set({ monthDay: event.currentTarget.value })}
+          >
+            {MONTH_DAYS.map((d) => (
+              <option key={d} value={d}>
+                {d === "-1" ? "The last day" : d}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      {kind === "monthly-nth" && (
+        <div className="repeat-pair">
+          <label className="sheet-note">
+            On the
+            <select
+              className="rename-input"
+              value={String(draft?.nth ?? 1)}
+              onChange={(event) => set({ nth: Number(event.currentTarget.value) })}
+            >
+              {NTH_LABELS.map(({ nth, label }) => (
+                <option key={nth} value={String(nth)}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="sheet-note">
+            Weekday
+            <select
+              className="rename-input"
+              value={draft?.nthDay ?? "mo"}
+              onChange={(event) => {
+                const day = REPEAT_WEEKDAYS.find((d) => d === event.currentTarget.value);
+                if (day !== undefined) set({ nthDay: day });
+              }}
+            >
+              {REPEAT_WEEKDAYS.map((day) => (
+                <option key={day} value={day}>
+                  {WEEKDAY_LABELS[day]}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+      )}
+      {timed && (
+        <label className="sheet-note">
+          At
+          <input
+            type="time"
+            className="rename-input"
+            value={draft?.at ?? ""}
+            onInput={(event) => set({ at: event.currentTarget.value })}
+          />
+        </label>
+      )}
+      {text !== undefined && (
+        <label className="sheet-note">
+          {kind === "cron" ? "Cron expression" : "RRULE"}
+          <input
+            type="text"
+            className="rename-input repeat-text"
+            placeholder={kind === "cron" ? "0 9 * * 1-5" : "FREQ=WEEKLY;INTERVAL=2;BYDAY=MO"}
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellcheck={false}
+            value={text}
+            aria-invalid={runs === null && text.trim() !== ""}
+            onInput={(event) =>
+              set(kind === "cron" ? { cron: event.currentTarget.value } : { rrule: event.currentTarget.value })
+            }
+          />
+        </label>
+      )}
+      <p className="sheet-note">
+        {kind === null
+          ? "It runs once."
+          : sentences([
+              runs,
+              problem,
+              runs === null
+                ? null
+                : "The next run is queued when one finishes; cancelling any run ends the series. Times are this device's",
+            ])}
       </p>
     </Sheet>
   );
@@ -1447,6 +1653,9 @@ export function PromptScreen(props: {
           <TileButton tile={view.autonomyTile} onClick={() => actions.openSheet("autonomy")} />
           <TileButton tile={view.afterTile} onClick={() => actions.openSheet("after")} />
           <TileButton tile={view.notBeforeTile} onClick={() => actions.openSheet("notBefore")} />
+          {view.repeatTile !== null && (
+            <TileButton tile={view.repeatTile} onClick={() => actions.openSheet("repeat")} />
+          )}
           {view.requiresTile !== null && (
             <TileButton tile={view.requiresTile} onClick={() => actions.openSheet("requires")} />
           )}

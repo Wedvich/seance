@@ -1,12 +1,13 @@
 # Repeating tasks and hooks — spec
 
-**Status: repeat build step 1 built (2026-12-07): the record, the leader, the CLI; step 2 (the PWA) ahead.** Hooks are
+**Status: repeat built (2026-12-07): step 1 the record, the leader, the CLI; step 2 the PWA.** Hooks are
 spec only, not to be built. Drafted 2026-12-02 and revised the same day on the owner's steering; B1–B5 decided by the
 owner 2026-12-02. One of the specs indexed in docs/roadmap.md. DESIGN.md, Scheduler, "Repeating tasks" is the record of
 what was built and of its departures from this spec: `nextSlot` in `shared/src/repeat.ts`; a successor carrying
 `seriesPrompt` and the byte budgets it needs (`REPEAT_LIMITS.prompt`, `promptBytes`, `successorBytes`); a `cleared`
 stamp written at the amend; the `limit` end; `repeat_invalid` an amend refusal, not a failure code; `--every` running
-first at once.
+first at once; the PWA anchoring a calendar rule on Not before and refusing a repeat while offline rather than holding
+it.
 
 ## Decided by the owner (2026-12-02)
 

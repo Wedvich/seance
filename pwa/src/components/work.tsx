@@ -253,6 +253,8 @@ export function WorkScreen(props: {
   /** The label dialog's state, a layer: the task being labelled, and whether its save is in flight. */
   labelling: LabellingState | null;
   onOpenLabel: (taskId: string) => void;
+  /** Clears a run's schedule: it goes on, and no run follows it. */
+  onStopRepeating: (taskId: string) => void;
   onCloseLabel: () => void;
   /** Sets the task's `owner.label` (blank clears it); true when it landed. */
   onLabel: (taskId: string, label: string) => Promise<boolean>;
@@ -495,6 +497,7 @@ export function WorkScreen(props: {
                     onPass={props.onPass}
                     onFollowUp={props.onFollowUp}
                     onOpenLabel={props.onOpenLabel}
+                    onStopRepeating={props.onStopRepeating}
                     onReveal={reveal}
                     closing={closing === row.id}
                     onClose={closeTap}
@@ -535,6 +538,7 @@ export function WorkScreen(props: {
                 onPass={props.onPass}
                 onFollowUp={props.onFollowUp}
                 onOpenLabel={props.onOpenLabel}
+                onStopRepeating={props.onStopRepeating}
                 onReveal={revealOpening}
                 closing={false}
                 onClose={closeTap}
@@ -704,6 +708,8 @@ function WorkCard(props: {
   onPass: (taskId: string) => void;
   onFollowUp: (taskId: string) => void;
   onOpenLabel: (taskId: string) => void;
+  /** Clears a run's schedule: it goes on, and no run follows it. */
+  onStopRepeating: (taskId: string) => void;
   /** Scrolls the queue to another task's card. */
   onReveal: (taskId: string) => void;
   /** The task a notification opened: the card is marked while it fades. */
@@ -726,7 +732,13 @@ function WorkCard(props: {
   };
   const disabled = !props.available || row.busy;
   const opens =
-    row.canFollowUp || row.startNow !== null || row.canContinue || row.canPass || row.canLabel || row.session !== null;
+    row.canFollowUp ||
+    row.startNow !== null ||
+    row.canContinue ||
+    row.canPass ||
+    row.canLabel ||
+    row.canStopRepeating ||
+    row.session !== null;
   const ends = row.canMarkDone || row.canCancel || row.close !== null;
   const hasMenu = opens || ends;
   // Removing an open popover fires no `toggle`, so a card that unmounts (a poll moving its task
@@ -820,12 +832,29 @@ function WorkCard(props: {
               {row.canLabel && (
                 <MenuItem label="Label…" icon={<LabelIcon />} onClick={() => props.onOpenLabel(row.id)} />
               )}
+              {row.canStopRepeating && (
+                <MenuItem
+                  label="Stop repeating"
+                  icon={<StopRepeatIcon />}
+                  sub={STOP_REPEATING_NOTE}
+                  disabled={disabled}
+                  onClick={() => props.onStopRepeating(row.id)}
+                />
+              )}
               {row.session !== null && (
                 <MenuItem label="Open on claude.ai" icon={<ExternalIcon />} href={row.session} external />
               )}
               {opens && ends && <MenuDivider />}
               {row.canMarkDone && armItem("mark-done", "Mark done", "Tap again to mark done", <CheckIcon />, false)}
-              {row.canCancel && armItem("cancel", "Cancel", "Tap again to cancel", <CrossIcon />, true)}
+              {row.canCancel &&
+                armItem(
+                  "cancel",
+                  "Cancel",
+                  "Tap again to cancel",
+                  <CrossIcon />,
+                  true,
+                  row.cancelEndsSeries ? CANCEL_SERIES_NOTE : undefined,
+                )}
               {row.close !== null && (
                 <CloseItem
                   rowId={row.id}
@@ -858,6 +887,7 @@ function WorkCard(props: {
           )}
         </p>
       )}
+      {row.repeat !== null && <p className="fleet-card-body">{row.repeat}</p>}
       {row.deps !== null && <p className="fleet-card-body">{row.deps}</p>}
       {row.continues !== null && <p className="fleet-card-body">{row.continues}</p>}
       {row.stackedOn !== null && <Lineage line={row.stackedOn} onReveal={props.onReveal} />}
@@ -919,6 +949,11 @@ function WorkCard(props: {
     </section>
   );
 }
+
+/** Under a series run's Cancel (B1): cancelling any run ends its series. */
+const CANCEL_SERIES_NOTE = "Ends the series: no run follows";
+/** Under Stop repeating: the amend clears the rule; this run goes on (B1). */
+const STOP_REPEATING_NOTE = "This run goes on; none follows it";
 
 /** What a close does, under its item: the despawn's own terms (`DespawnRequest`). */
 const CLOSE_CONFIRM = "Asks Claude to exit and closes its window; a worktree stays.";
@@ -1243,6 +1278,17 @@ function ExternalIcon(): JSX.Element {
       <path d="M14 4h6v6" />
       <path d="M20 4l-9 9" />
       <path d="M19 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h5" />
+    </MenuGlyph>
+  );
+}
+
+/** A loop arrow, crossed: the series stops. */
+function StopRepeatIcon(): JSX.Element {
+  return (
+    <MenuGlyph>
+      <path d="M17 2l3 3-3 3" />
+      <path d="M4 11V9a4 4 0 0 1 4-4h12" />
+      <path d="M4 20 20 4" />
     </MenuGlyph>
   );
 }

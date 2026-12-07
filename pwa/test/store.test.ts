@@ -3,6 +3,9 @@ import { afterEach, beforeAll, beforeEach, describe, expect, jest, test } from "
 import {
   ATTACHMENT_LIMITS,
   CAPABILITIES,
+  localTimeZone,
+  nextSlot,
+  REPEAT_LIMITS,
   DEFAULT_CODEX_MODEL,
   accountRecord,
   METRICS_MAX_POINTS,
@@ -45,6 +48,7 @@ import {
   type RoutePreviewReply,
   type StoreRefusal,
   type AutonomyLevel,
+  type AmendRequest,
   type Task,
   type TaskCreated,
   type TaskLookup,
@@ -56,6 +60,7 @@ import { openDeepLink } from "../src/deep-link.ts";
 import { DEFAULT_FORM, HELD_MAX, HELD_MAX_AGE_MS, WORKTREE_REPOS_MAX, type HeldTask } from "../src/state.ts";
 import { deriveWork } from "../src/work-view.ts";
 import { deriveView } from "../src/view.ts";
+import { REPEAT_DRAFT } from "../src/repeat-form.ts";
 import { describeVerdict } from "../src/verdict-view.ts";
 import { PREVIEW_DEBOUNCE_MS, PREVIEW_RETRY_MS, QUEUE_POLL_MS, QUEUE_POLLS } from "../src/scheduler-store.ts";
 import { OLDER_READ_ON_MAX, OLDER_SEARCH_MS } from "../src/older-store.ts";
@@ -875,6 +880,16 @@ class ScriptedClient extends RelayClient {
     return this.onMarkDone(taskId);
   }
 
+  readonly amends: AmendRequest[] = [];
+  onAmend: (request: AmendRequest) => Promise<TaskReply | null> = async (request) => ({
+    task: { ...QUEUED, id: request.taskId },
+  });
+
+  override amend(request: AmendRequest): Promise<TaskReply | null> {
+    this.amends.push(request);
+    return this.onAmend(request);
+  }
+
   override runNow(taskId: string): Promise<TaskReply | null> {
     this.runNows.push(taskId);
     return this.onRunNow(taskId);
@@ -939,6 +954,12 @@ const LEADING_RELAY: RelayState = {
 };
 
 const DECISION: Decision = { at: 1, chosen: null, candidates: [] };
+/** A stored daily 09:00 rule, as a run of a series carries it. */
+const DAILY_RULE = {
+  start: "2026-12-07T09:00:00",
+  timeZone: "Europe/Oslo",
+  recurrenceRules: [{ frequency: "daily" }],
+} as const;
 const QUEUED: Task = {
   id: "t-1",
   spec: { repo: ORIGIN, mode: "worktree", prompt: "fix it" },
@@ -6354,6 +6375,99 @@ describe("the not-before choice", () => {
     expect(client.creates).toEqual([]);
     expect(client.runNows).toEqual([]);
     expect(store.getState().verdict?.kind).toBe("unqueued");
+  });
+});
+
+describe("a repeat", () => {
+  /** dev-a leads; `capabilities` is what it advertises. */
+  const fleet = (capabilities: string[] = [CAPABILITIES.repeat]): ScriptedClient =>
+    new ScriptedClient({ machines: [autoMachine("dev-a", { capabilities }), autoMachine("dev-b")] });
+  const form = { ...DEFAULT_FORM, prompt: "triage the CI failures" };
+  const daily = { ...REPEAT_DRAFT, kind: "daily", at: "09:00" } as const;
+
+  test("is converted at the press in this device's zone and written beside its first slot, then cleared", async () => {
+    const client = fleet();
+    const store = new Store(client, form);
+    store.setRepeat(daily);
+    const before = Date.now();
+    await store.spawn();
+    const { repeat, notBefore } = firstCreate(client).spec;
+    expect(repeat).toMatchObject({ timeZone: localTimeZone(), recurrenceRules: [{ frequency: "daily" }] });
+    expect(repeat?.start.slice(11)).toBe("09:00:00");
+    // The first run waits on the schedule's first slot from the press on: a slot, after the press, with none between.
+    // Read against the written slot, not `before`, so a press that crosses 09:00 can't race it.
+    if (repeat === undefined || notBefore === undefined) throw new Error("no repeat written");
+    expect(nextSlot(repeat, notBefore - 1)).toBe(notBefore);
+    expect(notBefore).toBeGreaterThanOrEqual(before);
+    expect(notBefore - before).toBeLessThanOrEqual(86_400_000 + 3_600_000);
+    expect(store.getState().repeat).toBeNull();
+  });
+
+  test("every N hours runs first at once, or at Not before, and counts from there", async () => {
+    const client = fleet();
+    const store = new Store(client, form);
+    store.setRepeat({ ...REPEAT_DRAFT, kind: "hours", every: "6" });
+    await store.spawn();
+    const now = firstCreate(client).spec;
+    expect(now.repeat?.recurrenceRules).toEqual([{ frequency: "hourly", interval: 6 }]);
+    expect(now).not.toHaveProperty("notBefore");
+
+    const later = fleet();
+    const deferred = new Store(later, form);
+    deferred.setRepeat({ ...REPEAT_DRAFT, kind: "hours", every: "6" });
+    deferred.setNotBefore({ kind: "at", at: Date.parse("2099-01-01T10:00:00Z") });
+    await deferred.spawn();
+    const spec = firstCreate(later).spec;
+    expect(spec.notBefore).toBe(Date.parse("2099-01-01T10:00:00Z"));
+    if (spec.repeat === undefined) throw new Error("no repeat written");
+    expect(nextSlot(spec.repeat, Date.parse("2099-01-01T10:00:00Z"))).toBe(Date.parse("2099-01-01T16:00:00Z"));
+  });
+
+  test("is refused, nothing queued and the draft kept: a leader that can't repeat, files, a long prompt, Start now", async () => {
+    const older = fleet([]);
+    const store = new Store(older, form);
+    store.setRepeat(daily);
+    expect(deriveView(store.getState(), Date.now()).button).toMatchObject({ label: "Can't repeat", enabled: false });
+    await store.spawn();
+    expect(older.creates).toEqual([]);
+    expect(store.getState().verdict).toMatchObject({ kind: "unqueued" });
+    expect(store.getState().repeat).toEqual(daily);
+
+    const long = fleet();
+    const wordy = new Store(long, { ...form, prompt: "x".repeat(REPEAT_LIMITS.prompt + 1) });
+    wordy.setRepeat(daily);
+    await wordy.spawn();
+    expect(long.creates).toEqual([]);
+    expect(wordy.getState().verdict).toMatchObject({ kind: "unqueued" });
+
+    // Its first run waits on a slot, which Start now would contradict.
+    const split = fleet([CAPABILITIES.repeat, CAPABILITIES.runNow]);
+    const starting = new Store(split, form);
+    starting.setRepeat(daily);
+    expect(deriveView(starting.getState(), Date.now()).startNow).toBe(false);
+    await starting.startNow();
+    expect(split.creates).toEqual([]);
+    expect(split.runNows).toEqual([]);
+  });
+
+  test("Stop repeating amends repeat to null and merges the run; under a leader that can't, nothing is sent", async () => {
+    const run: Task = { ...QUEUED, id: "s-1", spec: { ...QUEUED.spec, repeat: DAILY_RULE } };
+    const client = fleet();
+    client.onQueue = async () => ({ tasks: [run], holds: [], at: 1 });
+    client.onAmend = async () => ({ task: { ...QUEUED, id: "s-1", repeatEnd: "cleared" } });
+    const store = new Store(client);
+    store.openWork();
+    await until(() => store.getState().queueView?.kind === "ok", "the queue read");
+    await store.stopRepeating("s-1");
+    expect(client.amends).toEqual([{ taskId: "s-1", repeat: null }]);
+    expect(store.getState().queueView).toMatchObject({ tasks: [{ id: "s-1", repeatEnd: "cleared" }] });
+    expect(store.getState().workNotice).toBeNull();
+
+    const older = fleet([]);
+    const kept = new Store(older);
+    await kept.stopRepeating("s-1");
+    expect(older.amends).toEqual([]);
+    expect(kept.getState().workNotice).toContain("can't repeat");
   });
 });
 

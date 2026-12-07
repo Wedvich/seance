@@ -5815,7 +5815,7 @@ for the lot with its own `gh`.
   GitHub-facing endpoint; later, if polling's latency ever matters. REST per PR: one call each,
   three for checks, against one per fifty.
 
-### Repeating tasks — built 2026-12-07 (docs/triggers.md, Part 1, build step 1)
+### Repeating tasks — built 2026-12-07 (docs/triggers.md, Part 1, build steps 1 and 2)
 
 A repeating task is an ordinary task carrying `TaskSpec.repeat`. When a run finishes, the leader creates the next run,
 a fresh task waiting on its `notBefore`. No schedule record, no store prefix, no clock outside the leader. The spec
@@ -5880,7 +5880,20 @@ departs from the spec.
   confirmation line names the schedule (RRULE text) and the first run.
 - **Audit**: origin `repeat` (`repeatAudit`), `op=minted|ended|refused`, the run and series ids quoted, a reason enum;
   never a slot, zone or prompt.
-- **Not built**: the PWA (build step 2).
+- **PWA** (build step 2, 2026-12-07): a Repeat tile beside Not before, shown only while the verified leader advertises
+  `repeat` (or while a draft is set, to say why it can't go). Its sheet offers the spec's pickers plus cron and RRULE
+  text; each is converted in the device's zone by `pickedRepeat` (`shared/src/repeat-convert.ts`, beside the CLI's
+  converters; `pickOfRepeat` reads a rule back into a picker for the row's words) and shown with its next three runs.
+  The conversion runs again at the press, so the rule is anchored then. Every N hours runs first at once (or at Not
+  before) and is anchored there, as the CLI's `--every`; every other picker runs first at its first slot from the press,
+  or from Not before when one is set (a departure: the CLI refuses `--at` beside a calendar rule, the PWA anchors on
+  it), written as the run's `notBefore`. Start now is hidden while the first run waits on a slot. The prompt is held to
+  the repeat bounds. Refused, with the draft kept, beside files, under a leader without the flag, and **while the relay
+  is down** (a departure): a held task is sent later with no leader to confirm and by whichever build loads next, so a
+  series is never held on the phone. The Work row reads the schedule (and on a waiting run its slot, in place of the
+  plain Not placed before line), the next run on a finished one, and how a series ended (`repeatEnd`); Cancel on a
+  series run asks twice and says it ends the series; "Stop repeating" in the row's menu sends `amend` with
+  `repeat: null` (an unfinished run, under a leader advertising the flag).
 
 ## Attachments — built 2026-10-28
 

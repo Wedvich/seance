@@ -4,12 +4,15 @@ import {
   dailyRepeat,
   everyRepeat,
   parseDays,
+  pickedRepeat,
+  pickOfRepeat,
   repeatFromFlags,
   repeatText,
   rruleRepeat,
   type RepeatConversion,
+  type RepeatPick,
 } from "./repeat-convert.ts";
-import { nextSlots, parseRepeat } from "./repeat.ts";
+import { nextSlot, nextSlots, parseRepeat } from "./repeat.ts";
 import type { Repeat } from "./types.ts";
 
 /** What a person types, converted to the one stored form (docs/triggers.md, "What the clients convert"). */
@@ -141,5 +144,72 @@ describe("repeatFromFlags", () => {
     ]);
     expect(refused(repeatFromFlags({ every: "5h", cron: "0 9 * * *" }, NOW, OSLO, NOW))).toContain("give one");
     expect(refused(repeatFromFlags({ days: "mon-fri" }, NOW, OSLO, NOW))).toContain("--daily");
+  });
+});
+
+describe("pickedRepeat and pickOfRepeat", () => {
+  const picked = (pick: RepeatPick, from = NOW): Repeat => ok(pickedRepeat(pick, from, OSLO, NOW));
+
+  test("each picker converts to its rule, anchored at from; every N days starts on the next day whose time is ahead", () => {
+    expect(picked({ kind: "hours", every: 5 }, NOW + 2 * 3_600_000)).toEqual({
+      start: "2026-12-07T13:17:00",
+      timeZone: OSLO,
+      recurrenceRules: [{ frequency: "hourly", interval: 5 }],
+    });
+    // 09:00 has passed today, so the first run is tomorrow, not three days on.
+    const late = picked({ kind: "days", every: 3, at: "09:00" });
+    expect(late.start).toBe("2026-12-08T09:00:00");
+    expect(nextSlots(late, NOW, 2)).toEqual([Date.parse("2026-12-08T08:00:00Z"), Date.parse("2026-12-11T08:00:00Z")]);
+    expect(picked({ kind: "days", every: 3, at: "12:00" }).start).toBe("2026-12-07T12:00:00");
+    expect(picked({ kind: "daily", at: "09:00" }).recurrenceRules).toEqual([{ frequency: "daily" }]);
+    expect(picked({ kind: "weekdays", at: "09:00" }).recurrenceRules).toEqual([
+      { frequency: "weekly", byDay: [{ day: "mo" }, { day: "tu" }, { day: "we" }, { day: "th" }, { day: "fr" }] },
+    ]);
+    const fortnightly = picked({ kind: "weekly", every: 2, days: ["fr", "mo"], at: "09:00" });
+    expect(fortnightly.recurrenceRules).toEqual([
+      { frequency: "weekly", interval: 2, byDay: [{ day: "mo" }, { day: "fr" }] },
+    ]);
+    // This week's Friday, then the Monday two weeks on from this one.
+    expect(nextSlots(fortnightly, NOW, 2)).toEqual([
+      Date.parse("2026-12-11T08:00:00Z"),
+      Date.parse("2026-12-21T08:00:00Z"),
+    ]);
+    expect(nextSlot(picked({ kind: "monthly-day", day: -1, at: "09:00" }), NOW)).toBe(
+      Date.parse("2026-12-31T08:00:00Z"),
+    );
+    expect(nextSlot(picked({ kind: "monthly-nth", nth: -1, day: "fr", at: "09:00" }), NOW)).toBe(
+      Date.parse("2026-12-25T08:00:00Z"),
+    );
+    expect(picked({ kind: "cron", text: "0 9 * * 1-5" }).recurrenceRules).toHaveLength(1);
+    expect(picked({ kind: "rrule", text: "FREQ=HOURLY;INTERVAL=5" }).recurrenceRules).toEqual([
+      { frequency: "hourly", interval: 5 },
+    ]);
+  });
+
+  test("refuses an interval outside 1–999, a time not HH:MM, a week with no day, a day no month has, a bad zone", () => {
+    expect(refused(pickedRepeat({ kind: "hours", every: 0 }, NOW, OSLO, NOW))).toContain("hours");
+    expect(refused(pickedRepeat({ kind: "days", every: 1000, at: "09:00" }, NOW, OSLO, NOW))).toContain("days");
+    expect(refused(pickedRepeat({ kind: "daily", at: "9am" }, NOW, OSLO, NOW))).toContain("HH:MM");
+    expect(refused(pickedRepeat({ kind: "weekly", every: 1, days: [], at: "09:00" }, NOW, OSLO, NOW))).toContain("day");
+    refused(pickedRepeat({ kind: "monthly-day", day: 32, at: "09:00" }, NOW, OSLO, NOW));
+    expect(refused(pickedRepeat({ kind: "daily", at: "09:00" }, NOW, "Mars/Olympus", NOW))).toContain("zone");
+  });
+
+  test("a stored rule reads back as the picker that made it, and as none when no picker does", () => {
+    const picks: readonly RepeatPick[] = [
+      { kind: "hours", every: 5 },
+      { kind: "hours", every: 1 },
+      { kind: "days", every: 3, at: "09:00" },
+      { kind: "daily", at: "07:30" },
+      { kind: "weekdays", at: "09:00" },
+      { kind: "weekly", every: 2, days: ["mo", "fr"], at: "09:00" },
+      { kind: "weekly", every: 1, days: ["sa"], at: "10:00" },
+      { kind: "monthly-day", day: 15, at: "09:00" },
+      { kind: "monthly-nth", nth: 2, day: "tu", at: "09:00" },
+    ];
+    for (const pick of picks) expect(pickOfRepeat(picked(pick))).toEqual(pick);
+    // Cron's "either" is two rules, and a step in the hour field a `byHour` list: no picker makes either.
+    expect(pickOfRepeat(picked({ kind: "cron", text: "0 9 1 * 1" }))).toBeNull();
+    expect(pickOfRepeat(picked({ kind: "cron", text: "0 */5 * * *" }))).toBeNull();
   });
 });

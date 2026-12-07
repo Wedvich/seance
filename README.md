@@ -735,6 +735,13 @@ session limit and a paused queue (shown only while the scheduler's leader suppor
 account still holds it). The **Not before** tile holds the task back until a time: in 1 or 2 hours,
 tonight (21:00), tomorrow morning (08:00) or a picked date-time. The Queue shows it as waiting
 until that time, and Start now is not offered beside it (it skips the wait from the Queue's card).
+The **Repeat** tile beside it queues the next run each time one finishes: every N hours, every N
+days, daily or weekdays, weekly on some days, monthly on a day or an nth weekday, or cron or RRULE
+text, in this device's zone, with the next three runs shown. Every N hours runs first at once; the
+others first at their first time (from Not before, if set). Cancelling any run ends the series; a
+run's menu has **Stop repeating**, which lets that run finish and queues none after it. A repeat
+can't carry files and isn't kept on the phone while offline (shown only while the scheduler's
+leader supports it).
 
 A running task's card menu has **Pass to successor**: it pushes the task's branch, ends its
 session and queues a new task that picks the work up (two taps; shown only while the scheduler's

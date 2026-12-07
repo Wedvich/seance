@@ -17,7 +17,15 @@ import {
 } from "@seance/shared";
 import { accountDisplayName, agentMark } from "./fleet-view.ts";
 import { taskTagLines } from "./task-tags.ts";
-import { carriesOnLine, FLAG_LABELS, passedToLine, prNames, stackedOnLine, type WorkRow } from "./work-view.ts";
+import {
+  carriesOnLine,
+  FLAG_LABELS,
+  passedToLine,
+  prNames,
+  repeatLine,
+  stackedOnLine,
+  type WorkRow,
+} from "./work-view.ts";
 import {
   AUTONOMY_LABELS,
   NO_OLDER_FILTERS,
@@ -209,6 +217,9 @@ function archivedRow(
     canCancel: false,
     canMarkDone: false,
     cancelEndsSession: false,
+    cancelEndsSeries: false,
+    canStopRepeating: false,
+    repeat: repeatLine(task),
     markDoneEndsSession: false,
     canFollowUp: false,
     canContinue: false,
