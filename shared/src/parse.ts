@@ -4,6 +4,7 @@ import { isTraitName, TRAIT_LIMITS } from "./traits.ts";
 import { isPromptBasis } from "./amend.ts";
 import { isNotBefore } from "./not-before.ts";
 import { chainTags, parseTaskTags, writeTags } from "./tags.ts";
+import { parseRepeat } from "./repeat.ts";
 import {
   isMessageId,
   MESSAGE_KINDS,
@@ -16,6 +17,9 @@ import {
   ACCOUNT_ALIAS_MAX_LENGTH,
   AGENT_DEP_SENTINEL,
   AGENT_LOGIN_KINDS,
+  REPEAT_DEP_SENTINEL,
+  REPEAT_ENDS,
+  REPEAT_LIMITS,
   AGENT_LOGIN_TEXT_MAX,
   ATTACHMENT_HASH_PATTERN,
   ARCHIVE_INGEST_SOURCES,
@@ -224,6 +228,7 @@ import {
   type Score,
   type Target,
   type Task,
+  type TaskState,
   type TaskRequest,
   type Envelope,
   type AgentLogin,
@@ -1486,6 +1491,11 @@ export function parseTaskSpec(value: unknown): TaskSpec | null {
   const files = value["attachments"] === undefined ? undefined : parseAttachmentManifest(value["attachments"]);
   const needs = value["requires"] === undefined ? undefined : parseRequires(value["requires"]);
   const tags = parseTaskTags(value["tags"]);
+  // A continuation resumes one session in one worktree: it never repeats (docs/triggers.md, "Successors").
+  const repeating =
+    request.mode === "continue" && value["repeat"] !== undefined
+      ? null
+      : parseRepeatFields(value, request.prompt?.length ?? 0, files !== undefined, follows !== undefined);
   const edges =
     deps === undefined
       ? undefined
@@ -1496,13 +1506,14 @@ export function parseTaskSpec(value: unknown): TaskSpec | null {
           // The raw field, not `tags`: a record whose every tag this build drops still carries its sentinel.
           tagged: value["tags"] !== undefined,
           agented: request.agent !== undefined,
+          repeated: REPEAT_SPEC_KEYS.some((key) => value[key] !== undefined),
         });
   const issue = linear === undefined ? undefined : parseLinear(linear);
   const notBefore = value["notBefore"];
   if (notBefore !== undefined && !isNotBefore(notBefore)) return null;
   if (pinned === null || avoids === null || lineal === null || builds === null || member === null) return null;
   if (issue === null || resumes === null || files === null || needs === null || follows === null) return null;
-  if (tags === null) return null;
+  if (tags === null || repeating === null) return null;
   // A successor is a plain worktree spawn that resets its own branch: a resumed session or files would contradict that.
   if (follows !== undefined && (request.mode !== "worktree" || resumes !== undefined || files !== undefined)) {
     return null;
@@ -1532,12 +1543,56 @@ export function parseTaskSpec(value: unknown): TaskSpec | null {
     ...(tags === undefined ? {} : { tags }),
     ...(follows === undefined ? {} : { succeeds: follows }),
     ...(notBefore === undefined ? {} : { notBefore }),
+    ...repeating,
+  };
+}
+
+/** The spec fields `REPEAT_DEP_SENTINEL` guards: any one present seals it. */
+const REPEAT_SPEC_KEYS = ["repeat", "series", "failures", "seriesPrompt"] as const;
+
+/**
+ * A spec's `repeat`, `series`, `failures` and `seriesPrompt` (docs/triggers.md, "The field"), or null when any is
+ * malformed: a rule `parseRepeat` refuses, `repeat` beside attachments (B4), the series' prompt past
+ * `REPEAT_LIMITS.prompt` (the create cap: `prompt` on a run, `seriesPrompt` on a successor, whose `prompt` is the
+ * pass's and held to a successor's own bound), `seriesPrompt` anywhere but a successor carrying `repeat`, a `series` no
+ * task id or past `REPEAT_LIMITS.seriesId`, `failures` not 1 to `REPEAT_LIMITS.failures` or without `series`. The task
+ * id's own bound is `parseTask`'s, which knows the id.
+ */
+function parseRepeatFields(
+  value: Record<string, unknown>,
+  promptLength: number,
+  attached: boolean,
+  succeeding: boolean,
+): Pick<TaskSpec, "repeat" | "series" | "failures" | "seriesPrompt"> | null {
+  const raw = value["repeat"];
+  const { series, failures, seriesPrompt } = value;
+  const repeat = raw === undefined ? undefined : parseRepeat(raw);
+  if (repeat === null) return null;
+  if (seriesPrompt !== undefined) {
+    if (repeat === undefined || !succeeding || !isBoundedString(seriesPrompt, REPEAT_LIMITS.prompt)) return null;
+    if (utf8Bytes(seriesPrompt) > REPEAT_LIMITS.promptBytes) return null;
+  }
+  if (repeat !== undefined && attached) return null;
+  if (repeat !== undefined && !succeeding) {
+    const prompt = value["prompt"];
+    if (promptLength > REPEAT_LIMITS.prompt) return null;
+    if (typeof prompt === "string" && utf8Bytes(prompt) > REPEAT_LIMITS.promptBytes) return null;
+  }
+  if (series !== undefined && (!isTaskId(series) || series.length > REPEAT_LIMITS.seriesId)) return null;
+  if (failures !== undefined && (series === undefined || !isUint(failures) || failures < 1)) return null;
+  if (typeof failures === "number" && failures > REPEAT_LIMITS.failures) return null;
+  return {
+    ...(repeat === undefined ? {} : { repeat }),
+    ...(series === undefined ? {} : { series }),
+    ...(failures === undefined ? {} : { failures }),
+    ...(seriesPrompt === undefined ? {} : { seriesPrompt }),
   };
 }
 
 /**
  * Each sentinel (`ATTACHMENTS_DEP_SENTINEL`, `REQUIRES_DEP_SENTINEL`, `SUCCESSOR_DEP_SENTINEL`, `TAGS_DEP_SENTINEL`,
- * `AGENT_DEP_SENTINEL`) is dropped before the bound applies, and only beside its field: one without it is a record
+ * `AGENT_DEP_SENTINEL`, `REPEAT_DEP_SENTINEL`) is dropped before the bound applies, and only beside its field (the
+ * repeat one beside any of `repeat`, `series`, `failures`): one without it is a record
  * something stripped the field from — or a sentinel with nothing it guards — and fails
  * `isTaskId`, nulling the spec. A requirement stripped is the reverse, `requires` without its
  * sentinel, and reads fine: no leader older than this one wrote it. Deps that were
@@ -1549,6 +1604,7 @@ type DepGuards = {
   readonly succeeding: boolean;
   readonly tagged: boolean;
   readonly agented: boolean;
+  readonly repeated: boolean;
 };
 
 function parseDeps(value: unknown, guards: DepGuards): readonly TaskDep[] | null | undefined {
@@ -1559,11 +1615,20 @@ function parseDeps(value: unknown, guards: DepGuards): readonly TaskDep[] | null
       !(guards.required && isRequiresSentinel(dep)) &&
       !(guards.succeeding && isSuccessorSentinel(dep)) &&
       !(guards.tagged && isTagsSentinel(dep)) &&
-      !(guards.agented && isAgentSentinel(dep)),
+      !(guards.agented && isAgentSentinel(dep)) &&
+      !(guards.repeated && isRepeatSentinel(dep)),
   );
   if (real.length === 0 && value.length > 0) return undefined;
   const edges = parseList(real, parseDep);
   return edges === null || edges.length > TASK_SPEC_LIMITS.deps ? null : edges;
+}
+
+function utf8Bytes(text: string): number {
+  return new TextEncoder().encode(text).length;
+}
+
+function isRepeatSentinel(value: unknown): boolean {
+  return isRecord(value) && value["task"] === REPEAT_DEP_SENTINEL.task && value["after"] === REPEAT_DEP_SENTINEL.after;
 }
 
 function isAgentSentinel(value: unknown): boolean {
@@ -2058,6 +2123,12 @@ export function parseTask(value: unknown): Task | null {
   if (known === "superseded" && successor === undefined) return null;
   const parsedSpec = parseTaskSpec(spec);
   if (parsedSpec === null) return null;
+  // The series id is the first run's: its runs' ids (`<series>.<slot>`) must fit `ROUTING_ID_MAX_LENGTH`.
+  if (parsedSpec.repeat !== undefined && parsedSpec.series === undefined && id.length > REPEAT_LIMITS.seriesId) {
+    return null;
+  }
+  const repeatStamps = parseRepeatStamps(value, known);
+  if (repeatStamps === null) return null;
   const placed = assignment === undefined ? undefined : parseAssignment(assignment);
   const reserved = reservation === undefined ? undefined : parseReservation(reservation);
   const record = decision === undefined ? undefined : parseDecision(decision);
@@ -2115,6 +2186,7 @@ export function parseTask(value: unknown): Task | null {
     ...(reservedAt === undefined ? {} : { reservedAt }),
     ...(leftRunning === undefined ? {} : { leftRunning }),
     ...(successor === undefined ? {} : { successor }),
+    ...repeatStamps,
     ...progress,
     ...(pr === null ? {} : { pr }),
     ...(prs === null ? {} : { prs }),
@@ -2133,6 +2205,29 @@ export function parseTask(value: unknown): Task | null {
     ...(waiting && isNeedsInputReason(inputReason) ? { inputReason } : {}),
     ...(waiting && inputReason === "permission" && isToolName(inputTool) ? { inputTool } : {}),
   };
+}
+
+const FINISHED_STATES: ReadonlySet<TaskState> = new Set(["done", "failed", "cancelled", "superseded"]);
+
+/**
+ * `repeatNext` and `repeatEnd`, or null when either is malformed: fatal, unlike the display stamps, since a lost
+ * `repeatNext` would end a series without a word and a lost `repeatEnd` would let prune's hold keep a run for good.
+ * `repeatNext` only on a finished run that was not passed (a `superseded` run's successor carries the series), and
+ * never beside `repeatEnd`; `repeatEnd` in any state, since a clear (`cleared`) stamps a run still waiting or running.
+ */
+function parseRepeatStamps(
+  value: Record<string, unknown>,
+  state: TaskState,
+): Pick<Task, "repeatNext" | "repeatEnd"> | null {
+  const { repeatNext, repeatEnd } = value;
+  const ended = repeatEnd === undefined ? undefined : REPEAT_ENDS.find((e) => e === repeatEnd);
+  if (repeatEnd !== undefined && ended === undefined) return null;
+  if (repeatNext === undefined) return ended === undefined ? {} : { repeatEnd: ended };
+  if (ended !== undefined || state === "superseded" || !FINISHED_STATES.has(state)) return null;
+  if (!isRecord(repeatNext) || !Object.keys(repeatNext).every((k) => k === "slot" || k === "task")) return null;
+  const { slot, task } = repeatNext;
+  if (!isNotBefore(slot) || (task !== undefined && !isTaskId(task))) return null;
+  return { repeatNext: { slot, ...(task === undefined ? {} : { task }) } };
 }
 
 /** A version `store-put` can produce: creates are 1, so 0 is no record's. */
@@ -2631,6 +2726,7 @@ const AMEND_REQUEST_KEYS: ReadonlySet<string> = new Set([
   "notBefore",
   "deps",
   "ownerTags",
+  "repeat",
 ]);
 const AMEND_PROMPT_KEYS: ReadonlySet<string> = new Set(["mode", "text"]);
 const AMEND_DEPS_KEYS: ReadonlySet<string> = new Set(["list", "basis"]);
@@ -2656,7 +2752,8 @@ function amendField(value: unknown, max: number, empty: boolean): string | null 
  * dropped: an amendment is a set of changes, and a leader that applied some and ignored a field a
  * newer client added would answer `ok` for a change it never made. So a leader older than `amendDeps` refuses `deps`.
  * `deps` is exactly `{ list, basis }`: `list` held to a create's rules (`parseDep`, so no sentinel-shaped edge, at most
- * `TASK_SPEC_LIMITS.deps`; `[]` clears), `basis` a `depsBasis`.
+ * `TASK_SPEC_LIMITS.deps`; `[]` clears), `basis` a `depsBasis`. `repeat` is a rule `parseRepeat` keeps, or `null` to
+ * stop the series; taken in any unfinished state, it travels alone or beside `ownerTags` only.
  */
 export function parseAmendRequest(value: unknown): AmendRequest | null {
   if (!isRecord(value) || !isTaskId(value["taskId"])) return null;
@@ -2685,7 +2782,20 @@ export function parseAmendRequest(value: unknown): AmendRequest | null {
   const deps = value["deps"] === undefined ? undefined : parseAmendDeps(value["deps"]);
   // The owner's labels change in any state, deps only while waiting: one request is one set of state rules (Q3).
   if (deps === null || (deps !== undefined && owner !== undefined)) return null;
+  const raw = value["repeat"];
+  const repeat = raw === undefined || raw === null ? raw : parseRepeat(raw);
+  if (repeat === null && raw !== null) return null;
+  // Taken in any unfinished state, as `ownerTags` is (B1), so only beside them: one request is one set of state rules.
+  const waitingOnly =
+    deps !== undefined ||
+    amended !== undefined ||
+    titled !== undefined ||
+    modelled !== undefined ||
+    efforted !== undefined ||
+    deferred !== undefined;
+  if (repeat !== undefined && waitingOnly) return null;
   if (
+    repeat === undefined &&
     deps === undefined &&
     amended === undefined &&
     titled === undefined &&
@@ -2705,6 +2815,7 @@ export function parseAmendRequest(value: unknown): AmendRequest | null {
     ...(deferred === undefined ? {} : { notBefore: deferred }),
     ...(deps === undefined ? {} : { deps }),
     ...(owner === undefined ? {} : { ownerTags: owner }),
+    ...(repeat === undefined ? {} : { repeat }),
   };
 }
 

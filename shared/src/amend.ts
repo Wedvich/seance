@@ -3,6 +3,7 @@ import { utf8Length } from "./successor.ts";
 import { ownerTagsOf, withOwnerTags, writeTags } from "./tags.ts";
 import {
   ATTACHMENT_LIMITS,
+  REPEAT_LIMITS,
   SUCCESSOR_PROMPT_BYTES,
   TASK_REQUEST_LIMITS,
   type AmendRequest,
@@ -72,16 +73,34 @@ export function appendToPrompt(prompt: string | undefined, text: string): string
 
 /**
  * The bound an amended prompt meets: a create's (`TASK_REQUEST_LIMITS.prompt`, or
- * `ATTACHMENT_LIMITS.prompt` beside attachments) in UTF-16 units, and `SUCCESSOR_PROMPT_BYTES` in UTF-8
+ * `ATTACHMENT_LIMITS.prompt` beside attachments, `REPEAT_LIMITS.prompt` beside `repeat` but on a successor, whose
+ * prompt is the pass's and whose series' prompt is `seriesPrompt`) in UTF-16 units, and `SUCCESSOR_PROMPT_BYTES` in UTF-8
  * bytes, the size a create is built for. The leader writes the amended record over the create, so a
  * prompt within both keeps the record within what the store took at enqueue.
  */
-export function amendedPromptFits(prompt: string, spec: Pick<TaskSpec, "attachments">): boolean {
-  const units = spec.attachments === undefined ? TASK_REQUEST_LIMITS.prompt : ATTACHMENT_LIMITS.prompt;
+export function amendedPromptFits(
+  prompt: string,
+  spec: Pick<TaskSpec, "attachments" | "repeat" | "succeeds" | "seriesPrompt">,
+): boolean {
+  if (spec.repeat !== undefined) {
+    // The series' prompt's byte budget on a run; on a successor, the budget it shares with `seriesPrompt`.
+    const bytes =
+      spec.succeeds === undefined
+        ? utf8Length(prompt) > REPEAT_LIMITS.promptBytes
+        : utf8Length(prompt) + utf8Length(spec.seriesPrompt ?? "") > REPEAT_LIMITS.successorBytes;
+    if (bytes) return false;
+  }
+  const repeating = spec.repeat !== undefined && spec.succeeds === undefined;
+  const units =
+    spec.attachments !== undefined
+      ? ATTACHMENT_LIMITS.prompt
+      : repeating
+        ? REPEAT_LIMITS.prompt
+        : TASK_REQUEST_LIMITS.prompt;
   return prompt.length <= units && utf8Length(prompt) <= SUCCESSOR_PROMPT_BYTES;
 }
 
-export type AmendRefusal = "prompt_too_long" | "append_only" | "tags_full" | "agent_unsupported";
+export type AmendRefusal = "prompt_too_long" | "append_only" | "tags_full" | "agent_unsupported" | "repeat_invalid";
 
 /**
  * `spec` with `amend` applied, or why not. A successor's prompt is the leader's (its preamble resets
@@ -89,10 +108,18 @@ export type AmendRefusal = "prompt_too_long" | "append_only" | "tags_full" | "ag
  * included: the leader's write seals the spec through the one task sealer. `ownerTags` merge into the task's
  * `owner.*` keys alone (`""` clears one), refused `tags_full` past `TASK_TAG_BUDGET.owner`. An effort a create of the
  * task's agent would be refused (`codexAmendRefusal`: `max` on a Codex task) is `agent_unsupported`, the leader's own
- * check behind every client's, so no amend leaves a task routing places nowhere.
+ * check behind every client's, so no amend leaves a task routing places nowhere. A new `repeat` is `repeat_invalid`
+ * beside attachments (B4), on a successor that carried none (its prompt is a pass's, no series' task), or over a prompt
+ * past `REPEAT_LIMITS.prompt` (the create cap); `null` drops it with the successor's `seriesPrompt`, which only a
+ * repeating successor carries. The run's `Task.repeatEnd` is the leader's (`cleared`), not the spec's.
  */
 export function amendSpec(spec: TaskSpec, amend: AmendRequest): TaskSpec | AmendRefusal {
   if (codexAmendRefusal(spec, amend) !== null) return "agent_unsupported";
+  const { repeat, ...others } = amend;
+  if (repeat !== undefined) {
+    const repeated = amendRepeat(spec, repeat);
+    return typeof repeated === "string" ? repeated : amendSpec(repeated, others);
+  }
   let prompt = spec.prompt;
   if (amend.prompt !== undefined) {
     if (amend.prompt.mode === "replace" && spec.succeeds !== undefined) return "append_only";
@@ -134,13 +161,22 @@ export function amendSpec(spec: TaskSpec, amend: AmendRequest): TaskSpec | Amend
   };
 }
 
-type AmendedField = "prompt" | "title" | "model" | "effort" | "notBefore" | "deps" | "ownerTags";
+function amendRepeat(spec: TaskSpec, repeat: NonNullable<AmendRequest["repeat"]> | null): TaskSpec | AmendRefusal {
+  const { repeat: _repeat, seriesPrompt: _seriesPrompt, ...rest } = spec;
+  if (repeat === null) return rest;
+  if (spec.attachments !== undefined) return "repeat_invalid";
+  if (spec.succeeds !== undefined && spec.repeat === undefined) return "repeat_invalid";
+  if (spec.succeeds === undefined && !amendedPromptFits(spec.prompt ?? "", { repeat })) return "repeat_invalid";
+  return { ...spec, repeat };
+}
+
+type AmendedField = "prompt" | "title" | "model" | "effort" | "notBefore" | "deps" | "ownerTags" | "repeat";
 
 /** The fields an amendment names, for an audit line: names only, never a value. */
 export function amendedFields(
   amend: { readonly taskId: string; readonly basis?: string } & Readonly<Partial<Record<AmendedField, unknown>>>,
 ): readonly string[] {
-  return (["prompt", "title", "model", "effort", "notBefore", "deps", "ownerTags"] as const).filter(
+  return (["prompt", "title", "model", "effort", "notBefore", "deps", "ownerTags", "repeat"] as const).filter(
     (f) => amend[f] !== undefined,
   );
 }

@@ -1,5 +1,6 @@
 import {
   DEP_MISSING_GRACE_MS,
+  REPEAT_LIMITS,
   STORE_TOMBSTONE_MS,
   SUCCESSOR_CHAIN_MAX,
   TASK_FAILURE_LIMITS,
@@ -8,6 +9,7 @@ import {
   type TaskFailureCode,
 } from "@seance/shared";
 import { FINISHED, type Task } from "./task.ts";
+import { codeUnitOrder } from "./order.ts";
 
 /**
  * Admission and hand-declared dependencies (`TaskDep`, M3 PR 0b): which
@@ -76,6 +78,32 @@ export function holder(pred: Task, byId: ReadonlyMap<string, Task>): Task | null
 }
 
 /**
+ * The cap on live series (DESIGN.md, Scheduler, "Repeating tasks"): a series' first run (`repeat`, no `series`)
+ * admitted while `REPEAT_LIMITS.liveSeries` unfinished tasks carrying `repeat` stand fails `repeat_limit`, oldest
+ * first admitted first. Here, at admission, because a client's create never passes through the leader. A minted run
+ * or a successor (`series` set) is never refused: its series is already live, and counts.
+ */
+function capSeries(
+  tasks: readonly Task[],
+  failed: ReadonlySet<string>,
+  fail: (task: Task, code: TaskFailureCode, message: string) => void,
+): void {
+  const first = (t: Task): boolean => t.state === "queued" && t.spec.series === undefined;
+  const repeating = tasks.filter(
+    (t) => t.spec.repeat !== undefined && !FINISHED.includes(t.state) && !failed.has(t.id),
+  );
+  let live = repeating.filter((t) => !first(t)).length;
+  const arriving = repeating.filter(first).toSorted((a, b) => a.createdAt - b.createdAt || codeUnitOrder(a.id, b.id));
+  for (const task of arriving) {
+    if (live < REPEAT_LIMITS.liveSeries) {
+      live += 1;
+      continue;
+    }
+    fail(task, "repeat_limit", `${REPEAT_LIMITS.liveSeries} repeating tasks are already live`);
+  }
+}
+
+/**
  * Where each `queued` or `blocked` task moves now, only where that is a move.
  * A failure cascades within the one call — a dependent of a task failed here
  * fails here too — so a chain settles in one pass, not one link per pass. An
@@ -108,6 +136,8 @@ export function admission(
   for (const task of waiting) {
     if (isExpired(task, now)) fail(task, "queue_expired", "it was queued too long ago to be admitted");
   }
+
+  capSeries(tasks, failed, fail);
 
   // A task failed above is finished for the loop check, so its loop-mates fail `dependency_failed` below, not `dependency_cycle`.
   const loops = cycles(tasks.filter((t) => !failed.has(t.id)));

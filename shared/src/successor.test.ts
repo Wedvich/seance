@@ -24,6 +24,7 @@ import { readsPrWhileWaiting, TASK_PHASES, wantsPrReading } from "./task-phase.t
 import {
   APP_ID,
   CAPABILITIES,
+  REPEAT_LIMITS,
   REQUIRES_DEP_SENTINEL,
   SCHEDULER_ID,
   STORE_CREATE_MAX_CT_LENGTH,
@@ -35,6 +36,7 @@ import {
   TASK_PRS_MAX_LENGTH,
   TASK_REQUEST_LIMITS,
   type Assignment,
+  type Repeat,
   type Task,
   type TaskSpec,
 } from "./types.ts";
@@ -246,6 +248,30 @@ describe("successorSpec", () => {
     expect(of({})).not.toHaveProperty("tags");
   });
 
+  test("a run's successor carries the series: its rule, its id, its failures and its prompt for the next run", () => {
+    const repeat: Repeat = {
+      start: "2026-12-07T09:00:00",
+      timeZone: "Europe/Oslo",
+      recurrenceRules: [{ frequency: "daily" }],
+    };
+    const first = successorSpec({ ...running({}, { repeat }), assignment }, "org:a", "manual", "carry on");
+    expect(first).toMatchObject({ repeat, series: "t-old", seriesPrompt: "do it", prompt: "carry on" });
+    expect(first).not.toHaveProperty("failures");
+    // A later run names its series, and its successor's successor keeps the series' prompt, not the pass's.
+    const later = successorSpec(
+      { ...running({}, { repeat, series: "s-1", failures: 2 }), assignment },
+      "org:a",
+      "manual",
+    );
+    expect(later).toMatchObject({ series: "s-1", failures: 2, seriesPrompt: "do it" });
+    const again = successorSpec({ ...running({}, { ...first, prompt: "the pass's" }), assignment }, "org:a", "manual");
+    expect(again.seriesPrompt).toBe("do it");
+    expect(parseTaskSpec(first)).toEqual(first);
+    // A task that does not repeat carries none of it.
+    const plain = successorSpec({ ...running(), assignment }, "org:a", "manual");
+    for (const field of ["repeat", "series", "failures", "seriesPrompt"]) expect(plain).not.toHaveProperty(field);
+  });
+
   test("never carries notBefore", () => {
     const next = successorSpec({ ...running({}, { notBefore: 1_900_000_000_000 }), assignment }, "org:a", "manual");
     expect(next).not.toHaveProperty("notBefore");
@@ -454,6 +480,25 @@ describe("successorPrompt", () => {
     const bare = successorPreamble({ task: running(), remoteBranch: "b", tip: TIP });
     expect(bare).not.toContain("hand_off_task");
     expect(bare).toContain("Open a pull request once there is something to review.");
+  });
+
+  test("a repeating task's successor prompt shares a byte budget with the series' prompt it also carries", () => {
+    const repeat: Repeat = {
+      start: "2026-12-07T09:00:00",
+      timeZone: "Europe/Oslo",
+      recurrenceRules: [{ frequency: "daily" }],
+    };
+    const series = "ø".repeat(REPEAT_LIMITS.prompt);
+    const task = running({}, { repeat, prompt: series });
+    const { prompt } = successorPrompt(input(task, "r".repeat(SUCCESSOR_RECORD_MAX)));
+    const bytes = (text: string): number => new TextEncoder().encode(text).length;
+    expect(bytes(prompt) + bytes(series)).toBeLessThanOrEqual(REPEAT_LIMITS.successorBytes);
+    // The preamble is whole: what was cut is the old prompt, the series' prompt the successor carries anyway.
+    expect(prompt.startsWith(successorPreamble(input(task)))).toBe(true);
+    // Without repeat, the same task's successor keeps the general bound.
+    const { repeat: _repeat, ...plainSpec } = task.spec;
+    const plain = successorPrompt(input({ ...task, spec: plainSpec }, "r".repeat(SUCCESSOR_RECORD_MAX))).prompt;
+    expect(bytes(plain)).toBeGreaterThan(REPEAT_LIMITS.successorBytes - bytes(series));
   });
 
   test("a cut never splits a surrogate pair", () => {

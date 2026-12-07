@@ -265,6 +265,59 @@ describe("parseSpawnArgs, not before", () => {
   });
 });
 
+describe("parseSpawnArgs, repeat", () => {
+  test("each schedule flag is collected once, as a string; --days goes with --daily", () => {
+    expect(parseSpawnArgs(["seance", "--every", "5h", "check"])).toMatchObject({
+      repeat: { every: "5h" },
+      prompt: "check",
+    });
+    expect(parseSpawnArgs(["seance", "--daily", "07:30", "--days", "mon-fri"])).toMatchObject({
+      repeat: { daily: "07:30", days: "mon-fri" },
+    });
+    expect(parseSpawnArgs(["seance", "--rrule", "FREQ=WEEKLY;BYDAY=MO"])).toMatchObject({
+      repeat: { rrule: "FREQ=WEEKLY;BYDAY=MO" },
+    });
+    expect(parseSpawnArgs(["seance", "--cron", "0 7 * * 1-5"])).toMatchObject({ repeat: { cron: "0 7 * * 1-5" } });
+    // --every may start later: the first run is the instant --at names.
+    expect(parseSpawnArgs(["seance", "--every", "3d", "--at", "21:30"])).toMatchObject({
+      repeat: { every: "3d" },
+      at: "21:30",
+    });
+    expect(parseSpawnArgs(["seance", "fix", "it"])).not.toHaveProperty("repeat");
+  });
+
+  test("a flag twice, a missing value, a repeat beside --now or --start, or a timing beside a fixed slot is refused", () => {
+    expect(() => parseSpawnArgs(["seance", "--every", "5h", "--every", "6h"])).toThrow("usage:");
+    expect(() => parseSpawnArgs(["seance", "--cron"])).toThrow("usage:");
+    expect(() => parseSpawnArgs(["--now", "seance", "--every", "5h"])).toThrow();
+    expect(() => parseSpawnArgs(["seance", "--start", "--daily", "07:00"])).toThrow();
+    expect(() => parseSpawnArgs(["seance", "--daily", "07:00", "--at", "21:30"])).toThrow();
+    expect(() => parseSpawnArgs(["seance", "--cron", "0 7 * * *", "--in", "2h"])).toThrow();
+  });
+});
+
+describe("parseAmendArgs, repeat", () => {
+  test("--repeat none clears; a schedule flag converts to a rule in this machine's zone", () => {
+    expect(parseAmendArgs(["t-1", "--repeat", "none"])).toEqual({ taskId: "t-1", repeat: null });
+    const every = parseAmendArgs(["t-1", "--every", "5h"]).repeat;
+    expect(every?.recurrenceRules).toEqual([{ frequency: "hourly", interval: 5 }]);
+    const daily = parseAmendArgs(["t-1", "--daily", "07:30", "--days", "mon-fri"]).repeat;
+    expect(daily?.start.endsWith("T07:30:00")).toBe(true);
+    expect(daily?.recurrenceRules[0]).toMatchObject({
+      frequency: "weekly",
+      byDay: [{ day: "mo" }, { day: "tu" }, { day: "we" }, { day: "th" }, { day: "fr" }],
+    });
+  });
+
+  test("anything but none after --repeat, none beside a schedule, two schedules, or a bad rule is refused", () => {
+    expect(() => parseAmendArgs(["t-1", "--repeat", "daily"])).toThrow("only `none`");
+    expect(() => parseAmendArgs(["t-1", "--repeat", "none", "--every", "5h"])).toThrow();
+    expect(() => parseAmendArgs(["t-1", "--every", "5h", "--cron", "0 7 * * *"])).toThrow("give one of");
+    expect(() => parseAmendArgs(["t-1", "--every", "30m"])).toThrow();
+    expect(() => parseAmendArgs(["t-1", "--rrule", "FREQ=DAILY;COUNT=3"])).toThrow("COUNT");
+  });
+});
+
 describe("parseContinueArgs, not before", () => {
   test("takes --at or --in, never both", () => {
     expect(parseContinueArgs(["t-1", "--in", "90m"])).toEqual({ taskId: "t-1", in: "90m" });

@@ -18,6 +18,11 @@ import {
   type TaskDep,
   type AutonomyLevel,
   type DespawnRequest,
+  hasRepeatFlags,
+  localTimeZone,
+  repeatFromFlags,
+  type Repeat,
+  type RepeatFlags,
   type RepoEntry,
   type RescanResponse,
   type SpawnRequest,
@@ -184,6 +189,12 @@ export interface SpawnCliArgs {
   readonly at?: string;
   /** Queued spawn only (refused with `--now` and `--start`): `--in <duration>`, resolved as `at` is; never with `at`. */
   readonly in?: string;
+  /**
+   * Queued spawn only (refused with `--now` and `--start`): the schedule flags as typed, converted by `cli-auto.ts`
+   * (`repeatFromFlags`) against its clock and this machine's zone; `--at`/`--in` only beside `--every` or `--rrule`,
+   * whose first run they set.
+   */
+  readonly repeat?: RepeatFlags;
 }
 
 const SPAWN_USAGE = usageLine("spawn");
@@ -202,6 +213,11 @@ const SPAWN_VALUE_FLAGS = {
   "--agent": "agent",
   "--at": "at",
   "--in": "in",
+  "--every": "every",
+  "--daily": "daily",
+  "--days": "days",
+  "--rrule": "rrule",
+  "--cron": "cron",
 } as const;
 
 /** Given at most once each. */
@@ -214,6 +230,11 @@ const SPAWN_ONCE_FLAGS: ReadonlySet<string> = new Set([
   "in",
   "ref",
   "refUrl",
+  "every",
+  "daily",
+  "days",
+  "rrule",
+  "cron",
 ]);
 
 type SpawnValueFlag = keyof typeof SPAWN_VALUE_FLAGS;
@@ -251,6 +272,7 @@ export function parseSpawnArgs(argv: readonly string[]): SpawnCliArgs {
   let duration: string | undefined;
   let ref: string | undefined;
   let refUrl: string | undefined;
+  const repeat: { -readonly [K in keyof RepeatFlags]: RepeatFlags[K] } = {};
   const not: string[] = [];
   const requires: string[] = [];
   const promptParts: string[] = [];
@@ -269,6 +291,7 @@ export function parseSpawnArgs(argv: readonly string[]): SpawnCliArgs {
       else if (expect === "ref") ref = arg;
       else if (expect === "refUrl") refUrl = arg;
       else if (expect === "agent") agent = parseAgentFlag(arg);
+      else if (isRepeatFlagField(expect)) repeat[expect] = arg;
       else if (isAutonomyLevel(arg)) autonomy = arg;
       else throw new Error(SPAWN_USAGE);
       expect = null;
@@ -294,6 +317,7 @@ export function parseSpawnArgs(argv: readonly string[]): SpawnCliArgs {
   }
   if (repo === undefined) throw new Error(SPAWN_USAGE);
   if (
+    isRepeatFlagField(expect) ||
     expect === "machine" ||
     expect === "account" ||
     expect === "not" ||
@@ -339,6 +363,17 @@ export function parseSpawnArgs(argv: readonly string[]): SpawnCliArgs {
       `--now spawns here directly; --start starts a queued spawn past the scheduler's limit — give one\n${SPAWN_USAGE}`,
     );
   }
+  const repeating = hasRepeatFlags(repeat);
+  if (repeating && (now || start)) {
+    throw new Error(
+      `a repeating task is queued for the scheduler to run at its times; --now and --start run it once, now\n${SPAWN_USAGE}`,
+    );
+  }
+  if ((at !== undefined || duration !== undefined) && (repeat.daily !== undefined || repeat.cron !== undefined)) {
+    throw new Error(
+      `--daily and --cron name their own times; --at and --in go only with --every or --rrule\n${SPAWN_USAGE}`,
+    );
+  }
   const prompt = promptParts.join(" ");
   return {
     repo,
@@ -357,7 +392,14 @@ export function parseSpawnArgs(argv: readonly string[]): SpawnCliArgs {
     ...(agent === undefined || agent === "claude" ? {} : { agent }),
     ...(at === undefined ? {} : { at }),
     ...(duration === undefined ? {} : { in: duration }),
+    ...(repeating ? { repeat } : {}),
   };
+}
+
+const REPEAT_FLAG_FIELDS = ["every", "daily", "days", "rrule", "cron"] as const;
+
+function isRepeatFlagField(field: string | null): field is (typeof REPEAT_FLAG_FIELDS)[number] {
+  return REPEAT_FLAG_FIELDS.some((f) => f === field);
 }
 
 /**
@@ -545,7 +587,7 @@ export async function cmdOpen(argv: readonly string[]): Promise<void> {
   return cmdAvailabilityAuto(parseAvailabilityArgs(argv, "open").machine, true, false, false, false);
 }
 
-const AMEND_USAGE = `${usageLine("amend")}  (text is appended to the prompt; --replace makes it the prompt; --title "" clears the title; --model default and --effort default restore the default; --at, --in or --not-before none set, move or clear the time it starts; --after <id>[:opened|merged|done] adds an edge or changes its when, --drop-after <id> removes one, --replace-after makes the --after list the whole list, none clearing it)`;
+const AMEND_USAGE = `${usageLine("amend")}  (text is appended to the prompt; --replace makes it the prompt; --title "" clears the title; --model default and --effort default restore the default; --at, --in or --not-before none set, move or clear the time it starts; --after <id>[:opened|merged|done] adds an edge or changes its when, --drop-after <id> removes one, --replace-after makes the --after list the whole list, none clearing it; --every, --daily [--days], --rrule or --cron make it repeat, --repeat none stops it after the current run, alone and in any unfinished state)`;
 
 /** Exported for tests. Bare words after the task id are the text, as `spawn`'s are its prompt. */
 export function parseAmendArgs(argv: readonly string[]): AmendDraft {
@@ -553,8 +595,21 @@ export function parseAmendArgs(argv: readonly string[]): AmendDraft {
   let replace = false;
   const textParts: string[] = [];
   const set: { title?: string | null; model?: string | null; effort?: string | null; notBefore?: number | null } = {};
-  let expect: "title" | "model" | "effort" | "at" | "in" | "not-before" | "after" | "drop-after" | null = null;
+  let expect:
+    | "title"
+    | "model"
+    | "effort"
+    | "at"
+    | "in"
+    | "not-before"
+    | "after"
+    | "drop-after"
+    | "repeat"
+    | (typeof REPEAT_FLAG_FIELDS)[number]
+    | null = null;
   const timing: { at?: string; in?: string; clear?: true } = {};
+  const schedule: { -readonly [K in keyof RepeatFlags]: RepeatFlags[K] } = {};
+  let stop = false;
   const added: TaskDep[] = [];
   const dropped: string[] = [];
   let replaceAfter = false;
@@ -570,6 +625,12 @@ export function parseAmendArgs(argv: readonly string[]): AmendDraft {
     } else if (expect === "not-before") {
       if (arg !== "none") throw new Error(`--not-before takes only \`none\`\n${AMEND_USAGE}`);
       timing.clear = true;
+    } else if (expect === "repeat") {
+      if (arg !== "none") throw new Error(`--repeat takes only \`none\`\n${AMEND_USAGE}`);
+      stop = true;
+    } else if (isRepeatFlagField(expect)) {
+      if (schedule[expect] !== undefined) throw new Error(`--${expect} given twice\n${AMEND_USAGE}`);
+      schedule[expect] = arg;
     }
     if (expect !== null) {
       expect = null;
@@ -585,6 +646,8 @@ export function parseAmendArgs(argv: readonly string[]): AmendDraft {
     else if (arg === "--at") expect = "at";
     else if (arg === "--in") expect = "in";
     else if (arg === "--not-before") expect = "not-before";
+    else if (arg === "--repeat") expect = "repeat";
+    else if (arg.startsWith("--") && isRepeatFlagField(arg.slice(2))) expect = asRepeatFlagField(arg.slice(2));
     else if (arg.startsWith("-")) throw new Error(AMEND_USAGE);
     else if (taskId === undefined) taskId = arg;
     else textParts.push(arg);
@@ -598,6 +661,7 @@ export function parseAmendArgs(argv: readonly string[]): AmendDraft {
     set.notBefore = resolved.at;
   }
   if (replaceAfter && dropped.length > 0) throw new Error(`--replace-after takes no --drop-after\n${AMEND_USAGE}`);
+  const repeat = amendRepeat(schedule, stop);
   const change: DepsChange | undefined = replaceAfter
     ? { replace: added }
     : added.length + dropped.length === 0
@@ -610,7 +674,9 @@ export function parseAmendArgs(argv: readonly string[]): AmendDraft {
   }
   const text = textParts.join(" ");
   // A replace with no words clears the prompt; an append of nothing is no amendment.
-  if (text === "" && !replace && Object.keys(set).length === 0 && change === undefined) throw new Error(AMEND_USAGE);
+  if (text === "" && !replace && Object.keys(set).length === 0 && change === undefined && repeat === undefined) {
+    throw new Error(AMEND_USAGE);
+  }
   const prompt = replace
     ? { mode: "replace" as const, text }
     : text === ""
@@ -621,7 +687,27 @@ export function parseAmendArgs(argv: readonly string[]): AmendDraft {
     ...(prompt === undefined ? {} : { prompt }),
     ...set,
     ...(change === undefined ? {} : { deps: change }),
+    ...(repeat === undefined ? {} : { repeat }),
   };
+}
+
+function asRepeatFlagField(field: string): (typeof REPEAT_FLAG_FIELDS)[number] | null {
+  return REPEAT_FLAG_FIELDS.find((f) => f === field) ?? null;
+}
+
+/**
+ * Amend's schedule: `--repeat none` (null), a new rule from the flags, or undefined. `--every` and `--rrule` count
+ * from now, as the amend has no `--at` of its own beside a repeat change.
+ */
+function amendRepeat(schedule: RepeatFlags, stop: boolean): Repeat | null | undefined {
+  const now = Date.now();
+  const converted = repeatFromFlags(schedule, now, localTimeZone(), now);
+  if (stop && converted !== null)
+    throw new Error(`--repeat none stops the schedule; give no other one\n${AMEND_USAGE}`);
+  if (stop) return null;
+  if (converted === null) return undefined;
+  if (!converted.ok) throw new Error(`${converted.error}\n${AMEND_USAGE}`);
+  return converted.repeat;
 }
 
 /** `--after <id>[:opened|merged|done]`: an edge, `opened` by default as a create's is. */

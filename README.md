@@ -843,6 +843,8 @@ seance spawn --requires atlas seance -p "regenerate the atlas index"
 #   runs only where an exclave declares the trait atlas (repeat --requires for more, up to four)
 seance spawn --in 2h seance -p "run the slow suite"
 #   not placed before 2 hours from now (--at 21:30 or --at 2026-11-18T21:30, local time unless it ends in Z or an offset, instead; one of the two; Start now skips the wait)
+seance spawn --every 5h seance -p "triage new issues"
+#   repeats: a run now, then the next 5 h after each finishes (also --every 3d, --daily 07:30 [--days mon-fri], --rrule 'FREQ=WEEKLY;BYDAY=MO', --cron '0 7 * * 1-5'); cancelling any run ends the series, three failures in a row end it; needs this shell to hold the PSK
 seance spawn --autonomy steer seance -p "plan the queue rewrite"
 #   starts in plan mode and waits for approval; auto decides reversible choices itself
 seance spawn --agent codex seance -p "bump the lint config"
@@ -857,7 +859,7 @@ seance continue 3f2a…        # resume a failed (e.g. OOM-killed), cancelled or
 seance pass 3f2a…            # push a running task's branch, close its session and hand the work to a new task (a successor) on a fresh account's budget
 seance close [machine] [--drain] [--now] [--wait]  # stop the scheduler placing new work on a machine (default: this one). Soft by default where the machine and the scheduler support it: running tasks keep going until they finish (--wait blocks until they have, and a task idle at its prompt never finishes: once only idle or waiting ones are left it says so, once, and points to --drain). --drain (or a daemon or scheduler too old for the soft close) also drains it, on a fresh or an already-closed machine: its daemon asks each running session to commit and pass itself at its next pause, interrupting a turn still running after 5 minutes (--now, which implies --drain: at once; refused for a daemon that does not ask yet, `seance update` it); a leader that supports it passes what is left to other machines after 10 minutes unless it reopens (--wait blocks until it is empty, exit 2 when only work that can't move is left); otherwise running sessions finish where they are. Over the relay as app-role, so a keyless machine refuses: use the PWA
 seance open [machine]        # reopen it
-seance amend 3f2a… "also cover the Windows path"   # add to a waiting task's prompt (--replace to replace it; --title, --model, --effort; --title "" or --model/--effort default clears; --at, --in or --not-before none for the not-before time; --after <id>[:opened|merged|done] and --drop-after <id> change what it waits on, --replace-after sets the whole list)
+seance amend 3f2a… "also cover the Windows path"   # add to a waiting task's prompt (--replace to replace it; --title, --model, --effort; --title "" or --model/--effort default clears; --at, --in or --not-before none for the not-before time; --after <id>[:opened|merged|done] and --drop-after <id> change what it waits on, --replace-after sets the whole list; --repeat none stops a series after the current run, --every and the other repeat flags set a new schedule)
 seance sessions              # running claude windows: id, window, repo, path
 seance despawn %12           # end one by id: asks claude to exit, kills the pane after ~5s (--force: now)
 seance reap --dry-run        # what clean-up would remove: worktrees, branches, dead windows, fetched attachments

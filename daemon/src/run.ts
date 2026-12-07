@@ -428,6 +428,8 @@ export async function startDaemon(opts: RunOpts = {}): Promise<DaemonHandle> {
         CAPABILITIES.amend,
         // Unconditional, a leader's half only: any daemon may lead, and this build takes `AmendRequest.deps`.
         CAPABILITIES.amendDeps,
+        // Unconditional, a leader's half only: this build stamps, mints and links a repeating task's runs.
+        CAPABILITIES.repeat,
         CAPABILITIES.limits,
         CAPABILITIES.close,
         CAPABILITIES.drain,

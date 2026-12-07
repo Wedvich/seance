@@ -122,7 +122,10 @@ import {
   ATTACHMENTS_DEP_SENTINEL,
   PIN_SENTINEL,
   REQUIRES_DEP_SENTINEL,
+  REPEAT_DEP_SENTINEL,
+  REPEAT_LIMITS,
   ROUTING_ID_MAX_LENGTH,
+  type Repeat,
   SESSIONS_MAX_PROGRESS,
   SIGKILL_STATUS,
   STORE_CREATE_MAX_CT_LENGTH,
@@ -885,6 +888,95 @@ function attachment(i: number, over: Partial<AttachmentRef> = {}): AttachmentRef
     ...over,
   };
 }
+
+describe("repeat fields", () => {
+  const request: TaskRequest = { repo: "github.com/acme/app", mode: "worktree", prompt: "check the backups" };
+  const repeat: Repeat = {
+    start: "2026-12-07T09:00:00",
+    timeZone: "Europe/Oslo",
+    recurrenceRules: [{ frequency: "daily" }],
+  };
+  const run: TaskSpec = { ...request, repeat, series: "first", failures: 2 };
+  const succeeds = {
+    task: "t-old",
+    account: "org:a",
+    trigger: "manual" as const,
+    at: { deviceId: "a", exclave: "x", clone: "app" },
+  };
+
+  test("round-trip, the dep sentinel dropped beside any of them", () => {
+    expect(parseTaskSpec({ ...request, repeat })).toEqual({ ...request, repeat });
+    expect(parseTaskSpec({ ...run, deps: [REPEAT_DEP_SENTINEL] })).toEqual(run);
+    const edged = { ...run, deps: [{ task: "t-1", after: "done" as const }] };
+    expect(parseTaskSpec({ ...edged, deps: [...edged.deps, REPEAT_DEP_SENTINEL] })).toEqual(edged);
+    // A run whose series was cleared keeps `series` alone, still behind its sentinel.
+    const { repeat: _r, failures: _f, ...cleared } = run;
+    expect(parseTaskSpec({ ...cleared, deps: [REPEAT_DEP_SENTINEL] })).toEqual(cleared);
+  });
+
+  test("the sentinel with none of the fields is a record something stripped them from", () => {
+    expect(parseTaskSpec({ ...request, deps: [REPEAT_DEP_SENTINEL] })).toBeNull();
+    // Another field's sentinel does not stand in for it.
+    expect(parseTaskSpec({ ...run, deps: [REQUIRES_DEP_SENTINEL] })).toBeNull();
+  });
+
+  test.each([
+    ["a rule parseRepeat refuses", { ...request, repeat: { ...repeat, recurrenceRules: [{ frequency: "yearly" }] } }],
+    ["repeat beside attachments (B4)", { ...request, repeat, attachments: [attachment(0)] }],
+    ["a prompt past the repeat bound", { ...request, repeat, prompt: "p".repeat(REPEAT_LIMITS.prompt + 1) }],
+    ["a series no task id", { ...run, series: "has space" }],
+    ["a series past its bound", { ...run, series: "s".repeat(REPEAT_LIMITS.seriesId + 1) }],
+    ["failures 0", { ...run, failures: 0 }],
+    ["failures past the bound", { ...run, failures: REPEAT_LIMITS.failures + 1 }],
+    ["failures without series", { ...request, repeat, failures: 1 }],
+    ["seriesPrompt on a run", { ...run, seriesPrompt: "check" }],
+    ["seriesPrompt on a successor without repeat", { ...request, succeeds, seriesPrompt: "check" }],
+    [
+      "seriesPrompt past the bound",
+      { ...request, repeat, succeeds, seriesPrompt: "p".repeat(REPEAT_LIMITS.prompt + 1) },
+    ],
+  ])("nulls the spec over %s", (_name, value) => {
+    expect(parseTaskSpec(value)).toBeNull();
+  });
+
+  test("the bounds themselves are kept; a successor's own prompt is the pass's and takes its own bound", () => {
+    expect(parseTaskSpec({ ...request, repeat, prompt: "p".repeat(REPEAT_LIMITS.prompt) })).not.toBeNull();
+    expect(parseTaskSpec({ ...run, series: "s".repeat(REPEAT_LIMITS.seriesId) })).not.toBeNull();
+    const successor = {
+      ...request,
+      prompt: "p".repeat(TASK_REQUEST_LIMITS.prompt),
+      repeat,
+      series: "first",
+      succeeds,
+      seriesPrompt: "p".repeat(REPEAT_LIMITS.prompt),
+    };
+    expect(parseTaskSpec(successor)).toEqual(successor);
+  });
+
+  test("a task's stamps: repeatNext only on a finished task and never beside repeatEnd; repeatEnd in any state", () => {
+    const base: Task = { id: "first", state: "done", createdAt: 1_760_000_000_000, spec: { ...request, repeat } };
+    const next = { slot: 1_760_100_000_000 };
+    expect(parseTask({ ...base, repeatNext: next })).toEqual({ ...base, repeatNext: next });
+    const linked = { slot: next.slot, task: "first.abc" };
+    expect(parseTask({ ...base, repeatNext: linked })?.repeatNext).toEqual(linked);
+    expect(parseTask({ ...base, state: "running", repeatNext: next })).toBeNull();
+    expect(parseTask({ ...base, repeatNext: next, repeatEnd: "cancelled" })).toBeNull();
+    expect(parseTask({ ...base, state: "queued", repeatEnd: "cleared" })?.repeatEnd).toBe("cleared");
+    expect(parseTask({ ...base, repeatEnd: "bored" })).toBeNull();
+    expect(parseTask({ ...base, repeatNext: { slot: -1 } })).toBeNull();
+  });
+
+  test("a first run's id past the series bound cannot repeat: its runs' ids would not fit", () => {
+    const long: Task = {
+      id: "i".repeat(REPEAT_LIMITS.seriesId + 1),
+      state: "queued",
+      createdAt: 1,
+      spec: { ...request, repeat },
+    };
+    expect(parseTask(long)).toBeNull();
+    expect(parseTask({ ...long, spec: { ...long.spec, series: "first" } })).not.toBeNull();
+  });
+});
 
 describe("parseAttachmentManifest", () => {
   const files = (n: number, over: Partial<AttachmentRef> = {}): readonly AttachmentRef[] =>
@@ -2094,6 +2186,81 @@ describe("store", () => {
     ]) {
       expect(parseTask(bad)).toBeNull();
     }
+  });
+
+  describe("a repeating task", () => {
+    // Every list of the rule at its bound in the zone with the longest IANA name a host is likely to hold, four rules.
+    const hours = Array.from({ length: REPEAT_LIMITS.byHour }, (_, h) => h);
+    const months = Array.from({ length: REPEAT_LIMITS.byMonth }, (_, m) => String(m + 1));
+    const days = (["mo", "tu", "we", "th", "fr", "sa", "su"] as const).flatMap((day) => [
+      { day, nthOfPeriod: -5 },
+      { day, nthOfPeriod: -4 },
+    ]);
+    const monthDays = Array.from({ length: REPEAT_LIMITS.byMonthDay }, (_, d) => -(d + 1));
+    const repeat: Repeat = {
+      start: "2026-01-31T23:59:00",
+      timeZone: "America/Argentina/ComodRivadavia",
+      recurrenceRules: [
+        { frequency: "monthly", interval: 999, byHour: hours, byMonthDay: monthDays, byMonth: months },
+        { frequency: "monthly", interval: 998, byHour: hours, byMonthDay: monthDays, byMonth: months },
+        { frequency: "monthly", interval: 997, byHour: hours, byDay: days, byMonth: months },
+        { frequency: "monthly", interval: 996, byHour: hours, byDay: days, byMonth: months },
+      ],
+    };
+    const series = "s".repeat(REPEAT_LIMITS.seriesId);
+    const runSpec: TaskSpec = {
+      ...created.spec,
+      prompt: "ø".repeat(REPEAT_LIMITS.prompt),
+      repeat,
+      series,
+      failures: REPEAT_LIMITS.failures,
+    };
+
+    test("a run with every field at its bound, the prompt at the repeat bound, fits the create cap", async () => {
+      const task: Task = { ...created, id: `${series}.${"z".repeat(8)}`, spec: runSpec };
+      expect(parseTask(task)).toEqual(task);
+      expect(await sealedLength(task)).toBeLessThanOrEqual(STORE_CREATE_MAX_CT_LENGTH);
+      // Why the lower bound exists: at the general one the same create does not fit.
+      const general = { ...task, spec: { ...runSpec, prompt: "ø".repeat(TASK_REQUEST_LIMITS.prompt) } };
+      expect(await sealedLength(general)).toBeGreaterThan(STORE_CREATE_MAX_CT_LENGTH);
+    });
+
+    test("a repeating successor, its prompt and the series' at their shared bound, fits the create cap", async () => {
+      const { failures: _f, ...rest } = runSpec;
+      const spec: TaskSpec = {
+        ...rest,
+        prompt: "ø".repeat((REPEAT_LIMITS.successorBytes - REPEAT_LIMITS.promptBytes) / 2),
+        succeeds: {
+          task: "t".repeat(ROUTING_ID_MAX_LENGTH),
+          account: "ø".repeat(TASK_SPEC_LIMITS.account),
+          trigger: "manual",
+          at: target,
+        },
+        seriesPrompt: "ø".repeat(REPEAT_LIMITS.prompt),
+      };
+      // The PRs it inherits, the list at its bound: eight URLs of 96 characters, the first the primary.
+      const prs = Array.from({ length: TASK_PRS_MAX }, (_, i) => ({
+        url: `https://github.com/acme/app/pull/${i}`.padEnd(TASK_PRS_MAX_LENGTH / TASK_PRS_MAX, "0"),
+      }));
+      const task: Task = { ...created, spec, prUrl: prs[0]?.url ?? "", prs };
+      expect(parseTask(task)).toEqual(task);
+      expect(await sealedLength(task)).toBeLessThanOrEqual(STORE_CREATE_MAX_CT_LENGTH);
+      // The room left beside a series' prompt at its bound holds a preamble at its longest.
+      const preamble = 1024 + 5 * BRANCH_MAX_LENGTH + 40 + ROUTING_ID_MAX_LENGTH + TASK_PRS_MAX_LENGTH;
+      expect(REPEAT_LIMITS.successorBytes - REPEAT_LIMITS.promptBytes).toBeGreaterThanOrEqual(preamble);
+    });
+
+    test("a finished run holding its prompt until the link, with all the leader adds and eight candidates, fits", async () => {
+      const task: Task = {
+        ...written,
+        id: `${series}.${"z".repeat(8)}`,
+        spec: runSpec,
+        repeatNext: { slot: 8.64e15, task: `${series}.${"z".repeat(8)}` },
+        decision: { at: 1_760_000_000_000, chosen: target, candidates: Array.from({ length: 8 }, () => candidate) },
+      };
+      expect(parseTask(task)).toEqual(task);
+      expect(await sealedLength(task)).toBeLessThanOrEqual(STORE_MAX_CT_LENGTH);
+    });
   });
 
   describe("a full manifest", () => {

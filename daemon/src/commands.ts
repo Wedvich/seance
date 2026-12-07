@@ -159,7 +159,8 @@ export const COMMAND_SPECS: Readonly<Record<CommandName, CommandSpec>> = {
     summary: "queue a session for the scheduler",
     usage:
       "[--now | [--start | --at <HH:MM|ISO> | --in <duration>] [--machine <name|here>] [--account <alias|email|id>] " +
-      "[--not <machine|here>]... [--requires <trait>]... [--ref <source:id> [--ref-url <url>]] [--agent <claude|codex>]] [--autonomy <steer|checkpoint|auto>] <repo> [--here] [-t <title>] [[-p] <task>]",
+      "[--not <machine|here>]... [--requires <trait>]... [--ref <source:id> [--ref-url <url>]] [--agent <claude|codex>] " +
+      "[--every <Nh|Nd> | --daily <HH:MM> [--days <mon-fri>] | --rrule <rule> | --cron <expr>]] [--autonomy <steer|checkpoint|auto>] <repo> [--here] [-t <title>] [[-p] <task>]",
     details: [RELAY_NOTE],
     arg: "repo",
     flags: [
@@ -208,8 +209,29 @@ export const COMMAND_SPECS: Readonly<Record<CommandName, CommandSpec>> = {
         help: "what runs it (default claude); codex runs on a machine's ChatGPT sign-in, at its default model, at --autonomy checkpoint or auto (never steer), to a scheduler leader that runs Codex tasks",
       },
       {
+        flag: "--every",
+        value: "Nh|Nd",
+        help: "repeat every N hours (elapsed) or N days (same clock time), from now or --at; never with --now or --start",
+      },
+      {
+        flag: "--daily",
+        value: "HH:MM",
+        help: "repeat daily at that time on this machine's zone, from its next one; never with --at or --in",
+      },
+      { flag: "--days", value: "days", help: "with --daily: only those weekdays, e.g. mon-fri or mon,wed,fri" },
+      {
+        flag: "--rrule",
+        value: "rule",
+        help: "repeat on an RFC 5545 RRULE (FREQ, INTERVAL, BYHOUR, BYDAY, BYMONTHDAY, BYMONTH), counted from now or --at",
+      },
+      {
+        flag: "--cron",
+        value: "expr",
+        help: "repeat on a five-field cron expression, converted to the same rule; never with --at or --in",
+      },
+      {
         flag: "--now",
-        help: "spawn on this machine right away instead: no relay, key, leader or daemon needed; takes no pin flags, --requires, --ref, --agent codex, --start, --at or --in",
+        help: "spawn on this machine right away instead: no relay, key, leader or daemon needed; takes no pin flags, --requires, --ref, --agent codex, --start, --at, --in or a repeat",
       },
     ],
   },
@@ -258,12 +280,17 @@ export const COMMAND_SPECS: Readonly<Record<CommandName, CommandSpec>> = {
     details: ["pushes its branch, closes its session, queues the task that carries on", RELAY_NOTE],
   },
   amend: {
-    summary: "change a task still waiting in the queue",
+    summary: "change a task still waiting in the queue, or any unfinished task's repeat",
     usage:
       "<task-id> [text…] [--replace] [--title <title>] [--model <model>] [--effort <effort>] " +
       "[--at <HH:MM|ISO> | --in <duration> | --not-before none] " +
-      "[--after <id>[:opened|merged|done]]… [--drop-after <id>]… [--replace-after]",
-    details: ["the text is appended to its prompt", RELAY_NOTE],
+      "[--after <id>[:opened|merged|done]]… [--drop-after <id>]… [--replace-after] " +
+      "| <task-id> (--repeat none | --every <Nh|Nd> | --daily <HH:MM> [--days <days>] | --rrule <rule> | --cron <expr>)",
+    details: [
+      "the text is appended to its prompt",
+      "a repeat change goes alone and is taken while the task waits or runs: --repeat none lets the current run finish and starts no next one",
+      RELAY_NOTE,
+    ],
     flags: [
       { flag: "--replace", help: "make the text the prompt" },
       {
@@ -284,6 +311,12 @@ export const COMMAND_SPECS: Readonly<Record<CommandName, CommandSpec>> = {
       { flag: "--at", value: "HH:MM|ISO", help: "set or move the time before which it will not start" },
       { flag: "--in", value: "duration", help: "as --at, from now (e.g. 2h)" },
       { flag: "--not-before", value: "none", choices: ["none"], help: "clear the not-before time" },
+      { flag: "--repeat", value: "none", choices: ["none"], help: "stop repeating after the current run" },
+      { flag: "--every", value: "Nh|Nd", help: "repeat every N hours or days, counted from now (as spawn's)" },
+      { flag: "--daily", value: "HH:MM", help: "repeat daily at that time (as spawn's)" },
+      { flag: "--days", value: "days", help: "with --daily: only those weekdays" },
+      { flag: "--rrule", value: "rule", help: "repeat on an RRULE, counted from now (as spawn's)" },
+      { flag: "--cron", value: "expr", help: "repeat on a cron expression (as spawn's)" },
     ],
   },
   despawn: {

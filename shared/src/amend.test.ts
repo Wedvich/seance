@@ -9,7 +9,14 @@ import {
   isPromptBasis,
   promptBasis,
 } from "./amend.ts";
-import { ATTACHMENT_LIMITS, SUCCESSOR_PROMPT_BYTES, TASK_REQUEST_LIMITS, type TaskSpec } from "./types.ts";
+import {
+  ATTACHMENT_LIMITS,
+  REPEAT_LIMITS,
+  SUCCESSOR_PROMPT_BYTES,
+  TASK_REQUEST_LIMITS,
+  type Repeat,
+  type TaskSpec,
+} from "./types.ts";
 
 const BASIS = "a".repeat(64);
 
@@ -207,6 +214,56 @@ describe("amendSpec, ownerTags", () => {
     expect(amendSpec(base, { taskId: "t", ownerTags: { a: "9" } })).toEqual(
       spec({ tags: { "owner.a": "9", "owner.b": "2" } }),
     );
+  });
+});
+
+describe("amendSpec, repeat", () => {
+  const repeat: Repeat = {
+    start: "2026-12-07T09:00:00",
+    timeZone: "Europe/Oslo",
+    recurrenceRules: [{ frequency: "daily" }],
+  };
+  const succeeds = {
+    task: "t-old",
+    account: "org:a",
+    at: { deviceId: "a", exclave: "x", clone: "app" },
+    trigger: "manual",
+  } as const;
+
+  test("sets, replaces and clears the rule; a clear drops the series' prompt and keeps series and failures", () => {
+    expect(amendSpec(spec(), { taskId: "t", repeat })).toEqual(spec({ repeat }));
+    const daily2 = { ...repeat, recurrenceRules: [{ frequency: "daily" as const, interval: 2 }] };
+    expect(amendSpec(spec({ repeat }), { taskId: "t", repeat: daily2 })).toEqual(spec({ repeat: daily2 }));
+    const successor = spec({ repeat, series: "s", failures: 1, succeeds, seriesPrompt: "check" });
+    expect(amendSpec(successor, { taskId: "t", repeat: null })).toEqual(spec({ series: "s", failures: 1, succeeds }));
+  });
+
+  test("goes beside ownerTags, both applied", () => {
+    expect(amendSpec(spec(), { taskId: "t", repeat, ownerTags: { label: "nightly" } })).toEqual(
+      spec({ repeat, tags: { "owner.label": "nightly" } }),
+    );
+  });
+
+  test("a rule is refused beside attachments, on a successor that did not repeat, and past the series' prompt bound", () => {
+    expect(amendSpec(spec({ attachments: [ATTACHMENT] }), { taskId: "t", repeat })).toBe("repeat_invalid");
+    expect(amendSpec(spec({ succeeds }), { taskId: "t", repeat })).toBe("repeat_invalid");
+    const long = spec({ prompt: "p".repeat(REPEAT_LIMITS.prompt + 1) });
+    expect(amendSpec(long, { taskId: "t", repeat })).toBe("repeat_invalid");
+    // Three-byte text under the unit bound still passes the byte bound.
+    const wide = spec({ prompt: "€".repeat(REPEAT_LIMITS.prompt) });
+    expect(amendSpec(wide, { taskId: "t", repeat })).toBe("repeat_invalid");
+    expect(amendSpec(spec({ prompt: "p".repeat(REPEAT_LIMITS.prompt) }), { taskId: "t", repeat })).not.toBeTypeOf(
+      "string",
+    );
+  });
+
+  test("a repeating task's prompt amend meets the series' bounds: alone on a run, shared on a successor", () => {
+    expect(amendedPromptFits("p".repeat(REPEAT_LIMITS.prompt), { repeat })).toBe(true);
+    expect(amendedPromptFits("p".repeat(REPEAT_LIMITS.prompt + 1), { repeat })).toBe(false);
+    const seriesPrompt = "s".repeat(REPEAT_LIMITS.promptBytes);
+    const room = REPEAT_LIMITS.successorBytes - REPEAT_LIMITS.promptBytes;
+    expect(amendedPromptFits("p".repeat(room), { repeat, succeeds, seriesPrompt })).toBe(true);
+    expect(amendedPromptFits("p".repeat(room + 1), { repeat, succeeds, seriesPrompt })).toBe(false);
   });
 });
 

@@ -12,6 +12,7 @@ import {
   winnerOnly,
 } from "@seance/scheduler";
 import {
+  REPEAT_LIMITS,
   APP_ID,
   codexRefusalText,
   MAX_PAUSE_HOLDS,
@@ -283,6 +284,15 @@ const AMEND_REFUSALS: Record<Exclude<AmendResult, { readonly ok: true }>["code"]
   tags_full: schedulerError("invalid_request", "the task's record has no room for another owner tag; clear one first"),
   // A code every build words, as `tags_full`'s: clients refuse it first, so only an older one or a bare relay client reads it.
   agent_unsupported: schedulerError("invalid_request", codexRefusalText("effort max")),
+  // Words every build has, as `tags_full`'s: a client of this build refuses both before it sends.
+  repeat_invalid: schedulerError(
+    "invalid_request",
+    "the task can't repeat: it carries attachments, its prompt is too long, its id is too long, or it is a successor that never repeated",
+  ),
+  repeat_limit: schedulerError(
+    "invalid_request",
+    `${REPEAT_LIMITS.liveSeries} repeating tasks are already live; stop one first`,
+  ),
   conflict: schedulerError("conflict", "the task changed while it was amended; ask again"),
 };
 

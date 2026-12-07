@@ -2,6 +2,7 @@ import {
   SCHEDULER_ERROR_CODES,
   EXIT_STATUS_MAX,
   STORE_ERROR_CODES,
+  REPEAT_LIMITS,
   STORE_TOMBSTONE_MS,
   TASK_FAILURE_CODES,
   TRANSPORT_ERROR_CODES,
@@ -228,6 +229,7 @@ const TASK_FAILURE_TEXT: Record<TaskFailureCode, string> = {
   pin_expired: `the machine or account it is pinned to did not take it within ${Math.round(STORE_TOMBSTONE_MS / DAY_MS)} days, so the scheduler stopped waiting for it`,
   pass_abandoned: "the task it continues finished without passing to it, so it would run beside work that moved on",
   queue_expired: `it sat in the queue over ${Math.round(STORE_TOMBSTONE_MS / DAY_MS)} days, too long to start safely`,
+  repeat_limit: `${REPEAT_LIMITS.liveSeries} repeating tasks were already live, so this one did not start and will not repeat`,
 };
 
 /**

@@ -761,6 +761,30 @@ export function drainAskAudit(sink: AuditSink): (taskId: string, outcome: DrainA
   };
 }
 
+/** The leader minting, ending and refusing a repeating task's runs (`Scheduler`'s `onRepeat`). */
+export type RepeatOrigin = "repeat";
+
+/**
+ * One line per repeat act: the run and its series by id, the act, and an end's or refusal's enum. Never the slot, the
+ * rule, the zone or the prompt: a schedule is the owner's business, as a prompt is.
+ */
+export function repeatAudit(
+  sink: AuditSink,
+): (event: {
+  readonly op: "minted" | "ended" | "refused";
+  readonly task: string;
+  readonly series: string;
+  readonly reason?: string;
+}) => Promise<void> {
+  const origin: RepeatOrigin = "repeat";
+  return async (event) => {
+    const reason = event.reason === undefined ? "" : ` reason=${event.reason}`;
+    await sink(
+      `audit repeat origin=${origin} op=${event.op} task=${quote(event.task)} series=${quote(event.series)}${reason}`,
+    );
+  };
+}
+
 /** The daemon starting, killing and ending the custodian seat's round (`custodian-seat.ts`). */
 export type CustodianOrigin = "custodian";
 

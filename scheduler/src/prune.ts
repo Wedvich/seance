@@ -25,16 +25,27 @@ function chained(tasks: readonly Task[]): ReadonlySet<string> {
   return kept;
 }
 
-/** Every id pruning must keep: what an unfinished task names (`named`) and a finished link of a live chain. */
+/**
+ * The finished runs whose next run is stamped but not yet linked (`repeatNext` without `task`): the record is the
+ * mint's write-ahead, so a takeover resumes the create from it (DESIGN.md, Scheduler, "Repeating tasks").
+ */
+function minting(tasks: readonly Task[]): readonly string[] {
+  return tasks.filter((t) => t.repeatNext !== undefined && t.repeatNext.task === undefined).map((t) => t.id);
+}
+
+/**
+ * Every id pruning must keep: what an unfinished task names (`named`), a finished link of a live chain and a run
+ * whose next run is not linked yet.
+ */
 export function unprunable(tasks: readonly Task[]): ReadonlySet<string> {
-  return new Set([...named(tasks), ...chained(tasks)]);
+  return new Set([...named(tasks), ...chained(tasks), ...minting(tasks)]);
 }
 
 /**
  * The finished tasks to delete so at most `keep` remain, oldest first. Never
  * one an unfinished task names: its dependent would fail `dependency_missing`
  * on work that was there. Nor one in a continuation chain whose root is
- * unfinished, since the leader walks it for `continuedBy`. The store caps `task:` (`MAX_TASKS`) and an app's
+ * unfinished, since the leader walks it for `continuedBy`. Nor a run whose next run is not linked yet. The store caps `task:` (`MAX_TASKS`) and an app's
  * create past it is `store_full`, which only this frees.
  */
 export function prunable(tasks: readonly Task[], keep: number): readonly Task[] {
