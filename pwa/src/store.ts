@@ -17,6 +17,8 @@ import type {
   SessionsResponse,
   SessionTagErrorCode,
   SessionTagResponse,
+  SessionDigestRequest,
+  SessionDigestResponse,
   SpawnClient,
   StoreRefusal,
   Task,
@@ -35,6 +37,7 @@ import {
   parseAvailabilityResponse,
   parseCustodianResponse,
   parseSessionTagResponse,
+  parseSessionDigestResponse,
   CAPABILITIES,
   codexNeedsCheckpointLeader,
   codexRefusalText,
@@ -111,6 +114,7 @@ import { UploadQueue } from "./upload-queue.ts";
 import { taskTitle } from "./task-title.ts";
 import type { AppState, CloseKind } from "./view.ts";
 import type { RepeatDraft } from "./repeat-form.ts";
+import type { SessionDigestTarget } from "./work-view.ts";
 import {
   attachmentsRefusal,
   canDrainNow,
@@ -1596,6 +1600,30 @@ export class Store {
         kind: "failed",
         text: `Couldn't ${open ? "reopen" : closedAt(machine) === null ? "close" : "drain"} ${machine.name}: ${err instanceof Error ? err.message : String(err)}`,
       });
+    }
+  }
+
+  /**
+   * Reads a session's digest (`session-digest`) for its Work row's Progress block, once per opening of the block: never
+   * polled, and the reply goes back to the block alone, never into app state (docs/session-view.md D1). Sent only to a
+   * connected machine advertising `sessionDigest`, checked again here; null for no reply or one the parser refused.
+   */
+  async readSessionDigest(target: SessionDigestTarget): Promise<SessionDigestResponse | null> {
+    const machine = this.#state.relay.machines.find((m) => m.deviceId === target.deviceId);
+    if (
+      machine === undefined ||
+      !machine.connected ||
+      machine.capabilities?.includes(CAPABILITIES.sessionDigest) !== true
+    ) {
+      return null;
+    }
+    try {
+      const request: SessionDigestRequest = { pane: target.pane };
+      return parseSessionDigestResponse(
+        await this.#client.request<SessionDigestResponse>(target.deviceId, "session-digest", request),
+      );
+    } catch {
+      return null;
     }
   }
 

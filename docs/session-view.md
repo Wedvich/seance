@@ -1,8 +1,8 @@
 # The session view — spec
 
 **Status: draft 2026-12-02; V1a built 2026-12-07 (the session digest's daemon side, DESIGN.md "Session events",
-"The session digest"); V1b (D6: account and agent on every card, account-aware links) built 2026-12-07; V1c and V2
-not built.** This spec covers an on-demand view of one session in the PWA, built on
+"The session digest"); V1b (D6: account and agent on every card, account-aware links) built 2026-12-07; V1c (the Progress block
+and `n/m`, DESIGN.md PWA "Progress on a row, and its plan count") built 2026-12-08; V2 not built.** This spec covers an on-demand view of one session in the PWA, built on
 docs/session-events.md's event model. The target is the full view. The progress digest is its first step (v1).
 It follows the owner's steering of 2026-12-02. This file is the working record until the code lands; each part folds into DESIGN.md as it is built.
 
@@ -316,7 +316,7 @@ New ops are a threat-model change. They are recorded in DESIGN.md, Threat model,
 2. **V1b, accounts** (`sessionAccount`): `SessionEntry.accountId`, the cards' agent and account, and the link labels.
    **Built 2026-12-07.** Not built with it: the Codex "In ChatGPT" marker (D6), left for the view's header.
 3. **V1c, PWA**: the Progress block in the row details (`<details>`, beside `session-tags` in
-   `pwa/src/components/work.tsx`), and the `n/m` count.
+   `pwa/src/components/work.tsx`), and the `n/m` count. **Built 2026-12-08.**
 4. **V2a, daemon** (`sessionView`, with E4 and E5): the leases and the stream.
 5. **V2b, PWA**: the panel, the timeline and the composer slot.
 6. **V3** (if open question 5 says so) (`sessionBackfill`).

@@ -2525,7 +2525,7 @@ describe("store", () => {
   });
 
   // One daemon for the owner's acts: the file's relay caps its registry, so a test does not get a machine of its own.
-  test("the custodian controls and a session rename send their op only to a machine advertising it, a session close despawns, and each shows a refusal as fixed text", async () => {
+  test("the custodian controls, a session rename and a session digest read send their op only to a machine advertising it, a session close despawns, and each shows a refusal as fixed text", async () => {
     const seated = await newDeviceId();
     const plain = await newDeviceId();
     const asked: unknown[] = [];
@@ -2535,15 +2535,21 @@ describe("store", () => {
     let reads = 0;
     let refuse = false;
     let tagCode = "tasked";
+    const sessionDigestAsks: unknown[] = [];
+    let sessionDigestReply: unknown = null;
     const daemon = await startFakeDaemon(
       relay,
       key,
       seated,
-      { ...machineInfo("Seated"), capabilities: ["custodian", "sessionTag"] },
+      { ...machineInfo("Seated"), capabilities: ["custodian", "sessionTag", "sessionDigest"] },
       {
         sessions: () => {
           reads += 1;
           return { sessions: [], at: Date.now() };
+        },
+        "session-digest": (payload) => {
+          sessionDigestAsks.push(payload);
+          return sessionDigestReply;
         },
         "session-tag": (payload) => {
           tagged.push(payload);
@@ -2620,6 +2626,28 @@ describe("store", () => {
       await store.closeSession(plain, "%3");
       expect(despawned).toHaveLength(2);
       expect(store.getState().workNotice).toBe("That session's machine isn't connected");
+
+      // A session digest read: the pane alone, the reply parsed and handed back, never into app state; one the parser refuses,
+      // a refusal and a machine not advertising it each come back as their own answer, the last one never sent.
+      sessionDigestReply = {
+        ok: true,
+        sessionDigest: { at: 1, agent: "claude", plan: { steps: [{ text: "Ship", status: "active" }], at: 1 } },
+      };
+      expect(await store.readSessionDigest({ deviceId: seated, pane: "%3" })).toEqual({
+        ok: true,
+        sessionDigest: { at: 1, agent: "claude", plan: { steps: [{ text: "Ship", status: "active" }], at: 1 } },
+      });
+      expect(JSON.stringify(store.getState())).not.toContain("Ship");
+      sessionDigestReply = { ok: false, code: "not_found", message: "daemon text" };
+      expect(await store.readSessionDigest({ deviceId: seated, pane: "%3" })).toEqual({
+        ok: false,
+        code: "not_found",
+        message: "daemon text",
+      });
+      sessionDigestReply = { ok: true, sessionDigest: { agent: "claude" } };
+      expect(await store.readSessionDigest({ deviceId: seated, pane: "%3" })).toBeNull();
+      expect(await store.readSessionDigest({ deviceId: plain, pane: "%3" })).toBeNull();
+      expect(sessionDigestAsks).toEqual([{ pane: "%3" }, { pane: "%3" }, { pane: "%3" }]);
     } finally {
       stop();
       daemon.close();

@@ -2001,6 +2001,66 @@ describe("sessions on the Work screen", () => {
     });
   });
 
+  describe("a row's plan count and Progress block (session-view V1c)", () => {
+    const sessionDigesting = machine({ capabilities: [CAPABILITIES.sessionDigest] });
+    const both = (
+      entries: readonly SessionEntry[],
+      m: Machine = sessionDigesting,
+      relayStatus: "open" | "offline" = "open",
+    ) => {
+      const view = deriveWork(
+        state(
+          ok([task("t", { state: "running", assignment: at })]),
+          { sessions: read(entries) },
+          {
+            machines: [m],
+            status: relayStatus,
+          },
+        ),
+        NOW,
+      );
+      const rows = view.sections.flatMap((s) => s.rows);
+      const sessions = view.sections.flatMap((s) => s.sessions);
+      return { task: rows[0], session: sessions[0] };
+    };
+    const entries = [entry("%1", { taskId: "t", plan: [2, 5] }), entry("%2", { plan: [1, 1] })];
+
+    test("a tasked and an untasked row carry n/m and the pane the block reads", () => {
+      const { task: t, session } = both(entries);
+      expect([t?.plan, t?.progress]).toEqual([
+        { label: "2/5", description: "Its plan: 2 of 5 steps done" },
+        { deviceId: "dev-a", pane: "%1" },
+      ]);
+      expect([session?.plan, session?.progress]).toEqual([
+        { label: "1/1", description: "Its plan: 1 of 1 step done" },
+        { deviceId: "dev-a", pane: "%2" },
+      ]);
+    });
+
+    test("none from a machine not advertising sessionDigest, and no count the parser refuses", () => {
+      const { task: t, session } = both(entries, machine());
+      expect([t?.plan, t?.progress, session?.plan, session?.progress]).toEqual([null, null, null, null]);
+      // Done past total, or a shape it does not know: no count, the block still offered.
+      const odd = both([entry("%1", { taskId: "t", plan: [6, 5] }), entry("%2")]);
+      expect([odd.task?.plan, odd.session?.plan, odd.session?.progress]).toEqual([
+        null,
+        null,
+        { deviceId: "dev-a", pane: "%2" },
+      ]);
+    });
+
+    test("no block while the relay is down or the machine is away, nor for a pane the read does not name", () => {
+      expect(both(entries, sessionDigesting, "offline").session?.progress).toBeNull();
+      const away = both(entries, machine({ capabilities: [CAPABILITIES.sessionDigest], connected: false }));
+      expect([away.session?.progress, away.session?.plan]).toEqual([
+        null,
+        { label: "1/1", description: "Its plan: 1 of 1 step done" },
+      ]);
+      const { session } = both([{ window: "w", repo: null, path: "/x" }]);
+      expect(session?.progress).toBeNull();
+    });
+  });
+
   test("a task row's link names the account its placement bills; unplaced or another agent's, none", () => {
     const m = machine({
       exclaves: [{ id: "main", accountId: "org:one", extraUsageEnabled: null, authOk: true, skills: [] }],

@@ -3401,6 +3401,56 @@
   white-space: nowrap;
 }
 
+/* The card's plan count (`n/m`), beside the kind or the age in the meta line: whole, like .work-kind. */
+.work-plan {
+  display: inline-block;
+  margin-left: 6px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* The session digest, folded under its card; the summary is .session-tags'. Every text is the session's own claim. */
+.session-progress-line {
+  margin: 0;
+  padding: 2px 0 2px 12px;
+  font-size: 0.8125rem;
+  color: var(--fg2);
+  overflow-wrap: anywhere;
+}
+
+.session-progress-plan {
+  margin: 0;
+  padding: 2px 0 4px 12px;
+  list-style: none;
+  font-size: 0.8125rem;
+}
+
+.session-progress-step {
+  display: flex;
+  gap: 6px;
+  min-width: 0;
+}
+
+.session-progress-mark {
+  flex: none;
+  width: 1em;
+  color: var(--fg2);
+}
+
+.session-progress-active .session-progress-mark {
+  color: var(--ok);
+}
+
+.session-progress-done .session-progress-text {
+  color: var(--fg2);
+}
+
+.session-progress-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--fg);
+}
+
 /* A session's joined tags, folded under its card (the per-namespace view, kept from the machine card). */
 .session-tags > summary {
   min-height: 32px;
