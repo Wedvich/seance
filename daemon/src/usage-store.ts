@@ -100,9 +100,10 @@ interface SessionRow {
   readonly m: string;
 }
 
-/** A row `replaceDays` writes: its key within its day's agent and config dir, and its counters. */
+/** A row `replaceDays` writes: its key within its day's agent, and its counters. */
 export interface ImportRow {
   readonly h: number;
+  readonly x: string;
   readonly ac: string;
   readonly e: string;
   readonly m: string;
@@ -116,10 +117,13 @@ export interface ImportRow {
   readonly ses: number;
 }
 
-/** One day of one agent's config dir from a snapshot: its hours `[from, to)` and its rows, each at an hour inside. */
+/**
+ * One day of one agent from a snapshot, every config dir of it together: its hours `[from, to)` and its rows, each at
+ * an hour inside. Never one dir alone: the report and the daemon can file one response under different dirs (a
+ * session copied between them, each counting it where it read it first), so only the agent's whole day compares.
+ */
 export interface ImportDay {
   readonly ag: string;
-  readonly x: string;
   readonly from: number;
   readonly to: number;
   readonly rows: readonly ImportRow[];
@@ -315,9 +319,9 @@ export class UsageStore {
   }
 
   /**
-   * A snapshot's days in place of what the store counted for them (DESIGN.md, Daemon, "Token usage", the import): a day
-   * whose snapshot holds more tokens than the store's rows in its hours replaces them, since the transcripts behind the
-   * difference were deleted before the first read. Each held row is zeroed, never deleted, and every write takes a new
+   * A snapshot's days in place of what the store counted for them (DESIGN.md, Daemon, "Token usage", the import): an
+   * agent's day whose snapshot holds more tokens than the store's rows in its hours, across every config dir, replaces
+   * all of them, since the transcripts behind the difference were deleted before the first read. Each held row is zeroed, never deleted, and every write takes a new
    * `q`, so a reader that already pulled the old rows takes the change. A day the store holds as much of is kept, which
    * makes a second import a no-op. One immediate transaction decides and writes, so no round slips in between;
    * `dryRun` decides alone.
@@ -325,14 +329,14 @@ export class UsageStore {
   replaceDays(days: readonly ImportDay[], dryRun: boolean): ImportOutcome[] {
     const run = (): ImportOutcome[] => {
       this.#syncSeq();
-      const total = this.#db.query<{ t: number }, [string, string, number, number]>(
+      const total = this.#db.query<{ t: number }, [string, number, number]>(
         `SELECT coalesce(sum(input + output + cw5 + cw1 + cr), 0) AS t FROM usage
-         WHERE ag = ? AND x = ? AND h >= ? AND h < ?`,
+         WHERE ag = ? AND h >= ? AND h < ?`,
       );
-      const held = this.#db.query<SessionRow, [string, string, number, number]>(
-        `SELECT h, ac, e, m, p FROM usage
-         WHERE ag = ? AND x = ? AND h >= ? AND h < ? AND input + output + cw5 + cw1 + cr + req + ses > 0
-         ORDER BY h`,
+      const held = this.#db.query<SessionRow & { readonly x: string }, [string, number, number]>(
+        `SELECT h, x, ac, e, m, p FROM usage
+         WHERE ag = ? AND h >= ? AND h < ? AND input + output + cw5 + cw1 + cr + req + ses > 0
+         ORDER BY h, x`,
       );
       const zero = this.#db.query<void, [number, ...RowKey]>(
         `UPDATE usage SET input = 0, output = 0, cw5 = 0, cw1 = 0, cr = 0, req = 0, ses = 0, q = ?1
@@ -345,7 +349,7 @@ export class UsageStore {
            input = ?8, output = ?9, cw5 = ?10, cw1 = ?11, cr = ?12, req = ?13, ses = ?14, q = ?15`,
       );
       return days.map((day) => {
-        const span = [day.ag, day.x, day.from, day.to] as const;
+        const span = [day.ag, day.from, day.to] as const;
         const outcome = {
           held: total.get(...span)?.t ?? 0,
           snapshot: day.rows.reduce((sum, row) => sum + tokensOf(row), 0),
@@ -354,13 +358,13 @@ export class UsageStore {
         if (dryRun) return { ...outcome, replaced: true };
         for (const row of held.all(...span)) {
           this.#seq++;
-          zero.run(this.#seq, row.h, day.ag, day.x, row.ac, row.e, row.m, row.p);
+          zero.run(this.#seq, row.h, day.ag, row.x, row.ac, row.e, row.m, row.p);
         }
         for (const row of day.rows) {
           if (row.h < day.from || row.h >= day.to) throw new Error("import row outside its day");
           this.#seq++;
           const { input, output, cw5, cw1, cr, req, ses } = row;
-          put.run(row.h, day.ag, day.x, row.ac, row.e, row.m, row.p, input, output, cw5, cw1, cr, req, ses, this.#seq);
+          put.run(row.h, day.ag, row.x, row.ac, row.e, row.m, row.p, input, output, cw5, cw1, cr, req, ses, this.#seq);
         }
         return { ...outcome, replaced: true };
       });

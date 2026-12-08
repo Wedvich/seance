@@ -52,7 +52,7 @@ where it stands:
   `~/.codex`, which the threat model forbids. Its creator ids are the ones the probe keys Séance's login by,
   so the owner's login and Séance's are one account when they share one (**Decided**, 2026-12-02).
 - **The interim snapshots import into the same rows**, not a table of their own: each day at its noon hour, under
-  the store's names, replacing a day only where the snapshot counted more (`seance usage import`, run by hand on
+  the store's names, replacing an agent's day, every config dir together, only where the snapshot counted more (`seance usage import`, run by hand on
   each machine; the report's README has the step).
 
 ## Ahead

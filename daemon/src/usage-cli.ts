@@ -115,9 +115,7 @@ async function importSnapshot(args: ImportArgs): Promise<void> {
       if (day === undefined || !outcome.replaced) continue;
       replaced++;
       added += outcome.snapshot - outcome.held;
-      console.log(
-        `${day.day}  ${day.ag}${day.x === "" ? "" : `:${day.x}`}  ${n(outcome.held)} -> ${n(outcome.snapshot)} tokens`,
-      );
+      console.log(`${day.day}  ${day.ag}  ${n(outcome.held)} -> ${n(outcome.snapshot)} tokens`);
     }
     console.log(
       `${verb} ${replaced} of ${outcomes.length} days (${n(added)} tokens more); the rest the store already holds whole`,
