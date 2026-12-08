@@ -127,7 +127,8 @@ adapter's `task.ref`, never logged and never used to bind, route or move anythin
   bind to the innermost `claude` (dropped on a fallback bind or for a nested `claude`), parsed by
   `parseSessionDigestClaim` under its caps, held in the process entry and read only by an app's `sessions` (two counts,
   `SessionEntry.plan`) and the owner's `session-digest` op (relay leg, `from: "app"`, never local, broker or MCP).
-  Display-only: it binds, routes, moves, settles and alerts nothing, and its text never reaches a log.
+  Display-only: it binds, routes, moves, settles and alerts nothing, and its text never reaches a log. A Codex pane's
+  digest is its server's (below), never a frame's.
 - A `stop` note, sent alone by the settings `Stop`/`StopFailure` hooks (`seance session-event --hook`,
   DESIGN.md "Settings hooks"): counts by `BACKGROUND_KINDS` and a `STOP_ERRORS` value only, never a
   command, description or prompt; held in memory for the pane's own pid and task (an untasked pane's too,
@@ -174,6 +175,10 @@ the `codex app-server` of a pane it launched (or, on a restart, of a pane of our
   (live, same pid and task, still Codex's) before `ingest`, the step a bound frame reaches after binding.
   Giving it any act a bound frame lacks, or taking a pane, task or thread from a notification, is a
   threat-model change.
+- Its session digest (a plan, the last tool item: DESIGN.md "The session digest, from Codex") is held to the
+  digest's caps and D2.2's summaries (never a command's arguments, a web query, a message or a reasoning), retained
+  against the server's process after the same re-read, and display-only as a frame's `sessionDigest` is. A
+  digest-only report reaches no `ingest`.
 - The daemon sends a server only constant methods with daemon-held params (the thread it started, a turn id
   its server named, the constant `DRAIN_PROMPT` as the drain's turn) and never answers a server request: an approval
   is never granted by the daemon. The drain's and the custodian's acts reach a Codex pane only this way, never keys

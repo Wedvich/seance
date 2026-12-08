@@ -311,7 +311,7 @@ New ops are a threat-model change. They are recorded in DESIGN.md, Threat model,
 
 ## Build plan
 
-1. **V1a, daemon** (built 2026-12-07 with E1 and E2; E3 stays open) (`sessionDigest`): ingest and retention, the
+1. **V1a, daemon** (built 2026-12-07 with E1 and E2; Codex's source, E3, built 2026-12-08) (`sessionDigest`): ingest and retention, the
    `session-digest` op, the git read, `SessionEntry.plan`, and the DESIGN.md and rules text.
 2. **V1b, accounts** (`sessionAccount`): `SessionEntry.accountId`, the cards' agent and account, and the link labels.
    **Built 2026-12-07.** Not built with it: the Codex "In ChatGPT" marker (D6), left for the view's header.

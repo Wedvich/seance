@@ -7,6 +7,7 @@ import {
   DEFAULT_CODEX_MODEL,
   isAgentSessionId,
   type RepoEntry,
+  type SessionDigestClaim,
   type SpawnRequest,
 } from "@seance/shared";
 import { CODEX_RUN_PREFIX } from "../src/agents/panes.ts";
@@ -306,7 +307,16 @@ describe("a Codex session's life: its server's notifications (codex/sessions.ts,
       paired: () => paired,
     });
   };
-  const states = (pane: string): readonly CodexState[] => heard.filter((h) => h.pane === pane).map((h) => h.state);
+  /** Each report's state, its digest aside (`digests` reads those); a digest-only report is no state. */
+  const stateOf = (s: CodexState): CodexState => ({
+    ...(s.state === undefined ? {} : { state: s.state }),
+    ...(s.turnEnded === undefined ? {} : { turnEnded: s.turnEnded }),
+    ...(s.reason === undefined ? {} : { reason: s.reason }),
+  });
+  const states = (pane: string): readonly CodexState[] =>
+    heard.filter((h) => h.pane === pane && h.state.state !== undefined).map((h) => stateOf(h.state));
+  const digests = (pane: string): readonly SessionDigestClaim[] =>
+    heard.flatMap((h) => (h.pane === pane && h.state.sessionDigest !== undefined ? [h.state.sessionDigest] : []));
   const methods = async (): Promise<readonly string[]> => (await stub.rpc()).map((call) => call.method);
 
   beforeEach(async () => {
@@ -329,6 +339,19 @@ describe("a Codex session's life: its server's notifications (codex/sessions.ts,
     await pollUntil(() => states(pane).some((s) => s.turnEnded === true), "the turn's end", 10_000);
     expect(states(pane)).toEqual([{ state: "busy" }, { state: "idle" }, { state: "idle", turnEnded: true }]);
     expect(heard.every((h) => h.thread === outcome.session)).toBe(true);
+    // The session digest (E3): the plan's first change goes at once, alone; the tools' wait out the 10 s window, and
+    // the turn's states carry the whole snapshot. A command failing while another runs never covers it.
+    const plan = {
+      steps: [
+        { text: "Read the spec", status: "done" },
+        { text: "Run the tests", status: "active" },
+      ],
+    } as const;
+    const settled = {
+      plan,
+      tool: { name: "commandExecution", class: "shell", status: "ok", summary: "git status" },
+    } as const;
+    expect(digests(pane)).toEqual([{}, { plan }, settled, settled]);
     // Its server, as `seance mcp` from inside the pane binds it (`sessionOf`'s innermost `codex`).
     expect(heard[0]?.process?.pid).toBeGreaterThan(1);
     await pollUntil(() => readings.length === 1, "the session's own rate-limit read");

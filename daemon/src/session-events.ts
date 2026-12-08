@@ -1135,17 +1135,23 @@ export interface SessionEvents {
    * `thread` the id its own `thread/start` answered, never a frame's. Reaches the step a bound local-socket frame does
    * (`ingest`) only while that pane is live under the same pid, task and agent; retained against `process` (the pane's
    * `codex app-server`, the process `seance mcp` binds to) with `agent: {kind: "codex", session: thread}`, which the
-   * launch ledger's own note verifies. Callers serialize per session: ingest's order is the notifications'.
+   * launch ledger's own note verifies. Callers serialize per session: ingest's order is the notifications'. Its
+   * `sessionDigest` is retained the same way and reaches no other step; a report with no state reaches no `ingest`.
    */
   readonly codex: (pane: BoundPane, thread: string, process: ClaudeProcess | null, state: CodexState) => Promise<void>;
   readonly stop: () => void;
 }
 
-/** A Codex notification's session state, as `codex/events.ts` reads it. */
+/**
+ * A Codex notification's session state, as `codex/events.ts` reads it, and the session digest beside it: the registry's
+ * whole snapshot, as a mod's frame carries one. A report with no state carries a digest alone, which is retained and
+ * reaches no other step.
+ */
 export interface CodexState {
-  readonly state: Exclude<SessionState, "done">;
+  readonly state?: Exclude<SessionState, "done">;
   readonly turnEnded?: true;
   readonly reason?: NeedsInputReason;
+  readonly sessionDigest?: SessionDigestClaim;
 }
 
 /** Panes a `stop` note or a forwarded idle is held for: far above any machine's live sessions, so only a gone pane's entry goes. */
@@ -1602,12 +1608,14 @@ export function createSessionEvents(deps: SessionEventDeps): SessionEvents {
       const exclave = exclaveOf(live.path, deps.exclaves());
       deps.conversations
         ?.report(live, process, false, {
-          state: signal.state,
+          ...(signal.state === undefined ? {} : { state: signal.state }),
           ...(signal.turnEnded === true ? { turnEnded: true } : {}),
           ...(signal.reason === undefined ? {} : { reason: signal.reason }),
           agent: { kind: "codex", session: thread },
+          ...(signal.sessionDigest === undefined ? {} : { sessionDigest: signal.sessionDigest }),
         })
         .catch((err: unknown) => log.warn(`codex: session identity read failed (${String(err)})`));
+      if (signal.state === undefined) return;
       await ingest(
         {
           v: SESSION_EVENT_VERSION,

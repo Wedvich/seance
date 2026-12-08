@@ -11,6 +11,7 @@ import {
 } from "@seance/shared";
 import { bunNamed, pollUntil, underClaude, writeAgentSessionFile } from "../test/fixtures.ts";
 import { LaunchLedger, LEDGER_MAX } from "./launch-ledger.ts";
+import { sessionKey, type ClaudeProcess } from "./claude-process.ts";
 import { createConversations } from "./conversations.ts";
 import { parseProcStatPpid, parsePsParents, processStart } from "./peer.ts";
 import {
@@ -2516,6 +2517,7 @@ describe("a Codex pane (its server's notifications, docs/codex.md item 7)", () =
     agent: "codex",
     path: "/r/.claude/worktrees/x",
   };
+  const SERVER: ClaudeProcess = { pid: 40, start: "4000", key: sessionKey(40, "4000") };
 
   async function setup(panes: BoundPane[] = [codexPane]) {
     const ledger = LaunchLedger.memory();
@@ -2531,6 +2533,8 @@ describe("a Codex pane (its server's notifications, docs/codex.md item 7)", () =
       configDirs: () => [],
       launchSession: (taskId) => ended.launchSession(taskId),
       panes: () => Promise.resolve(panes),
+      // The pane's server, as `serverOf` reads it: alive while the test says so.
+      processStart: (pid) => (pid === SERVER.pid ? SERVER.start : processStart(pid)),
     });
     const events = createSessionEvents({
       panes: () => Promise.resolve(panes),
@@ -2609,6 +2613,41 @@ describe("a Codex pane (its server's notifications, docs/codex.md item 7)", () =
       expect(closed).toEqual([]);
       await events.codex(codexPane, THREAD, null, { state: "idle", turnEnded: true });
       expect(closed).toEqual([["%3", "t3"]]);
+    } finally {
+      events.stop();
+    }
+  });
+
+  test("its session digest is its server's, retained alone or on a state; alone it reaches no other step (E3)", async () => {
+    const { forwarded, conversations, events } = await setup();
+    const plan = { steps: [{ text: "Read the spec", status: "active" as const }] };
+    const tool = {
+      name: "commandExecution",
+      class: "shell" as const,
+      summary: "bun run test",
+      status: "running" as const,
+    };
+    try {
+      await events.codex(codexPane, THREAD, SERVER, { sessionDigest: { plan, tool } });
+      await pollUntil(() => (conversations.sessionDigest("%3")?.tool ?? null) !== null, "the digest retained");
+      expect(conversations.sessionDigest("%3")).toMatchObject({ kind: "codex", plan, tool });
+      // A digest is no state: nothing is forwarded, and the process holds no state from it.
+      expect(forwarded).toEqual([]);
+      expect(conversations.process("%3")?.state).toBeNull();
+      expect(conversations.process("%3")?.plan).toEqual([0, 1]);
+
+      // On a state it is the whole snapshot again: a part left out is none.
+      await events.codex(codexPane, THREAD, SERVER, {
+        state: "busy",
+        sessionDigest: { tool: { ...tool, status: "ok" } },
+      });
+      await pollUntil(() => conversations.sessionDigest("%3")?.plan === null, "the snapshot replaced");
+      expect(conversations.sessionDigest("%3")?.tool).toMatchObject({ status: "ok" });
+      expect(forwarded.map((e) => e.state)).toEqual(["busy"]);
+
+      // A pane no longer the session's takes none.
+      await events.codex({ ...codexPane, pid: 31 }, THREAD, SERVER, { sessionDigest: { plan } });
+      expect(conversations.sessionDigest("%3")?.plan).toBeNull();
     } finally {
       events.stop();
     }

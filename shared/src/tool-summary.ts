@@ -282,7 +282,7 @@ export function fitBytes(text: string, max: number, fromEnd = false): string {
 }
 
 /** A path relative to `cwd` when inside it, its tail kept within `TOOL_PATH_BYTES`. */
-function pathSummary(path: string, cwd: string): string {
+export function pathSummary(path: string, cwd: string): string {
   const root = cwd.replace(/\/+$/u, "");
   const relative = root !== "" && path.startsWith(`${root}/`) ? path.slice(root.length + 1) : path;
   return fitBytes(relative, TOOL_PATH_BYTES, true);

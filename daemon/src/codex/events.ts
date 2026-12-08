@@ -1,4 +1,19 @@
-import { isRecord, type NeedsInputReason, type SessionState } from "@seance/shared";
+import {
+  commandSummary,
+  fitBytes,
+  isRecord,
+  parsePlan,
+  parseToolReading,
+  pathSummary,
+  toolClassOf,
+  TOOL_SUMMARY_BYTES,
+  type NeedsInputReason,
+  type Plan,
+  type PlanStepStatus,
+  type SessionState,
+  type ToolReading,
+  type ToolStatus,
+} from "@seance/shared";
 import type { CodexNotification } from "./client.ts";
 
 /**
@@ -8,7 +23,8 @@ import type { CodexNotification } from "./client.ts";
  *
  * Bound by construction: `thread` is the id this daemon's own `thread/start` returned, and a notification naming any
  * other is dropped (S3 saw Codex's own ephemeral thread report on the same connection mid-turn). What is kept is a
- * state, a turn id and a rate-limit nudge, after a parse that requires them; never a message's text.
+ * state, a turn id, a rate-limit nudge and the session digest's level 1 (a plan, a tool reading: docs/session-events.md
+ * SE2), each after a parse that requires it; never a message's text, a reasoning, a command, or a tool's input or output.
  */
 
 /** What one notification means for the session. */
@@ -21,10 +37,51 @@ export type CodexSignal =
     }
   | { readonly kind: "turn"; readonly turn: string | null }
   /** `account/rateLimits/updated`: the login's reading moved; the registry reads it whole (`account/rateLimits/read`). */
-  | { readonly kind: "rateLimits" };
+  | { readonly kind: "rateLimits" }
+  /** `turn/plan/updated`: the session's whole plan, held to the digest's caps (`parsePlan`). */
+  | { readonly kind: "plan"; readonly plan: Plan }
+  /**
+   * A tool item's start or completion. `id` is the item's, so a late completion of an earlier item is told from the one
+   * running now; `reading` is held to the digest's caps (`parseToolReading`).
+   */
+  | { readonly kind: "tool"; readonly id: string; readonly reading: ToolReading };
 
 /** A turn id as the registry holds it for `turn/interrupt`: bounded, printable, never logged. */
 const TURN_ID_MAX = 128;
+/** An item id, as the model's `tool.id` (SE1): what tells one tool item from another, never shown. */
+const ITEM_ID = /^[\w.:-]{1,128}$/u;
+
+/** Codex's plan step statuses onto the model's (SE2: `inProgress` becomes `active`). */
+const PLAN_STATUS: ReadonlyMap<unknown, PlanStepStatus> = new Map([
+  ["pending", "pending"],
+  ["inProgress", "active"],
+  ["completed", "done"],
+]);
+
+/**
+ * The tool items (SE2), each named by its own type, which `toolClassOf` classes. Every other item (a message, a
+ * reasoning, a plan, a compaction, a sub-agent's activity) is no tool.
+ */
+const TOOL_ITEMS: ReadonlySet<string> = new Set([
+  "commandExecution",
+  "fileChange",
+  "mcpToolCall",
+  "dynamicToolCall",
+  "webSearch",
+  "collabAgentToolCall",
+  "imageView",
+]);
+
+/**
+ * A completed item's status onto the model's: `failed` and a collab call's `interrupted` are `error`, `declined` (an
+ * approval refused) `denied`. A `webSearch` or `imageView` carries none, and its completion is `ok`.
+ */
+const COMPLETED_STATUS: ReadonlyMap<unknown, ToolStatus> = new Map([
+  ["completed", "ok"],
+  ["failed", "error"],
+  ["interrupted", "error"],
+  ["declined", "denied"],
+]);
 
 /** The session state a thread status reads as (the table's rows), else null: `notLoaded`, `systemError`, garbage. */
 export function stateOfStatus(status: unknown): Extract<CodexSignal, { kind: "state" }> | null {
@@ -48,12 +105,13 @@ export function turnIdOf(turn: unknown): string | null {
 }
 
 /**
- * One notification, for the session on `thread`, as the signals it carries (none for most: deltas, items, MCP
- * status). `turn/completed` follows the status's `idle` (S3, and the item 7 spike): the status's `idle` is an idle
- * with no turn end, which an idle after a `systemError` stays; the turn's completion is the idle a turn's own end
- * raised (`turnEnded`), as Claude's `Stop` is, whether it completed, failed or was interrupted.
+ * One notification, for the session on `thread`, as the signals it carries (none for most: deltas, messages,
+ * reasoning, MCP status). `cwd` is the pane's, which a tool summary's path is made relative to. `turn/completed`
+ * follows the status's `idle` (S3, and the item 7 spike): the status's `idle` is an idle with no turn end, which an
+ * idle after a `systemError` stays; the turn's completion is the idle a turn's own end raised (`turnEnded`), as
+ * Claude's `Stop` is, whether it completed, failed or was interrupted.
  */
-export function codexSignals(notification: CodexNotification, thread: string): readonly CodexSignal[] {
+export function codexSignals(notification: CodexNotification, thread: string, cwd = ""): readonly CodexSignal[] {
   const { method, params } = notification;
   if (method === "account/rateLimits/updated") return [{ kind: "rateLimits" }];
   if (!isRecord(params) || params["threadId"] !== thread) return [];
@@ -71,7 +129,110 @@ export function codexSignals(notification: CodexNotification, thread: string): r
       ];
     case "thread/closed":
       return [{ kind: "state", state: "ended" }];
+    case "turn/plan/updated": {
+      const plan = planOf(params["plan"]);
+      return plan === null ? [] : [{ kind: "plan", plan }];
+    }
+    case "item/started":
+    case "item/completed": {
+      const tool = toolOf(params["item"], method === "item/completed", cwd);
+      return tool === null ? [] : [tool];
+    }
     default:
       return [];
+  }
+}
+
+/**
+ * Whether a notification may carry a digest signal, read before its thread is known: a plan update or a tool item's
+ * `item/*`, never a message's or a reasoning's (their text is never held).
+ */
+export function mayCarryDigest(notification: CodexNotification): boolean {
+  const { method, params } = notification;
+  if (method === "turn/plan/updated") return true;
+  if (method !== "item/started" && method !== "item/completed") return false;
+  const item = isRecord(params) ? params["item"] : undefined;
+  return isRecord(item) && typeof item["type"] === "string" && TOOL_ITEMS.has(item["type"]);
+}
+
+/** `turn/plan/updated`'s `plan` (`[{step, status}]`) as the model's, a step with an unknown status dropped alone. */
+export function planOf(raw: unknown): Plan | null {
+  if (!Array.isArray(raw)) return null;
+  const steps = raw.flatMap((step: unknown) => {
+    if (!isRecord(step)) return [];
+    const status = PLAN_STATUS.get(step["status"]);
+    return status === undefined ? [] : [{ text: step["step"], status }];
+  });
+  return parsePlan({ steps });
+}
+
+/**
+ * A tool item as the digest's last tool (docs/session-view.md D2.2), never its input: a command by the fixed grammar
+ * (`commandSummary`), a file change or an image by its first path relative to `cwd`, an MCP or dynamic tool by its
+ * server or namespace and its name, a collab call by its constant tool. A web search's query is the session's text and
+ * is not kept: the name alone says it, as for Claude's web tools. Null for any other item, or a malformed one.
+ */
+export function toolOf(item: unknown, completed: boolean, cwd: string): Extract<CodexSignal, { kind: "tool" }> | null {
+  if (!isRecord(item)) return null;
+  const { type, id } = item;
+  if (typeof type !== "string" || !TOOL_ITEMS.has(type) || typeof id !== "string" || !ITEM_ID.test(id)) return null;
+  const status: ToolStatus = completed ? (COMPLETED_STATUS.get(item["status"]) ?? "ok") : "running";
+  const summary = summaryOf(type, item, cwd);
+  const reading = parseToolReading({
+    name: type,
+    class: toolClassOf(type),
+    status,
+    ...(summary === undefined ? {} : { summary }),
+  });
+  return reading === null ? null : { kind: "tool", id, reading };
+}
+
+/** The digest's last tool as the registry holds it: the reading, and the item it is of. */
+export interface HeldTool {
+  readonly id: string;
+  readonly reading: ToolReading;
+}
+
+/**
+ * The last tool after `signal`: any start, and the completion of the item held or of any item once nothing runs. A late
+ * completion of an earlier item never covers one still running (Codex runs commands in parallel). Returns `held` itself
+ * when nothing changes.
+ */
+export function nextTool(held: HeldTool | null, signal: Extract<CodexSignal, { kind: "tool" }>): HeldTool | null {
+  const running = held?.reading.status === "running";
+  if (signal.reading.status !== "running" && running && held?.id !== signal.id) return held;
+  return { id: signal.id, reading: signal.reading };
+}
+
+const textOf = (value: unknown): string | undefined =>
+  typeof value === "string" && value.trim() !== "" ? value.trim() : undefined;
+
+function summaryOf(type: string, item: Readonly<Record<string, unknown>>, cwd: string): string | undefined {
+  switch (type) {
+    case "commandExecution": {
+      const command = textOf(item["command"]);
+      return command === undefined ? undefined : commandSummary(command);
+    }
+    case "fileChange": {
+      const changes = item["changes"];
+      const first: unknown = Array.isArray(changes) ? changes[0] : undefined;
+      const path = isRecord(first) ? textOf(first["path"]) : undefined;
+      return path === undefined ? undefined : pathSummary(path, cwd);
+    }
+    case "imageView": {
+      const path = textOf(item["path"]);
+      return path === undefined ? undefined : pathSummary(path, cwd);
+    }
+    case "mcpToolCall":
+    case "dynamicToolCall": {
+      const tool = textOf(item["tool"]);
+      if (tool === undefined) return undefined;
+      const owner = textOf(type === "mcpToolCall" ? item["server"] : item["namespace"]);
+      return fitBytes(owner === undefined ? tool : `${owner}/${tool}`, TOOL_SUMMARY_BYTES);
+    }
+    case "collabAgentToolCall":
+      return textOf(item["tool"]);
+    default:
+      return undefined;
   }
 }

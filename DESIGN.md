@@ -1001,8 +1001,9 @@ nothing checked it. The last is the gap they leave.
   task and still Codex's, at the step a bound local-socket frame reaches after binding, with `agent: {kind: "codex",
   session: <thread id>}` verified against the launch ledger. It sends a server nothing a notification named, answers
   no server request (an approval stays the owner's or Codex's reviewer's), and keeps only an enum state, a bounded turn
-  id and the login's rate-limit reading, which the account takes only for its own account id. A Codex pane's own
-  local frames (its `seance mcp`, bound by peer pid to the innermost `codex`, the pane's server) may report `done`,
+  id and the login's rate-limit reading, which the account takes only for its own account id, and, since 2026-12-08,
+  the session digest's plan and last tool, display-only ("A session's digest is display for the owner's app only"). A
+  Codex pane's own local frames (its `seance mcp`, bound by peer pid to the innermost `codex`, the pane's server) may report `done`,
   hand off and pass (item 11, next item), and a state is dropped, so a `claude -p` a tool started in the pane never
   speaks for it. Its `interrupt` and the drain ask reach one only over that connection, never keys (next item), and so
   do messages, watch notes and the custodian's `nudge` (item 12, the item after).
@@ -1374,7 +1375,10 @@ nothing checked it. The last is the gap they leave.
 - **A session's digest is display for the owner's app only** (2026-12-07, docs/session-view.md V1; Daemon, "Session
   events", "The session digest"). The `sessionDigest` claim on a `session-event` frame is kept only for a peer-pid bind and
   binds, routes, moves, settles and alerts nothing; no scheduler, custodian, drain or alert reads it, and a same-uid
-  process that forges a pane's plan or tool deceives only a viewer, as a forged state does. The new read,
+  process that forges a pane's plan or tool deceives only a viewer, as a forged state does. A Codex session's digest
+  (2026-12-08, E3) is read from its own server's notifications, bound by construction as its states are ("A Codex
+  session's events"), and is held to the same caps and summaries: a command's grammar, a path, a tool's name, never
+  an input, a web query, a message or a reasoning; a digest-only report reaches no `ingest`. The new read,
   `session-digest`, hands session text (plan steps, a tool's summary) to an app: answered only sealed `from: "app"`
   on the relay leg, on none of `LOCAL_OPS`, `BROKER_OPS` or MCP, audited by the request line alone, its text never
   in a log; the residual is `sessions`' tags', since a process holding the PSK can seal `from: "app"`. It gives an app
@@ -15514,8 +15518,10 @@ a third frame kind on the op socket, and a widening of what the socket takes in.
     equally open. A Codex session has no classifier yet (docs/codex.md,
     "Questions read as idle").
 - **The session digest** (built 2026-12-07, docs/session-events.md E1 and E2, docs/session-view.md V1a; mod
-  0.8.0; `CAPABILITIES.sessionDigest`). Where a session is, for the owner who opens its row: its plan, its last
-  tool, a diff stat and its background work, held in the daemon's memory and read on demand, never pushed.
+  0.8.0; `CAPABILITIES.sessionDigest`; Codex's since 2026-12-08, E3). Where a session is, for the owner who opens its
+  row: its plan, its last tool, a diff stat and its background work, held in the daemon's memory and read on demand,
+  never pushed. A Codex session's plan and last tool come from its own server's notifications ("Codex session
+  events", "The session digest, from Codex") into the same retention, and every reader below reads both alike.
   - **In the mod.** A frame's `sessionDigest: { plan?, tool? }` carries the whole snapshot each time, and a part
     left out is none. The plan comes from
     a settled `tool.call` of `TaskCreate`, `TaskUpdate` and `TaskList` from any loop (they share one list) and of
@@ -15530,7 +15536,9 @@ a third frame kind on the op socket, and a widening of what the socket takes in.
     are on only where Claude settings set `CLAUDE_CODE_ENABLE_TODO_TOOLS=1` (README, step 8); Séance sets nothing
     (decided 2026-12-07), and without it the digest has no plan.
   - **In the daemon.** Ingest keeps `sessionDigest` only for a peer-pid bind to the innermost `claude`: a fallback bind
-    (`below === null`) or a nested `claude` drops it, as it drops nothing else. `parseSessionDigestClaim` passes each part
+    (`below === null`) or a nested `claude` drops it, as it drops nothing else. A Codex pane's is its server's own,
+    bound by construction, and never a frame's: a frame from a Codex pane retains nothing ("Codex session events",
+    "The pane's own frames"). `parseSessionDigestClaim` passes each part
     alone, under D3's caps. The process entry in `conversations.ts` holds the newest snapshot, each part with its `at`,
     replaced whole by the next frame's (a part left out, or an empty plan, is none), and shares the entry's
     clearing rule (process gone, pane gone, `ended`, another task, a restart). `SessionEntry.plan` is the plan's two
@@ -15702,9 +15710,26 @@ V1"); its server's notifications say the same. The threat model's "A Codex sessi
   `idle`. `turn/completed`, whatever the turn's status (`completed`, `interrupted`, `failed`), is `idle` with
   `turnEnded`, after the status's own `idle` (seen live): a status `idle` alone is no turn's end (one follows a
   `systemError`). `turn/started` names the turn a close interrupts (an id of at most 128 of `[\w.:-]`, else none).
-  `thread/closed` is `ended`. `account/rateLimits/updated`, whatever thread, is the login's (below). Anything else
-  (deltas, items, a reviewer's rationale) is nothing, and so is a status this build does not know (`notLoaded`,
-  `systemError`).
+  `thread/closed` is `ended`. `account/rateLimits/updated`, whatever thread, is the login's (below).
+  `turn/plan/updated` and the tool items' `item/started` and `item/completed` are the session digest (below, "The
+  session digest, from Codex"). Anything else (deltas, messages, reasoning, a reviewer's rationale) is nothing, and so
+  is a status this build does not know (`notLoaded`, `systemError`).
+- **The session digest, from Codex** (built 2026-12-08, docs/session-events.md E3; Daemon, "Session events", "The
+  session digest"). Level 1 only: no message, no reasoning. `turn/plan/updated`'s `plan` is the whole plan, its step
+  statuses `pending`, `inProgress` and `completed` read as `pending`, `active` and `done` (an unknown one drops its step
+  alone), then held to the digest's caps by `parsePlan`. The tool items are `commandExecution`, `fileChange`,
+  `mcpToolCall`, `dynamicToolCall`, `webSearch`, `collabAgentToolCall` and `imageView`, each named by its type and
+  classed by `toolClassOf`; `item/started` is `running`, and `item/completed` reads the item's status (`failed` and
+  `interrupted` are `error`, `declined` is `denied`, else `ok`). The summary is docs/session-view.md D2.2's, never an
+  input: a command through `commandSummary`, a file change's first path and an image's path relative to the pane's
+  cwd (`pathSummary`), an MCP or dynamic tool as `<server or namespace>/<tool>`, a collab call its constant tool, and a
+  web search none (its query is the session's text). The registry holds the plan and the last tool, which any start
+  replaces and a completion replaces only for the item held or once nothing runs, so a command settling late never
+  covers one still running. It reports them as the mod does: the whole snapshot rides every state report but
+  `ended`, and a change with no state goes as a digest-only report at most once per
+  `SESSION_DIGEST_MIN_INTERVAL_MS`, one trailing. `SessionEvents.codex` retains a report's digest against the
+  server's process as a mod's against its `claude` (a `codex` that runs as `node` keeps none), after the same
+  re-read of the pane; a digest-only report reaches no `ingest`, so nothing is forwarded, released or closed on it.
 - **Bound by construction.** The registry (`codexSessions`, one per daemon process, keyed by pane id) holds per
   session the pane the launch's window holds (`display-message`, then the pane listing), its pid and task, the thread
   this daemon's `thread/start` answered and the server process. A notification naming another thread is dropped.
@@ -15725,8 +15750,9 @@ V1"); its server's notifications say the same. The threat model's "A Codex sessi
   install) is no process: its states still flow, its conversation is not kept, as `sessionOf`'s own rule costs a
   `claude` that runs as `node`.
 - **Order.** What arrives before the thread is known (the first turn starts as `turn/start` is answered) is held, at
-  most 32 notifications of the table's methods, and replayed on attach; each session's states then enter one at a time
-  in the server's order.
+  most 32 notifications of the table's methods and, counted apart, 32 plan updates and tool items (`mayCarryDigest`:
+  a message's or a reasoning's item never), and replayed on attach in the order they came; each session's states then
+  enter one at a time in the server's order.
 - **The login's reading.** `account/rateLimits/updated` makes the session read `account/rateLimits/read` over its
   own connection, at most once a minute (`rateLimitsEveryMs`), a burst's last read kept on a timer; the answer goes to
   the account's `observe` (Daemon, "Codex login"), which takes it only for its own account. The notification's own
