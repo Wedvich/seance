@@ -183,24 +183,24 @@ describe("planImport", () => {
     expect(plan?.skipped).toBe(2);
     expect(plan?.other).toBe(7);
     // The snapshot's own day was cut short when it was taken: never imported.
-    expect(plan?.days.map((day) => [day.day, day.ag, day.x, day.from, day.to])).toEqual([
-      ["2026-11-02", "claude", "default", NOV2, NOV2 + 24 * HOUR],
-      ["2026-11-02", "codex", "", NOV2, NOV2 + 24 * HOUR],
+    expect(plan?.days.map((day) => [day.day, day.ag, day.from, day.to])).toEqual([
+      ["2026-11-02", "claude", NOV2, NOV2 + 24 * HOUR],
+      ["2026-11-02", "codex", NOV2, NOV2 + 24 * HOUR],
     ]);
     const noon = NOV2 + 12 * HOUR;
     const [claude, codex] = plan?.days ?? [];
-    expect(claude?.rows.map((row) => [row.h, row.ac, row.e, row.p, row.input, row.req, row.ses])).toEqual([
-      [noon, "org:one", "cli", "github.com/pengefix/pengefix-web", 15, 2, 1],
-      [noon, "org:one", "sdk-cli", USAGE_PROJECT_BUCKETS.home, 1, 1, 0],
-      [noon, "org:one", "seance", USAGE_PROJECT_BUCKETS.home, 1, 1, 0],
-      [noon, "org:one", "cli", "dev.azure.com/pengefix/recruitment/_git/recruitment", 1, 1, 0],
-      [noon, "org:one", "cli", "appfarm", 1, 1, 0],
-      [noon, "org:one", "cli", USAGE_PROJECT_BUCKETS.other, 7, 1, 0],
-      [noon, "org:one", "cli", USAGE_PROJECT_BUCKETS.seance, 1, 1, 0],
+    expect(claude?.rows.map((row) => [row.h, row.x, row.ac, row.e, row.p, row.input, row.req, row.ses])).toEqual([
+      [noon, "default", "org:one", "cli", "github.com/pengefix/pengefix-web", 15, 2, 1],
+      [noon, "default", "org:one", "sdk-cli", USAGE_PROJECT_BUCKETS.home, 1, 1, 0],
+      [noon, "default", "org:one", "seance", USAGE_PROJECT_BUCKETS.home, 1, 1, 0],
+      [noon, "default", "org:one", "cli", "dev.azure.com/pengefix/recruitment/_git/recruitment", 1, 1, 0],
+      [noon, "default", "org:one", "cli", "appfarm", 1, 1, 0],
+      [noon, "default", "org:one", "cli", USAGE_PROJECT_BUCKETS.other, 7, 1, 0],
+      [noon, "default", "org:one", "cli", USAGE_PROJECT_BUCKETS.seance, 1, 1, 0],
     ]);
     // Both Codex homes are one config dir to the store, filed under the account its logs named.
-    expect(codex?.rows.map((row) => [row.ac, row.e, row.p, row.input, row.ses])).toEqual([
-      ["codex:a:u", "codex", "github.com/wedvich/seance", 5, 2],
+    expect(codex?.rows.map((row) => [row.x, row.ac, row.e, row.p, row.input, row.ses])).toEqual([
+      ["", "codex:a:u", "codex", "github.com/wedvich/seance", 5, 2],
     ]);
   });
 
@@ -260,6 +260,43 @@ describe("UsageStore.replaceDays", () => {
     expect(store.page(cursor).rows).toHaveLength(3);
   });
 
+  test("an agent's day compares across its config dirs, so a response two readers filed under different dirs counts once", () => {
+    // One session copied into two config dirs: the daemon credited its 40 tokens to default, the report to pengefix2.
+    const store = UsageStore.memory();
+    store.apply("/a.jsonl", "/root", MARK, [
+      rec({ key: "k1", ts: NOV2 + 2 * HOUR }),
+      rec({ key: "k2", ts: NOV2 + 3 * HOUR }),
+      rec({ key: "k3", ts: NOV2 + 4 * HOUR, x: "pengefix2" }),
+    ]);
+    const tied = planImport(
+      snapshotOf(
+        snapshotJson([
+          ["2026-11-02", "Claude Code", "pengefix2", "claude-opus-5-5", "pengefix/pengefix-web", 60, 0, 0, 0, 0, 3, 1],
+        ]),
+      ),
+      INPUTS,
+    );
+    if (tied === null) throw new Error("plan");
+    expect(store.replaceDays(tied.days, false)).toEqual([{ held: 60, snapshot: 60, replaced: false }]);
+
+    // A snapshot with more of the day replaces every dir's rows, so the copy in default cannot stay beside it.
+    const more = planImport(
+      snapshotOf(
+        snapshotJson([
+          ["2026-11-02", "Claude Code", "pengefix2", "claude-opus-5-5", "pengefix/pengefix-web", 70, 0, 0, 0, 0, 3, 1],
+          ["2026-11-02", "Claude Code", "default", "claude-opus-5-5", "pengefix/pengefix-web", 10, 0, 0, 0, 0, 1, 0],
+        ]),
+      ),
+      INPUTS,
+    );
+    if (more === null) throw new Error("plan");
+    expect(more.days).toHaveLength(1);
+    expect(store.replaceDays(more.days, false)).toEqual([{ held: 60, snapshot: 80, replaced: true }]);
+    const byDir = new Map<string, number>();
+    for (const row of store.page(0).rows) byDir.set(row.x, (byDir.get(row.x) ?? 0) + row.in + row.out);
+    expect(Object.fromEntries(byDir)).toEqual({ default: 10, pengefix2: 70 });
+  });
+
   test("a dry run decides the same and writes nothing", () => {
     const store = seeded();
     const plan = planImport(snapshot, INPUTS);
@@ -274,12 +311,12 @@ describe("UsageStore.replaceDays", () => {
     const before = store.page(0).rows;
     const day = {
       ag: "claude",
-      x: "default",
       from: NOV2,
       to: NOV2 + 24 * HOUR,
       rows: [
         {
           h: NOV2 + 24 * HOUR,
+          x: "default",
           ac: "org:one",
           e: "cli",
           m: "m",

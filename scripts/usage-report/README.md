@@ -152,7 +152,7 @@ its daemon has logged `usage: first whole read of this machine's transcripts don
 2. **Dry run.** `seance usage import <snapshot> --projects <config.json> --dry-run` lists each day it would
    replace, with the store's tokens and the snapshot's: a day whose snapshot holds more than the store does.
 3. **Import.** The same without `--dry-run`. Do it for each of the machine's snapshots, in any order: per day
-   the larger count wins, so a second run, or an older snapshot, changes nothing the store already holds whole.
+   the larger count wins, for an agent's whole day across its config dirs, so a second run, or an older snapshot, changes nothing the store already holds whole.
 
 Each day lands at its noon hour, under séance's names for harness, account and project. A project séance knows no
 repo for is filed under `(other)`, never by its path. DESIGN.md, Daemon, "Token usage", has the decisions.

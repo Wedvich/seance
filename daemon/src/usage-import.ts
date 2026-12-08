@@ -47,7 +47,7 @@ export interface ProjectRule {
 }
 
 export interface ImportPlan {
-  /** Every day before the snapshot's own, per agent and config dir, sorted. */
+  /** Every day before the snapshot's own, per agent across its config dirs, sorted. */
   readonly days: readonly (ImportDay & { readonly day: string })[];
   /** Rows left out: a config dir or harness the store has no name for. */
   readonly skipped: number;
@@ -224,10 +224,7 @@ export function planImport(snapshot: Snapshot, inputs: PlanInputs): ImportPlan |
   const today = zoneDay(snapshot.tz)?.(snapshot.at);
   if (today === undefined) return null;
   const projectOf = projectNamer(inputs.known, inputs.rules);
-  const days = new Map<
-    string,
-    { day: string; ag: string; x: string; from: number; to: number; rows: Map<string, ImportRow> }
-  >();
+  const days = new Map<string, { day: string; ag: string; from: number; to: number; rows: Map<string, ImportRow> }>();
   let skipped = 0;
   let other = 0;
   for (const row of snapshot.rows) {
@@ -240,10 +237,10 @@ export function planImport(snapshot: Snapshot, inputs: PlanInputs): ImportPlan |
     }
     const hours = hoursOf(row.day);
     if (hours === null) return null;
-    const id = `${dir.ag}\u001F${dir.x}\u001F${row.day}`;
+    const id = `${dir.ag}\u001F${row.day}`;
     let held = days.get(id);
     if (held === undefined) {
-      held = { day: row.day, ...dir, ...hours, rows: new Map() };
+      held = { day: row.day, ag: dir.ag, ...hours, rows: new Map() };
       days.set(id, held);
     }
     const h = hours.from + NOON;
@@ -252,6 +249,7 @@ export function planImport(snapshot: Snapshot, inputs: PlanInputs): ImportPlan |
     if (p === USAGE_PROJECT_BUCKETS.other) other += tokens;
     const key = {
       h,
+      x: dir.x,
       ac: accountAt(inputs.spans, dir.ag, dir.x, h),
       e,
       m: usageLabel(row.model, USAGE_LIMITS.model) ?? "(unknown)",
@@ -271,9 +269,9 @@ export function planImport(snapshot: Snapshot, inputs: PlanInputs): ImportPlan |
     });
   }
   const planned: (ImportDay & { readonly day: string })[] = [];
-  for (const { day, ag, x, from, to, rows } of days.values())
-    planned.push({ day, ag, x, from, to, rows: [...rows.values()] });
-  planned.sort((a, b) => (a.day === b.day ? `${a.ag}:${a.x}`.localeCompare(`${b.ag}:${b.x}`) : a.day < b.day ? -1 : 1));
+  for (const { day, ag, from, to, rows } of days.values())
+    planned.push({ day, ag, from, to, rows: [...rows.values()] });
+  planned.sort((a, b) => (a.day === b.day ? a.ag.localeCompare(b.ag) : a.day < b.day ? -1 : 1));
   return { days: planned, skipped, other };
 }
 

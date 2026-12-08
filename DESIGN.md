@@ -7880,10 +7880,15 @@ of this section built.
       it from UTC hours; a zone whose day starts off the hour is refused). Noon is that same date in any zone within
       eleven hours of the report's, so a day view nearby keeps the day; an hour view shows a spike, accepted for
       history the transcripts no longer hold.
-    - **Per day, the larger count wins, whole.** Per agent and config dir, a day whose snapshot holds more tokens than
-      the store's rows in its hours replaces them; else the store keeps it. Never a sum (the backfill read what
-      cleanup left, so the two overlap) nor a merge of rows (the two name projects apart). A second import is a
-      no-op. The snapshot's own day, cut short when it was taken, is never imported.
+    - **Per day, the larger count wins, whole.** Per agent, across every config dir, a day whose snapshot holds more
+      tokens than the store's rows in its hours replaces all of them; else the store keeps it. Never a sum (the
+      backfill read what cleanup left, so the two overlap) nor a merge of rows (the two name projects apart). A second
+      import is a no-op. The snapshot's own day, cut short when it was taken, is never imported.
+    - **Never one config dir alone.** A session copied between two config dirs is counted once by each reader, but
+      under the dir it read first: the report walks home unsorted, the daemon sorted. Compared dir by dir, the
+      import raised one dir to the snapshot's count and kept the other's, counting those responses twice (Thad,
+      2026-12-03: 7,347,082 tokens over two days, left in place since the import kept no prior counts to restore).
+      Across the agent's day both readers agree, so that is the unit compared and replaced.
     - **Zeroed, never deleted, each write a new `q`.** A replaced day's rows are set to zero and the day's rows
       written over, each write taking the next `q`, so the archivist's next pull takes the change as it takes any
       (Archivist, "Usage"): the epoch stays, and no reader needs a delete.
@@ -7899,7 +7904,7 @@ of this section built.
       refuses while a daemon of another build than the checkout's runs (`seance update` first); `--dry-run` writes
       nothing and skips that check. It also refuses before the backfill lands, when a day still being read would look
       deleted, and a snapshot of another machine (its `machine` against `config.json`'s `name`).
-    - **Output.** Each replaced day's date, agent, config dir and token counts before and after, and counts of rows
+    - **Output.** Each replaced day's date, agent and token counts before and after, and counts of rows
       left out (a harness or config dir with no store name) and tokens filed under `(other)`; never a path or project.
       One audit line per run but a dry run, `audit usage origin=cli op=import days=<n> replaced=<n> tokens=<n>`,
       through `cliSink`.
