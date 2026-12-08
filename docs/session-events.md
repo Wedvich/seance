@@ -102,7 +102,7 @@ drops level 2 otherwise. This is bound by construction, as the states are today.
 
 **Claude, levels 0 and 1.** These use today's path: `bun …/main.ts session-event`, one Bun start per send (11 ms
 on macOS, DESIGN.md "Session events"). Level 1 is coalesced in the mod. It keeps one in flight and a trailing
-slot, sends at most one frame per 10 s (`DIGEST_MIN_INTERVAL_MS`), and rides along on a state report that is due
+slot, sends at most one frame per 10 s (`SESSION_DIGEST_MIN_INTERVAL_MS`), and rides along on a state report that is due
 anyway. Even a busy session adds at most six Bun starts a minute.
 
 **Claude, level 2** needs two things: the mod has to learn that a view is open, and it needs a cheaper way to
@@ -140,16 +140,16 @@ a log" rule:
 
 ## SE5. Wire
 
-- **`session-event` frame**: gains `digest: { plan?, tool? }` (level 1) and `events: Event[]` (level 2). Either
+- **`session-event` frame**: gains `sessionDigest: { plan?, tool? }` (level 1, a whole snapshot each time) and `events: Event[]` (level 2). Either
   may come alone. The `seance session-event` CLI path carries both (unlike `self`, which docs/doing.md reserves for
   MCP). Both are **bound by peer pid only**, as docs/doing.md's `self` is. On a platform that names no peer, or for a null
   pid, they are dropped while a `state` beside them keeps its fallback. They are kept against the innermost
-  `claude` on the peer's chain (`claudeProcessOf`) and parsed into fresh values (`parseDigestClaim`,
+  `claude` on the peer's chain (`claudeProcessOf`) and parsed into fresh values (`parseSessionDigestClaim`,
   `parseSessionEvents`). A daemon that predates them ignores the unknown fields.
 - **New frame kind `session-feed`**: the child's bind. It is bound by peer pid, refused `unbound` like `inbox`,
   and its only act is to receive `viewers` counts. One per pane, closed when the pane's task or process changes.
 - **`CAPABILITIES.sessionDigest`** (level 1, read through docs/session-view.md's `session-digest` op) and
-  **`CAPABILITIES.sessionView`** (level 2 and the view stream). The mod needs no gate. It sends `digest` freely
+  **`CAPABILITIES.sessionView`** (level 2 and the view stream). The mod needs no gate. It sends `sessionDigest` freely
   (an older daemon ignores it), and sends `events` only after a daemon told it `viewers > 0`, which only a daemon
   with `sessionView` does.
 
@@ -157,7 +157,7 @@ a log" rule:
 
 Recorded in DESIGN.md, Threat model, and `.claude/rules/local-socket.md` in the same change.
 
-- **New claims (`digest`, `events`) and a new frame kind (`session-feed`) on the local socket.** All are
+- **New claims (`sessionDigest`, `events`) and a new frame kind (`session-feed`) on the local socket.** All are
   display-only: they bind, route, move, settle and alert nothing. No scheduler, custodian, drain or alert reads
   them. A same-uid process can forge a pane's events, as it can the pane's state today. It deceives only a
   viewer, who sees them labelled as the session's own report.
@@ -178,7 +178,7 @@ Recorded in DESIGN.md, Threat model, and `.claude/rules/local-socket.md` in the 
 
 ## Build plan
 
-- **E1. Shared** (built 2026-12-07). The event types, `parseSessionEvents`, `parseDigestClaim`, the caps and the classes. No wire
+- **E1. Shared** (built 2026-12-07). The event types, `parseSessionEvents`, `parseSessionDigestClaim`, the caps and the classes. No wire
   yet.
 - **E2. Claude level 1** (built 2026-12-07; `CAPABILITIES.sessionDigest`, with docs/session-view.md V1). Start with a spike: the
   `TaskCreate`/`TaskList` result shapes. Then the mod's plan tracker, the tool summary and the 10 s coalescing, and

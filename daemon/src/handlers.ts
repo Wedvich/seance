@@ -1019,8 +1019,8 @@ async function handleSessionDigest(
   try {
     return await ctx.sessionDigest(request.pane);
   } catch (err) {
-    // A pane listing's failure; the reply's text never reaches the error.
-    log.error(`session-digest: could not read: ${String(err)}`);
+    // Its class alone: a message could carry a pane's or tmux's text, and text never reaches a log.
+    log.error(`session-digest: could not read (${err instanceof Error ? err.name : typeof err})`);
     return { ok: false, code: "internal_error", message: "could not read the session's digest" };
   }
 }

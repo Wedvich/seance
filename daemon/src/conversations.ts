@@ -1,7 +1,7 @@
 import {
   writeTags,
   type AgentKind,
-  type DigestClaim,
+  type SessionDigestClaim,
   type NeedsInputReason,
   type Plan,
   type SessionState,
@@ -79,12 +79,12 @@ export interface ConversationReport {
   readonly asks?: boolean;
   readonly reason?: NeedsInputReason;
   readonly agent?: AgentClaim;
-  /** The session digest, through `parseDigestClaim`; latest of each kind wins. Dropped on a fallback's report. */
-  readonly digest?: DigestClaim;
+  /** The session digest, through `parseSessionDigestClaim`; each replaces the held one whole. Dropped on a fallback's report. */
+  readonly sessionDigest?: SessionDigestClaim;
 }
 
 /** One process's session digest as the owner's `session-digest` op reads it, each reading with when it came. */
-export interface DigestView {
+export interface SessionDigestView {
   readonly kind: AgentKind | null;
   readonly plan: (Plan & { readonly at: number }) | null;
   readonly tool: (ToolReading & { readonly at: number }) | null;
@@ -191,7 +191,7 @@ export interface Conversations {
   readonly tagsFor: (pane: string) => Readonly<Record<string, SessionTag>> | undefined;
   readonly process: (pane: string) => ProcessView | null;
   /** The session digest of the pane's newest reporting process; null when none is live. Text: the owner's op alone reads it. */
-  readonly digest: (pane: string) => DigestView | null;
+  readonly sessionDigest: (pane: string) => SessionDigestView | null;
   /** The conversation level: `agent.kind` and when it was last live, for a conversation a process claimed verified. */
   readonly conversation: (id: string) => { readonly kind: AgentKind | null; readonly lastLive: number } | null;
   /**
@@ -235,14 +235,11 @@ export interface Conversations {
   readonly stop: () => void;
 }
 
-/**
- * A plan as `[done, total]`. Steps the mod cut (`more`) count as done: `fitPlan` cuts done steps first, so only a plan
- * with more than `PLAN_STEPS_MAX` open steps counts some open ones as done.
- */
+/** A plan as `[done, total]`, exact: the cut steps counted by kind (`more` done, `moreOpen` open). */
 export function planCounts(plan: Plan): readonly [number, number] {
   const more = plan.more ?? 0;
   const done = plan.steps.filter((step) => step.status === "done").length + more;
-  return [done, plan.steps.length + more];
+  return [done, plan.steps.length + more + (plan.moreOpen ?? 0)];
 }
 
 export function createConversations(deps: ConversationsDeps): Conversations {
@@ -442,10 +439,11 @@ export function createConversations(deps: ConversationsDeps): Conversations {
       entry.reason = body.state === "needs-input" ? (body.reason ?? null) : null;
     }
     // A fallback's process could not be checked, so its display text is not the session's word.
-    if (body.digest !== undefined && !fallback) {
-      const { plan, tool } = body.digest;
-      if (plan !== undefined) entry.plan = plan.steps.length === 0 ? null : { ...plan, at };
-      if (tool !== undefined) entry.tool = { ...tool, at };
+    if (body.sessionDigest !== undefined && !fallback) {
+      // The mod sends its whole snapshot each time, so a part left out is none: a `/clear` clears both.
+      const { plan, tool } = body.sessionDigest;
+      entry.plan = plan === undefined || plan.steps.length === 0 ? null : { ...plan, at };
+      entry.tool = tool === undefined ? null : { ...tool, at };
     }
     const agent = body.agent;
     if (agent?.remote !== undefined && entry.remote?.value !== agent.remote) entry.remote = { value: agent.remote, at };
@@ -605,7 +603,7 @@ export function createConversations(deps: ConversationsDeps): Conversations {
       const entry = newest(pane);
       return entry === null ? null : viewOf(entry);
     },
-    digest: (pane) => {
+    sessionDigest: (pane) => {
       const entry = newest(pane);
       return entry === null ? null : { kind: entry.kind?.value ?? null, plan: entry.plan, tool: entry.tool };
     },

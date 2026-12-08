@@ -11,7 +11,7 @@ type Sent = {
   readonly argv: readonly string[];
   readonly report: unknown;
   readonly agent: unknown;
-  readonly digest: unknown;
+  readonly sessionDigest: unknown;
 }[];
 
 const SESSION = "0b3f5e0a-1c2d-4e5f-8a9b-0c1d2e3f4a5b";
@@ -19,12 +19,13 @@ const SESSION = "0b3f5e0a-1c2d-4e5f-8a9b-0c1d2e3f4a5b";
 function parseSent(stdin: string | undefined): {
   readonly report: unknown;
   readonly agent: unknown;
-  readonly digest: unknown;
+  readonly sessionDigest: unknown;
 } {
   const parsed: unknown = JSON.parse(stdin ?? "null");
-  if (typeof parsed !== "object" || parsed === null) return { report: parsed, agent: undefined, digest: undefined };
-  const { agent, digest, ...report } = { agent: undefined, digest: undefined, ...parsed };
-  return { report, agent, digest };
+  if (typeof parsed !== "object" || parsed === null)
+    return { report: parsed, agent: undefined, sessionDigest: undefined };
+  const { agent, sessionDigest, ...report } = { agent: undefined, sessionDigest: undefined, ...parsed };
+  return { report, agent, sessionDigest };
 }
 
 const NO_USAGE = { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 };
@@ -958,7 +959,8 @@ function planTools(
 }
 
 /** The digests the mod sent, in order: each frame's own, state report or not. */
-const digests = (sent: Sent): unknown[] => sent.filter((s) => s.digest !== undefined).map((s) => s.digest);
+const digests = (sent: Sent): unknown[] =>
+  sent.filter((s) => s.sessionDigest !== undefined).map((s) => s.sessionDigest);
 
 describe("the session digest", () => {
   test("a plan rides the next state report, whole, its steps moving as the session moves them", async ($, on) => {
@@ -1119,19 +1121,20 @@ describe("the session digest", () => {
     }));
     await $.tool.call({ tool: "TodoWrite", todos });
     await settled(sent, 1);
-    const digest = JSON.stringify(digests(sent)[0]);
+    const sessionDigest = JSON.stringify(digests(sent)[0]);
     expect(digests(sent)[0]).toMatchObject({ plan: { more: 6 } });
-    expect(digest).not.toContain('"step 5"');
-    expect(digest).toContain('"step 6"');
-    expect(digest).toContain('"step 29"');
+    expect(sessionDigest).not.toContain('"step 5"');
+    expect(sessionDigest).toContain('"step 6"');
+    expect(sessionDigest).toContain('"step 29"');
   });
 
-  test("ended carries no digest and nothing follows it; a /clear empties the plan", async ($, on) => {
+  test("ended carries no digest and nothing follows it; a /clear empties the plan and the last tool", async ($, on) => {
     const clock = mock.clock(on, { now: 1_000_000 });
     const sent = record(on);
     planTools(on);
     await $.tool.call({ tool: "TaskCreate", subject: "a", description: "" });
     await settled(sent, 1);
+    await $.tool.call({ tool: "Bash", command: "ls", description: "List the files" });
     await end($, "clear");
     await clock.advance(10_000);
     await settled(sent, 2);
@@ -1144,6 +1147,6 @@ describe("the session digest", () => {
     // A non-event cannot be polled for: wait as long as a send takes to land above.
     await settled(sent, 4);
     expect(sent.map((s) => s.report)).toEqual([{}, {}, { state: "ended" }]);
-    expect(sent.at(-1)?.digest).toBeUndefined();
+    expect(sent.at(-1)?.sessionDigest).toBeUndefined();
   });
 });

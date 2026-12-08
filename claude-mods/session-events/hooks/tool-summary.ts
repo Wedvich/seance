@@ -15,7 +15,7 @@ export const PLAN_STEP_STATUSES = ["pending", "active", "done"] as const;
 
 export type PlanStepStatus = (typeof PLAN_STEP_STATUSES)[number];
 
-/** Steps a plan holds; past it, done steps go first and are counted in `more`. */
+/** Steps a plan holds; past it, done steps go first, counted in `more`, then the last open ones, in `moreOpen`. */
 export const PLAN_STEPS_MAX = 24;
 /** UTF-8 bytes of one step's text. */
 export const PLAN_STEP_BYTES = 120;
@@ -24,7 +24,7 @@ export const TOOL_SUMMARY_BYTES = 96;
 /** A path in a summary keeps its tail: the file name is what says the most. */
 export const TOOL_PATH_BYTES = 120;
 /** The mod sends a digest-only frame at most this often; one riding a state report that is due anyway is free. */
-export const DIGEST_MIN_INTERVAL_MS = 10_000;
+export const SESSION_DIGEST_MIN_INTERVAL_MS = 10_000;
 
 /**
  * At most `max` steps: done steps cut first, oldest first, then from the end. Order kept. The mod cuts its frame and
@@ -41,6 +41,29 @@ export function fitPlan<T extends { readonly status: PlanStepStatus }>(steps: re
     return true;
   });
   return kept.slice(0, max);
+}
+
+/** A cut plan: the steps kept, and what was cut counted by kind so a reader's `[done, total]` stays exact. */
+export interface TrimmedPlan<T> {
+  readonly steps: readonly T[];
+  /** Done steps cut. */
+  readonly more?: number;
+  /** Open (pending or active) steps cut. */
+  readonly moreOpen?: number;
+}
+
+/** `fitPlan`, counting what it cut onto what an earlier cut (`carried`) already counted. */
+export function trimPlan<T extends { readonly status: PlanStepStatus }>(
+  steps: readonly T[],
+  max: number,
+  carried: { readonly more?: number; readonly moreOpen?: number } = {},
+): TrimmedPlan<T> {
+  const kept = fitPlan(steps, max);
+  const doneOf = (list: readonly T[]): number => list.filter((step) => step.status === "done").length;
+  const cutDone = doneOf(steps) - doneOf(kept);
+  const more = (carried.more ?? 0) + cutDone;
+  const moreOpen = (carried.moreOpen ?? 0) + steps.length - kept.length - cutDone;
+  return { steps: kept, ...(more > 0 ? { more } : {}), ...(moreOpen > 0 ? { moreOpen } : {}) };
 }
 
 /** Claude Code's and Codex's own tool names, by class; an MCP tool is classed by its prefix, anything else `other`. */

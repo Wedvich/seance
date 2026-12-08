@@ -1,5 +1,17 @@
 import { describe, expect, test } from "bun:test";
-import { commandSummary, fitBytes, toolClassOf, toolSummary } from "./tool-summary.ts";
+import { commandSummary, fitBytes, toolClassOf, toolSummary, trimPlan } from "./tool-summary.ts";
+
+describe("trimPlan", () => {
+  const step = (status: "done" | "active" | "pending", i: number) => ({ status, i });
+
+  test("cuts done steps first, oldest first, then open ones from the end, counting each kind", () => {
+    const steps = [step("done", 0), step("done", 1), step("active", 2), step("pending", 3), step("pending", 4)];
+    expect(trimPlan(steps, 5)).toEqual({ steps });
+    expect(trimPlan(steps, 4)).toEqual({ steps: steps.slice(1), more: 1 });
+    expect(trimPlan(steps, 2)).toEqual({ steps: [step("active", 2), step("pending", 3)], more: 2, moreOpen: 1 });
+    expect(trimPlan(steps, 2, { more: 3, moreOpen: 4 })).toMatchObject({ more: 5, moreOpen: 5 });
+  });
+});
 
 describe("commandSummary", () => {
   test.each([

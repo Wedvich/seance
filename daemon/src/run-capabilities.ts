@@ -213,7 +213,8 @@ export type CustodianHost = "starting" | "failed" | "ready";
 
 /** The session digest's held parts: the process entry's readings and the held `Stop` note's background counts. */
 export interface SessionDigestSource {
-  readonly digest: Conversations["digest"];
+  readonly sessionDigest: Conversations["sessionDigest"];
+  readonly sweep: Conversations["sweep"];
   readonly background: SessionEvents["background"];
 }
 
@@ -499,7 +500,11 @@ const sessionEvents: DaemonCapability = (ctx) => {
     messages,
     watches,
     conversations,
-    sessionDigest: { digest: conversations.digest, background: events.background },
+    sessionDigest: {
+      sessionDigest: conversations.sessionDigest,
+      sweep: conversations.sweep,
+      background: events.background,
+    },
     ...(drainAsk === undefined ? {} : { drainAsk }),
   };
 };

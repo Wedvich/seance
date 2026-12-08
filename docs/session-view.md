@@ -94,7 +94,12 @@ pulls it otherwise, and it is never pushed.
 interface SessionDigest {
   readonly at: number;
   readonly agent: "claude" | "codex";
-  readonly plan?: { readonly steps: readonly PlanStep[]; readonly more?: number; readonly at: number };
+  readonly plan?: {
+    readonly steps: readonly PlanStep[];
+    readonly more?: number;
+    readonly moreOpen?: number;
+    readonly at: number;
+  };
   readonly tool?: {
     readonly name: string;
     readonly class: ToolClass;
@@ -141,12 +146,15 @@ The extract runs in the mod, so the raw command stays in the `claude` process tr
 frame per 10 s (docs/session-events.md SE3).
 
 **D2.3 The diff stat** is read only on a `session-digest` read or an open view, never on a timer. It is cached per
-worktree for 15 s. Each read is three runs through `hardenedGit` with `--no-ext-diff --no-textconv`, because a
-worktree's config and `.gitattributes` are session-writable and a driver is a command:
+worktree for 15 s. A worktree whose config `repoConfigRefusal` refuses gets no git run and no stat: a `filter.*`
+clean or process driver runs on `diff HEAD`, and neither `hardenedGit` nor `--no-textconv` turns it off. Otherwise
+each read is four runs through `hardenedGit` with `--no-ext-diff --no-textconv`, because a worktree's config and
+`.gitattributes` are session-writable and a driver is a command:
 
 - `diff --shortstat <base>...HEAD`;
 - `rev-list --count <base>..HEAD`;
-- `diff --shortstat HEAD`.
+- `diff --shortstat HEAD`;
+- `ls-files --others --exclude-standard -z`, its names counted into `dirty` beside the changed files, never read.
 
 Each run has a 5 s timeout, and a failure omits `git`. The base is the launch's base from the ledger (for a
 stacked task, the start commit the ledger noted, `stackedOn`, on the parent's branch), else `origin/<default>`. An untasked session uses `origin/HEAD`. The reply
@@ -162,7 +170,8 @@ leader already reads every task's PR. The panel shows `Task.pr`.
 - The plan holds 24 steps of 120 bytes each.
 - A tool name is at most 64 bytes, a summary 96 and a path 120.
 - `displayLine` is applied throughout, and every cut falls on a code point.
-- The reply is at most 8 KiB. Past that, done steps are cut first and counted in `more`.
+- The reply is at most 8 KiB. Past that, done steps are cut first and counted in `more`, then open steps from the
+  end, counted in `moreOpen`.
 
 ## V2: the live view
 
@@ -268,8 +277,9 @@ New ops are a threat-model change. They are recorded in DESIGN.md, Threat model,
   they carry no tool output. Anyone with the PSK can call them, including a session that reads the daemon's
   state. That is the same residual as `sessions`' tags. MCP has no tool for either.
 - **The stream reaches every app socket.** All of them hold the PSK. Leases and caps bound the volume.
-- **An app's read runs git in a session-writable worktree.** It is bounded by `hardenedGit`, no external diff
-  or textconv, the 5 s timeout and the 15 s cache.
+- **An app's read runs git in a session-writable worktree.** It runs none where `repoConfigRefusal` refuses the
+  worktree's config (a filter driver among them). Otherwise it is bounded by `hardenedGit`, no external diff or
+  textconv, the 5 s timeout and the 15 s cache.
 - **The leases are a new state the app sets**, and they decide only whether events are sent. A hostile app could
   keep every pane streaming, which costs bandwidth within the caps. It acts on nothing.
 - **`SessionEntry.exclave`** names a folder-derived account label, which the app already sees for tasks.

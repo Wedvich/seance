@@ -1372,16 +1372,19 @@ nothing checked it. The last is the gap they leave.
   `MachineStatus.sg` is a counter of when that view changed. Neither is run, sent, routed or decided on, and neither
   reaches a log, an audit line, argv or a web push.
 - **A session's digest is display for the owner's app only** (2026-12-07, docs/session-view.md V1; Daemon, "Session
-  events", "The session digest"). The `digest` claim on a `session-event` frame is kept only for a peer-pid bind and
+  events", "The session digest"). The `sessionDigest` claim on a `session-event` frame is kept only for a peer-pid bind and
   binds, routes, moves, settles and alerts nothing; no scheduler, custodian, drain or alert reads it, and a same-uid
   process that forges a pane's plan or tool deceives only a viewer, as a forged state does. The new read,
   `session-digest`, hands session text (plan steps, a tool's summary) to an app: answered only sealed `from: "app"`
   on the relay leg, on none of `LOCAL_OPS`, `BROKER_OPS` or MCP, audited by the request line alone, its text never
   in a log; the residual is `sessions`' tags', since a process holding the PSK can seal `from: "app"`. It gives an app
   no more than `agent.remote` reaches, and no tool output or raw input. `SessionEntry.plan` is two counts, on an
-  app's `sessions` only. The read runs git in a session-writable worktree, bounded by `hardenedGit`, no external
-  diff or textconv, a base that is a ledger commit or a checked branch name, the 5 s timeout and the 15 s cache, and
-  only for a pane in a scanned repo.
+  app's `sessions` only. The read runs git in a session-writable worktree, and runs none at all where the
+  worktree's config is one `repoConfigRefusal` refuses: `hardenedGit` and `--no-textconv` stop an external diff and
+  a textconv, but not a `filter.*` clean or process driver, which `diff HEAD` runs on a changed file. Past that
+  check it is bounded by `hardenedGit`, no external diff or textconv, a base that is a ledger commit or a checked
+  branch name, the 5 s timeout and the 15 s cache, and only for a pane in a scanned repo. Untracked files are
+  listed (`ls-files --others`), never read.
 - **The drain's session ask is constant keys, into ledger-bound panes, while draining** (2026-11-13, Daemon, "The
   drain's session ask"; `.claude/rules/drain.md` carries the requirement). The only keys `daemon/src/drain-ask.ts` sends are
   `DRAIN_PROMPT` (`send-keys -l`), Enter, Escape and Ctrl+C, never a field of any frame, a task or a record.
@@ -15476,32 +15479,38 @@ a third frame kind on the op socket, and a widening of what the socket takes in.
 - **The session digest** (built 2026-12-07, docs/session-events.md E1 and E2, docs/session-view.md V1a; mod
   0.8.0; `CAPABILITIES.sessionDigest`). Where a session is, for the owner who opens its row: its plan, its last
   tool, a diff stat and its background work, held in the daemon's memory and read on demand, never pushed.
-  - **In the mod.** A frame's `digest: { plan?, tool? }` carries the whole snapshot each time. The plan comes from
+  - **In the mod.** A frame's `sessionDigest: { plan?, tool? }` carries the whole snapshot each time, and a part
+    left out is none. The plan comes from
     a settled `tool.call` of `TaskCreate`, `TaskUpdate` and `TaskList` from any loop (they share one list) and of
     `TodoWrite` from the main loop alone (a subagent's is its own); a failed or denied call leaves it, and a
-    `/clear` or `/resume` empties it. The last tool is any other tool's call: `running` before `next`, then `ok`,
+    `/clear` or `/resume` empties it and drops the last tool. Past `PLAN_STEPS_MAX` steps `trimPlan` cuts done
+    steps first, counted in `more`, then open ones from the end, counted in `moreOpen`, so the counts stay exact. The last tool is any other tool's call: `running` before `next`, then `ok`,
     `error` or `denied`, classed by name and summarised by `toolSummary` (`shared/src/tool-summary.ts`, copied byte
     for byte into the mod with a drift test): Bash by its `description` first, else the fixed grammar; a path
     relative to the cwd; a subagent's type; the name alone. The raw input never leaves the `claude` process tree.
     A state report carries the snapshot; a change with no state goes as a digest-only frame at most once per
-    `DIGEST_MIN_INTERVAL_MS` (10 s) on `$.clock`, with one trailing send, and `ended` carries none. The plan tools
+    `SESSION_DIGEST_MIN_INTERVAL_MS` (10 s) on `$.clock`, with one trailing send, and `ended` carries none. The plan tools
     are on only where Claude settings set `CLAUDE_CODE_ENABLE_TODO_TOOLS=1` (README, step 8); Séance sets nothing
     (decided 2026-12-07), and without it the digest has no plan.
-  - **In the daemon.** Ingest keeps `digest` only for a peer-pid bind to the innermost `claude`: a fallback bind
-    (`below === null`) or a nested `claude` drops it, as it drops nothing else. `parseDigestClaim` passes each part
-    alone, under D3's caps. The process entry in `conversations.ts` holds the newest of each kind with its `at`
-    and shares the entry's clearing rule (process gone, pane gone, `ended`, another task, a restart); an empty plan
-    clears it. `SessionEntry.plan` is the plan's two counts, `[done + more, steps + more]`, joined only into an
+  - **In the daemon.** Ingest keeps `sessionDigest` only for a peer-pid bind to the innermost `claude`: a fallback bind
+    (`below === null`) or a nested `claude` drops it, as it drops nothing else. `parseSessionDigestClaim` passes each part
+    alone, under D3's caps. The process entry in `conversations.ts` holds the newest snapshot, each part with its `at`,
+    replaced whole by the next frame's (a part left out, or an empty plan, is none), and shares the entry's
+    clearing rule (process gone, pane gone, `ended`, another task, a restart). `SessionEntry.plan` is the plan's two
+    counts, `[done + more, steps + more + moreOpen]`, joined only into an
     app's `sessions` beside `live` (MCP's `get_sessions` strips it; peers and the custodian get none in v1,
     decided 2026-12-07), and a change in either bumps `sg`.
   - **The `session-digest { pane }` op** (`daemon/src/session-digest.ts`) answers an app on the relay leg alone
     (`refused` for the scheduler, the local socket and MCP; `invalid_request`, `unsupported`, `not_found` where no
-    reporting process is live in the pane, `internal_error`), audited by its request line only. It joins the held
-    readings, the held `Stop` note's background counts and a diff stat read now: three parallel `hardenedGit` runs
-    with `--no-ext-diff --no-textconv` and a trailing `--` against a base of the ledger's `stackedOn` commit for a
+    reporting process is live in the pane, `internal_error`), audited by its request line only. It sweeps exited
+    processes first, so an exited `claude`'s digest is never served. It joins the held readings, the held `Stop`
+    note's background counts and a diff stat read now. In a worktree whose config `repoConfigRefusal` refuses (a
+    `filter.*` driver among them) it runs no git and omits `git`; otherwise four parallel `hardenedGit` runs with
+    `--no-ext-diff --no-textconv` and a trailing `--`, the fourth `ls-files --others --exclude-standard -z`, whose
+    names are counted into `dirty` and never read, against a base of the ledger's `stackedOn` commit for a
     stacked task, else `origin/<default>` for a task (a default branch fit for argv, else `origin/HEAD`), else
     `origin/HEAD`; none outside a scanned repo. Each run has 5 s, a worktree's stat is reused for 15 s, and any
-    failure omits `git`. The reply is cut to `SESSION_DIGEST_MAX_BYTES`, done steps first, counted in `more`.
+    failure omits `git`. The reply is cut to `SESSION_DIGEST_MAX_BYTES` by `trimPlan`, `more` and `moreOpen` as in the mod.
   - **Threat model.** See Threat model, "A session's digest is display for the owner's app only".
 - **Forwarded only for task sessions, at most one per session per 5 s.** An event
   for a pane with no task id goes nowhere; like every bound event, it still pokes the refresh. The first event in a

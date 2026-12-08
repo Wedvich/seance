@@ -612,7 +612,7 @@ export async function startDaemon(opts: RunOpts = {}): Promise<DaemonHandle> {
     };
   } = {};
   // And the session digest's held parts, from the same table and the session events' held `Stop` notes.
-  const digestSource: { current?: SessionDigestSource } = {};
+  const sessionDigestSource: { current?: SessionDigestSource } = {};
   // Read late for the same reason: a close can land before the session events start, and `start()` covers it.
   // A `now` landing before the wiring is replayed there, since `start()` asks without it.
   const drainAsk = createLateDrainAsk();
@@ -755,8 +755,9 @@ export async function startDaemon(opts: RunOpts = {}): Promise<DaemonHandle> {
     sessionDigest: createSessionDigests({
       sessions: () => handlerCtx.backend.sessions(state.repos),
       repos: () => state.repos,
-      digest: (pane) => digestSource.current?.digest(pane) ?? null,
-      background: (pane, taskId) => digestSource.current?.background(pane, taskId),
+      sessionDigest: (pane) => sessionDigestSource.current?.sessionDigest(pane) ?? null,
+      sweep: () => sessionDigestSource.current?.sweep() ?? Promise.resolve(),
+      background: (pane, taskId) => sessionDigestSource.current?.background(pane, taskId),
       stackedOn: (taskId) => {
         const site = endedTasks.continuation(taskId);
         return "refused" in site ? undefined : site.stackedOn;
@@ -1026,7 +1027,7 @@ export async function startDaemon(opts: RunOpts = {}): Promise<DaemonHandle> {
   routedMessages.current = capabilities.messages;
   routedWatches.current = capabilities.watches;
   sessionTags.current = capabilities.conversations;
-  digestSource.current = capabilities.sessionDigest;
+  sessionDigestSource.current = capabilities.sessionDigest;
   if (capabilities.custodianPoke !== undefined) custodianSeat.poke = capabilities.custodianPoke;
   if (capabilities.custodianHost !== undefined) custodianSeat.host = capabilities.custodianHost;
   custodianSeat.status = capabilities.custodianStatus;

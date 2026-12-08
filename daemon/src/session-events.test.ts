@@ -50,24 +50,24 @@ describe("parseSessionEventFrame", () => {
   test("`digest` keeps each part its parser passes, may ride alone, and a malformed one drops the field, never the frame", () => {
     const plan = { steps: [{ text: "Write it", status: "active" }] } as const;
     const tool = { name: "Bash", class: "shell", summary: "Run the tests", status: "ok" } as const;
-    expect(parseSessionEventFrame(frame({ digest: { plan, tool }, pane: "%1" }))).toEqual({
+    expect(parseSessionEventFrame(frame({ sessionDigest: { plan, tool }, pane: "%1" }))).toEqual({
       v: 1,
       kind: "session-event",
       pane: "%1",
-      digest: { plan, tool },
+      sessionDigest: { plan, tool },
     });
-    expect(parseSessionEventFrame(frame({ digest: { plan, tool: { ...tool, class: "rocket" } } }))).toEqual({
+    expect(parseSessionEventFrame(frame({ sessionDigest: { plan, tool: { ...tool, class: "rocket" } } }))).toEqual({
       v: 1,
       kind: "session-event",
-      digest: { plan },
+      sessionDigest: { plan },
     });
-    expect(parseSessionEventFrame(frame({ digest: { plan: { steps: [] } } }))).toEqual({
+    expect(parseSessionEventFrame(frame({ sessionDigest: { plan: { steps: [] } } }))).toEqual({
       v: 1,
       kind: "session-event",
-      digest: { plan: { steps: [] } },
+      sessionDigest: { plan: { steps: [] } },
     });
-    expect(parseSessionEventFrame(frame({ digest: "junk" }))).toBeNull();
-    expect(parseSessionEventFrame(frame({ state: "busy", digest: { tool: { name: "Bash" } } }))).toEqual({
+    expect(parseSessionEventFrame(frame({ sessionDigest: "junk" }))).toBeNull();
+    expect(parseSessionEventFrame(frame({ state: "busy", sessionDigest: { tool: { name: "Bash" } } }))).toEqual({
       v: 1,
       kind: "session-event",
       state: "busy",

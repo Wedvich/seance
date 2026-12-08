@@ -1,13 +1,13 @@
 import type { EngineInterface, Register, Timer } from "claude-code";
 import {
-  DIGEST_MIN_INTERVAL_MS,
+  SESSION_DIGEST_MIN_INTERVAL_MS,
   fitBytes,
-  fitPlan,
   PLAN_STEP_BYTES,
   PLAN_STEPS_MAX,
   TOOL_NAME_BYTES,
   toolClassOf,
   toolSummary,
+  trimPlan,
 } from "./tool-summary";
 import type { PlanStepStatus, ToolClass, ToolStatus } from "./tool-summary";
 
@@ -75,7 +75,7 @@ import type { PlanStepStatus, ToolClass, ToolStatus } from "./tool-summary";
  * session's one task list; `TodoWrite` from the main loop) and its last other tool call, named by `toolSummary`
  * (never a raw input). A report carries `digest`, the whole snapshot, when it changed since the last one sent:
  * free on a state report due anyway, else on a frame of its own with no state (a repeated idle would read as a
- * second turn end), at most once per `DIGEST_MIN_INTERVAL_MS` on `$.clock`, with one trailing send for the newest.
+ * second turn end), at most once per `SESSION_DIGEST_MIN_INTERVAL_MS` on `$.clock`, with one trailing send for the newest.
  * Display-only: the daemon binds and decides nothing by it.
  *
  * Fire-and-forget throughout: no hook waits on the daemon, and a missing
@@ -96,7 +96,7 @@ interface Report {
   /** Only beside `reason: "permission"`: the one open prompt's tool. */
   readonly tool?: string;
   /** The session digest's whole snapshot, newest wins; with no state, a digest-only frame. */
-  readonly digest?: Digest;
+  readonly sessionDigest?: SessionDigestClaim;
 }
 
 interface Step {
@@ -112,8 +112,8 @@ interface ToolReading {
   readonly status: ToolStatus;
 }
 
-interface Digest {
-  readonly plan?: { readonly steps: readonly Step[]; readonly more?: number };
+interface SessionDigestClaim {
+  readonly plan?: { readonly steps: readonly Step[]; readonly more?: number; readonly moreOpen?: number };
   readonly tool?: ToolReading;
 }
 
@@ -238,7 +238,7 @@ function merge(older: Report | null, newer: Report): Report {
   const asks = newer.state === undefined ? older?.asks : newer.asks;
   const reason = newer.state === undefined ? older?.reason : newer.reason;
   const tool = newer.state === undefined ? older?.tool : newer.tool;
-  const digest = newer.digest ?? older?.digest;
+  const sessionDigest = newer.sessionDigest ?? older?.sessionDigest;
   return {
     ...(state === undefined ? {} : { state }),
     ...(prUrl === undefined ? {} : { prUrl }),
@@ -246,7 +246,7 @@ function merge(older: Report | null, newer: Report): Report {
     ...(asks === true ? { asks } : {}),
     ...(reason === undefined ? {} : { reason }),
     ...(tool === undefined ? {} : { tool }),
-    ...(digest === undefined ? {} : { digest }),
+    ...(sessionDigest === undefined ? {} : { sessionDigest }),
   };
 }
 
@@ -300,9 +300,9 @@ interface Tracker {
   /** Bumped at each such call's start: only the newest call may settle `tool`, so a parallel one's end can't hide it. */
   toolCalls: number;
   /** The digest last handed to `send`, as JSON: an equal one is not news. */
-  lastDigest: string;
+  lastSessionDigest: string;
   /** `$.clock` time of the last digest-only frame. */
-  lastDigestAt: number | undefined;
+  lastSessionDigestAt: number | undefined;
   /** The trailing digest-only send, due once the interval has passed. */
   trailing: Timer | undefined;
   /** `ended` went out: nothing may follow it. */
@@ -332,8 +332,8 @@ function newTracker(): Tracker {
     plan: null,
     tool: undefined,
     toolCalls: 0,
-    lastDigest: "{}",
-    lastDigestAt: undefined,
+    lastSessionDigest: "{}",
+    lastSessionDigestAt: undefined,
     trailing: undefined,
     over: false,
   };
@@ -361,7 +361,7 @@ function send($: EngineInterface, t: Tracker, body: Report): void {
     // Terminal, so it skips the queue: it must not wait out a wedged daemon's
     // timeouts, and whatever was pending is stale. A pending prUrl rides along.
     // The daemon drops the process entry, digest and all, at `ended`.
-    const { digest: _stale, ...last } = merge(t.pending, body);
+    const { sessionDigest: _stale, ...last } = merge(t.pending, body);
     t.pending = null;
     t.over = true;
     t.trailing?.cancel();
@@ -379,15 +379,12 @@ function send($: EngineInterface, t: Tracker, body: Report): void {
   }
 }
 
-/** The plan as a frame holds it: within `PLAN_STEPS_MAX`, what was cut counted in `more`, as the daemon cuts it. */
-function planOf(plan: ReadonlyMap<string, Step>): NonNullable<Digest["plan"]> {
-  const all = [...plan.values()];
-  const steps = fitPlan(all, PLAN_STEPS_MAX);
-  const more = all.length - steps.length;
-  return { steps, ...(more > 0 ? { more } : {}) };
+/** The plan as a frame holds it: within `PLAN_STEPS_MAX`, what was cut counted by kind, as the daemon cuts it. */
+function planOf(plan: ReadonlyMap<string, Step>): NonNullable<SessionDigestClaim["plan"]> {
+  return trimPlan([...plan.values()], PLAN_STEPS_MAX);
 }
 
-function digestOf(t: Tracker): Digest {
+function sessionDigestOf(t: Tracker): SessionDigestClaim {
   return {
     ...(t.plan === null ? {} : { plan: planOf(t.plan) }),
     ...(t.tool === undefined ? {} : { tool: t.tool }),
@@ -395,43 +392,43 @@ function digestOf(t: Tracker): Digest {
 }
 
 /** The digest when it changed since the last one handed to `send`, which this counts as sent; else undefined. */
-function freshDigest(t: Tracker): Digest | undefined {
-  const digest = digestOf(t);
-  const key = JSON.stringify(digest);
-  if (key === t.lastDigest) return undefined;
-  t.lastDigest = key;
-  return digest;
+function freshSessionDigest(t: Tracker): SessionDigestClaim | undefined {
+  const sessionDigest = sessionDigestOf(t);
+  const key = JSON.stringify(sessionDigest);
+  if (key === t.lastSessionDigest) return undefined;
+  t.lastSessionDigest = key;
+  return sessionDigest;
 }
 
 /**
- * Sends a changed digest on a frame of its own, at most once per `DIGEST_MIN_INTERVAL_MS`: inside the interval it
+ * Sends a changed digest on a frame of its own, at most once per `SESSION_DIGEST_MIN_INTERVAL_MS`: inside the interval it
  * arms one trailing send, which sends the digest as it is then (or nothing, when a state report carried it first).
  * The frame carries no state: the daemon's state handling sees nothing new. A clock that cannot be read sends
  * nothing; the digest waits for the next state report.
  */
-async function noteDigest($: EngineInterface, t: Tracker): Promise<void> {
-  if (t.over || t.trailing !== undefined || JSON.stringify(digestOf(t)) === t.lastDigest) return;
+async function noteSessionDigest($: EngineInterface, t: Tracker): Promise<void> {
+  if (t.over || t.trailing !== undefined || JSON.stringify(sessionDigestOf(t)) === t.lastSessionDigest) return;
   const now = await $.clock.now();
   if (t.over || t.trailing !== undefined) return;
-  const wait = t.lastDigestAt === undefined ? 0 : t.lastDigestAt + DIGEST_MIN_INTERVAL_MS - now;
+  const wait = t.lastSessionDigestAt === undefined ? 0 : t.lastSessionDigestAt + SESSION_DIGEST_MIN_INTERVAL_MS - now;
   if (wait > 0) {
     t.trailing = $.clock.after(wait, () => {
       t.trailing = undefined;
-      noteDigest($, t).catch(() => {
+      noteSessionDigest($, t).catch(() => {
         // As below: the next state report carries it.
       });
     });
     return;
   }
-  const digest = freshDigest(t);
-  if (digest === undefined) return;
-  t.lastDigestAt = now;
-  send($, t, { digest });
+  const sessionDigest = freshSessionDigest(t);
+  if (sessionDigest === undefined) return;
+  t.lastSessionDigestAt = now;
+  send($, t, { sessionDigest });
 }
 
-/** `noteDigest`, unawaited as every report is. */
-function digestChanged($: EngineInterface, t: Tracker): void {
-  noteDigest($, t).catch(() => {
+/** `noteSessionDigest`, unawaited as every report is. */
+function sessionDigestChanged($: EngineInterface, t: Tracker): void {
+  noteSessionDigest($, t).catch(() => {
     // The clock unreadable or the timer refused: the next state report carries the digest.
   });
 }
@@ -547,14 +544,14 @@ function sendCurrent($: EngineInterface, t: Tracker, prUrl?: string): void {
   t.lastAsks = asks;
   t.lastWait = waitKey;
   t.lastBridge = t.bridge;
-  const digest = freshDigest(t);
+  const sessionDigest = freshSessionDigest(t);
   send($, t, {
     state,
     ...(prUrl === undefined ? {} : { prUrl }),
     ...(turnEnded ? { turnEnded } : {}),
     ...(asks ? { asks } : {}),
     ...wait,
-    ...(digest === undefined ? {} : { digest }),
+    ...(sessionDigest === undefined ? {} : { sessionDigest }),
   });
 }
 
@@ -690,7 +687,7 @@ export const register: Register = (on) => {
         .then((dir) => {
           if (t.toolCalls !== call) return;
           t.tool = toolReading(e.tool, e, dir, status);
-          digestChanged($, t);
+          sessionDigestChanged($, t);
         })
         .catch(() => {
           // toolReading does not throw; this only keeps a bug here from going unhandled.
@@ -739,7 +736,7 @@ export const register: Register = (on) => {
     if (!planTool) reading(ran.deny !== undefined ? "denied" : ran.isError === true ? "error" : "ok");
     else if (tracksPlan && ran.deny === undefined && ran.isError !== true) {
       try {
-        if (applyPlanTool(t, e.tool, e, ran.result)) digestChanged($, t);
+        if (applyPlanTool(t, e.tool, e, ran.result)) sessionDigestChanged($, t);
       } catch {
         // A result of a shape this mod does not know: the plan stays as it was.
       }
@@ -760,11 +757,12 @@ export const register: Register = (on) => {
     }
     if (!CONTINUES.has(e.reason)) {
       send($, t, { state: "ended", ...(t.lastPrUrl === undefined ? {} : { prUrl: t.lastPrUrl }) });
-    } else if (t.plan !== null && t.plan.size > 0) {
-      // The next conversation keeps a task list of its own: an empty plan clears the old one; a `/resume`'s
-      // TaskList brings its own back.
+    } else if ((t.plan !== null && t.plan.size > 0) || t.tool !== undefined) {
+      // The next conversation has a task list and tools of its own: the snapshot, an empty plan and no tool, clears
+      // the old ones in the daemon; a `/resume`'s TaskList brings its own back.
       t.plan = new Map();
-      digestChanged($, t);
+      t.tool = undefined;
+      sessionDigestChanged($, t);
     }
     return next(e);
   }).catch(($, e, next) => next(e));

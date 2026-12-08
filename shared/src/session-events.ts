@@ -1,7 +1,7 @@
 import { isRecord } from "./parse.ts";
 import { AGENT_KINDS, displayLine } from "./tags.ts";
 import {
-  fitPlan,
+  trimPlan,
   PLAN_STEP_BYTES,
   PLAN_STEP_STATUSES,
   PLAN_STEPS_MAX,
@@ -20,7 +20,7 @@ import {
   SESSION_DIGEST_ERROR_CODES,
   SESSION_STATES,
   type BackgroundWork,
-  type DigestGit,
+  type SessionDigestGit,
   type NeedsInputReason,
   type SessionDigest,
   type SessionDigestRequest,
@@ -43,10 +43,14 @@ export interface PlanStep {
   readonly status: PlanStepStatus;
 }
 
-/** A plan: the whole list each time, at most `PLAN_STEPS_MAX` steps; `more` counts done steps cut to fit. */
+/**
+ * A plan: the whole list each time, at most `PLAN_STEPS_MAX` steps. `more` counts the done steps cut to fit and
+ * `moreOpen` the open ones (`trimPlan`), so `[done, total]` stays exact however long the plan.
+ */
 export interface Plan {
   readonly steps: readonly PlanStep[];
   readonly more?: number;
+  readonly moreOpen?: number;
 }
 
 export interface ToolReading {
@@ -59,10 +63,11 @@ export interface ToolReading {
 }
 
 /**
- * `digest` on a `session-event` frame (SE5): the session's own claim of its level-1 reading, each part replacing what
- * the daemon held of that kind. Display-only: it binds, routes, moves, settles and alerts nothing.
+ * `sessionDigest` on a `session-event` frame (SE5): the session's own claim of its level-1 reading, its whole snapshot
+ * each time, replacing what the daemon held (a part it leaves out is none). Display-only: it binds, routes, moves,
+ * settles and alerts nothing.
  */
-export interface DigestClaim {
+export interface SessionDigestClaim {
   readonly plan?: Plan;
   readonly tool?: ToolReading;
 }
@@ -123,8 +128,8 @@ function line(value: unknown, max: number): string | null {
 
 /**
  * A plan held to its caps: each step's text one display line of at most `PLAN_STEP_BYTES`, a step with no printable
- * text or an unknown status dropped alone. Past `PLAN_STEPS_MAX`, done steps go first, then the last ones, each
- * counted in `more`. Null when `raw` is not a plan.
+ * text or an unknown status dropped alone. Past `PLAN_STEPS_MAX`, done steps go first, counted in `more`, then the
+ * last open ones, in `moreOpen`. Null when `raw` is not a plan.
  */
 export function parsePlan(raw: unknown): Plan | null {
   if (!isRecord(raw) || !Array.isArray(raw["steps"])) return null;
@@ -135,8 +140,10 @@ export function parsePlan(raw: unknown): Plan | null {
     const status = oneOf(PLAN_STEP_STATUSES, step["status"]);
     if (text !== null && status !== undefined) steps.push({ text, status });
   }
-  const more = (isCount(raw["more"]) ? raw["more"] : 0) + Math.max(0, steps.length - PLAN_STEPS_MAX);
-  return { steps: fitPlan(steps, PLAN_STEPS_MAX), ...(more > 0 ? { more } : {}) };
+  return trimPlan(steps, PLAN_STEPS_MAX, {
+    ...(isCount(raw["more"]) ? { more: raw["more"] } : {}),
+    ...(isCount(raw["moreOpen"]) ? { moreOpen: raw["moreOpen"] } : {}),
+  });
 }
 
 /** A tool reading held to its caps; null for a name `displayLine` leaves empty or an unknown class or status. */
@@ -154,7 +161,7 @@ export function parseToolReading(raw: unknown): ToolReading | null {
  * A frame's `digest` (SE5): `plan` and `tool`, each kept as its parser holds it and dropped alone otherwise; any other
  * key is ignored. Undefined when nothing is kept, never a reason to drop the frame.
  */
-export function parseDigestClaim(raw: unknown): DigestClaim | undefined {
+export function parseSessionDigestClaim(raw: unknown): SessionDigestClaim | undefined {
   if (!isRecord(raw)) return undefined;
   const plan = raw["plan"] === undefined ? null : parsePlan(raw["plan"]);
   const tool = raw["tool"] === undefined ? null : parseToolReading(raw["tool"]);
@@ -284,7 +291,7 @@ export function parsePlanCounts(value: unknown): readonly [number, number] | und
   return isCount(done) && isCount(total) && done <= total ? [done, total] : undefined;
 }
 
-function parseGit(raw: unknown): DigestGit | undefined {
+function parseGit(raw: unknown): SessionDigestGit | undefined {
   if (!isRecord(raw)) return undefined;
   const { files, insertions, deletions, ahead, dirty, at } = raw;
   if (![files, insertions, deletions, ahead, dirty, at].every(isCount)) return undefined;
@@ -319,7 +326,7 @@ export function parseSessionDigestResponse(value: unknown): SessionDigestRespons
     const message = value["message"];
     return code === undefined || typeof message !== "string" ? null : { ok: false, code, message };
   }
-  const raw = value["digest"];
+  const raw = value["sessionDigest"];
   if (value["ok"] !== true || !isRecord(raw)) return null;
   const agent = oneOf(AGENT_KINDS, raw["agent"]);
   if (!isCount(raw["at"]) || agent === undefined) return null;
@@ -329,7 +336,7 @@ export function parseSessionDigestResponse(value: unknown): SessionDigestRespons
   const tool = isCount(toolAt) ? parseToolReading(raw["tool"]) : null;
   const git = parseGit(raw["git"]);
   const background = parseBackground(raw["background"]);
-  const digest: SessionDigest = {
+  const sessionDigest: SessionDigest = {
     at: raw["at"],
     agent,
     ...(plan === null || !isCount(planAt) ? {} : { plan: { ...plan, at: planAt } }),
@@ -337,5 +344,5 @@ export function parseSessionDigestResponse(value: unknown): SessionDigestRespons
     ...(git === undefined ? {} : { git }),
     ...(background === undefined ? {} : { background }),
   };
-  return { ok: true, digest };
+  return { ok: true, sessionDigest };
 }

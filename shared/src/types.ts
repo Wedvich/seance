@@ -821,7 +821,7 @@ export const OP_TIMEOUT_MS = {
   custodian: 10_000,
   // A pane listing, at most one session-file read and one small write.
   "session-tag": 10_000,
-  // A pane listing and three git reads, run side by side, each with its own 5 s timeout (`DIGEST_GIT_TIMEOUT_MS`).
+  // A pane listing and three git reads, run side by side, each with its own 5 s timeout (`SESSION_DIGEST_GIT_TIMEOUT_MS`).
   "session-digest": 15_000,
   metrics: 15_000,
   // One indexed page of one SQLite file, at most `USAGE_LIMITS.page` rows.
@@ -2422,7 +2422,7 @@ export interface SessionDigestRequest {
 }
 
 /** The diff stat a `session-digest` read takes from git in the session's worktree (D2.3): numbers only. */
-export interface DigestGit {
+export interface SessionDigestGit {
   /** Files changed, lines added and removed from the base to `HEAD`. */
   readonly files: number;
   readonly insertions: number;
@@ -2436,7 +2436,7 @@ export interface DigestGit {
 
 /**
  * A session's digest (docs/session-view.md D1): where it is, held in the daemon's memory and read on demand. Its
- * texts are the session's own claims (`DigestClaim`), held to D3's caps; `git` is the daemon's own read and
+ * texts are the session's own claims (`SessionDigestClaim`), held to D3's caps; `git` is the daemon's own read and
  * `background` the held `Stop` note. `live`, `self.doing` and the PR are on the row already and not restated.
  */
 export interface SessionDigest {
@@ -2444,7 +2444,7 @@ export interface SessionDigest {
   readonly agent: AgentKind;
   readonly plan?: Plan & { readonly at: number };
   readonly tool?: ToolReading & { readonly at: number };
-  readonly git?: DigestGit;
+  readonly git?: SessionDigestGit;
   readonly background?: BackgroundWork;
 }
 
@@ -2466,7 +2466,7 @@ export const SESSION_DIGEST_ERROR_CODES = [
 export type SessionDigestErrorCode = (typeof SESSION_DIGEST_ERROR_CODES)[number];
 
 export type SessionDigestResponse =
-  | { readonly ok: true; readonly digest: SessionDigest }
+  | { readonly ok: true; readonly sessionDigest: SessionDigest }
   | { readonly ok: false; readonly code: SessionDigestErrorCode; readonly message: string };
 
 export type DespawnResponse =

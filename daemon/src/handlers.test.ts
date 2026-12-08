@@ -2183,7 +2183,7 @@ describe("a task's spawn and the ref it carries", () => {
 describe("the session-digest op", () => {
   const PANE = { pane: "%3" };
   const ask = (payload: unknown = PANE): Plain => request("session-digest", payload);
-  const digest = {
+  const held = {
     at: 1,
     agent: "claude",
     plan: { steps: [{ text: "secret plan step", status: "active" }], at: 1 },
@@ -2193,10 +2193,10 @@ describe("the session-digest op", () => {
     const reads: string[] = [];
     const sessionDigest = (pane: string) => {
       reads.push(pane);
-      return Promise.resolve({ ok: true as const, digest });
+      return Promise.resolve({ ok: true as const, sessionDigest: held });
     };
     const handle = createHandler({ ...ctx, sessionDigest });
-    expect((await handle(ask(), APP_ID))?.payload).toEqual({ ok: true, digest });
+    expect((await handle(ask(), APP_ID))?.payload).toEqual({ ok: true, sessionDigest: held });
     for (const from of [SCHEDULER_ID, undefined]) {
       expect((await handle(ask(), from))?.payload).toMatchObject({ ok: false, code: "refused" });
     }

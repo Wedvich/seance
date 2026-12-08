@@ -3,7 +3,7 @@ import {
   EVENT_BATCH_MAX,
   MESSAGE_TEXT_BYTES,
   messageText,
-  parseDigestClaim,
+  parseSessionDigestClaim,
   parsePlan,
   parsePlanCounts,
   parseSessionDigestRequest,
@@ -14,9 +14,9 @@ import { PLAN_STEP_BYTES, PLAN_STEPS_MAX } from "./tool-summary.ts";
 
 const bytes = (text: string): number => new TextEncoder().encode(text).length;
 
-describe("parseDigestClaim", () => {
+describe("parseSessionDigestClaim", () => {
   test("keeps a plan and a tool, each scrubbed to one line within its cap", () => {
-    const claim = parseDigestClaim({
+    const claim = parseSessionDigestClaim({
       plan: {
         steps: [
           { text: "Write\nthe‮tests", status: "active" },
@@ -37,16 +37,16 @@ describe("parseDigestClaim", () => {
   });
 
   test("drops each part alone, and is undefined when nothing is left", () => {
-    expect(parseDigestClaim({ plan: 3, tool: { name: "Bash", class: "shell", status: "ok" } })).toEqual({
+    expect(parseSessionDigestClaim({ plan: 3, tool: { name: "Bash", class: "shell", status: "ok" } })).toEqual({
       tool: { name: "Bash", class: "shell", status: "ok" },
     });
-    expect(parseDigestClaim({ tool: { name: "Bash", class: "nope", status: "ok" } })).toBeUndefined();
-    expect(parseDigestClaim({ tool: { name: " \u0000 ", class: "shell", status: "ok" } })).toBeUndefined();
-    expect(parseDigestClaim("x")).toBeUndefined();
+    expect(parseSessionDigestClaim({ tool: { name: "Bash", class: "nope", status: "ok" } })).toBeUndefined();
+    expect(parseSessionDigestClaim({ tool: { name: " \u0000 ", class: "shell", status: "ok" } })).toBeUndefined();
+    expect(parseSessionDigestClaim("x")).toBeUndefined();
   });
 
   test("an empty plan is a plan: every step was deleted", () => {
-    expect(parseDigestClaim({ plan: { steps: [] } })).toEqual({ plan: { steps: [] } });
+    expect(parseSessionDigestClaim({ plan: { steps: [] } })).toEqual({ plan: { steps: [] } });
   });
 });
 
@@ -68,6 +68,17 @@ describe("parsePlan", () => {
     expect(plan?.more).toBe(2 + 6);
     expect(plan?.steps[0]).toEqual({ text: "done 6", status: "done" });
     expect(plan?.steps.at(-1)).toEqual({ text: "todo 19", status: "pending" });
+    expect(plan?.moreOpen).toBeUndefined();
+  });
+
+  test("open steps cut from the end are counted in `moreOpen`, never as done", () => {
+    const steps = Array.from({ length: 30 }, (_, i) => ({ text: `todo ${i}`, status: "pending" }));
+    const plan = parsePlan({ steps, more: 1, moreOpen: 2 });
+    expect(plan?.steps).toHaveLength(PLAN_STEPS_MAX);
+    expect(plan?.steps.at(-1)).toEqual({ text: "todo 23", status: "pending" });
+    expect(plan?.more).toBe(1);
+    expect(plan?.moreOpen).toBe(2 + 6);
+    expect(parsePlan({ steps: [], moreOpen: -1 })).toEqual({ steps: [] });
   });
 
   test("a step with an unknown status or no text is dropped alone", () => {
@@ -150,7 +161,7 @@ describe("parseSessionDigestResponse", () => {
   test("re-holds every part, dropping a malformed one alone", () => {
     const parsed = parseSessionDigestResponse({
       ok: true,
-      digest: {
+      sessionDigest: {
         at: 5,
         agent: "claude",
         plan: { steps: [{ text: "a\nb", status: "active" }], at: 3 },
@@ -161,7 +172,7 @@ describe("parseSessionDigestResponse", () => {
     });
     expect(parsed).toEqual({
       ok: true,
-      digest: {
+      sessionDigest: {
         at: 5,
         agent: "claude",
         plan: { steps: [{ text: "a b", status: "active" }], at: 3 },
@@ -170,8 +181,11 @@ describe("parseSessionDigestResponse", () => {
         background: { shell: 2 },
       },
     });
-    const partial = parseSessionDigestResponse({ ok: true, digest: { at: 1, agent: "codex", git: { files: -1 } } });
-    expect(partial).toEqual({ ok: true, digest: { at: 1, agent: "codex" } });
+    const partial = parseSessionDigestResponse({
+      ok: true,
+      sessionDigest: { at: 1, agent: "codex", git: { files: -1 } },
+    });
+    expect(partial).toEqual({ ok: true, sessionDigest: { at: 1, agent: "codex" } });
   });
 
   test("a code it does not know, or a digest with no agent, reads as a failure", () => {
@@ -181,6 +195,6 @@ describe("parseSessionDigestResponse", () => {
       message: "gone",
     });
     expect(parseSessionDigestResponse({ ok: false, code: "what", message: "x" })).toBeNull();
-    expect(parseSessionDigestResponse({ ok: true, digest: { at: 1 } })).toBeNull();
+    expect(parseSessionDigestResponse({ ok: true, sessionDigest: { at: 1 } })).toBeNull();
   });
 });
