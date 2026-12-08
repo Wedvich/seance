@@ -86,9 +86,9 @@ Who performs the unseal depends on the systemd version:
   so that no session needs that path.
 
   A consequence worth expecting: **nothing outside the unit can resolve the key**, so
-  `seance doctor`, `seanced run` and `seance mcp` in a shell all see no PSK. Doctor
+  `seance doctor`, `seance run` and `seance mcp` in a shell all see no PSK. Doctor
   reads the system unit to tell that arrangement from a genuinely keyless machine, and
-  reports the key as delivered rather than missing; `seanced run` is simply not
+  reports the key as delivered rather than missing; `seance run` is simply not
   runnable by hand there, and `seance mcp` asks the running daemon instead (below).
   The daemon's log carries the fingerprint, which is the only place it can come from
   here; `seance status` reports the unit's health.

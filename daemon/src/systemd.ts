@@ -358,7 +358,7 @@ export function noSystemdMessage(wsl: boolean): string {
   return wsl
     ? "systemd is not running in this distro — add [boot] systemd=true to /etc/wsl.conf, " +
         "run `wsl.exe --shutdown` from Windows (kills every session on the machine), then re-run `seance install`"
-    : "this system is not running systemd — run seanced under your own supervisor";
+    : "this system is not running systemd — run `seance run` under your own supervisor";
 }
 
 /** sd_booted(3)'s check: /run/systemd/system exists iff systemd is PID 1. */

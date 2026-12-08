@@ -19,6 +19,7 @@ export const COMMANDS = [
   "uninstall",
   "link",
   "unlink",
+  "run",
   "restart",
   "update",
   "doctor",
@@ -144,6 +145,10 @@ export const COMMAND_SPECS: Readonly<Record<CommandName, CommandSpec>> = {
     arg: "dir",
   },
   unlink: { summary: "remove the PATH symlink (only ones pointing at this checkout)" },
+  run: {
+    summary: "run the daemon (seanced) in the foreground; refused while one already runs on this state dir",
+    details: ["the service starts it for you; run it by hand only where launchd/systemd does not supervise it"],
+  },
   restart: { summary: "restart the service (after git pull)" },
   update: {
     summary: "what a fleet update announce does, by hand: fast-forward the daemon's own checkout, bun install, restart",
@@ -489,7 +494,7 @@ export const USAGE = `${CLI_NAME} — séance's CLI (the daemon it runs is seanc
 
 usage: ${CLI_NAME} [command]
 
-  ${"(none)".padEnd(NAME_WIDTH - 3)} run the daemon (seanced) in the foreground (launchd/systemd supervises)
+  ${"(none)".padEnd(NAME_WIDTH - 3)} this help; under launchd/systemd it runs the daemon, as \`run\` does
 ${COMMANDS.map(commandHelp).join("\n")}
 `;
 
