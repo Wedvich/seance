@@ -24,6 +24,7 @@ const processView = (state: ProcessView["state"], extra: Partial<ProcessView> = 
   remote: null,
   kind: null,
   session: null,
+  plan: null,
   ...extra,
 });
 
@@ -61,6 +62,16 @@ describe("appSessionView", () => {
     ]);
     expect(joined[2]?.tags?.["agent.kind"]?.value).toBe("claude");
     expect(appSessionView(undefined, [pane("%1")])).toEqual([pane("%1")]);
+  });
+
+  test("joins the plan as its two counts alone, and no plan where none was reported", () => {
+    const t = table();
+    t.views.set("%1", processView("busy", { plan: [2, 5] }));
+    t.views.set("%2", processView(null, { plan: [0, 1] }));
+    t.views.set("%3", processView("busy"));
+    const joined = appSessionView(t.source, [pane("%1"), pane("%2"), pane("%3")]);
+    expect(joined.map((entry) => entry.plan)).toEqual([[2, 5], [0, 1], undefined]);
+    expect(joined[1]).toEqual({ ...pane("%2"), plan: [0, 1] });
   });
 
   test("names each entry's account: its folder's exclave's login, a Codex session's the machine's Codex login", () => {
@@ -160,6 +171,12 @@ describe("the session generation", () => {
     await step([pane("%1")], () => t.tags.set("%1", { "owner.label": { value: "a", at: 1, scope: "conversation" } }));
     await step([pane("%1")], () => t.tags.set("%1", { "owner.label": { value: "b", at: 1, scope: "conversation" } }));
     await step([pane("%1")], () => t.tags.set("%1", { "owner.label": { value: "b", at: 5, scope: "conversation" } }));
+    await step([pane("%1")], () =>
+      t.views.set("%1", processView("needs-input", { reason: "question", since: 4_000, plan: [0, 2] })),
+    );
+    await step([pane("%1")], () =>
+      t.views.set("%1", processView("needs-input", { reason: "question", since: 4_000, plan: [1, 2] })),
+    );
     await step([pane("%1"), pane("%2")], () => {});
     await step([pane("%1", { taskId: "t-1" }), pane("%2")], () => {});
     await step([pane("%2")], () => {});

@@ -122,6 +122,12 @@ adapter's `task.ref`, never logged and never used to bind, route or move anythin
 - `tool`: only beside `permission` and only as `isToolName` passes it, display-only like `agent.remote`
   (written onto `Task.inputTool`, never used to bind, route, move, settle or alert, and kept out of
   `get_queue`).
+- `sessionDigest` (the session digest's plan and last tool, a whole snapshot replacing the held one, DESIGN.md
+  "The session digest"): kept only for a peer-pid
+  bind to the innermost `claude` (dropped on a fallback bind or for a nested `claude`), parsed by
+  `parseSessionDigestClaim` under its caps, held in the process entry and read only by an app's `sessions` (two counts,
+  `SessionEntry.plan`) and the owner's `session-digest` op (relay leg, `from: "app"`, never local, broker or MCP).
+  Display-only: it binds, routes, moves, settles and alerts nothing, and its text never reaches a log.
 - A `stop` note, sent alone by the settings `Stop`/`StopFailure` hooks (`seance session-event --hook`,
   DESIGN.md "Settings hooks"): counts by `BACKGROUND_KINDS` and a `STOP_ERRORS` value only, never a
   command, description or prompt; held in memory for the pane's own pid and task (an untasked pane's too,

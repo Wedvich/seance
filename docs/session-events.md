@@ -1,6 +1,7 @@
 # Session events — an agent-neutral model
 
-**Status: draft 2026-12-02, nothing built.** This spec covers one event model for what a session does, and the two
+**Status: draft 2026-12-02; E1 and E2 built 2026-12-07 (Claude level 1, DESIGN.md "Session events", "The session
+digest"); E3 to E5 not built.** This spec covers one event model for what a session does, and the two
 adapters that feed it: Claude Code's session-events mod, and Codex's app-server notifications. Its first reader is
 docs/session-view.md: the progress digest (v1) and the full on-demand session view. The owner asked for the model
 before the view on 2026-12-02. This file is the working record until the code
@@ -66,7 +67,7 @@ a gap. `at` is the daemon's clock at ingest. The kinds:
 | `idle` `asks`           | the mod classifies `turn.complete`'s answer on Haiku (DESIGN.md, "A turn that ends asking")                                      | none yet: a classifier would run in the daemon (docs/codex.md)                                                                                             |
 | `turn-start`            | `turn.start` (`turnId`), main loop only                                                                                          | `turn/started`                                                                                                                                             |
 | `turn-end`              | `turn.complete`. `status` is `completed`. `interrupted`/`failed` are read from `StopFailure`'s note where present                | `turn/completed`, with its own status                                                                                                                      |
-| `plan`                  | `tool.call` of `TaskCreate`/`TaskUpdate`/`TaskList` (`TodoWrite` on older models), main loop                                     | `turn/plan/updated` (`plan: [{step, status}]`, `inProgress` becomes `active`)                                                                              |
+| `plan`                  | `tool.call` of `TaskCreate`/`TaskUpdate`/`TaskList` from any loop; `TodoWrite` (older models) from the main loop alone (built)   | `turn/plan/updated` (`plan: [{step, status}]`, `inProgress` becomes `active`)                                                                              |
 | `tool`                  | `tool.call`: `running` before `next`, settled after it. Classed by name                                                          | `item/started` and `item/completed` of `commandExecution`, `fileChange`, `mcpToolCall`, `dynamicToolCall`, `webSearch`, `collabAgentToolCall`, `imageView` |
 | `message` `user`        | `turn.start`'s prompt text (the turn's typed prompt; empty on a continuation)                                                    | `item/completed` with a `userMessage` item                                                                                                                 |
 | `message` `assistant`   | `turn.complete`'s `text` (the turn's answer, `final`). Interim text from `turn.step`'s streamed chunks is **unverified** (below) | `item/agentMessage/delta` (`delta`), then `item/completed` with an `agentMessage` item (`final`)                                                           |
@@ -80,6 +81,12 @@ a gap. `at` is the daemon's clock at ingest. The kinds:
   event table. Whether a plain mod may observe `turn.step` is **unverified**: it is listed beside `process.spawn`
   in a separate engine set (`Ols`), which may mean it is privileged. The Claude plan tools are off by default in
   interactive sessions on current models (docs/session-view.md, "What `claude` exposes").
+- _The E2 spike, 2026-12-07 (Claude Code 2.1.337's tool types)._ `TaskCreate`'s result is `{ task: { id, subject } }`;
+  `TaskUpdate`'s is `{ success, taskId, updatedFields, statusChange? }`, its input carrying `status` (`deleted`
+  removes the task) and `subject`; `TaskList`'s is `{ tasks: [{ id, subject, status, … }] }`, the whole list;
+  `TodoWrite`'s is `{ oldTodos, newTodos: [{ content, status }] }`. The Task tools share one list across the main
+  loop and its subagents, so the mod tracks them from any loop; a subagent's `TodoWrite` list is its own, so only
+  the main loop's counts. `turnId` stays out of level 1: no digest needs it, and E4 takes it with level 2.
 - _Codex 0.172.0._ Every Codex row was read from `codex app-server generate-json-schema`: the `ThreadItem`
   variants and the notification names.
 
@@ -95,7 +102,7 @@ drops level 2 otherwise. This is bound by construction, as the states are today.
 
 **Claude, levels 0 and 1.** These use today's path: `bun …/main.ts session-event`, one Bun start per send (11 ms
 on macOS, DESIGN.md "Session events"). Level 1 is coalesced in the mod. It keeps one in flight and a trailing
-slot, sends at most one frame per 10 s (`DIGEST_MIN_INTERVAL_MS`), and rides along on a state report that is due
+slot, sends at most one frame per 10 s (`SESSION_DIGEST_MIN_INTERVAL_MS`), and rides along on a state report that is due
 anyway. Even a busy session adds at most six Bun starts a minute.
 
 **Claude, level 2** needs two things: the mod has to learn that a view is open, and it needs a cheaper way to
@@ -133,16 +140,16 @@ a log" rule:
 
 ## SE5. Wire
 
-- **`session-event` frame**: gains `digest: { plan?, tool? }` (level 1) and `events: Event[]` (level 2). Either
+- **`session-event` frame**: gains `sessionDigest: { plan?, tool? }` (level 1, a whole snapshot each time) and `events: Event[]` (level 2). Either
   may come alone. The `seance session-event` CLI path carries both (unlike `self`, which docs/doing.md reserves for
   MCP). Both are **bound by peer pid only**, as docs/doing.md's `self` is. On a platform that names no peer, or for a null
   pid, they are dropped while a `state` beside them keeps its fallback. They are kept against the innermost
-  `claude` on the peer's chain (`claudeProcessOf`) and parsed into fresh values (`parseDigestClaim`,
+  `claude` on the peer's chain (`claudeProcessOf`) and parsed into fresh values (`parseSessionDigestClaim`,
   `parseSessionEvents`). A daemon that predates them ignores the unknown fields.
 - **New frame kind `session-feed`**: the child's bind. It is bound by peer pid, refused `unbound` like `inbox`,
   and its only act is to receive `viewers` counts. One per pane, closed when the pane's task or process changes.
 - **`CAPABILITIES.sessionDigest`** (level 1, read through docs/session-view.md's `session-digest` op) and
-  **`CAPABILITIES.sessionView`** (level 2 and the view stream). The mod needs no gate. It sends `digest` freely
+  **`CAPABILITIES.sessionView`** (level 2 and the view stream). The mod needs no gate. It sends `sessionDigest` freely
   (an older daemon ignores it), and sends `events` only after a daemon told it `viewers > 0`, which only a daemon
   with `sessionView` does.
 
@@ -150,7 +157,7 @@ a log" rule:
 
 Recorded in DESIGN.md, Threat model, and `.claude/rules/local-socket.md` in the same change.
 
-- **New claims (`digest`, `events`) and a new frame kind (`session-feed`) on the local socket.** All are
+- **New claims (`sessionDigest`, `events`) and a new frame kind (`session-feed`) on the local socket.** All are
   display-only: they bind, route, move, settle and alert nothing. No scheduler, custodian, drain or alert reads
   them. A same-uid process can forge a pane's events, as it can the pane's state today. It deceives only a
   viewer, who sees them labelled as the session's own report.
@@ -171,9 +178,9 @@ Recorded in DESIGN.md, Threat model, and `.claude/rules/local-socket.md` in the 
 
 ## Build plan
 
-- **E1. Shared.** The event types, `parseSessionEvents`, `parseDigestClaim`, the caps and the classes. No wire
+- **E1. Shared** (built 2026-12-07). The event types, `parseSessionEvents`, `parseSessionDigestClaim`, the caps and the classes. No wire
   yet.
-- **E2. Claude level 1** (`CAPABILITIES.sessionDigest`, with docs/session-view.md V1). Start with a spike: the
+- **E2. Claude level 1** (built 2026-12-07; `CAPABILITIES.sessionDigest`, with docs/session-view.md V1). Start with a spike: the
   `TaskCreate`/`TaskList` result shapes. Then the mod's plan tracker, the tool summary and the 10 s coalescing, and
   the daemon's ingest and retention.
 - **E3. Codex level 1.** `turn/plan/updated` and the tool items in `codex/events.ts`.
@@ -184,8 +191,9 @@ Recorded in DESIGN.md, Threat model, and `.claude/rules/local-socket.md` in the 
 ## Open questions
 
 1. **Claude's plan tools on tasked spawns** (`CLAUDE_CODE_ENABLE_TODO_TOOLS=1` in the spawn's environment)?
-   Without it, the `plan` kind is empty for nearly every Claude session. _Recommendation: yes, tasked spawns only,
-   measured a week later (docs/session-view.md, open question 1)._
+   Without it, the `plan` kind is empty for nearly every Claude session. _Decided 2026-12-07 by the owner:_ on for every Claude
+   session through Claude settings `env`, set outside Séance; Séance sets nothing, and README's setup says the
+   digest shows no plan without it (docs/session-view.md, open question 1)._
 2. **Claude interim text, if `turn.step` is closed to mods**: accept "answer at turn end", or ask upstream for a
    mod-visible message event? _Recommendation: accept, and ask. Do not tail the transcript._
 3. **Reasoning in the model?** Codex streams reasoning summaries, but Claude's thinking is not in any event a mod

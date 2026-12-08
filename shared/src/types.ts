@@ -1,6 +1,7 @@
-import type { SessionTag } from "./tags.ts";
+import type { AgentKind, SessionTag } from "./tags.ts";
 import type { AutonomyLevel } from "./autonomy.ts";
 import type { MessageKind } from "./messages.ts";
+import type { Plan, ToolReading } from "./session-events.ts";
 
 export const PROTOCOL_VERSION = 1;
 
@@ -747,6 +748,7 @@ export type OpName =
   | "availability"
   | "custodian"
   | "session-tag"
+  | "session-digest"
   | "rescan"
   | "metrics"
   | "usage"
@@ -819,6 +821,8 @@ export const OP_TIMEOUT_MS = {
   custodian: 10_000,
   // A pane listing, at most one session-file read and one small write.
   "session-tag": 10_000,
+  // A pane listing and three git reads, run side by side, each with its own 5 s timeout (`SESSION_DIGEST_GIT_TIMEOUT_MS`).
+  "session-digest": 15_000,
   metrics: 15_000,
   // One indexed page of one SQLite file, at most `USAGE_LIMITS.page` rows.
   usage: 15_000,
@@ -1082,6 +1086,13 @@ export interface SessionEntry {
    * `CAPABILITIES.sessionLive`.
    */
   readonly live?: SessionLive;
+  /**
+   * The session's plan as counts only, `[done, total]` (docs/session-view.md D1): no step text ever rides on
+   * `sessions`. Sent only to an app, never on a scheduler-sealed `sessions` and never in MCP `get_sessions`; a change in
+   * either count bumps `MachineStatus.sg`. Absent while the session reported no plan, and from daemons without
+   * `CAPABILITIES.sessionDigest`.
+   */
+  readonly plan?: readonly [number, number];
   /**
    * The account the session runs under (docs/session-view.md D6): a Codex session's the machine's Codex login's
    * (`AgentLogin.accountId`), a Claude session's the login of the exclave its path lies in (`ExclaveInfo.accountId`, by
@@ -1368,6 +1379,10 @@ export interface MachineInfo {
  * (`REPEAT_LIMITS.liveSeries`) and takes `AmendRequest.repeat` (DESIGN.md, Scheduler, "Repeating tasks"). Leader half
  * only: a run is an ordinary task to every daemon. A client writes `repeat`, at create or by amend, only to a verified
  * leader advertising it: an older leader holds the record unreadable and refuses the amend key.
+ * `sessionDigest`: as a daemon, keeps each bound process's session digest (docs/session-view.md D1), answers
+ * `session-digest` and sends `SessionEntry.plan` on an app's `sessions`. Advertised unconditionally, as `sessionLive`:
+ * the conversation table it reads always runs. An older daemon ignores the unknown op, which an app sees only as a
+ * timeout, so a client sends it, and reads `plan`, only for a machine advertising it.
  * `sessionAccount`: as a daemon, sends `SessionEntry.accountId` on an app's `sessions` (docs/session-view.md D6).
  * Advertised unconditionally: the exclave scan always runs. The PWA names an untasked session's account only on a
  * machine advertising it, and reads an entry's `accountId` from no other.
@@ -1414,6 +1429,7 @@ export const CAPABILITIES = {
   codexAttachments: "codexAttachments",
   usage: "usage",
   repeat: "repeat",
+  sessionDigest: "sessionDigest",
   sessionAccount: "sessionAccount",
 } as const;
 
@@ -2408,6 +2424,63 @@ export type SessionTagErrorCode = (typeof SESSION_TAG_ERROR_CODES)[number];
 export type SessionTagResponse =
   | { readonly ok: true; readonly value: string }
   | { readonly ok: false; readonly code: SessionTagErrorCode; readonly message: string };
+
+/**
+ * `session-digest`, app → daemon, sealed `from: "app"` on the relay leg only (docs/session-view.md D1): the session
+ * digest of the pane's newest live process, read when a row's details open. A read, not an act; refused from the
+ * scheduler, absent from the local op socket and MCP.
+ */
+export interface SessionDigestRequest {
+  readonly pane: string;
+}
+
+/** The diff stat a `session-digest` read takes from git in the session's worktree (D2.3): numbers only. */
+export interface SessionDigestGit {
+  /** Files changed, lines added and removed from the base to `HEAD`. */
+  readonly files: number;
+  readonly insertions: number;
+  readonly deletions: number;
+  /** Commits on `HEAD` the base lacks. */
+  readonly ahead: number;
+  /** Files changed against `HEAD`, uncommitted. */
+  readonly dirty: number;
+  readonly at: number;
+}
+
+/**
+ * A session's digest (docs/session-view.md D1): where it is, held in the daemon's memory and read on demand. Its
+ * texts are the session's own claims (`SessionDigestClaim`), held to D3's caps; `git` is the daemon's own read and
+ * `background` the held `Stop` note. `live`, `self.doing` and the PR are on the row already and not restated.
+ */
+export interface SessionDigest {
+  readonly at: number;
+  readonly agent: AgentKind;
+  readonly plan?: Plan & { readonly at: number };
+  readonly tool?: ToolReading & { readonly at: number };
+  readonly git?: SessionDigestGit;
+  readonly background?: BackgroundWork;
+}
+
+/** The reply's cap; past it, done steps are cut first and counted in `plan.more`. */
+export const SESSION_DIGEST_MAX_BYTES = 8192;
+
+/**
+ * `not_found`: no live pane with that id on this machine. `refused`: not sealed by an app on the relay leg.
+ * `unsupported`: this daemon keeps no digests.
+ */
+export const SESSION_DIGEST_ERROR_CODES = [
+  "invalid_request",
+  "refused",
+  "unsupported",
+  "not_found",
+  ...TRANSPORT_ERROR_CODES,
+] as const;
+
+export type SessionDigestErrorCode = (typeof SESSION_DIGEST_ERROR_CODES)[number];
+
+export type SessionDigestResponse =
+  | { readonly ok: true; readonly sessionDigest: SessionDigest }
+  | { readonly ok: false; readonly code: SessionDigestErrorCode; readonly message: string };
 
 export type DespawnResponse =
   | {

@@ -9,6 +9,7 @@ import type {
   MetricsRequest,
   MetricsSeries,
   PassCloseResponse,
+  SessionDigestResponse,
   AvailabilityResponse,
   CustodianRequest,
   CustodianResponse,
@@ -48,6 +49,7 @@ import {
   parseAvailabilityRequest,
   parseCustodianRequest,
   parsePushBranchRequest,
+  parseSessionDigestRequest,
   parseSessionTagRequest,
   parseUsageRequest,
   quote,
@@ -142,6 +144,11 @@ export interface HandlerContext {
    * `unsupported`. Throws when the pane listing or `conversations.json` cannot be written.
    */
   readonly sessionTag?: Conversations["label"];
+  /**
+   * The owner's read of one pane's session digest (`SessionDigests.read`), for the `session-digest` op; absent,
+   * answered `unsupported`. Session text: an app alone gets it.
+   */
+  readonly sessionDigest?: (pane: string) => Promise<SessionDigestResponse>;
   /** Closed-to-new-work state (docs/drain.md); absent, `availability` answers `unsupported` and no spawn is gated. */
   readonly availability?: MachineAvailability;
   /**
@@ -993,6 +1000,34 @@ async function handleSessionTag(
 }
 
 /**
+ * `session-digest`: one pane's session digest for the owner (docs/session-view.md V1). A read, not an act, that hands
+ * session text out, so only an app on the relay leg gets it, never the scheduler, the local socket or MCP. Audited by
+ * the request line alone (`auditRequest`): nothing about the pane or the reply goes on it.
+ */
+async function handleSessionDigest(
+  ctx: HandlerContext,
+  payload: unknown,
+  from: string | undefined,
+  origin: SpawnOrigin,
+): Promise<SessionDigestResponse> {
+  if (origin !== "relay" || from !== APP_ID) {
+    return { ok: false, code: "refused", message: "only an app may read a session's digest" };
+  }
+  const request = parseSessionDigestRequest(payload);
+  if (request === null) return { ok: false, code: "invalid_request", message: "malformed session-digest request" };
+  if (ctx.sessionDigest === undefined) {
+    return { ok: false, code: "unsupported", message: "this daemon keeps no session digests" };
+  }
+  try {
+    return await ctx.sessionDigest(request.pane);
+  } catch (err) {
+    // Its class alone: a message could carry a pane's or tmux's text, and text never reaches a log.
+    log.error(`session-digest: could not read (${err instanceof Error ? err.name : typeof err})`);
+    return { ok: false, code: "internal_error", message: "could not read the session's digest" };
+  }
+}
+
+/**
  * One decimal: the units are whole percent, MiB and KiB/s, and a rollup's
  * average otherwise serializes to seventeen digits — a third of the reply.
  */
@@ -1245,6 +1280,8 @@ export function createHandler(
           return { payload: await handleCustodian(ctx, custodianTrail, plain.payload, from, origin) };
         case "session-tag":
           return { payload: await handleSessionTag(ctx, sessionTagTrail, plain.payload, from, origin) };
+        case "session-digest":
+          return { payload: await handleSessionDigest(ctx, plain.payload, from, origin) };
         case "metrics":
           return { payload: handleMetrics(ctx, plain.payload) };
         case "usage":

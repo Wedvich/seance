@@ -56,6 +56,7 @@ import { codexHome } from "./codex/home.ts";
 import { createTraitProbes, hasProbe, type TraitProbesDeps } from "./trait-probes.ts";
 import { createLateDrainAsk } from "./drain-ask.ts";
 import { createDrainEmptyWatch, watchedSessions } from "./drain-empty.ts";
+import { createSessionDigests } from "./session-digest.ts";
 import { appSessionView, createSessionGeneration, sessionAccountOf } from "./session-view.ts";
 import { createLeadFallback } from "./lead-fallback.ts";
 import {
@@ -65,6 +66,7 @@ import {
   subscriptionsSettled,
   watchesSettled,
   type CustodianHost,
+  type SessionDigestSource,
 } from "./run-capabilities.ts";
 import { startStatusLoop } from "./run-collectors.ts";
 import { repoSetsEqual, scanRepos } from "./scan.ts";
@@ -475,6 +477,8 @@ export async function startDaemon(opts: RunOpts = {}): Promise<DaemonHandle> {
         CAPABILITIES.codexAttachments,
         // As `sessionTag`: `live` and `sg` read the same table, which always runs.
         CAPABILITIES.sessionLive,
+        // As `sessionLive`: the digest and `SessionEntry.plan` read the same table; before it starts, `not_found`.
+        CAPABILITIES.sessionDigest,
         // Unconditional: every app `sessions` reply joins `accountId` from the scan this daemon always holds.
         CAPABILITIES.sessionAccount,
         ...(usageStore === null ? [] : [CAPABILITIES.usage]),
@@ -609,6 +613,8 @@ export async function startDaemon(opts: RunOpts = {}): Promise<DaemonHandle> {
       readonly label: NonNullable<HandlerContext["sessionTag"]>;
     };
   } = {};
+  // And the session digest's held parts, from the same table and the session events' held `Stop` notes.
+  const sessionDigestSource: { current?: SessionDigestSource } = {};
   // Read late for the same reason: a close can land before the session events start, and `start()` covers it.
   // A `now` landing before the wiring is replayed there, since `start()` asks without it.
   const drainAsk = createLateDrainAsk();
@@ -754,6 +760,17 @@ export async function startDaemon(opts: RunOpts = {}): Promise<DaemonHandle> {
     metrics: (request) => metrics.query(request),
     ...(usageStore === null ? {} : { usage: (request: UsageRequest) => usageStore.page(request.after) }),
     tasks: endedTasks,
+    sessionDigest: createSessionDigests({
+      sessions: () => handlerCtx.backend.sessions(state.repos),
+      repos: () => state.repos,
+      sessionDigest: (pane) => sessionDigestSource.current?.sessionDigest(pane) ?? null,
+      sweep: () => sessionDigestSource.current?.sweep() ?? Promise.resolve(),
+      background: (pane, taskId) => sessionDigestSource.current?.background(pane, taskId),
+      stackedOn: (taskId) => {
+        const site = endedTasks.continuation(taskId);
+        return "refused" in site ? undefined : site.stackedOn;
+      },
+    }).read,
     attachments: taskAttachments({
       relayUrl: config.relayUrl,
       bearerToken: config.bearerToken,
@@ -1018,6 +1035,7 @@ export async function startDaemon(opts: RunOpts = {}): Promise<DaemonHandle> {
   routedMessages.current = capabilities.messages;
   routedWatches.current = capabilities.watches;
   sessionTags.current = capabilities.conversations;
+  sessionDigestSource.current = capabilities.sessionDigest;
   if (capabilities.custodianPoke !== undefined) custodianSeat.poke = capabilities.custodianPoke;
   if (capabilities.custodianHost !== undefined) custodianSeat.host = capabilities.custodianHost;
   custodianSeat.status = capabilities.custodianStatus;

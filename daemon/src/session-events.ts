@@ -3,7 +3,10 @@ import {
   isNeedsInputReason,
   isToolName,
   isRecord,
+  parseSessionDigestClaim,
   parseIdleNote,
+  type BackgroundWork,
+  type SessionDigestClaim,
   type IdleNote,
   isRemoteSessionId,
   isSessionState,
@@ -124,6 +127,12 @@ export interface SessionEventFrame {
    * there; its counts also make the custodian's `close` leave the pane (`awaitsWake`), and nothing else.
    */
   readonly stop?: IdleNote;
+  /**
+   * The session digest (docs/session-events.md, level 1): the mod's plan and last tool, through `parseSessionDigestClaim`.
+   * Display-only, may ride alone, kept only against a `claude` bound by peer pid (never a fallback's, never a nested
+   * one's) and read only by the owner's `session-digest` op and `SessionEntry.plan`'s counts.
+   */
+  readonly sessionDigest?: SessionDigestClaim;
 }
 
 /** Routed on `kind` ahead of the `Plain` check, as broker frames are. */
@@ -173,6 +182,7 @@ export function parseSessionEventFrame(raw: unknown): SessionEventFrame | null {
   const { state, prUrl, remoteSession, rateLimits, pane, handoff, pass, record, turnEnded, asks, reason, tool, stop } =
     raw;
   const agent = parseAgentClaim(raw["agent"]);
+  const sessionDigest = parseSessionDigestClaim(raw["sessionDigest"]);
   if (pane !== undefined && (typeof pane !== "string" || pane.length > MAX_FIELD)) return null;
   if (stop !== undefined) {
     // Alone, as a hand-off is: a note is never a state, so no ingest path can read one as a turn's end.
@@ -211,7 +221,8 @@ export function parseSessionEventFrame(raw: unknown): SessionEventFrame | null {
   if (prUrl !== undefined && typeof prUrl !== "string") return null;
   if (remoteSession !== undefined && typeof remoteSession !== "string") return null;
   if (turnEnded !== undefined && (turnEnded !== true || state !== "idle")) return null;
-  if (state === undefined && rateLimits === undefined && agent === undefined) return null;
+  if (state === undefined && rateLimits === undefined && agent === undefined && sessionDigest === undefined)
+    return null;
   return {
     v: SESSION_EVENT_VERSION,
     kind: SESSION_EVENT_KIND,
@@ -224,6 +235,7 @@ export function parseSessionEventFrame(raw: unknown): SessionEventFrame | null {
     ...(turnEnded === true && asks === true ? { asks } : {}),
     ...(state === "needs-input" && isNeedsInputReason(reason) ? { reason } : {}),
     ...(state === "needs-input" && reason === "permission" && isToolName(tool) ? { tool } : {}),
+    ...(sessionDigest === undefined ? {} : { sessionDigest }),
   };
 }
 
@@ -1115,6 +1127,8 @@ export interface SessionEvents {
    * caller's own read of the pane), a note held for another task is another session's, and reads none.
    */
   readonly awaitsWake: (pane: string, taskId?: string | null) => boolean;
+  /** What the pane's last turn end left running, by its held `Stop` note's counts; for the session digest, display only. */
+  readonly background: (pane: string, taskId: string | null) => BackgroundWork | undefined;
   /**
    * A Codex session's state, read from its own server's notifications (`codex/sessions.ts`; DESIGN.md, Daemon, "Codex
    * session events"). Bound by construction: `pane` is the snapshot this daemon's launch (or its reconnect) took and
@@ -1381,11 +1395,23 @@ export function createSessionEvents(deps: SessionEventDeps): SessionEvents {
   };
 
   /** Retention, never awaited by the reply: against the peer's `claude`, or the pane's own process through the fallback. */
-  const retainClaims = (pane: BoundPane, below: readonly number[] | null, frame: SessionEventFrame): void => {
+  const retainClaims = (
+    pane: BoundPane,
+    below: readonly number[] | null,
+    frame: SessionEventFrame,
+    nested = false,
+  ): void => {
     const table = deps.conversations;
     // A `done` report is a task act, not a state: only its claims are retained.
     const state = frame.state === "done" ? undefined : frame.state;
-    if (table === undefined || stopped || (state === undefined && frame.agent === undefined)) return;
+    // Bound by peer pid only, and only the pane's own session's: a nested `claude -p`'s plan is not the pane's.
+    const sessionDigest = below === null || nested ? undefined : frame.sessionDigest;
+    if (
+      table === undefined ||
+      stopped ||
+      (state === undefined && frame.agent === undefined && sessionDigest === undefined)
+    )
+      return;
     const remote = frame.agent?.remote ?? (isRemoteSessionId(frame.remoteSession) ? frame.remoteSession : undefined);
     const agent: AgentClaim | undefined =
       frame.agent === undefined && remote === undefined
@@ -1399,6 +1425,7 @@ export function createSessionEvents(deps: SessionEventDeps): SessionEvents {
         ...(frame.asks === true ? { asks: true } : {}),
         ...(frame.reason === undefined ? {} : { reason: frame.reason }),
         ...(agent === undefined ? {} : { agent }),
+        ...(sessionDigest === undefined ? {} : { sessionDigest }),
       });
     })().catch((err: unknown) => log.warn(`local socket: session identity read failed (${String(err)})`));
   };
@@ -1553,7 +1580,7 @@ export function createSessionEvents(deps: SessionEventDeps): SessionEvents {
           deps.exclaves().map((e) => e.configDir),
         ))
       ) {
-        if (frame.handoff !== true && frame.pass !== true) retainClaims(pane, bound.below, frame);
+        if (frame.handoff !== true && frame.pass !== true) retainClaims(pane, bound.below, frame, true);
         return { ok: false, code: "nested" };
       }
       const at = now();
@@ -1600,6 +1627,7 @@ export function createSessionEvents(deps: SessionEventDeps): SessionEvents {
       const work = heldNote(pane, taskId)?.background;
       return work !== undefined && Object.values(work).some((count) => count > 0);
     },
+    background: (pane, taskId) => heldNote(pane, taskId)?.background,
     stop: (): void => {
       stopped = true;
       handoffs.clear();

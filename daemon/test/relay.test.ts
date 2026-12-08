@@ -909,6 +909,7 @@ describe("daemon ↔ relay integration", () => {
         "codexContinue",
         "codexAttachments",
         "sessionLive",
+        "sessionDigest",
         "sessionAccount",
       ]);
       // A status leaves only after its tick wrote the store, so one in hand

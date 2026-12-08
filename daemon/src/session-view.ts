@@ -28,7 +28,7 @@ export function sessionAccountOf(scan: () => ExclaveScan, codex: () => AgentLogi
  * live `claude`'s state from the conversation table, as held now (the caller sweeps first, or not), and with the
  * account it runs under (`accountOf`, docs/session-view.md D6). The one join both the `sessions` reply (`handlers.ts`)
  * and the status's session generation (which sweeps first too) read, so `sg` moves when the reply's view does.
- * Never for a scheduler-sealed reply, and MCP strips `live` (WS6) and `accountId`.
+ * Never for a scheduler-sealed reply, and MCP strips `live` (WS6), `plan` and `accountId`.
  */
 export function appSessionView(
   source: Omit<SessionTagsSource, "sweep"> | undefined,
@@ -39,12 +39,15 @@ export function appSessionView(
     const tags = source === undefined || entry.id === undefined ? undefined : source.tagsFor(entry.id);
     const view = source === undefined || entry.id === undefined ? null : source.process(entry.id);
     const live = view === null ? undefined : liveOf(view);
+    // Counts only (docs/session-view.md D1): the plan's text is the owner's `session-digest` op's alone.
+    const plan = view?.plan ?? undefined;
     const accountId = accountOf?.(entry.path, tags?.["agent.kind"]?.value) ?? null;
-    if (tags === undefined && live === undefined && accountId === null) return entry;
+    if (tags === undefined && live === undefined && plan === undefined && accountId === null) return entry;
     return {
       ...entry,
       ...(tags === undefined ? {} : { tags }),
       ...(live === undefined ? {} : { live }),
+      ...(plan === undefined ? {} : { plan }),
       ...(accountId === null ? {} : { accountId }),
     };
   });

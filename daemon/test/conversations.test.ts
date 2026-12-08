@@ -8,6 +8,7 @@ import { openSubscriptions } from "../src/adapter-subscriptions.ts";
 import { createConversations, SETTLE_MS, type Conversations } from "../src/conversations.ts";
 import type { Exclave } from "../src/exclaves.ts";
 import { createHandler, type HandlerContext } from "../src/handlers.ts";
+import { createSessionDigests } from "../src/session-digest.ts";
 import { SESSION_EVENT_KIND, SESSION_EVENT_VERSION } from "../src/session-event-frame.ts";
 import { createSessionEvents, EndedTasks, listPanePids, type SessionEvents } from "../src/session-events.ts";
 import { tmuxOk } from "../src/tmux.ts";
@@ -560,5 +561,117 @@ describe("the owner's label (session-tag)", () => {
     // The idle pane's own read verifies it again, with no report.
     await restarted.table.sweep();
     expect(restarted.table.tagsFor(p)?.["owner.label"]?.value).toBe("kept across");
+  });
+});
+
+describe("the session digest", () => {
+  const plan = {
+    steps: [
+      { text: "Read the spec", status: "done" },
+      { text: "Write the parser", status: "active" },
+    ],
+  };
+  const tool = { name: "Bash", class: "shell", summary: "Run the tests", status: "running" };
+
+  /** A handler over this table, with a git that fails: the digest outside a scanned repo never runs one. */
+  function sessionDigestCtx(sessions: readonly SessionEntry[]): HandlerContext {
+    const backend: SessionBackend = {
+      spawn: () => Promise.reject(new Error("not in this suite")),
+      sessions: () => Promise.resolve(sessions),
+      doctor: () => Promise.resolve([]),
+    };
+    return {
+      backend,
+      getRepos: () => [],
+      rescan: () => Promise.resolve([]),
+      auditSink: () => {},
+      tasks: new EndedTasks(),
+      conversations: table,
+      sessionDigest: createSessionDigests({
+        sessions: () => backend.sessions([]),
+        repos: () => [],
+        sessionDigest: table.sessionDigest,
+        sweep: table.sweep,
+        background: events.background,
+        stackedOn: () => undefined,
+        git: () => Promise.reject(new Error("no git outside a repo")),
+      }).read,
+    };
+  }
+  const ask = async (
+    ctx: HandlerContext,
+    op: "sessions" | "session-digest",
+    payload: object,
+    from: string,
+  ): Promise<unknown> => {
+    const request: Plain = { id: crypto.randomUUID(), ts: Date.now(), op, payload };
+    return (await createHandler(ctx)(request, from))?.payload;
+  };
+  const planOf = async (ctx: HandlerContext, p: string, from: string): Promise<unknown> => {
+    const payload = await ask(ctx, "sessions", {}, from);
+    const sessions = isRecord(payload) ? payload["sessions"] : undefined;
+    if (!Array.isArray(sessions)) throw new Error("no sessions in the reply");
+    return sessions.filter(isRecord).find((entry) => entry["id"] === p)?.["plan"];
+  };
+
+  test("a digest-only frame is held: its counts ride an app's sessions, its text the app's session-digest alone", async () => {
+    const { pane: p, pid } = await claudePane();
+    const ctx = sessionDigestCtx([{ id: p, window: "w", repo: null, path: base }]);
+    await report(pid, claim(id(40)));
+    await report(pid, { sessionDigest: { plan, tool } });
+    await pollUntil(() => (table.sessionDigest(p)?.tool ?? null) !== null, "the digest retained");
+    expect(table.process(p)?.plan).toEqual([1, 2]);
+    expect(table.process(p)?.state).toBe("busy");
+
+    expect(await planOf(ctx, p, "app")).toEqual([1, 2]);
+    expect(await planOf(ctx, p, SCHEDULER_ID)).toBeUndefined();
+
+    const reply = await ask(ctx, "session-digest", { pane: p }, "app");
+    expect(reply).toMatchObject({ ok: true, sessionDigest: { agent: "claude", plan, tool } });
+    // Outside a scanned repo git never runs, so the reply carries no stat.
+    expect(isRecord(reply) && isRecord(reply["sessionDigest"]) && "git" in reply["sessionDigest"]).toBe(false);
+    expect(await ask(ctx, "session-digest", { pane: p }, SCHEDULER_ID)).toMatchObject({ ok: false, code: "refused" });
+    expect(await ask(ctx, "session-digest", { pane: "%999999" }, "app")).toMatchObject({
+      ok: false,
+      code: "not_found",
+    });
+
+    // Each frame's snapshot replaces the held one whole: a part left out is none, and an empty plan is none.
+    await report(pid, { sessionDigest: { plan, tool: { ...tool, status: "ok" } } });
+    await pollUntil(() => table.sessionDigest(p)?.tool?.status === "ok", "the tool replaced");
+    await report(pid, { sessionDigest: { plan: { steps: [] } } });
+    await pollUntil(() => table.sessionDigest(p)?.plan === null, "the plan cleared");
+    expect(table.process(p)?.plan).toBeNull();
+    expect(table.sessionDigest(p)?.tool).toBeNull();
+    expect(await planOf(ctx, p, "app")).toBeUndefined();
+
+    // Cut steps count by kind: 30 open steps cut to 24 are still none done of 30.
+    const open = Array.from({ length: 24 }, (_, i) => ({ text: `step ${i}`, status: "pending" }));
+    await report(pid, { sessionDigest: { plan: { steps: open, moreOpen: 6 } } });
+    await pollUntil(() => table.process(p)?.plan !== null, "the long plan retained");
+    expect(table.process(p)?.plan).toEqual([0, 30]);
+
+    // Ended, the process and its digest are gone.
+    await report(pid, { state: "ended" });
+    await pollUntil(() => table.sessionDigest(p) === null, "the digest dropped at ended");
+    expect(await ask(ctx, "session-digest", { pane: p }, "app")).toMatchObject({ ok: false, code: "not_found" });
+  });
+
+  test("a digest bound through the frame's pane is dropped, and a pane that never reported has none", async () => {
+    const fallback = boot({ hostNamesPeers: false });
+    const { pane: p } = await claudePane();
+    expect(await report(null, { ...claim(id(41)), pane: p, sessionDigest: { plan, tool } }, fallback.events)).toEqual({
+      ok: true,
+    });
+    await pollUntil(() => sessionOf(p, fallback.table) !== null, "the fallback claim");
+    expect(fallback.table.sessionDigest(p)).toMatchObject({ plan: null, tool: null });
+    expect(fallback.table.process(p)?.plan).toBeNull();
+
+    const quiet = await claudePane();
+    const ctx = sessionDigestCtx([{ id: quiet.pane, window: "q", repo: null, path: base }]);
+    expect(await ask(ctx, "session-digest", { pane: quiet.pane }, "app")).toMatchObject({
+      ok: false,
+      code: "not_found",
+    });
   });
 });

@@ -1,4 +1,13 @@
-import { writeTags, type AgentKind, type NeedsInputReason, type SessionState, type SessionTag } from "@seance/shared";
+import {
+  writeTags,
+  type AgentKind,
+  type SessionDigestClaim,
+  type NeedsInputReason,
+  type Plan,
+  type SessionState,
+  type SessionTag,
+  type ToolReading,
+} from "@seance/shared";
 import { readAgentSession, sessionFilePids, type AgentSessionRead } from "./agent-session-file.ts";
 import { claudeProcessOf, type ClaudeProcess, type SessionKey } from "./claude-process.ts";
 import type { ConversationStore } from "./adapter-subscriptions.ts";
@@ -24,6 +33,9 @@ type TrackedState = Exclude<SessionState, "done">;
  *   Retained for any pane whose peer resolves to a `claude` process, tasked or not, `ours` or not (§3.3); a peer with no
  *   `claude` on its chain retains nothing. Retention, not an act: nothing here runs anything a frame shaped, and no
  *   reply to the frame depends on it.
+ *   Beside them, the session digest's latest reading of each kind (docs/session-events.md, level 1): the plan and the
+ *   last tool, display text held only here, kept only for a report bound by peer pid (never a fallback's) and read
+ *   only by `digest` (the owner's `session-digest` op) and, as two counts, `ProcessView.plan`.
  * - **Conversation level**, keyed on `agent.session`: a conversation's `agent.kind` and when it was last live, for a
  *   conversation some process claims with verification.
  *
@@ -67,6 +79,15 @@ export interface ConversationReport {
   readonly asks?: boolean;
   readonly reason?: NeedsInputReason;
   readonly agent?: AgentClaim;
+  /** The session digest, through `parseSessionDigestClaim`; each replaces the held one whole. Dropped on a fallback's report. */
+  readonly sessionDigest?: SessionDigestClaim;
+}
+
+/** One process's session digest as the owner's `session-digest` op reads it, each reading with when it came. */
+export interface SessionDigestView {
+  readonly kind: AgentKind | null;
+  readonly plan: (Plan & { readonly at: number }) | null;
+  readonly tool: (ToolReading & { readonly at: number }) | null;
 }
 
 type Verdict = "verified" | "unverifiable" | "settling";
@@ -95,6 +116,9 @@ interface ProcessEntry {
   kind: { readonly value: AgentKind; readonly at: number } | null;
   remote: { readonly value: string; readonly at: number } | null;
   claim: Claim | null;
+  /** The digest's plan, null until one came and again once one came empty. */
+  plan: (Plan & { readonly at: number }) | null;
+  tool: (ToolReading & { readonly at: number }) | null;
 }
 
 /** One bound process's facts as a reader sees them. */
@@ -116,6 +140,8 @@ export interface ProcessView {
   readonly kind: AgentKind | null;
   /** The claim's conversation; `verified` only from the daemon's own source, `conflict` while another process claims it too. */
   readonly session: { readonly id: string; readonly verified: boolean; readonly conflict: boolean } | null;
+  /** The digest's plan as `[done, total]` (`SessionEntry.plan`): counts only, never its text. */
+  readonly plan: readonly [number, number] | null;
 }
 
 /** The owner's `session-tag` act: the label was written, or why not (the op's codes, `SESSION_TAG_ERROR_CODES`). */
@@ -164,6 +190,8 @@ export interface Conversations {
   /** The session tags of the pane's newest reporting process (`SessionEntry.tags`); undefined when none. */
   readonly tagsFor: (pane: string) => Readonly<Record<string, SessionTag>> | undefined;
   readonly process: (pane: string) => ProcessView | null;
+  /** The session digest of the pane's newest reporting process; null when none is live. Text: the owner's op alone reads it. */
+  readonly sessionDigest: (pane: string) => SessionDigestView | null;
   /** The conversation level: `agent.kind` and when it was last live, for a conversation a process claimed verified. */
   readonly conversation: (id: string) => { readonly kind: AgentKind | null; readonly lastLive: number } | null;
   /**
@@ -205,6 +233,13 @@ export interface Conversations {
   /** Whether the process reported `ended` here lately: it is leaving, so no reader should list it as a session again. */
   readonly ended: (key: SessionKey) => boolean;
   readonly stop: () => void;
+}
+
+/** A plan as `[done, total]`, exact: the cut steps counted by kind (`more` done, `moreOpen` open). */
+export function planCounts(plan: Plan): readonly [number, number] {
+  const more = plan.more ?? 0;
+  const done = plan.steps.filter((step) => step.status === "done").length + more;
+  return [done, plan.steps.length + more + (plan.moreOpen ?? 0)];
 }
 
 export function createConversations(deps: ConversationsDeps): Conversations {
@@ -335,6 +370,7 @@ export function createConversations(deps: ConversationsDeps): Conversations {
             verified: entry.claim.verdict === "verified",
             conflict: !entry.fallback && claimants(entry.claim.session).length > 1,
           },
+    plan: entry.plan === null ? null : planCounts(entry.plan),
   });
 
   const entryFor = (pane: PaneRef, pid: number, start: string, fallback: boolean): ProcessEntry => {
@@ -362,6 +398,8 @@ export function createConversations(deps: ConversationsDeps): Conversations {
       kind: null,
       remote: null,
       claim: null,
+      plan: null,
+      tool: null,
     };
     processes.set(key, fresh);
     return fresh;
@@ -399,6 +437,13 @@ export function createConversations(deps: ConversationsDeps): Conversations {
       entry.turnEnded = body.turnEnded === true;
       entry.asks = body.turnEnded === true && body.asks === true;
       entry.reason = body.state === "needs-input" ? (body.reason ?? null) : null;
+    }
+    // A fallback's process could not be checked, so its display text is not the session's word.
+    if (body.sessionDigest !== undefined && !fallback) {
+      // The mod sends its whole snapshot each time, so a part left out is none: a `/clear` clears both.
+      const { plan, tool } = body.sessionDigest;
+      entry.plan = plan === undefined || plan.steps.length === 0 ? null : { ...plan, at };
+      entry.tool = tool === undefined ? null : { ...tool, at };
     }
     const agent = body.agent;
     if (agent?.remote !== undefined && entry.remote?.value !== agent.remote) entry.remote = { value: agent.remote, at };
@@ -557,6 +602,10 @@ export function createConversations(deps: ConversationsDeps): Conversations {
     process: (pane) => {
       const entry = newest(pane);
       return entry === null ? null : viewOf(entry);
+    },
+    sessionDigest: (pane) => {
+      const entry = newest(pane);
+      return entry === null ? null : { kind: entry.kind?.value ?? null, plan: entry.plan, tool: entry.tool };
     },
     conversation: (id) => conversations.get(id) ?? null,
     atAct,
