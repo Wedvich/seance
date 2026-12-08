@@ -88,7 +88,7 @@ Stated once here; every subsystem rule assumes them.
 - **Some stdouts are data channels.** Nothing reachable from `seance mcp` (JSON-RPC), `inbox-cli.ts` (the inbox mod's)
   or `custodian-cli.ts` (the round's) may call `log.ts`; `daemon/test/message-layering.test.ts` holds it. That is why
   `readState` exists beside `loadOrInitState`.
-- **The owner's sealed act.** An op only the owner may make (`availability`, `session-tag`, `custodian`) is honoured
+- **The owner's sealed act.** An op only the owner may make (`availability`, `session-tag`, `custodian`, `owner-reply`) is honoured
   only sealed `from: "app"` on the relay leg, parsed into a fresh value by its own parser, audited without a payload,
   and is on none of `LOCAL_OPS`, `BROKER_OPS` or MCP, so a session can never make it. A client offers it only where
   its `CAPABILITIES` flag is advertised.

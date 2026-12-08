@@ -452,7 +452,9 @@ export async function startDaemon(opts: RunOpts = {}): Promise<DaemonHandle> {
         // `messageReply` beside it: the handle tables and the untasked ack bind by the same peer pid, and one gate
         // is simpler than two (a leader whose host cannot bind refuses replies, which no host in the fleet is).
         ...(peerPidSupported() && (await peerBindingProblem()) === null
-          ? [CAPABILITIES.messages, CAPABILITIES.messageReply]
+          ? // `ownerReply` too (docs/pwa-reply.md): its delivery is the same listener's, Claude's and Codex's alike, and an
+            // untasked target's check is the conversation table, which always runs.
+            [CAPABILITIES.messages, CAPABILITIES.messageReply, CAPABILITIES.ownerReply]
           : []),
         // Only where an ask is wired (`sessionEvents` wires none without a despawn): the clients' wording and
         // "Drain now" promise an action.
@@ -604,7 +606,12 @@ export async function startDaemon(opts: RunOpts = {}): Promise<DaemonHandle> {
   // Read late: session events start after the handler context, and a `pass-close` can only arrive once they run.
   const passClose: { arm?: NonNullable<HandlerContext["armPassClose"]> } = {};
   // And the leader's forwarded messages and receipts: the messaging that serves them starts with session events.
-  const routedMessages: { current?: NonNullable<HandlerContext["messages"]> } = {};
+  // And the owner's replies (`owner-reply`), which place through the same messaging.
+  const routedMessages: {
+    current?: NonNullable<HandlerContext["messages"]> & {
+      readonly deliverAsOwner: NonNullable<HandlerContext["ownerReply"]>;
+    };
+  } = {};
   // And the leader's `watch-event`: the watch table that places its notes starts with session events as well.
   const routedWatches: { current?: NonNullable<HandlerContext["watches"]> } = {};
   // And the session tags an app's `sessions` carries: the table that holds them starts with session events too.
@@ -744,6 +751,8 @@ export async function startDaemon(opts: RunOpts = {}): Promise<DaemonHandle> {
         routedWatches.current?.onEvent(request) ??
         Promise.resolve({ ok: false, code: "unsupported", message: "this daemon keeps no watches" }),
     },
+    ownerReply: (request) =>
+      routedMessages.current?.deliverAsOwner(request) ?? Promise.resolve({ ok: false, code: "unsupported" }),
     conversations: {
       sweep: () => sessionTags.current?.sweep() ?? Promise.resolve(),
       tagsFor: (pane) => sessionTags.current?.tagsFor(pane),

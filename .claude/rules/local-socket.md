@@ -105,9 +105,9 @@ adapter's `task.ref`, never logged and never used to bind, route or move anythin
   it, display-only (`agent.remote` is the PWA's claude.ai link), never used to bind, route or move
   anything. `agent.session` is verified only against the launch ledger or the `claude` process's own
   `sessions/<pid>.json`, opened as `custodian-remote.ts` opens it (`readSessionFile`), re-read at each
-  act (`atAct`), a refuted claim dropped, and is used only to address the owner's `session-tag` (below)
-  and adapter delivery through a subscription (`toSession`, DESIGN.md "Adapters", "The subscription"),
-  never a reply.
+  act (`atAct`), a refuted claim dropped, and is used only to address the owner's `session-tag` (below),
+  adapter delivery through a subscription (`toSession`, DESIGN.md "Adapters", "The subscription") and
+  the owner's reply to an untasked session (`messages.md`, "The owner's reply"), never a reply by handle.
 - `reason`: kept only as a known `NEEDS_INPUT_REASONS` value beside `needs-input` (dropped otherwise,
   never the event). `question` makes the leader alert that needs-input stay at once instead of after its
   debounce (`questionAlert`), only for the task's own machine and once per stay, and, on a closed
@@ -214,7 +214,8 @@ DESIGN.md, "Session identity", "The owner's label".
 - `session-tag` (`parseSessionTagRequest`; audited `key-count` and `outcome`, never the label or an id)
   acts only on an untasked pane's newest live `claude` whose conversation is the one named, verified and
   unconflicted, re-checked with `atAct` at the act (`tasked`, `moved`, `unverified`, `ambiguous`, `ended`
-  otherwise).
+  otherwise). Those checks are `Conversations.untaskedAt`, the one function the owner's reply to an
+  untasked session also uses.
 - The label is the one text in the daemon's 0600 `conversations.json` (written whole through
   `writeDurable`, at most 256 entries, a 30-day idle prune, a file it cannot read loading empty), never
   logged, and joined as `owner.label` only to an untasked process while that conversation's one claimant

@@ -1166,6 +1166,29 @@ export function messageAudit(sink: AuditSink): MessageAudit {
   };
 }
 
+export type OwnerReplyOrigin = "owner-reply";
+
+/** One `owner-reply` line: who it was for, never the text, the app's id, a pane or a conversation id. */
+export type OwnerReplyAudit = (line: {
+  /** A task id, the constant `untasked` (a conversation id is a reader's handle), or null before the target parsed. */
+  readonly to: string | null;
+  readonly bytes: number | null;
+  readonly waiting: "question" | "permission" | null;
+  /** `delivered`, `sent`, or the error code answered. */
+  readonly outcome: string;
+}) => Promise<void>;
+
+/** The owner's reply (docs/pwa-reply.md): one line per reply on the target daemon, none for a replay. */
+export function ownerReplyAudit(sink: AuditSink): OwnerReplyAudit {
+  const origin: OwnerReplyOrigin = "owner-reply";
+  return async (line) => {
+    const to = line.to === null ? "-" : quote(line.to);
+    await sink(
+      `audit owner-reply origin=${origin} to=${to} bytes=${line.bytes ?? "-"} waiting=${line.waiting ?? "-"} outcome=${line.outcome}`,
+    );
+  };
+}
+
 export type WatchOrigin = "watch";
 
 /** Why a watch left the table (`watches.ts`), the closed set `op=end` writes. */

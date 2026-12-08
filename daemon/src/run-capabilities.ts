@@ -12,6 +12,7 @@ import {
   drainAskAudit,
   keepOpenAudit,
   messageAudit,
+  ownerReplyAudit,
   watchAudit,
   pushAudit,
   reapAudit,
@@ -190,7 +191,7 @@ export interface Started {
   /** A Codex session's states into the session-event step, once session events run: `run.ts` hands it to `codexSessions`. */
   readonly codexState?: SessionEvents["codex"];
   /** The leader's forwarded messages and receipts, and a Codex session's inbox, once session events run: `run.ts` reads them late. */
-  readonly messages?: Pick<Messages, "deliverRouted" | "receipt" | "attachCodex">;
+  readonly messages?: Pick<Messages, "deliverRouted" | "receipt" | "attachCodex" | "deliverAsOwner">;
   /** The watch table's intake for the leader's `watch-event`, once session events run: the handler context reads it late (`run.ts`). */
   readonly watches?: Pick<Watches, "onEvent">;
   /** The drain's session ask, once session events run: `run.ts`'s availability reads it late. */
@@ -366,6 +367,7 @@ const sessionEvents: DaemonCapability = (ctx) => {
     machine: ctx.config.name,
     deviceId: ctx.deviceId,
     audit: messageAudit(daemonSink),
+    ownerAudit: ownerReplyAudit(daemonSink),
     // In process when this machine leads (false while its term is still taking over), else sealed to the scheduler.
     route: (message) =>
       ctx.leader.term() !== null
@@ -1144,7 +1146,7 @@ export interface StartedCapabilities {
   readonly armPassClose?: SessionEvents["armPassClose"];
   readonly codexState?: SessionEvents["codex"];
   /** The leader's forwarded messages and receipts, and a Codex session's inbox, once session events run: `run.ts` reads them late. */
-  readonly messages?: Pick<Messages, "deliverRouted" | "receipt" | "attachCodex">;
+  readonly messages?: Pick<Messages, "deliverRouted" | "receipt" | "attachCodex" | "deliverAsOwner">;
   readonly watches?: Pick<Watches, "onEvent">;
   readonly drainAsk?: DrainAsk;
   readonly custodianStatus?: (now: number) => CustodianStatus | null;

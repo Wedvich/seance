@@ -902,6 +902,7 @@ describe("daemon ↔ relay integration", () => {
         "taskTags",
         "messages",
         "messageReply",
+        "ownerReply",
         "drainAsk",
         "codexPass",
         "sessionTag",

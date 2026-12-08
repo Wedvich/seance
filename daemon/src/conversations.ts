@@ -153,6 +153,11 @@ export type ActCheck =
   | { readonly ok: true; readonly pane: string; readonly pid: number; readonly key: SessionKey }
   | { readonly ok: false; readonly code: "ended" | "unverified" | "ambiguous" };
 
+/** An act on an untasked conversation by its pane (the owner's label and reply): `atAct`'s answer, or why the pane does not match. */
+export type UntaskedCheck =
+  | Extract<ActCheck, { readonly ok: true }>
+  | { readonly ok: false; readonly code: "ended" | "unverified" | "ambiguous" | "tasked" | "moved" };
+
 export interface ConversationsDeps {
   /** Every config dir the exclave scan knows, the default one included. */
   readonly configDirs: () => readonly string[];
@@ -230,6 +235,11 @@ export interface Conversations {
    * live claimant must be that same process. Throws when the pane listing or the file write fails.
    */
   readonly label: (pane: string, id: string, value: string) => Promise<LabelOutcome>;
+  /**
+   * The owner's reply to the untasked conversation `id` in `pane` (docs/pwa-reply.md), checked as `label` checks it: the
+   * one live process it may be placed for. Throws when the pane listing fails.
+   */
+  readonly untaskedAt: (pane: string, id: string) => Promise<UntaskedCheck>;
   /** Whether the process reported `ended` here lately: it is leaving, so no reader should list it as a session again. */
   readonly ended: (key: SessionKey) => boolean;
   readonly stop: () => void;
@@ -546,6 +556,23 @@ export function createConversations(deps: ConversationsDeps): Conversations {
     return { ok: false, code: "unverified" };
   };
 
+  /**
+   * The untasked conversation `id` in `pane`, checked now: the listing read afresh (a pane now under a task, or a process
+   * gone from it, must not be acted on from an older read), its newest live process carrying no task and claiming `id`,
+   * then `atAct`, whose one live claimant must be that same process.
+   */
+  const untaskedAt = async (pane: string, id: string): Promise<UntaskedCheck> => {
+    await sweep();
+    const entry = newest(pane);
+    if (entry === null) return { ok: false, code: "ended" };
+    if (entry.taskId !== null) return { ok: false, code: "tasked" };
+    if (entry.claim?.session !== id) return { ok: false, code: "moved" };
+    const at = await atAct(id);
+    if (!at.ok) return at;
+    if (at.pane !== pane || at.pid !== entry.pid) return { ok: false, code: "moved" };
+    return at;
+  };
+
   const adapterTagsOf = (bucket: string): Record<string, SessionTag> => {
     const out: Record<string, SessionTag> = {};
     for (const [adapter, mine] of adapterTags) {
@@ -612,19 +639,13 @@ export function createConversations(deps: ConversationsDeps): Conversations {
     label: async (pane, id, value): Promise<LabelOutcome> => {
       const store = deps.store;
       if (store === undefined || stopped) return { ok: false, code: "unsupported" };
-      // Afresh: a pane now under a task, or a process gone from it, must not be labelled on an older read.
-      await sweep();
-      const entry = newest(pane);
-      if (entry === null) return { ok: false, code: "ended" };
-      if (entry.taskId !== null) return { ok: false, code: "tasked" };
-      if (entry.claim?.session !== id) return { ok: false, code: "moved" };
-      const at = await atAct(id);
+      const at = await untaskedAt(pane, id);
       if (!at.ok) return at;
-      if (at.pane !== pane || at.pid !== entry.pid) return { ok: false, code: "moved" };
       await store.setLabel(id, value);
       changed();
       return { ok: true };
     },
+    untaskedAt: async (pane, id) => (stopped ? { ok: false, code: "ended" } : untaskedAt(pane, id)),
     verifiedFor: async (key): Promise<string | null> => {
       const entry = processes.get(key);
       if (entry === undefined || entry.fallback || entry.claim?.verdict !== "verified") return null;

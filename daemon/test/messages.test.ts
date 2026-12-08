@@ -2734,6 +2734,24 @@ describe("a Codex session's inbox (attachCodex: the daemon's own, no mod)", () =
     expect(inbox.lines.map((l) => l.messageKind)).toEqual(["request"]);
   });
 
+  test("the owner's reply reaches a Codex pane's inbox as a request in the owner's wrapper", async () => {
+    const messages = setup();
+    const receiver = await launched("cx-owner");
+    const target = await codexPane("cx-owner", receiver);
+    const inbox = await attach(messages, target);
+    texts.push("yes, merge it");
+    const id = crypto.randomUUID();
+    expect(await messages.deliverAsOwner({ id, target: { task: receiver }, text: "yes, merge it" })).toEqual({
+      ok: true,
+      outcome: "delivered",
+    });
+    expect(inbox.lines).toEqual([
+      { v: 1, id: expect.any(String), messageKind: "request", push: expect.stringContaining("yes, merge it") },
+    ]);
+    expect(inbox.lines[0]?.id).not.toBe(id);
+    expect(inbox.lines[0]?.push).toStartWith("Your user wrote this to you from the Séance app");
+  });
+
   test("an inbox for a pane that is not a Codex one is closed, and nothing is registered", async () => {
     const messages = setup();
     const receiver = await launched("cx-wrong");

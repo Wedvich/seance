@@ -19,8 +19,9 @@ around a session: what the owner sees, what starts work and what ends it.
   progress digest is v1 of a full on-demand session view, not a substitute for one: sealed, streamed only while open,
   stored nowhere. Cards show the account and the agent, and deep links are account-aware.
 - **Streaming output and replying from the PWA are back in scope.** Remote Control reaches one account, and the fleet
-  runs three. A reply goes through message delivery, never tmux keys, and approvals stay out (DESIGN.md, "Streaming
-  output is back in scope" and the Autonomy level's AskUserQuestion bullet).
+  runs three. A reply goes through message delivery, never tmux keys, and never answers a dialog (DESIGN.md, "Streaming
+  output is back in scope" and the Autonomy level's AskUserQuestion bullet). **Amended 2026-12-08:** a reply carries
+  the user's full authority, approvals included, the forged-approval risk accepted (docs/pwa-reply.md, Q1).
 - **The orchestrator spec is input to docs/orchestrator.md's Q12–Q18 only.** Milestones 4 and 5 are still not to be
   built.
 - **Repeat may be built; hooks are spec only.** A hook needs a plaintext payload at the relay and a new public
@@ -45,7 +46,7 @@ third-party telemetry, a Full-access default (Séance's stays `checkpoint`), and
 | Work lifecycle, Undo, Cmd+K palette   | docs/work-lifecycle.md       | draft                    | 12      | `sessionShelf`, `taskIfState`, `ownerKeepOpen`                      |
 | Session events: the model             | docs/session-events.md       | draft                    | 5       | `sessionDigest`, `sessionView` (levels 1 and 2)                     |
 | Session view: v1 digest, v2 live view | docs/session-view.md         | draft; V1b built         | 7       | `sessionDigest`, `sessionAccount`, `sessionView`, `sessionBackfill` |
-| Reply from the PWA                    | docs/pwa-reply.md            | draft                    | 7       | `ownerReply`                                                        |
+| Reply from the PWA                    | docs/pwa-reply.md            | daemon built; PWA draft  | 0       | `ownerReply`                                                        |
 | Durable orchestrator                  | docs/durable-orchestrator.md | input to Q12–Q18 only    | 9       | `gates` (a proposal)                                                |
 | Repeat and hooks                      | docs/triggers.md             | repeat: built; hooks: no | 0 block | `repeat` (built); `hooks` (not to be built)                         |
 | Fan-out across models                 | docs/variants.md             | draft                    | 11      | `variants`, `continueVariant` (if its Q3 is taken)                  |
