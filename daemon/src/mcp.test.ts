@@ -485,7 +485,7 @@ describe("mcp tools", () => {
     lazy.stop();
   });
 
-  test("get_sessions never passes a session's live state, and cuts its tags to the allowlist (WS6)", async () => {
+  test("get_sessions never passes a session's live state or account, and cuts its tags to the allowlist (WS6)", async () => {
     const entry = { id: "%3", window: "fix-bug", repo: "seance", path: "/repos/seance" };
     const sessions = [
       {
@@ -495,6 +495,7 @@ describe("mcp tools", () => {
           "self.doing": { value: "secret plans", at: 1, scope: "process" },
         },
         live: { state: "needs-input", since: 2_000, reason: "question" },
+        accountId: "org:work",
       },
     ];
     const fake = fakeRelay([machine()], (op) => (op === "sessions" ? { sessions, at: 3_000 } : {}));

@@ -716,6 +716,32 @@ describe("a task's launch is recorded before it runs", () => {
   });
 });
 
+describe("a session's account on the sessions reply", () => {
+  const listed: SessionBackend = {
+    spawn: () => Promise.reject(new Error("unused")),
+    sessions: () =>
+      Promise.resolve([
+        { id: "%1", window: "a", repo: null, path: "/home/u/work/r/.claude/worktrees/x" },
+        { id: "%2", window: "b", repo: null, path: "/home/u/workshop" },
+      ]),
+    doctor: () => Promise.resolve([]),
+  };
+  const accountOf = (path: string): string | null => (path.startsWith("/home/u/work/") ? "org:work" : null);
+  const handle = createHandler({ ...ctx, backend: listed, accountOf });
+
+  test("an app's reply names each session's account where known; the scheduler's names none", async () => {
+    const app = await sessionsOf(handle, "app");
+    expect(app.sessions.map((s) => s.accountId)).toEqual(["org:work", undefined]);
+    const scheduler = await sessionsOf(handle);
+    expect(scheduler.sessions.map((s) => s.accountId)).toEqual([undefined, undefined]);
+  });
+
+  test("a daemon with no account resolver names none", async () => {
+    const reply = await sessionsOf(createHandler({ ...ctx, backend: listed }), "app");
+    expect(reply.sessions.map((s) => s.accountId)).toEqual([undefined, undefined]);
+  });
+});
+
 const bytesOf = (reply: SessionsResponse): number => Buffer.byteLength(JSON.stringify(reply), "utf8");
 
 const noted = (taskId: string, at: number, merged = false): TaskProgress => ({

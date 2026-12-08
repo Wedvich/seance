@@ -1,7 +1,8 @@
 # The session view — spec
 
 **Status: draft 2026-12-02; V1a built 2026-12-07 (the session digest's daemon side, DESIGN.md "Session events",
-"The session digest"); V1b, V1c and V2 not built.** This spec covers an on-demand view of one session in the PWA, built on
+"The session digest"); V1b (D6: account and agent on every card, account-aware links) built 2026-12-07; V1c and V2
+not built.** This spec covers an on-demand view of one session in the PWA, built on
 docs/session-events.md's event model. The target is the full view. The progress digest is its first step (v1).
 It follows the owner's steering of 2026-12-02. This file is the working record until the code lands; each part folds into DESIGN.md as it is built.
 
@@ -35,8 +36,8 @@ rendered from events streamed only while it is open.
 | Pushed, merged        | `TaskProgress`, to the scheduler only (DESIGN.md, "Branch state")                          | the app never sees it; no diff stat |
 | Declared line         | `self.doing` (docs/doing.md; vocabulary built, `shared/src/tags.ts:116`; setter not built) | docs/doing.md PR 1                  |
 | Plan, tools, messages | nothing: both adapters drop them                                                           | docs/session-events.md              |
-| Agent on the card     | agent badge for Codex tasks (docs/codex.md item 8)                                         | untasked sessions                   |
-| Account on the card   | nothing on the Work row. `Task.placement.exclave` and the machine's `ExclaveInfo` name it  | D6                                  |
+| Agent on the card     | agent badge for Codex tasks (docs/codex.md item 8); untasked sessions since V1b            | none                                |
+| Account on the card   | a placed task's meta line; untasked sessions' since V1b (`SessionEntry.accountId`)         | none                                |
 
 **What `claude` exposes (checked, Claude Code 2.1.334).** The plan tools are `TaskCreate`, `TaskUpdate`,
 `TaskList` and `TaskGet`; `TodoWrite` is legacy. They are enabled when `CLAUDE_CODE_ENABLE_TASKS !== false` and
@@ -207,15 +208,23 @@ leader already reads every task's PR. The panel shows `Task.pr`.
 
 **Every Work row and view header shows the agent and the account.**
 
-- **Agent**: from `agent.kind` (any session) or `Task.spec.agent`, with the existing Codex badge (docs/codex.md
-  item 8), and a Claude mark beside it.
-- **Account, tasked**: `Task.placement.exclave` resolved against that machine's `ExclaveInfo`, labelled the way
-  `get_queue` labels it: the alias, else the email, else a short id.
-- **Account, untasked**: new `SessionEntry.exclave`. The daemon computes it with `exclaveOf(path)`, the rule
-  spawns and the clone scan use (`daemon/src/exclaves.ts`). The rule is by folder, so a hand-started `claude` that
-  overrides `CLAUDE_CONFIG_DIR` would be mislabelled. The card therefore says "by folder" for untasked sessions.
-  Accepted, since the daemon cannot read another process's environment on macOS.
-- **Codex**: the machine's one Codex login (`AgentLogin`, its alias or email).
+- **Agent**: from `agent.kind` (any session) or `Task.spec.agent`, shown as the agent's logo before the account, the
+  existing mark of a running task's meta line (docs/work.md WS8): Codex's or Claude's.
+- **Account, tasked**: `Task.assignment.exclave` resolved against that machine's `ExclaveInfo` (a Codex task: the
+  machine's Codex login), as the card's meta line already does.
+- **Account, untasked**: new `SessionEntry.accountId`, the account itself, not the exclave. The daemon resolves it:
+  `exclaveOf(path)`, the rule spawns and the clone scan use (`daemon/src/exclaves.ts`), then that exclave's
+  `ExclaveInfo.accountId`. The rule is by folder, so a hand-started `claude` that overrides `CLAUDE_CONFIG_DIR` would
+  be mislabelled. The card therefore says "by folder" for untasked Claude sessions ("Thad · seance · Claude One, by
+  folder"). Accepted, since the daemon cannot read another process's environment on macOS. Only for a session whose
+  `agent.kind` is known: a Codex pane of ours before its first event has none yet, and by folder would read as Claude.
+  The PWA reads it only from a machine advertising `sessionAccount`, and only an id that machine's own sealed blob
+  lists in the source the entry's `agent.kind` names (an exclave for Claude, that agent's login otherwise); otherwise
+  the card names no account.
+- **Codex**: the machine's one Codex login (`AgentLogin.accountId`, sent the same way), never by folder.
+- **Labels**: an untasked card and every link name the account the way the app names it everywhere
+  (`accountDisplayName`: the alias, else the email, else a short id). A Codex task's link names none: a claude.ai link
+  reaches no Codex account.
 
 **What a link can do:**
 
@@ -226,11 +235,10 @@ leader already reads every task's PR. The panel shows `Task.pr`.
 
 - **Séance cannot choose the account a link opens under.** No URL parameter that selects a claude.ai account was
   found; this is **not verified** either way. So the link's label names its account: "Open in Claude ·
-  `<account>`".
-- **The PWA cannot see which account a device's Claude app is signed into.** v1 adds a per-device setting, "This
-  device's Claude app is signed into: `<account>`", kept in `localStorage` as a convenience (open question 6).
-  When it is set and differs from the row's account, the link is shown dimmed with "signed into
-  `<other account>` here".
+  `<account>`" (the menu item and the title link's tooltip), and "Answer in Claude · `<account>`". Where the account
+  is unknown the label is the bare verb.
+- **The PWA cannot see which account a device's Claude app is signed into**, so it never guesses: there is no
+  per-device setting, and every link names its account instead (open question 6, decided 2026-12-07).
 - **Codex** shows "In ChatGPT" only on the session holding the slot while `paired` (`AgentLogin.paired`), as a
   marker, not a link. Whether ChatGPT offers a per-session URL is **not verified**.
 
@@ -261,7 +269,9 @@ wrapper. The view adds no echo of its own.
 - New op `session-digest { pane }` (v1): app-only, refused when scheduler-sealed. It answers `SessionDigest` or
   `not_found`. Gated by `CAPABILITIES.sessionDigest`.
 - `SessionEntry.plan?: [number, number]` (v1). It bumps `sg`. Gated by `sessionDigest`.
-- `SessionEntry.exclave?: string` (v1), from `exclaveOf`, display-only. Gated by `CAPABILITIES.sessionAccount`.
+- `SessionEntry.accountId?: string` (v1), display-only, on an app's `sessions` only (never
+  scheduler-sealed, stripped from MCP `get_sessions`). It moves `sg` with the rest of the app's view. Gated by
+  `CAPABILITIES.sessionAccount`, which every daemon of the build advertises. Built 2026-12-07.
 - New op `session-view` and app-bound frame `session-view-event` (v2), gated by `CAPABILITIES.sessionView`.
 - docs/session-events.md SE5 lists the local-socket side.
 - The PWA offers each piece only to a machine advertising its flag. An older daemon answers no op it does not
@@ -282,7 +292,8 @@ New ops are a threat-model change. They are recorded in DESIGN.md, Threat model,
   textconv, the 5 s timeout and the 15 s cache.
 - **The leases are a new state the app sets**, and they decide only whether events are sent. A hostile app could
   keep every pane streaming, which costs bandwidth within the caps. It acts on nothing.
-- **`SessionEntry.exclave`** names a folder-derived account label, which the app already sees for tasks.
+- **`SessionEntry.accountId`** names an account id the app already sees in every machine's blob. It is a read,
+  binds and routes nothing, and MCP's `get_sessions` strips it, so no session learns another's account from it.
 - **Secrets.** Commands are reduced to a grammar in the mod. A `message` text or Bash `description` can hold
   anything the model wrote. It gets the "Text never reaches a log" handling (docs/session-events.md SE4) and is
   rendered as text.
@@ -302,8 +313,8 @@ New ops are a threat-model change. They are recorded in DESIGN.md, Threat model,
 
 1. **V1a, daemon** (built 2026-12-07 with E1 and E2; E3 stays open) (`sessionDigest`): ingest and retention, the
    `session-digest` op, the git read, `SessionEntry.plan`, and the DESIGN.md and rules text.
-2. **V1b, accounts** (`sessionAccount`): `SessionEntry.exclave`, the cards' agent and account, the link labels
-   and the per-device setting.
+2. **V1b, accounts** (`sessionAccount`): `SessionEntry.accountId`, the cards' agent and account, and the link labels.
+   **Built 2026-12-07.** Not built with it: the Codex "In ChatGPT" marker (D6), left for the view's header.
 3. **V1c, PWA**: the Progress block in the row details (`<details>`, beside `session-tags` in
    `pwa/src/components/work.tsx`), and the `n/m` count.
 4. **V2a, daemon** (`sessionView`, with E4 and E5): the leases and the stream.
@@ -336,8 +347,9 @@ New ops are a threat-model change. They are recorded in DESIGN.md, Threat model,
    `thread/turns/list` on the held connection, a documented call. For Claude it is the transcript JSONL, an
    undocumented format. Neither keeps a copy. _Recommendation: Codex yes, behind `sessionBackfill`. Claude no,
    until there is a documented reader._
-6. **The per-device "signed into" setting**: keep it as a `localStorage` convenience? _Recommendation: yes. It
-   cannot be read from the app, and it is per-device by nature._
+6. **The per-device "signed into" setting**: keep it as a `localStorage` convenience? **Decided 2026-12-07
+   (owner): no.** The PWA cannot know which account the phone's Claude app is signed into, so every link names its
+   account instead, and D6 has no setting and nothing that reads one.
 7. **Lease length and caps** (60 s; 4 per pane; 16 per daemon; 32 KiB per batch, 2 batches a second).
    _Recommendation: as written, measured on the WSL machine with three viewers._
 8. **The name "digest"**, which also means a hash in code. _Decided 2026-12-07 by the owner:_ "session digest": `SessionDigest`,

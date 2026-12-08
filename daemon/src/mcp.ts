@@ -547,10 +547,11 @@ function renderSessions(reply: SessionsResponse | ErrorResponse): ToolResult {
 /**
  * A session as another agent's context may see it: its tags cut to the allowlist (DESIGN.md, "Tags and session
  * identity"), and never its `live` state (docs/work.md WS6: what one session may learn of another's is docs/doing.md's)
- * or its plan counts (docs/session-view.md, open question 4: peers see no plan in v1).
+ * or its plan counts (docs/session-view.md, open question 4: peers see no plan in v1), nor its folder-derived
+ * `accountId`, a card's display label that no tool needs (docs/session-view.md D6).
  */
 function agentVisibleSession(entry: SessionEntry): SessionEntry {
-  const { tags, live: _live, plan: _plan, ...rest } = entry;
+  const { tags, live: _live, plan: _plan, accountId: _accountId, ...rest } = entry;
   const visible = agentVisibleTags(tags);
   return visible === undefined ? rest : { ...rest, tags: visible };
 }

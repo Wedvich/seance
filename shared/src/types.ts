@@ -1093,6 +1093,15 @@ export interface SessionEntry {
    * `CAPABILITIES.sessionDigest`.
    */
   readonly plan?: readonly [number, number];
+  /**
+   * The account the session runs under (docs/session-view.md D6): a Codex session's the machine's Codex login's
+   * (`AgentLogin.accountId`), a Claude session's the login of the exclave its path lies in (`ExclaveInfo.accountId`, by
+   * the folder rule spawns use, so a hand-started `claude` that set its own `CLAUDE_CONFIG_DIR` is mislabelled and the
+   * card says "by folder"), by its `agent.kind` tag; none while that tag is unknown. Sent only to an app, never on a scheduler-sealed `sessions` and never in MCP `get_sessions`;
+   * display-only, never routes, binds or places. Absent when that login is signed out, and from daemons without
+   * `CAPABILITIES.sessionAccount`.
+   */
+  readonly accountId?: string;
 }
 
 export const SESSION_LIVE_STATES = ["busy", "idle", "needs-input"] as const;
@@ -1374,6 +1383,9 @@ export interface MachineInfo {
  * `session-digest` and sends `SessionEntry.plan` on an app's `sessions`. Advertised unconditionally, as `sessionLive`:
  * the conversation table it reads always runs. An older daemon ignores the unknown op, which an app sees only as a
  * timeout, so a client sends it, and reads `plan`, only for a machine advertising it.
+ * `sessionAccount`: as a daemon, sends `SessionEntry.accountId` on an app's `sessions` (docs/session-view.md D6).
+ * Advertised unconditionally: the exclave scan always runs. The PWA names an untasked session's account only on a
+ * machine advertising it, and reads an entry's `accountId` from no other.
  */
 export const CAPABILITIES = {
   metrics: "metrics",
@@ -1418,6 +1430,7 @@ export const CAPABILITIES = {
   usage: "usage",
   repeat: "repeat",
   sessionDigest: "sessionDigest",
+  sessionAccount: "sessionAccount",
 } as const;
 
 export type Capability = (typeof CAPABILITIES)[keyof typeof CAPABILITIES];

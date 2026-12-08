@@ -35,6 +35,13 @@ threat model are recorded in DESIGN.md (index below); what stays here is the own
   One"), not "It's running on Thad · Claude One": the section already says it runs. The account stays because its logo
   is the card's only sign of a Codex task. A sleeping machine's running task keeps the sentence, which says it slept; the
   verdict and After sheets keep it too (`cardHeadline` vs `taskHeadline`, `pwa/src/decision-view.ts`).
+- **WS10. Every card names its agent and account, and every link its account (2026-12-07, docs/session-view.md D6).**
+  An untasked session's meta line carries its agent's logo and account after its machine and repo
+  (`SessionEntry.accountId`, from a machine advertising `CAPABILITIES.sessionAccount`): a Codex session the machine's
+  Codex login, a Claude session the login of the exclave its folder lies in, said "by folder" ("Thad · seance ·
+  Claude One, by folder"), and none while its agent is unknown. A link
+  reaches a Claude session only from an app signed into its account, which the PWA cannot see, so the links name it:
+  "Open in Claude · Claude One", "Answer in Claude · Claude One". No per-device "signed into" setting (the owner).
 
 ## Where each part is recorded
 
@@ -45,6 +52,8 @@ threat model are recorded in DESIGN.md (index below); what stays here is the own
 - The screen (step 2 and the rename): what a session that is not a task is, the reads, the join, the row kinds, the
   sections, the order within one, Close on a tasked row, and the `Screen` key, `"work"` since 2026-12-02: DESIGN.md, PWA, "The
   Work screen" (the bullet before "The Work screen", which still describes the task rows).
+- Account and agent on the cards, and the links' labels (WS10): DESIGN.md, "Tags and session identity", "A session's
+  account", and PWA, "Account and agent on every card".
 - The drain row's links (WS7), `seance close --wait`'s naming and `list_machines`' `window` and `pane`: DESIGN.md,
   "The drain's outside pass", "Surfaces".
 - Close as the graceful despawn: DESIGN.md, Daemon, "Despawn".
