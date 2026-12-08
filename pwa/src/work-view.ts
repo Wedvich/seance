@@ -994,7 +994,7 @@ function sessionSection(read: ReadSession): string {
  * A session row's account (docs/session-view.md D6), read only from a machine advertising `sessionAccount` and only
  * when the machine's own sealed blob lists it: a Codex login's is the machine's own; an exclave's is by folder.
  */
-function sessionAccountOf(
+function sessionAccountPart(
   read: ReadSession,
   known: readonly KnownAccount[],
   aliases: Readonly<Record<string, string>>,
@@ -1024,7 +1024,7 @@ function sessionRowOf(
   // One entry in, one row out: the per-namespace view's model, kept for this surface.
   const [row] = sessionRows([entry], tasks, renameable, now);
   const tasked = entry.taskId !== undefined;
-  const account = sessionAccountOf(read, known, aliases);
+  const account = sessionAccountPart(read, known, aliases);
   const session = remoteLink(liveRemote(entry));
   return {
     id: sessionRowId(machine.deviceId, entry),

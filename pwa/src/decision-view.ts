@@ -387,12 +387,17 @@ export function taskAccountId(task: Task, machines: readonly Machine[]): string 
   const at = task.assignment;
   if (at === undefined) return null;
   const machine = machines.find((m) => m.deviceId === at.deviceId);
-  const agent = task.spec.agent;
-  const id =
-    agent === undefined
-      ? machine?.exclaves?.find((e) => e.id === at.exclave)?.accountId
-      : machine?.logins?.find((l) => l.agent === agent)?.accountId;
-  return id ?? null;
+  return placedAccountId(machine, at.exclave, task.spec.agent) ?? null;
+}
+
+function placedAccountId(
+  machine: Machine | undefined,
+  exclave: string,
+  agent: AgentLoginKind | undefined,
+): string | null | undefined {
+  return agent === undefined
+    ? machine?.exclaves?.find((e) => e.id === exclave)?.accountId
+    : machine?.logins?.find((l) => l.agent === agent)?.accountId;
 }
 
 /**
@@ -411,11 +416,8 @@ function accountPart(
     accountId === null || accountId === undefined || !Object.hasOwn(aliases, accountId)
       ? fallback
       : (aliases[accountId] ?? fallback);
-  if (agent === undefined) {
-    const accountId = machine?.exclaves?.find((e) => e.id === exclave)?.accountId;
-    return { text: aliased(accountId, exclave), agent: agentMark(null) };
-  }
-  const accountId = machine?.logins?.find((l) => l.agent === agent)?.accountId;
+  const accountId = placedAccountId(machine, exclave, agent);
+  if (agent === undefined) return { text: aliased(accountId, exclave), agent: agentMark(null) };
   return { text: aliased(accountId, AGENT_NAMES[agent]), agent: agentMark(agent) };
 }
 
