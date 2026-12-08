@@ -1930,9 +1930,13 @@ describe("sessions on the Work screen", () => {
     const remote = { "agent.remote": { value: REMOTE, at: NOW, scope: "process" as const } };
     const rowOf = (fields: Partial<SessionEntry>, m: Machine = accounted(), aliases: Record<string, string> = {}) => {
       const view = deriveWork(
-        state(ok([]), { sessions: read([entry("%1", fields)]), accounts: { ...state(null).accounts, aliases } }, {
-          machines: [m],
-        }),
+        state(
+          ok([]),
+          { sessions: read([entry("%1", fields)]), accounts: { ...state(null).accounts, aliases } },
+          {
+            machines: [m],
+          },
+        ),
         NOW,
       );
       return view.sections.flatMap((s) => s.sessions)[0];

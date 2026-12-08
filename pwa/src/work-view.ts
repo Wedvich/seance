@@ -883,7 +883,8 @@ function rowOf(
     busy: state.taskAction?.taskId === task.id,
     pr: prOf(task, now, skew),
     session,
-    sessionAccount: session === null || accountId === null ? null : accountDisplayName(known, accountId, state.accounts.aliases),
+    sessionAccount:
+      session === null || accountId === null ? null : accountDisplayName(known, accountId, state.accounts.aliases),
     // `needs-input` only: a `lost` task keeps `needsInputSince` too, but its machine is not there to take an answer.
     answer: task.state === "needs-input" || asks ? session : null,
     autonomy: autonomy === DEFAULT_AUTONOMY ? null : AUTONOMY_LABELS[autonomy],
@@ -1082,7 +1083,10 @@ export function deriveWork(state: AppState, now: number): WorkScreenView {
   for (const read of unjoined) {
     const title = sessionSection(read);
     const listed = read.entry.taskId !== undefined && byId.has(read.entry.taskId);
-    placed.set(title, [...(placed.get(title) ?? []), sessionRowOf(read, tasks, known, state.accounts.aliases, relayOpen, now, listed)]);
+    placed.set(title, [
+      ...(placed.get(title) ?? []),
+      sessionRowOf(read, tasks, known, state.accounts.aliases, relayOpen, now, listed),
+    ]);
   }
 
   const sections = SECTIONS.map(({ title, pick, oldestFirst }) => {
