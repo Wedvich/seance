@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { runDirOf } from "./sessions.ts";
-import { codexSignals, stateOfStatus } from "./events.ts";
+import { codexSignals, mayCarryDigest, nextTool, stateOfStatus } from "./events.ts";
 
 const THREAD = "019a7f3e-5b2c-7d4e-8f6a-1b2c3d4e5f60";
 const on = (method: string, params: unknown) => codexSignals({ method, params }, THREAD);
@@ -63,6 +63,147 @@ describe("codexSignals: the notifications table (docs/codex.md, State)", () => {
     expect(stateOfStatus({ type: "active" })).toBeNull();
     expect(stateOfStatus("idle")).toBeNull();
     expect(stateOfStatus(null)).toBeNull();
+  });
+});
+
+describe("codexSignals: the session digest's level 1 (docs/session-events.md SE2, E3)", () => {
+  const CWD = "/r/.claude/worktrees/x";
+  const item = (started: boolean, value: Record<string, unknown>) =>
+    codexSignals(
+      { method: started ? "item/started" : "item/completed", params: { threadId: THREAD, turnId: "t", item: value } },
+      THREAD,
+      CWD,
+    );
+
+  test("a plan update is the whole plan, `inProgress` read as `active`, a step it does not know dropped alone", () => {
+    const plan = [
+      { step: "Read the spec", status: "completed" },
+      { step: "Map the items", status: "inProgress" },
+      { step: "Open the PR", status: "pending" },
+      { step: "Mystery", status: "blocked" },
+      { step: "   ", status: "pending" },
+    ];
+    expect(on("turn/plan/updated", { threadId: THREAD, turnId: "t", explanation: "why", plan })).toEqual([
+      {
+        kind: "plan",
+        plan: {
+          steps: [
+            { text: "Read the spec", status: "done" },
+            { text: "Map the items", status: "active" },
+            { text: "Open the PR", status: "pending" },
+          ],
+        },
+      },
+    ]);
+    // Held to the digest's caps: a long plan cut done-first and counted, a step's text one display line.
+    const long = Array.from({ length: 30 }, (_, i) => ({ step: `step ${i}\nsecond line`, status: "completed" }));
+    const [signal] = on("turn/plan/updated", { threadId: THREAD, plan: long });
+    expect(signal).toMatchObject({ kind: "plan", plan: { more: 6 } });
+    expect(signal?.kind === "plan" && signal.plan.steps.every((s) => !s.text.includes("\n"))).toBe(true);
+    expect(on("turn/plan/updated", { threadId: THREAD, plan: "junk" })).toEqual([]);
+    expect(on("turn/plan/updated", { threadId: "019a7f3e-5b2c-7d4e-8f6a-000000000000", plan: [] })).toEqual([]);
+  });
+
+  test("each tool item, started and completed, is the model's tool, summarised and never its raw input", () => {
+    const secret = "curl -H 'Authorization: Bearer sk-123' https://x.example && git push origin main --force";
+    expect(item(true, { type: "commandExecution", id: "c1", command: secret, cwd: CWD, status: "inProgress" })).toEqual(
+      [
+        {
+          kind: "tool",
+          id: "c1",
+          reading: { name: "commandExecution", class: "shell", status: "running", summary: "curl && git push origin" },
+        },
+      ],
+    );
+    expect(item(false, { type: "commandExecution", id: "c1", command: "ls", status: "failed" })).toMatchObject([
+      { reading: { status: "error", summary: "ls" } },
+    ]);
+    expect(item(false, { type: "commandExecution", id: "c1", command: "rm -rf x", status: "declined" })).toMatchObject([
+      { reading: { status: "denied" } },
+    ]);
+    const changes = [
+      { path: `${CWD}/daemon/src/a.ts`, kind: { type: "update" }, diff: "+secret" },
+      { path: `${CWD}/b.ts`, kind: { type: "add" }, diff: "" },
+    ];
+    expect(item(false, { type: "fileChange", id: "f1", changes, status: "completed" })).toEqual([
+      {
+        kind: "tool",
+        id: "f1",
+        reading: { name: "fileChange", class: "edit", status: "ok", summary: "daemon/src/a.ts" },
+      },
+    ]);
+    expect(
+      item(true, { type: "mcpToolCall", id: "m1", server: "linear", tool: "get_issue", arguments: { q: "x" } }),
+    ).toEqual([
+      {
+        kind: "tool",
+        id: "m1",
+        reading: { name: "mcpToolCall", class: "mcp", status: "running", summary: "linear/get_issue" },
+      },
+    ]);
+    expect(
+      item(false, { type: "dynamicToolCall", id: "d1", tool: "lookup", namespace: null, status: "completed" }),
+    ).toEqual([
+      { kind: "tool", id: "d1", reading: { name: "dynamicToolCall", class: "other", status: "ok", summary: "lookup" } },
+    ]);
+    // A web search's query is the session's text: the name alone says it.
+    expect(item(false, { type: "webSearch", id: "w1", query: "my private question" })).toEqual([
+      { kind: "tool", id: "w1", reading: { name: "webSearch", class: "web", status: "ok" } },
+    ]);
+    const collab = { type: "collabAgentToolCall", id: "a1", tool: "spawnAgent", prompt: "do x", status: "interrupted" };
+    expect(item(false, collab)).toEqual([
+      {
+        kind: "tool",
+        id: "a1",
+        reading: { name: "collabAgentToolCall", class: "agent", status: "error", summary: "spawnAgent" },
+      },
+    ]);
+    expect(item(true, { type: "imageView", id: "i1", path: "/elsewhere/shot.png" })).toEqual([
+      {
+        kind: "tool",
+        id: "i1",
+        reading: { name: "imageView", class: "read", status: "running", summary: "/elsewhere/shot.png" },
+      },
+    ]);
+  });
+
+  test("any other item, a malformed one, or another thread's, is no tool", () => {
+    expect(item(false, { type: "agentMessage", id: "m", text: "hello" })).toEqual([]);
+    expect(item(false, { type: "reasoning", id: "r", summary: ["thinking"] })).toEqual([]);
+    expect(item(false, { type: "userMessage", id: "u", content: [] })).toEqual([]);
+    expect(item(true, { type: "commandExecution", id: "a b", command: "ls" })).toEqual([]);
+    expect(item(true, { type: "commandExecution", command: "ls" })).toEqual([]);
+    expect(item(true, "junk" as unknown as Record<string, unknown>)).toEqual([]);
+    const other = { threadId: "019a7f3e-5b2c-7d4e-8f6a-000000000000", item: { type: "imageView", id: "i", path: "p" } };
+    expect(codexSignals({ method: "item/started", params: other }, THREAD, CWD)).toEqual([]);
+  });
+
+  test("held before the thread is known: a plan and tool items, never a message or a reasoning", () => {
+    const at = (method: string, value?: unknown) => mayCarryDigest({ method, params: { item: value } });
+    expect(at("turn/plan/updated")).toBe(true);
+    expect(at("item/started", { type: "commandExecution" })).toBe(true);
+    expect(at("item/completed", { type: "webSearch" })).toBe(true);
+    expect(at("item/completed", { type: "agentMessage", text: "hello" })).toBe(false);
+    expect(at("item/started", { type: "reasoning" })).toBe(false);
+    expect(at("item/started")).toBe(false);
+    expect(at("item/agentMessage/delta")).toBe(false);
+  });
+
+  test("the last tool: any start, and a completion only of the item held or once nothing runs", () => {
+    const tool = (id: string, status: "running" | "ok") => ({
+      kind: "tool" as const,
+      id,
+      reading: { name: "commandExecution", class: "shell" as const, status },
+    });
+    const a = nextTool(null, tool("a", "running"));
+    const b = nextTool(a, tool("b", "running"));
+    expect(b?.id).toBe("b");
+    // `a` finishing late, while `b` runs, never covers it.
+    expect(nextTool(b, tool("a", "ok"))).toBe(b);
+    const settled = nextTool(b, tool("b", "ok"));
+    expect(settled).toEqual({ id: "b", reading: tool("b", "ok").reading });
+    // Once nothing runs, the latest completion is the last tool.
+    expect(nextTool(settled, tool("a", "ok"))?.id).toBe("a");
   });
 });
 

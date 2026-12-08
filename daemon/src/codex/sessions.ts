@@ -1,6 +1,14 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { isAgentSessionId, isAutonomyLevel, isRecord, type AutonomyLevel } from "@seance/shared";
+import {
+  isAgentSessionId,
+  isAutonomyLevel,
+  isRecord,
+  SESSION_DIGEST_MIN_INTERVAL_MS,
+  type AutonomyLevel,
+  type Plan,
+  type SessionDigestClaim,
+} from "@seance/shared";
 import { CODEX_PANES, CODEX_RUN_PREFIX } from "../agents/panes.ts";
 import { DRAIN_PROMPT } from "../drain-ask.ts";
 import { sessionKey, type ClaudeProcess, type SessionKey } from "../claude-process.ts";
@@ -18,7 +26,15 @@ import {
   type CodexNotification,
 } from "./client.ts";
 import { createCodexDelivery, type CodexDelivery } from "./delivery.ts";
-import { codexSignals, stateOfStatus, turnIdOf, type CodexSignal } from "./events.ts";
+import {
+  codexSignals,
+  mayCarryDigest,
+  nextTool,
+  stateOfStatus,
+  turnIdOf,
+  type CodexSignal,
+  type HeldTool,
+} from "./events.ts";
 import { createRemoteSlot, remoteEnabled, remoteStatusCall, type RemoteSlot } from "./remote.ts";
 
 /**
@@ -71,6 +87,11 @@ export interface CodexSessionsOptions {
   readonly panes: () => Promise<readonly BoundPane[]>;
   /** One `account/rateLimits/read` per this long, per session: the trailing one of a burst still goes. */
   readonly rateLimitsEveryMs?: number;
+  /**
+   * One digest-only report per this long, per session (`SESSION_DIGEST_MIN_INTERVAL_MS`, as the mod's): the trailing
+   * one of a burst still goes, and a state report carries the snapshot whenever it goes.
+   */
+  readonly digestEveryMs?: number;
   /** A lost connection's re-dials, each after its delay, while the pane lives. */
   readonly reconnectDelaysMs?: readonly number[];
 }
@@ -124,7 +145,10 @@ export interface CodexSessions {
 
 const RATE_LIMITS_EVERY_MS = 60_000;
 const RECONNECT_DELAYS_MS = [1_000, 5_000, 30_000] as const;
-/** Notifications held before the thread is known: the first turn's few state changes, never its deltas. */
+/**
+ * Notifications held before the thread is known, each kind to this many: the first turn's state changes and, counted
+ * apart, its plan and tool items (`mayCarryDigest`); never a delta or a message.
+ */
 const EARLY_MAX = 32;
 const EARLY_METHODS: ReadonlySet<string> = new Set([
   "thread/status/changed",
@@ -154,6 +178,13 @@ interface Session {
   lastRead: number;
   readTimer: ReturnType<typeof setTimeout> | null;
   reading: boolean;
+  /** The session digest (docs/session-events.md SE2, level 1): the latest plan, and the last tool item by its id. */
+  plan: Plan | null;
+  tool: HeldTool | null;
+  /** The digest changed since a report last carried it. */
+  digestDirty: boolean;
+  lastDigest: number;
+  digestTimer: ReturnType<typeof setTimeout> | null;
   /** Messages into the session: its held notes outlive a lost connection, as the session does. */
   readonly delivery: CodexDelivery;
   /** The inbox registered for the connection now held; aborted when it goes. */
@@ -162,6 +193,7 @@ interface Session {
 
 export function createCodexSessions(opts: CodexSessionsOptions): CodexSessions {
   const everyMs = opts.rateLimitsEveryMs ?? RATE_LIMITS_EVERY_MS;
+  const digestEvery = opts.digestEveryMs ?? SESSION_DIGEST_MIN_INTERVAL_MS;
   const delays = opts.reconnectDelaysMs ?? RECONNECT_DELAYS_MS;
   const sessions = new Map<string, Session>();
   let config: CodexSessionsConfig | null = null;
@@ -213,35 +245,84 @@ export function createCodexSessions(opts: CodexSessionsOptions): CodexSessions {
     session.readTimer.unref?.();
   };
 
-  const signal = (session: Session, s: CodexSignal): void => {
-    if (s.kind === "rateLimits") {
-      onRateLimits(session);
-      return;
-    }
-    if (s.kind === "turn") {
-      if (s.turn === null) {
-        endTurn(session);
-        return;
-      }
-      session.turn = s.turn;
-      session.delivery.turnStarted(s.turn);
-      return;
-    }
+  /** Each report enters after the one before it: ingest's order is the notifications'. */
+  const report = (session: Session, state: CodexState): void => {
     const sink = config?.sink;
     if (sink === undefined) return;
-    const state: CodexState = {
-      state: s.state,
-      ...(s.turnEnded === undefined ? {} : { turnEnded: s.turnEnded }),
-      ...(s.reason === undefined ? {} : { reason: s.reason }),
-    };
     session.chain = session.chain
       .then(() => sink.state(session.pane, session.thread, session.process, state))
       .catch((err: unknown) => log.warn(`codex: a session's state was not taken (${String(err)})`));
   };
 
+  /** The whole snapshot, as a mod's frame carries it: a part left out is none. */
+  const digestOf = (session: Session): SessionDigestClaim => ({
+    ...(session.plan === null ? {} : { plan: session.plan }),
+    ...(session.tool === null ? {} : { tool: session.tool.reading }),
+  });
+
+  const sendDigest = (session: Session): void => {
+    session.digestDirty = false;
+    session.lastDigest = Date.now();
+    report(session, { sessionDigest: digestOf(session) });
+  };
+
+  /** A digest change with no state to ride: at most one report per `digestEvery`, the burst's last kept on a timer. */
+  const onDigest = (session: Session): void => {
+    session.digestDirty = true;
+    if (session.digestTimer !== null) return;
+    const wait = session.lastDigest + digestEvery - Date.now();
+    if (wait <= 0) {
+      sendDigest(session);
+      return;
+    }
+    session.digestTimer = setTimeout(() => {
+      session.digestTimer = null;
+      if (!stopped && sessions.get(session.pane.id) === session && session.digestDirty) sendDigest(session);
+    }, wait);
+    session.digestTimer.unref?.();
+  };
+
+  const signal = (session: Session, s: CodexSignal): void => {
+    switch (s.kind) {
+      case "rateLimits":
+        onRateLimits(session);
+        return;
+      case "turn":
+        if (s.turn === null) {
+          endTurn(session);
+          return;
+        }
+        session.turn = s.turn;
+        session.delivery.turnStarted(s.turn);
+        return;
+      case "plan":
+        session.plan = s.plan.steps.length === 0 ? null : s.plan;
+        onDigest(session);
+        return;
+      case "tool": {
+        const next = nextTool(session.tool, s);
+        if (next === session.tool) return;
+        session.tool = next;
+        onDigest(session);
+        return;
+      }
+      case "state": {
+        // A state report carries the snapshot, so a change still pending goes with it; `ended` carries none.
+        const carries = s.state !== "ended";
+        if (carries) session.digestDirty = false;
+        report(session, {
+          state: s.state,
+          ...(s.turnEnded === undefined ? {} : { turnEnded: s.turnEnded }),
+          ...(s.reason === undefined ? {} : { reason: s.reason }),
+          ...(carries ? { sessionDigest: digestOf(session) } : {}),
+        });
+      }
+    }
+  };
+
   const hear = (session: Session, notification: CodexNotification): void => {
     if (stopped || sessions.get(session.pane.id) !== session) return;
-    for (const s of codexSignals(notification, session.thread)) signal(session, s);
+    for (const s of codexSignals(notification, session.thread, session.pane.path)) signal(session, s);
   };
 
   /** The pane as the listing has it now, only under the session's own pid. */
@@ -366,6 +447,11 @@ export function createCodexSessions(opts: CodexSessionsOptions): CodexSessions {
       lastRead: -Infinity,
       readTimer: null,
       reading: false,
+      plan: null,
+      tool: null,
+      digestDirty: false,
+      lastDigest: -Infinity,
+      digestTimer: null,
       delivery: createCodexDelivery({
         thread,
         connection: () => session.connection,
@@ -390,6 +476,7 @@ export function createCodexSessions(opts: CodexSessionsOptions): CodexSessions {
 
   const drop = (session: Session): void => {
     if (session.readTimer !== null) clearTimeout(session.readTimer);
+    if (session.digestTimer !== null) clearTimeout(session.digestTimer);
     closeInbox(session);
     session.connection?.close();
     endTurn(session);
@@ -398,6 +485,9 @@ export function createCodexSessions(opts: CodexSessionsOptions): CodexSessions {
   return {
     track: (runDir, level) => {
       const early: CodexNotification[] = [];
+      // Counted apart, so a first turn's tool items never crowd out its states; one list, so their order is kept.
+      let earlyStates = 0;
+      let earlyDigest = 0;
       let session: Session | null = null;
       return {
         listener: (notification): void => {
@@ -405,7 +495,13 @@ export function createCodexSessions(opts: CodexSessionsOptions): CodexSessions {
             hear(session, notification);
             return;
           }
-          if (EARLY_METHODS.has(notification.method) && early.length < EARLY_MAX) early.push(notification);
+          if (EARLY_METHODS.has(notification.method) && earlyStates < EARLY_MAX) {
+            earlyStates += 1;
+            early.push(notification);
+          } else if (mayCarryDigest(notification) && earlyDigest < EARLY_MAX) {
+            earlyDigest += 1;
+            early.push(notification);
+          }
         },
         attach: async (thread, connection, window): Promise<void> => {
           if (stopped) return;

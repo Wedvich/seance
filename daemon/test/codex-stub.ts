@@ -11,7 +11,8 @@
  *
  * With `turn` set, the first turn runs as the real 0.170.0's did in the item 7 spike: `thread/status/changed` to
  * active, `turn/started`, `account/rateLimits/updated` (to every connection, as the real server's per-thread
- * subscription would), then by `turn`: `complete` goes idle and `turn/completed`; `approval` waits on an approval,
+ * subscription would), then by `turn`: `complete` updates its plan, runs two command items in parallel
+ * and an agent message's delta, then goes idle and `turn/completed`; `approval` waits on an approval,
  * sending the server request no daemon may answer; `hold` stays busy. `turn/steer` is taken only into the running
  * turn it names. `turn/interrupt` ends a running turn
  * `interrupted`. Each turn also announces a decoy: another thread's approval wait, which no reader may take as its own.
@@ -182,7 +183,40 @@ async function listen(url: string): Promise<void> {
       status: { type: "active", activeFlags: ["waitingOnApproval"] },
     });
     announce("account/rateLimits/updated", { rateLimits: { limitId: "codex", primary: { usedPercent: 9 } } });
-    if (scenario.turn === "complete") setTimeout(() => endTurn("completed"), 50);
+    if (scenario.turn === "complete") {
+      // The session digest's level 1 (E3): a plan, then two commands in parallel, the first failing first.
+      const command = (id: string, cmd: string, itemStatus: string) => ({
+        type: "commandExecution",
+        id,
+        command: cmd,
+        commandActions: [],
+        cwd: process.cwd(),
+        status: itemStatus,
+      });
+      const plan = [
+        { step: "Read the spec", status: "completed" },
+        { step: "Run the tests", status: "inProgress" },
+      ];
+      announce("turn/plan/updated", { threadId: thread, turnId: "turn-1", explanation: null, plan });
+      announce("item/started", {
+        threadId: thread,
+        turnId: "turn-1",
+        item: command("c1", "bun run test", "inProgress"),
+      });
+      announce("item/started", { threadId: thread, turnId: "turn-1", item: command("c2", "git status", "inProgress") });
+      announce("item/completed", {
+        threadId: thread,
+        turnId: "turn-1",
+        item: command("c1", "bun run test", "failed"),
+      });
+      announce("item/completed", {
+        threadId: thread,
+        turnId: "turn-1",
+        item: command("c2", "git status", "completed"),
+      });
+      announce("item/agentMessage/delta", { threadId: thread, turnId: "turn-1", itemId: "m1", delta: "never kept" });
+      setTimeout(() => endTurn("completed"), 50);
+    }
     if (scenario.turn === "approval") {
       setStatus({ type: "active", activeFlags: ["waitingOnApproval"] });
       for (const peer of peers) {
