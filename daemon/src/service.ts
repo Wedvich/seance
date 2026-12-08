@@ -25,7 +25,7 @@ function manager(): ServiceManager | null {
 
 function unsupported(action: string): Error {
   return new Error(
-    `${action} needs a service manager — launchd on macOS or systemd on Linux/WSL; without systemd run seanced under your own supervisor`,
+    `${action} needs a service manager — launchd on macOS or systemd on Linux/WSL; without systemd run \`seance run\` under your own supervisor`,
   );
 }
 
@@ -114,7 +114,7 @@ export async function auditLogPath(): Promise<string> {
 export async function doctorServiceChecks(): Promise<readonly Check[]> {
   return (
     (await manager()?.doctorServiceChecks()) ?? [
-      { level: "warn", message: "no service manager integration here — run seanced under your own supervisor" },
+      { level: "warn", message: "no service manager integration here — run `seance run` under your own supervisor" },
     ]
   );
 }

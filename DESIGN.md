@@ -5494,11 +5494,11 @@ with `progress`, the same facts as a sum, for a leader that missed the sends.
   - A branch made, pushed and fast-forward-merged entirely while the daemon was down was never seen
     ahead and is not reported merged. A squash or rebase merge is still caught, by the pushed evidence.
   - An SSH remote whose key needs a passphrase and is not in an agent fails the fetch (BatchMode)
-    rather than prompting, so a foreground `seanced run` judges by stale refs until the key is
+    rather than prompting, so a foreground `seance run` judges by stale refs until the key is
     loaded. A service, which has no terminal, is left as it was. Under a user's own
     `core.sshCommand`, `GIT_SSH_COMMAND`, `GIT_SSH` or a non-OpenSSH `ssh.variant` no BatchMode is
     added, and a prompt there is theirs to configure away. The terminal check is once per process
-    (memoized): a backgrounded `seanced run &` whose terminal later closes keeps BatchMode, which
+    (memoized): a backgrounded `seance run &` whose terminal later closes keeps BatchMode, which
     fails a prompting fetch instead of hanging it; a service never reads a terminal at all.
   - A repo on `/mnt/c` under WSL makes each git call slow; the pass is bounded by the tracked tasks
     that are not cut off: those that ever held work, and quiet ones within their hour (or never
@@ -6892,7 +6892,8 @@ of this section built.
   bootout → poll until the job is gone (capped at the plist's `ExitTimeOut` plus 5 s) → bootstrap, and a failed pass
   gets exactly one retry. Rejected: reporting the error and letting the user
   re-run (observed behavior was a half-installed machine with no daemon at all).
-- **CLI**: `seance` (bare, it runs the daemon in the foreground; launchd/systemd supervises), `init`
+- **CLI**: `seance run` (the daemon in the foreground), bare `seance` (the same under launchd/systemd, whose
+  definitions start it so; in a shell, help and exit 1), `init`
   (write config skeleton + mint the identity that is the deviceId), `install`/`uninstall` (launchd plist on
   macOS; systemd unit + linger on Linux, plus a Windows logon task on WSL),
   `link`/`unlink` (opt-in `seance` name on PATH — a plain symlink to
@@ -6906,6 +6907,28 @@ of this section built.
   `seance` name resolves to this checkout), `status`,
   `scan`, and `spawn <repo>` — the last runs the spawn path locally with no
   relay, the SSH-debuggability hook.
+- **One daemon per state dir** (added 2026-12-08). On 2026-12-03 an agent typed bare `seance` for help on the
+  leader's machine and started a second daemon beside the service. Nothing refused it:
+  - the local socket's probe only skipped listening, after the relay leg and the launch ledger were up;
+  - the relay superseded the other socket of the same deviceId, back and forth, and the term went from 1679 to 1893.
+
+  A second daemon also opens the same launch ledger, reporting the first's pending launches `interrupted` and
+  overwriting it from its own memory, and both rewrite `state.json` and `runtime.json`. So `runForeground` takes
+  `run/daemon.lock` (`pid-lock.ts`) before anything else starts, and a second start exits 1 naming the holder's pid.
+  - The file holds `<pid> <start time>`, and a holder counts only while `processStart` still matches: `run/` is on
+    disk, so after a reboot a bare pid can name an unrelated process and would hold the lock for good.
+  - A daemon killed with SIGKILL leaves the file, and the next start takes it over.
+  - The lock is taken in `main.ts`, not `startSupervisor`: test shards host several daemons per process, each on its
+    own state dir.
+
+  Bare `seance` runs the daemon only where `startedBySupervisor()`, so installed units and plists kept working
+  unrewritten. That check alone is not the guard: a pane under a tmux server the daemon started can inherit
+  `INVOCATION_ID` or `XPC_SERVICE_NAME`.
+  Rejected:
+  - `runtime.json` as the lock: it is written late, after the ledger and the relay leg are up.
+  - Making the socket probe fatal: it runs last.
+  - `flock`: Bun has no binding for it.
+
 - **The CLI is `seance`, the daemon `seanced`** (renamed 2026-11-16). One entry point, `main.ts`, serves both: the
   service, the mods and the MCP entry run `bun main.ts` by path and never a name, so the rename touched only the PATH
   link, the help and the text that names a command. The daemon keeps `seanced` wherever it names the process — the

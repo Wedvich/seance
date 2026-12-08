@@ -1,4 +1,4 @@
-import { link, mkdir, readFile, stat, unlink, writeFile } from "node:fs/promises";
+import { stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { isRecord, type RepoEntry } from "@seance/shared";
 import { pruneAttachments, type AttachmentPruneReason, type PrunedAttachments } from "./attachments.ts";
@@ -10,6 +10,7 @@ import type { FsmonitorDaemon, FsmonitorSeams } from "./fsmonitor.ts";
 import { hardenedGit } from "./git-hardened.ts";
 import { canonical, inspectCheckout } from "./gitdir.ts";
 import { runDir, tildify } from "./paths.ts";
+import { acquirePidLock, LockHeld } from "./pid-lock.ts";
 import {
   classifyTip,
   commitsAhead,
@@ -36,7 +37,7 @@ import {
 } from "./reap-git.ts";
 import { normalizeOrigin, readDefaultBranch, readOriginUrl } from "./scan.ts";
 import { classifyPane, listPanes, paneInfo, type PaneState } from "./sessions.ts";
-import { pidAlive, writeAtomic } from "./state.ts";
+import { writeAtomic } from "./state.ts";
 import { tmux } from "./tmux.ts";
 
 /** Repos worked at once: each is a handful of git processes, and a fetch may sit on the network. */
@@ -299,50 +300,25 @@ export interface ReapReport {
 }
 
 export class ReapBusy extends Error {
-  constructor(readonly pid: number) {
-    super(`a reap is already running (pid ${pid})`);
+  constructor(readonly pid: number | null) {
+    super(pid === null ? "a reap is already running" : `a reap is already running (pid ${pid})`);
     this.name = "ReapBusy";
   }
 }
 
-let stagedSeq = 0;
-
 /**
  * One reap at a time per machine — the CLI and the daemon's schedule would
- * otherwise race on the same worktrees. Taken by `link`ing a file that already
- * holds the pid, so creating it is the test and no contender ever reads it
- * empty (an `O_EXCL` create then a write would read as a dead holder in
- * between, and be stolen); a file whose pid is gone is a crashed run's, and is
- * taken over.
+ * otherwise race on the same worktrees. The lock is `pid-lock.ts`'s; a crashed
+ * run's is taken over.
  */
 export async function withReapLock<T>(fn: () => Promise<T>, path: string = join(runDir(), "reap.lock")): Promise<T> {
-  await mkdir(dirname(path), { recursive: true, mode: 0o700 });
-  // Unique per call: two in-process callers sharing a name would unlink each other's staged file mid-`link`.
-  stagedSeq += 1;
-  const staged = `${path}.${process.pid}.${stagedSeq}`;
-  await writeFile(staged, String(process.pid), { mode: 0o600 });
-  try {
-    for (let attempt = 0; ; attempt++) {
-      try {
-        // oxlint-disable-next-line no-await-in-loop -- one retry, after clearing a dead holder's file
-        await link(staged, path);
-        break;
-      } catch (err) {
-        if (!(err instanceof Error && "code" in err && err.code === "EEXIST") || attempt > 0) throw err;
-      }
-      // oxlint-disable-next-line no-await-in-loop
-      const holder = Number((await readFile(path, "utf8").catch(() => "")).trim());
-      if (holder > 0 && pidAlive(holder)) throw new ReapBusy(holder);
-      // oxlint-disable-next-line no-await-in-loop
-      await unlink(path).catch(() => {});
-    }
-  } finally {
-    await unlink(staged).catch(() => {});
-  }
+  const lock = await acquirePidLock(path).catch((err: unknown) => {
+    throw err instanceof LockHeld ? new ReapBusy(err.pid) : err;
+  });
   try {
     return await fn();
   } finally {
-    await unlink(path).catch(() => {});
+    lock.release();
   }
 }
 

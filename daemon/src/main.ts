@@ -5,12 +5,37 @@
 // those runs — 47 ms against 11. `inbox` is the second: the inbox mod starts one per session and it lives for the
 // session's life, so loading the MCP SDK and zod into every session's listener would be pure cost. `custodian` is the
 // third: the round runs its verbs many times a turn. Every other command imports what it needs once picked.
-import { commandHelp, CUSTODIAN_OWNER_VERBS, isCommandName, USAGE, type CommandName } from "./commands.ts";
+import { commandHelp, CUSTODIAN_OWNER_VERBS, isCommandName, USAGE, usageLine, type CommandName } from "./commands.ts";
 import { cmdCustodian } from "./custodian-cli.ts";
 import { cmdInbox } from "./inbox-cli.ts";
 import { cmdSessionEvent } from "./session-event-cli.ts";
 
+/**
+ * One daemon per state dir, refused before anything starts: a second one opens the same launch ledger (reporting the
+ * first's pending launches `interrupted`), rewrites state.json and runtime.json from its own memory, and registers the
+ * same deviceId, which the relay answers by superseding the other socket back and forth, a term per flip.
+ */
+async function takeDaemonLock(): Promise<void> {
+  const [{ join }, { runDir, stateDir, tildify }, { acquirePidLock, LockHeld }] = await Promise.all([
+    import("node:path"),
+    import("./paths.ts"),
+    import("./pid-lock.ts"),
+  ]);
+  try {
+    const lock = await acquirePidLock(join(runDir(), "daemon.lock"));
+    // Every exit but SIGKILL; a killed daemon's lock is taken over by the next start.
+    process.on("exit", lock.release);
+  } catch (err) {
+    if (!(err instanceof LockHeld)) throw err;
+    throw new Error(
+      `seanced is already running${err.pid === null ? "" : ` (pid ${err.pid})`} on ${tildify(stateDir())}: see \`seance status\`; stop that one first (\`seance restart\` if it is the service)`,
+      { cause: err },
+    );
+  }
+}
+
 async function runForeground(): Promise<void> {
+  await takeDaemonLock();
   const [
     { log },
     { startPowerLoop },
@@ -57,7 +82,7 @@ type Cli = typeof import("./cli.ts");
 
 /** Typed against `COMMANDS`: a command with no entry here, or one that is not a command, does not compile. */
 const RUN: Record<
-  Exclude<CommandName, "session-event" | "inbox" | "custodian" | "completion" | "help">,
+  Exclude<CommandName, "session-event" | "inbox" | "custodian" | "completion" | "help" | "run">,
   (cli: Cli, rest: readonly string[]) => Promise<void>
 > = {
   init: (cli) => cli.cmdInit(),
@@ -121,9 +146,23 @@ try {
       }
       await cmdCustodian(rest);
       break;
-    case undefined:
+    case "run":
+      if (rest.length > 0) throw new Error(usageLine("run"));
       await runForeground();
       break;
+    case undefined: {
+      // Bare runs the daemon only for the service definitions that start it so; typed in a shell, where it gets
+      // mistaken for help, it is help. Supervisor env inherited by a pane (under a daemon-started tmux) still gets
+      // past this: the lock in `runForeground` is what stops a second daemon.
+      const { startedBySupervisor } = await import("./service.ts");
+      if (!startedBySupervisor()) {
+        console.error("no command given; to run the daemon in the foreground, use `seance run`\n");
+        console.log(USAGE);
+        process.exit(1);
+      }
+      await runForeground();
+      break;
+    }
     case "completion":
       await (await import("./completion.ts")).cmdCompletion(rest);
       break;

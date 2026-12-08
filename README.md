@@ -65,8 +65,10 @@ Prerequisites: [Bun](https://bun.sh), a Cloudflare account, and this repo cloned
 Object, so it fits the free tier — no paid plan needed. Each daemon machine (macOS,
 Linux, or WSL) additionally needs `tmux`, `git`, and `claude` on PATH. Linux machines
 need systemd for `seance install` — a standard Debian/Ubuntu machine, VM, or LXC
-container (unprivileged is fine) qualifies; without systemd, run `seanced` under your
-own supervisor. **On WSL, enable systemd before anything else**: `systemd=true` under
+container (unprivileged is fine) qualifies; without systemd, run `seance run` under your
+own supervisor (bare `seance` runs the daemon only under launchd or systemd; in a shell
+it prints help). One daemon runs per state dir: a second start exits, naming the
+running one's pid. **On WSL, enable systemd before anything else**: `systemd=true` under
 `[boot]` in `/etc/wsl.conf`, which takes a `wsl.exe --shutdown` to apply and kills
 every session on the machine ([docs/platform-notes.md](docs/platform-notes.md)).
 
