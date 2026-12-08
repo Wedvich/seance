@@ -1084,9 +1084,9 @@ export interface SessionEntry {
   readonly live?: SessionLive;
   /**
    * The account the session runs under (docs/session-view.md D6): a Codex session's the machine's Codex login's
-   * (`AgentLogin.accountId`), any other's the login of the exclave its path lies in (`ExclaveInfo.accountId`, by the
-   * folder rule spawns use, so a hand-started `claude` that set its own `CLAUDE_CONFIG_DIR` is mislabelled and the card
-   * says "by folder"). Sent only to an app, never on a scheduler-sealed `sessions` and never in MCP `get_sessions`;
+   * (`AgentLogin.accountId`), a Claude session's the login of the exclave its path lies in (`ExclaveInfo.accountId`, by
+   * the folder rule spawns use, so a hand-started `claude` that set its own `CLAUDE_CONFIG_DIR` is mislabelled and the
+   * card says "by folder"), by its `agent.kind` tag; none while that tag is unknown. Sent only to an app, never on a scheduler-sealed `sessions` and never in MCP `get_sessions`;
    * display-only, never routes, binds or places. Absent when that login is signed out, and from daemons without
    * `CAPABILITIES.sessionAccount`.
    */

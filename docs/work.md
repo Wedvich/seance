@@ -38,8 +38,8 @@ threat model are recorded in DESIGN.md (index below); what stays here is the own
 - **WS10. Every card names its agent and account, and every link its account (2026-12-07, docs/session-view.md D6).**
   An untasked session's meta line carries its agent's logo and account after its machine and repo
   (`SessionEntry.accountId`, from a machine advertising `CAPABILITIES.sessionAccount`): a Codex session the machine's
-  Codex login, any other the login of the exclave its folder lies in, said "by folder" ("Thad · seance · Claude One,
-  by folder"). A link
+  Codex login, a Claude session the login of the exclave its folder lies in, said "by folder" ("Thad · seance ·
+  Claude One, by folder"), and none while its agent is unknown. A link
   reaches a Claude session only from an app signed into its account, which the PWA cannot see, so the links name it:
   "Open in Claude · Claude One", "Answer in Claude · Claude One". No per-device "signed into" setting (the owner).
 

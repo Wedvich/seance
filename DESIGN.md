@@ -9852,18 +9852,20 @@ wire, beside the tags and from the same table:
 `daemon/src/session-view.ts`). A Work card names the account its session runs under, and an untasked session has no
 placement to name it from, so the daemon names it:
 
-- **`SessionEntry.accountId`** (`sessionAccountOf`): a Codex session's (`agent.kind`) is the machine's Codex login's
-  `AgentLogin.accountId`; any other's the `ExclaveInfo.accountId` of the exclave its pane's path lies in, by
-  `exclaveOf` over the last scan, the rule spawns and the clone scan use (longest named root, else `default`).
-  Absent while that login is signed out. Joined by `appSessionView` beside `tags` and `live`, so `sg` moves with it.
+- **`SessionEntry.accountId`** (`sessionAccountOf`, by the pane's `agent.kind`): a Codex session's is the machine's
+  Codex login's `AgentLogin.accountId`; a Claude session's the `ExclaveInfo.accountId` of the exclave its pane's path
+  lies in, by `exclaveOf` over the last scan, the rule spawns and the clone scan use (longest named root, else
+  `default`). Absent while that login is signed out, and while the kind is unknown (a Codex pane of ours before its
+  first event would otherwise read by folder as Claude; a hook-less `claude` has its kind from its adoption). Joined by `appSessionView` beside `tags` and `live`, so `sg` moves with it.
   On an app's `sessions` only: never a scheduler-sealed reply, and MCP `get_sessions` strips it (no tool needs it). A
   Claude session's is by folder, so a hand-started `claude` that set its own `CLAUDE_CONFIG_DIR` is mislabelled; the
   card says "by folder". _Rejected:_ reading the process's environment (macOS gives no other process's); sending the
   exclave and resolving it in the PWA, as a task's placement does (a card shows an account, and the daemon already
   holds both the folder rule and the logins, Codex's included).
 - **`CAPABILITIES.sessionAccount`**: advertised unconditionally, the scan always runs. The PWA reads `accountId` only
-  from a machine advertising it, and only an id that machine's own sealed register blob lists (an exclave's or a
-  login's).
+  from a machine advertising it, and only an id that machine's own sealed register blob lists where the entry's
+  `agent.kind` points (an exclave's for Claude, that agent's login's otherwise). A Codex task's link names no account:
+  a claude.ai link reaches none of Codex's.
 - **Threat model.** Display-only: an account id the app already sees in every machine's blob. Nothing binds, routes,
   places or decides on it; it reaches no log, audit line, argv or push, and no session reads it. No new act, frame or
   op.

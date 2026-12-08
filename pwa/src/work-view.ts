@@ -836,7 +836,8 @@ function rowOf(
   const item = startNowFor(task, deriveRunNowPastPause(state.relay), now + skew);
   const startNow = waiting ? { ...item, enabled: item.enabled && deriveRunNowAvailability(state.relay) } : null;
   const session = sessionOf(task, read);
-  const accountId = taskAccountId(task, state.relay.machines);
+  // The links' account: a claude.ai link reaches no other agent's, so a Codex task's names none.
+  const accountId = task.spec.agent === undefined ? taskAccountId(task, state.relay.machines) : null;
   const autonomy = autonomyOf(task.spec);
   const tags = taskTagLines(task);
   const body = bodyOf(
@@ -1003,11 +1004,15 @@ function sessionAccountPart(
   if (machine.capabilities?.includes(CAPABILITIES.sessionAccount) !== true) return null;
   const id = entry.accountId;
   if (typeof id !== "string") return null;
+  // Checked against the source the session's own agent names: the daemon sends an id only beside a known kind.
+  const agent = parseTags(entry.tags, { scope: "session" })?.["agent.kind"]?.value;
   const text = accountDisplayName(known, id, aliases);
-  const login = machine.logins?.find((l) => l.accountId === id);
-  if (login !== undefined) return { part: { text, agent: agentMark(login.agent) }, byFolder: false };
-  if (machine.exclaves?.some((e) => e.accountId === id) !== true) return null;
-  return { part: { text, agent: agentMark(null) }, byFolder: true };
+  if (agent === "claude") {
+    if (machine.exclaves?.some((e) => e.accountId === id) !== true) return null;
+    return { part: { text, agent: agentMark(null) }, byFolder: true };
+  }
+  const login = machine.logins?.find((l) => l.agent === agent && l.accountId === id);
+  return login === undefined ? null : { part: { text, agent: agentMark(login.agent) }, byFolder: false };
 }
 
 function sessionRowOf(

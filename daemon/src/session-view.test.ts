@@ -87,26 +87,31 @@ describe("appSessionView", () => {
       () => codex,
     );
     const t = table();
-    t.tags.set("%4", { "agent.kind": { value: "codex", at: 1, scope: "conversation" } });
+    const kind = (value: string) => ({ "agent.kind": { value, at: 1, scope: "conversation" as const } });
+    for (const id of ["%1", "%2", "%3"]) t.tags.set(id, kind("claude"));
+    t.tags.set("%4", kind("codex"));
     const entries = [
       pane("%1", { path: "/h/work/r" }),
       pane("%2", { path: "/h/work/deep/r" }),
       pane("%3", { path: "/elsewhere" }),
       pane("%4", { path: "/h/work/r" }),
+      pane("%5", { path: "/h/work/r" }),
       { ...pane("x", { path: "/h/work" }), id: undefined },
     ];
-    // Signed out ("deep") names none; outside every root is `default`'s.
+    // Signed out ("deep") names none; outside every root is `default`'s. No `agent.kind` (a Codex pane of ours before
+    // its first event) names none either: by folder it would read as a Claude account.
     expect(appSessionView(t.source, entries, accountOf).map((e) => e.accountId)).toEqual([
       "org:work",
       undefined,
       "org:home",
       "codex:a:u",
-      "org:work",
+      undefined,
+      undefined,
     ]);
     codex = null;
     expect(appSessionView(t.source, entries, accountOf)[3]?.accountId).toBeUndefined();
-    // No table: no `agent.kind`, so every session reads by folder.
-    expect(appSessionView(undefined, entries, accountOf)[3]?.accountId).toBe("org:work");
+    // No table: no session's agent is known.
+    expect(appSessionView(undefined, entries, accountOf).map((e) => e.accountId)).toEqual(entries.map(() => undefined));
   });
 });
 

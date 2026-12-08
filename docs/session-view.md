@@ -205,12 +205,15 @@ leader already reads every task's PR. The panel shows `Task.pr`.
   `exclaveOf(path)`, the rule spawns and the clone scan use (`daemon/src/exclaves.ts`), then that exclave's
   `ExclaveInfo.accountId`. The rule is by folder, so a hand-started `claude` that overrides `CLAUDE_CONFIG_DIR` would
   be mislabelled. The card therefore says "by folder" for untasked Claude sessions ("Thad · seance · Claude One, by
-  folder"). Accepted, since the daemon cannot read another process's environment on macOS. The PWA reads it only from
-  a machine advertising `sessionAccount`, and only an id that machine's own sealed blob lists; otherwise the card
-  names no account.
+  folder"). Accepted, since the daemon cannot read another process's environment on macOS. Only for a session whose
+  `agent.kind` is known: a Codex pane of ours before its first event has none yet, and by folder would read as Claude.
+  The PWA reads it only from a machine advertising `sessionAccount`, and only an id that machine's own sealed blob
+  lists in the source the entry's `agent.kind` names (an exclave for Claude, that agent's login otherwise); otherwise
+  the card names no account.
 - **Codex**: the machine's one Codex login (`AgentLogin.accountId`, sent the same way), never by folder.
 - **Labels**: an untasked card and every link name the account the way the app names it everywhere
-  (`accountDisplayName`: the alias, else the email, else a short id).
+  (`accountDisplayName`: the alias, else the email, else a short id). A Codex task's link names none: a claude.ai link
+  reaches no Codex account.
 
 **What a link can do:**
 
