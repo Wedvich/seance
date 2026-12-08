@@ -43,6 +43,7 @@ import {
   notBeforeLine,
   requiresLine,
   cardHeadline,
+  taskAccountId,
   taskHeadline,
   waitingText,
   type StartNowItem,
@@ -50,6 +51,7 @@ import {
 import { settlingInput } from "./input-debounce.ts";
 import {
   accountDisplayName,
+  agentMark,
   formatUntil,
   sessionRowId,
   sessionRows,
@@ -60,7 +62,7 @@ import { repeatLabel } from "./repeat-form.ts";
 import { AUTONOMY_LABELS } from "./state.ts";
 import { taskTagLines } from "./task-tags.ts";
 import { taskTitle } from "./task-title.ts";
-import { plain, timed, type Moment, type Timed } from "./timed.ts";
+import { plain, timed, type AccountPart, type Moment, type Timed } from "./timed.ts";
 import {
   deriveContinueAvailability,
   deriveContinueHandoffAvailability,
@@ -243,6 +245,12 @@ export interface WorkRow {
   } | null;
   /** Its session's claude.ai page, which the title links to; null until its machine reported a Remote Control id. */
   readonly session: string | null;
+  /**
+   * The account `session` reaches the session under, named as everywhere in the app (`accountDisplayName`), for the
+   * links' labels (`openLabel`): Séance cannot choose the account a link opens under, so the label names it
+   * (docs/session-view.md D6). Null when unknown.
+   */
+  readonly sessionAccount: string | null;
   /** The card's "Answer in Claude": `session` while the task waits for input there, else null. */
   readonly answer: string | null;
   /** Its autonomy level for the meta line's chip; null at `checkpoint`, the default, as `describeTask` leaves it out. */
@@ -282,6 +290,11 @@ export interface SessionWorkRow {
   readonly kind: string;
   /** Its machine, then its repo where known. */
   readonly where: string;
+  /**
+   * Its agent's logo and account (docs/session-view.md D6, `SessionEntry.accountId`), a Claude one said "by folder".
+   * Null where the machine sends none (an older daemon, a signed-out login).
+   */
+  readonly account: Timed | null;
   /** What its `live` says, or that there is none. */
   readonly state: Timed;
   readonly close: CloseTarget | null;
@@ -289,6 +302,8 @@ export interface SessionWorkRow {
   readonly rename: SessionRow["rename"];
   /** Its `agent.remote` page on claude.ai; null without one. */
   readonly session: string | null;
+  /** As `WorkRow.sessionAccount`. */
+  readonly sessionAccount: string | null;
   readonly tags: readonly SessionTagGroup[];
 }
 
@@ -571,6 +586,16 @@ function sessionOf(task: Task, read: ReadSession | undefined): string | null {
   return remoteLink(read === undefined ? undefined : liveRemote(read.entry), task.remoteSession);
 }
 
+/** A session link's label: "Open in Claude · Claude One", naming the account it reaches the session under. */
+export function openLabel(account: string | null): string {
+  return account === null ? "Open in Claude" : `Open in Claude · ${account}`;
+}
+
+/** The Answer link's label, as `openLabel`. */
+export function answerLabel(account: string | null): string {
+  return account === null ? "Answer in Claude" : `Answer in Claude · ${account}`;
+}
+
 function remoteLink(...remotes: readonly (string | undefined)[]): string | null {
   const remote = remotes.find((id) => id !== undefined);
   return remote === undefined ? null : `https://claude.ai/code/${remote}`;
@@ -783,6 +808,7 @@ function rowOf(
   tasks: readonly Task[],
   ctx: PickContext,
   read: ReadSession | undefined,
+  known: readonly KnownAccount[],
 ): WorkRow {
   const phase = TASK_PHASES[task.state];
   const live = ctx.live.get(task.id);
@@ -810,6 +836,8 @@ function rowOf(
   const item = startNowFor(task, deriveRunNowPastPause(state.relay), now + skew);
   const startNow = waiting ? { ...item, enabled: item.enabled && deriveRunNowAvailability(state.relay) } : null;
   const session = sessionOf(task, read);
+  // The links' account: a claude.ai link reaches no other agent's, so a Codex task's names none.
+  const accountId = task.spec.agent === undefined ? taskAccountId(task, state.relay.machines) : null;
   const autonomy = autonomyOf(task.spec);
   const tags = taskTagLines(task);
   const body = bodyOf(
@@ -856,6 +884,8 @@ function rowOf(
     busy: state.taskAction?.taskId === task.id,
     pr: prOf(task, now, skew),
     session,
+    sessionAccount:
+      session === null || accountId === null ? null : accountDisplayName(known, accountId, state.accounts.aliases),
     // `needs-input` only: a `lost` task keeps `needsInputSince` too, but its machine is not there to take an answer.
     answer: task.state === "needs-input" || asks ? session : null,
     autonomy: autonomy === DEFAULT_AUTONOMY ? null : AUTONOMY_LABELS[autonomy],
@@ -961,9 +991,35 @@ function sessionSection(read: ReadSession): string {
   return read.live?.state === "idle" ? IDLE_SECTION : RUNNING_SECTION;
 }
 
+/**
+ * A session row's account (docs/session-view.md D6), read only from a machine advertising `sessionAccount` and only
+ * when the machine's own sealed blob lists it: a Codex login's is the machine's own; an exclave's is by folder.
+ */
+function sessionAccountPart(
+  read: ReadSession,
+  known: readonly KnownAccount[],
+  aliases: Readonly<Record<string, string>>,
+): { readonly part: AccountPart; readonly byFolder: boolean } | null {
+  const { machine, entry } = read;
+  if (machine.capabilities?.includes(CAPABILITIES.sessionAccount) !== true) return null;
+  const id = entry.accountId;
+  if (typeof id !== "string") return null;
+  // Checked against the source the session's own agent names: the daemon sends an id only beside a known kind.
+  const agent = parseTags(entry.tags, { scope: "session" })?.["agent.kind"]?.value;
+  const text = accountDisplayName(known, id, aliases);
+  if (agent === "claude") {
+    if (machine.exclaves?.some((e) => e.accountId === id) !== true) return null;
+    return { part: { text, agent: agentMark(null) }, byFolder: true };
+  }
+  const login = machine.logins?.find((l) => l.agent === agent && l.accountId === id);
+  return login === undefined ? null : { part: { text, agent: agentMark(login.agent) }, byFolder: false };
+}
+
 function sessionRowOf(
   read: ReadSession,
   tasks: readonly Task[],
+  known: readonly KnownAccount[],
+  aliases: Readonly<Record<string, string>>,
   relayOpen: boolean,
   now: number,
   listed: boolean,
@@ -973,6 +1029,8 @@ function sessionRowOf(
   // One entry in, one row out: the per-namespace view's model, kept for this surface.
   const [row] = sessionRows([entry], tasks, renameable, now);
   const tasked = entry.taskId !== undefined;
+  const account = sessionAccountPart(read, known, aliases);
+  const session = remoteLink(liveRemote(entry));
   return {
     id: sessionRowId(machine.deviceId, entry),
     deviceId: machine.deviceId,
@@ -981,10 +1039,12 @@ function sessionRowOf(
     tasked,
     kind: !tasked ? "Not a task" : listed ? "Another session of a task" : "Task not listed",
     where: entry.repo === null ? machine.name : `${machine.name} · ${entry.repo}`,
+    account: account === null ? null : account.byFolder ? timed`${account.part}, by folder` : [account.part],
     state: sessionStateLine(read.live, now),
     close: closeOf(read, relayOpen),
     rename: row?.rename ?? null,
-    session: remoteLink(liveRemote(entry)),
+    session,
+    sessionAccount: session === null ? null : (account?.part.text ?? null),
     tags: row?.tags ?? [],
   };
 }
@@ -1005,6 +1065,9 @@ export function deriveWork(state: AppState, now: number): WorkScreenView {
   // Only while running: a task the reply's list outlived (settled by an action's own reply) is what it now is.
   const running = new Set(tasks.filter((t) => t.state === "running").map((t) => t.id));
   const idle = new Map((ok?.idle ?? []).filter((r) => running.has(r.taskId)).map((r) => [r.taskId, r]));
+  // Once for every hold and card: a held account no machine reports still counts as a twin.
+  const heldIds = (ok?.holds ?? []).flatMap((hold) => (hold.account === undefined ? [] : [hold.account]));
+  const known = knownAccounts(state.relay.machines, heldIds);
 
   const reads = readSessions(state);
   const joined = joinByTask(reads, byId);
@@ -1025,7 +1088,10 @@ export function deriveWork(state: AppState, now: number): WorkScreenView {
   for (const read of unjoined) {
     const title = sessionSection(read);
     const listed = read.entry.taskId !== undefined && byId.has(read.entry.taskId);
-    placed.set(title, [...(placed.get(title) ?? []), sessionRowOf(read, tasks, relayOpen, now, listed)]);
+    placed.set(title, [
+      ...(placed.get(title) ?? []),
+      sessionRowOf(read, tasks, known, state.accounts.aliases, relayOpen, now, listed),
+    ]);
   }
 
   const sections = SECTIONS.map(({ title, pick, oldestFirst }) => {
@@ -1036,14 +1102,11 @@ export function deriveWork(state: AppState, now: number): WorkScreenView {
       .toSorted((a, b) => a.rank - b.rank || (oldestFirst ? a.task.createdAt - b.task.createdAt : 0));
     return {
       title,
-      rows: members.map(({ task }) => rowOf(task, state, now, skew, titles, tasks, ctx, joined.get(task.id))),
+      rows: members.map(({ task }) => rowOf(task, state, now, skew, titles, tasks, ctx, joined.get(task.id), known)),
       sessions: placed.get(title) ?? [],
     };
   }).filter((section) => section.rows.length + section.sessions.length > 0);
 
-  // Once for every hold: a held account no machine reports still counts as a twin.
-  const heldIds = (ok?.holds ?? []).flatMap((hold) => (hold.account === undefined ? [] : [hold.account]));
-  const known = knownAccounts(state.relay.machines, heldIds);
   const holds = (ok?.holds ?? []).map((hold) => holdRow(hold, state, known, now));
 
   // A list already read stays up while the leader is away: the status line says it may be stale.

@@ -1,25 +1,52 @@
-import type { SessionEntry, SessionLive } from "@seance/shared";
+import type { AgentLogin, SessionEntry, SessionLive } from "@seance/shared";
 import type { ProcessView, SessionTagsSource } from "./conversations.ts";
+import { exclaveOf, type ExclaveScan } from "./exclaves.ts";
+
+/** The account a session runs under, from its path and its `agent.kind` (docs/session-view.md D6); null when unknown. */
+export type SessionAccountOf = (path: string, agent: string | undefined) => string | null;
+
+/**
+ * `SessionAccountOf` over this machine's own state: a Codex session's account is the machine's Codex login's; a Claude
+ * session's the login of the exclave its path lies in, by `exclaveOf`, the rule spawns and the clone scan use. By
+ * folder, so a hand-started `claude` that set its own `CLAUDE_CONFIG_DIR` is mislabelled, and the card says so. An
+ * agent not yet known (no `agent.kind`: a Codex pane of ours before its first event, or no conversation table) has
+ * none: the folder rule would give a Codex pane a Claude account. A hook-less `claude` still has its kind, from its
+ * adoption by `sessions/<pid>.json` (`conversations.ts`).
+ */
+export function sessionAccountOf(scan: () => ExclaveScan, codex: () => AgentLogin | null): SessionAccountOf {
+  return (path, agent) => {
+    if (agent === "codex") return codex()?.accountId ?? null;
+    if (agent !== "claude") return null;
+    const { exclaves, info } = scan();
+    const id = exclaveOf(path, exclaves);
+    return info[exclaves.findIndex((exclave) => exclave.id === id)]?.accountId ?? null;
+  };
+}
 
 /**
  * An app's view of a session list (docs/work.md, "Wire"): each entry joined with its pane's session tags and its newest
- * live `claude`'s state from the conversation table, as held now (the caller sweeps first, or not). The one join both the
- * `sessions` reply (`handlers.ts`) and the status's session generation (which sweeps first too) read, so `sg` moves
- * when the reply's view does.
- * Never for a scheduler-sealed reply, and MCP strips `live` (WS6).
+ * live `claude`'s state from the conversation table, as held now (the caller sweeps first, or not), and with the
+ * account it runs under (`accountOf`, docs/session-view.md D6). The one join both the `sessions` reply (`handlers.ts`)
+ * and the status's session generation (which sweeps first too) read, so `sg` moves when the reply's view does.
+ * Never for a scheduler-sealed reply, and MCP strips `live` (WS6) and `accountId`.
  */
 export function appSessionView(
   source: Omit<SessionTagsSource, "sweep"> | undefined,
   sessions: readonly SessionEntry[],
+  accountOf?: SessionAccountOf,
 ): readonly SessionEntry[] {
-  if (source === undefined) return sessions;
   return sessions.map((entry) => {
-    if (entry.id === undefined) return entry;
-    const tags = source.tagsFor(entry.id);
-    const view = source.process(entry.id);
+    const tags = source === undefined || entry.id === undefined ? undefined : source.tagsFor(entry.id);
+    const view = source === undefined || entry.id === undefined ? null : source.process(entry.id);
     const live = view === null ? undefined : liveOf(view);
-    if (tags === undefined && live === undefined) return entry;
-    return { ...entry, ...(tags === undefined ? {} : { tags }), ...(live === undefined ? {} : { live }) };
+    const accountId = accountOf?.(entry.path, tags?.["agent.kind"]?.value) ?? null;
+    if (tags === undefined && live === undefined && accountId === null) return entry;
+    return {
+      ...entry,
+      ...(tags === undefined ? {} : { tags }),
+      ...(live === undefined ? {} : { live }),
+      ...(accountId === null ? {} : { accountId }),
+    };
   });
 }
 

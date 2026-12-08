@@ -246,6 +246,7 @@ function archivedRow(
     pr: archivedPr(task),
     // The session is gone with the record; a link would open a page that no longer answers for it.
     session: null,
+    sessionAccount: null,
     answer: null,
     autonomy: autonomy === DEFAULT_AUTONOMY ? null : AUTONOMY_LABELS[autonomy],
     // The reason only: the archive keeps no note. What stays on a finished record is the daemon's kept-worktree flag,

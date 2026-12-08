@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { SessionEntry, SessionTag } from "@seance/shared";
 import type { ProcessView } from "./conversations.ts";
-import { appSessionView, createSessionGeneration } from "./session-view.ts";
+import { appSessionView, createSessionGeneration, sessionAccountOf } from "./session-view.ts";
 
 const pane = (id: string, extra: Partial<SessionEntry> = {}): SessionEntry => ({
   id,
@@ -61,6 +61,57 @@ describe("appSessionView", () => {
     ]);
     expect(joined[2]?.tags?.["agent.kind"]?.value).toBe("claude");
     expect(appSessionView(undefined, [pane("%1")])).toEqual([pane("%1")]);
+  });
+
+  test("names each entry's account: its folder's exclave's login, a Codex session's the machine's Codex login", () => {
+    const exclave = (id: string, root: string) => ({ id, root, configDir: "", configFile: "" });
+    const info = (id: string, accountId: string | null) => ({
+      id,
+      accountId,
+      extraUsageEnabled: null,
+      authOk: accountId !== null,
+      skills: [],
+    });
+    const scan = {
+      exclaves: [exclave("work", "/h/work"), exclave("deep", "/h/work/deep"), exclave("default", "/h")],
+      info: [info("work", "org:work"), info("deep", null), info("default", "org:home")],
+      rejected: [],
+    };
+    let codex: { agent: "codex"; accountId: string | null; authOk: boolean } | null = {
+      agent: "codex",
+      accountId: "codex:a:u",
+      authOk: true,
+    };
+    const accountOf = sessionAccountOf(
+      () => scan,
+      () => codex,
+    );
+    const t = table();
+    const kind = (value: string) => ({ "agent.kind": { value, at: 1, scope: "conversation" as const } });
+    for (const id of ["%1", "%2", "%3"]) t.tags.set(id, kind("claude"));
+    t.tags.set("%4", kind("codex"));
+    const entries = [
+      pane("%1", { path: "/h/work/r" }),
+      pane("%2", { path: "/h/work/deep/r" }),
+      pane("%3", { path: "/elsewhere" }),
+      pane("%4", { path: "/h/work/r" }),
+      pane("%5", { path: "/h/work/r" }),
+      { ...pane("x", { path: "/h/work" }), id: undefined },
+    ];
+    // Signed out ("deep") names none; outside every root is `default`'s. No `agent.kind` (a Codex pane of ours before
+    // its first event) names none either: by folder it would read as a Claude account.
+    expect(appSessionView(t.source, entries, accountOf).map((e) => e.accountId)).toEqual([
+      "org:work",
+      undefined,
+      "org:home",
+      "codex:a:u",
+      undefined,
+      undefined,
+    ]);
+    codex = null;
+    expect(appSessionView(t.source, entries, accountOf)[3]?.accountId).toBeUndefined();
+    // No table: no session's agent is known.
+    expect(appSessionView(undefined, entries, accountOf).map((e) => e.accountId)).toEqual(entries.map(() => undefined));
   });
 });
 

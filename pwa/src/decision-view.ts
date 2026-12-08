@@ -380,6 +380,27 @@ export function notBeforeLine(task: Task, leaderNow: number): string | null {
 }
 
 /**
+ * The account a placed task bills, as `accountPart` reads it, by id: null before it is placed, or while its machine's
+ * blob names no signed-in login for it.
+ */
+export function taskAccountId(task: Task, machines: readonly Machine[]): string | null {
+  const at = task.assignment;
+  if (at === undefined) return null;
+  const machine = machines.find((m) => m.deviceId === at.deviceId);
+  return placedAccountId(machine, at.exclave, task.spec.agent) ?? null;
+}
+
+function placedAccountId(
+  machine: Machine | undefined,
+  exclave: string,
+  agent: AgentLoginKind | undefined,
+): string | null | undefined {
+  return agent === undefined
+    ? machine?.exclaves?.find((e) => e.id === exclave)?.accountId
+    : machine?.logins?.find((l) => l.agent === agent)?.accountId;
+}
+
+/**
  * The account a placed task bills, as the scheduler's `accountOf` reads it: a Claude task its exclave's login, any
  * other agent the machine's own login of that agent, whatever exclave supplies the clone. Named by the account's
  * alias, else the exclave's id or the agent's name, as its account card is titled: never the email, too long for a
@@ -395,11 +416,8 @@ function accountPart(
     accountId === null || accountId === undefined || !Object.hasOwn(aliases, accountId)
       ? fallback
       : (aliases[accountId] ?? fallback);
-  if (agent === undefined) {
-    const accountId = machine?.exclaves?.find((e) => e.id === exclave)?.accountId;
-    return { text: aliased(accountId, exclave), agent: agentMark(null) };
-  }
-  const accountId = machine?.logins?.find((l) => l.agent === agent)?.accountId;
+  const accountId = placedAccountId(machine, exclave, agent);
+  if (agent === undefined) return { text: aliased(accountId, exclave), agent: agentMark(null) };
   return { text: aliased(accountId, AGENT_NAMES[agent]), agent: agentMark(agent) };
 }
 

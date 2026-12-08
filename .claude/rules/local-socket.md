@@ -153,6 +153,9 @@ Nothing kept below is run or sent, and no reply depends on it.
   `AGENT_VISIBLE_TAG_KEYS`), never a log, an audit line or argv. Its state reaches only an app's `sessions`
   (`SessionEntry.live`, through `appSessionView`: never a scheduler-sealed one, never MCP's `get_sessions`) and the
   status's `sg` as a counter, never a log, an audit line, argv or a web push.
+- A session's account (`SessionEntry.accountId`, `sessionAccountOf` through `appSessionView`) reaches only an app's
+  `sessions` and `sg`: never a scheduler-sealed one, never MCP's `get_sessions`. Display-only: nothing binds, routes or
+  places on it (docs/session-view.md D6).
 
 ## A Codex pane's events: its own server, bound by construction
 

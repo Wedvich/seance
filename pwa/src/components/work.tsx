@@ -4,9 +4,11 @@ import { useCallback, useEffect, useId, useRef, useState } from "preact/hooks";
 import type { SessionRow, SessionTagGroup } from "../fleet-view.ts";
 import {
   ASLEEP_SECTION,
+  answerLabel,
   armKey,
   armTap,
   disarmRow,
+  openLabel,
   parseLimitDraft,
   sectionOf,
   type ArmOp,
@@ -788,7 +790,7 @@ function WorkCard(props: {
                 href={row.session}
                 target="_blank"
                 rel="noopener noreferrer"
-                title="Open the session on claude.ai"
+                title={openLabel(row.sessionAccount)}
               >
                 {row.name}
               </a>
@@ -842,7 +844,7 @@ function WorkCard(props: {
                 />
               )}
               {row.session !== null && (
-                <MenuItem label="Open on claude.ai" icon={<ExternalIcon />} href={row.session} external />
+                <MenuItem label={openLabel(row.sessionAccount)} icon={<ExternalIcon />} href={row.session} external />
               )}
               {opens && ends && <MenuDivider />}
               {row.canMarkDone && armItem("mark-done", "Mark done", "Tap again to mark done", <CheckIcon />, false)}
@@ -941,7 +943,7 @@ function WorkCard(props: {
           )}
           {row.answer !== null && (
             <a className="primary" href={row.answer} target="_blank" rel="noopener noreferrer">
-              Answer in Claude
+              {answerLabel(row.sessionAccount)}
             </a>
           )}
         </div>
@@ -1033,7 +1035,7 @@ function SessionCard(props: {
                 href={row.session}
                 target="_blank"
                 rel="noopener noreferrer"
-                title="Open the session on claude.ai"
+                title={openLabel(row.sessionAccount)}
               >
                 {row.name}
               </a>
@@ -1041,6 +1043,12 @@ function SessionCard(props: {
           </h3>
           <p className="fleet-meta">
             {row.where}
+            {row.account !== null && (
+              <>
+                {" · "}
+                <TimedText line={row.account} />
+              </>
+            )}
             {row.nameMark === null ? "" : ` · ${row.nameMark}`}
             <span className="fleet-badge work-kind">{row.kind}</span>
           </p>
@@ -1053,7 +1061,7 @@ function SessionCard(props: {
                 <MenuItem label="Rename…" icon={<LabelIcon />} onClick={() => props.onRename(rename)} />
               )}
               {row.session !== null && (
-                <MenuItem label="Open on claude.ai" icon={<ExternalIcon />} href={row.session} external />
+                <MenuItem label={openLabel(row.sessionAccount)} icon={<ExternalIcon />} href={row.session} external />
               )}
               {opens && row.close !== null && <MenuDivider />}
               {row.close !== null && (
