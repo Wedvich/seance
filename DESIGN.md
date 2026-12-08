@@ -12430,6 +12430,21 @@ as the default.
   One", the bare verb where the account is unknown. _Rejected:_ a per-device "this device is signed into" setting
   (the owner, 2026-12-07): the PWA cannot read which account the phone's Claude app holds, so a setting would only
   restate a guess.
+- **Progress on a row, and its plan count** (2026-12-08, docs/session-view.md V1c; docs/work.md WS11). A row whose
+  session is read (a task's or an untasked one) from a connected machine advertising `CAPABILITIES.sessionDigest`
+  carries a folded **Progress** block above its Tags. Opening it reads `session-digest { pane }` once
+  (`readSessionDigest`, sent only to such a machine, checked again at send); it is never polled, and each opening
+  reads afresh. The reply goes to the block alone (component state, never `AppState`, `localStorage` or IndexedDB),
+  is dropped when the block closes, and a reply that lands after a close or a later opening is dropped too. It shows
+  the plan's steps with a mark per status, a line for steps the reply cut (`more`, `moreOpen`), the last tool's
+  summary (else its name) with its status and age, the diff stat ("4 files +120 −7 · 1 commit ahead · 2 files
+  uncommitted", or "No changes from its base") and background work in the idle line's words, each only when the
+  reply carries it, "Nothing reported yet" when it carries none, and a fixed sentence for a refusal, never the
+  daemon's text (`sessionDigestView`, `pwa/src/session-digest-view.ts`). Every text is the session's own claim,
+  rendered as text. The meta line carries the plan's `n/m` chip from `SessionEntry.plan` (`parsePlanCounts`), read
+  only from a machine advertising `sessionDigest`, so a future field of that name on an older daemon's entry is not
+  read as this one. No block while the relay is down, the machine is away, or the entry names no pane. The read is
+  the one D1 records (Threat model, "A session's digest is display for the owner's app only"): the PWA adds no act.
 - **The Work screen is `work` in code too** (2026-12-02, TAXONOMY.md). "Queue" means the leader's list of tasks, so a
   screen that also lists sessions under that name read as two things. `Screen` key and `AppState.work`, `WorkScreen`,
   `work.tsx`, `work-view.ts`, `deriveWork`, `openWork`, `WorkRow`, `WorkCard` and the `work-*` classes follow the

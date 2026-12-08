@@ -28,7 +28,9 @@ import {
   BACKGROUND_KINDS,
   CAPABILITIES,
   parseSessionLive,
+  parsePlanCounts,
   type BackgroundKind,
+  type BackgroundWork,
   type IdleTaskRef,
   type NeedsInputReason,
   type SessionEntry,
@@ -264,6 +266,28 @@ export interface WorkRow {
   readonly close: CloseTarget | null;
   /** Its live session's joined tags, folded under the card; empty while no read lists the session. */
   readonly sessionTags: readonly SessionTagGroup[];
+  /** Its live session's plan count, the card's `n/m` (docs/session-view.md D1); null without one. */
+  readonly plan: PlanCount | null;
+  /** Where its Progress block reads the session digest; null where it is not offered. */
+  readonly progress: SessionDigestTarget | null;
+}
+
+/**
+ * `SessionEntry.plan` for a card: `label` is the chip ("3/7"), `description` its title and accessible name. Read only
+ * from a machine advertising `sessionDigest`.
+ */
+export interface PlanCount {
+  readonly label: string;
+  readonly description: string;
+}
+
+/**
+ * The pane a Progress block reads `session-digest` from (docs/session-view.md D1): offered only while the relay is open
+ * and the session's machine is connected and advertises `sessionDigest`.
+ */
+export interface SessionDigestTarget {
+  readonly deviceId: string;
+  readonly pane: string;
 }
 
 /** The graceful despawn's target: `SessionEntry.id` on its machine, the only target the daemon takes. */
@@ -305,6 +329,10 @@ export interface SessionWorkRow {
   /** As `WorkRow.sessionAccount`. */
   readonly sessionAccount: string | null;
   readonly tags: readonly SessionTagGroup[];
+  /** As `WorkRow.plan`. */
+  readonly plan: PlanCount | null;
+  /** As `WorkRow.progress`. */
+  readonly progress: SessionDigestTarget | null;
 }
 
 /** What each flag reason says on the card: fixed per reason, the note beside it is the custodian's own words. */
@@ -450,6 +478,16 @@ const BACKGROUND_NOUNS: Record<BackgroundKind, readonly [string, string]> = {
   wakeup: ["scheduled wake-up", "scheduled wake-ups"],
 };
 
+/** Each kind's count in words ("2 shells", "1 subagent"), in `BACKGROUND_KINDS` order; empty for none. */
+export function backgroundWords(work: BackgroundWork | undefined): readonly string[] {
+  return BACKGROUND_KINDS.flatMap((kind) => {
+    const count = work?.[kind];
+    if (count === undefined) return [];
+    const [one, many] = BACKGROUND_NOUNS[kind];
+    return [`${count} ${count === 1 ? one : many}`];
+  });
+}
+
 /** A turn that ended asking the person something, in the words a question's wait reads ("Waiting on you: a question"). */
 const ASKS_CLAUSE = "Waiting on you: a question";
 
@@ -459,12 +497,7 @@ const ASKS_CLAUSE = "Waiting on you: a question";
  */
 export function idleClause(idle: IdleTaskRef): string {
   if (idle.asks === true) return ASKS_CLAUSE;
-  const work = BACKGROUND_KINDS.flatMap((kind) => {
-    const count = idle.background?.[kind];
-    if (count === undefined) return [];
-    const [one, many] = BACKGROUND_NOUNS[kind];
-    return [`${count} ${count === 1 ? one : many}`];
-  });
+  const work = backgroundWords(idle.background);
   if (work.length > 0) return `Idle, waiting on its background work (${work.join(", ")})`;
   if (idle.stopError !== undefined) return `Stopped on an API error (${idle.stopError.replaceAll("_", " ")})`;
   return "Idle at its prompt";
@@ -641,6 +674,27 @@ function joinByTask(reads: readonly ReadSession[], tasks: ReadonlyMap<string, Ta
 function closeOf(read: ReadSession, relayOpen: boolean): CloseTarget | null {
   const pane = read.entry.id;
   return relayOpen && read.machine.connected && pane !== undefined ? { deviceId: read.machine.deviceId, pane } : null;
+}
+
+function offersSessionDigest(read: ReadSession): boolean {
+  return read.machine.capabilities?.includes(CAPABILITIES.sessionDigest) === true;
+}
+
+/** The Progress block's target: a pane `closeOf` would close, on a machine advertising `sessionDigest`. */
+function progressOf(read: ReadSession, relayOpen: boolean): SessionDigestTarget | null {
+  return offersSessionDigest(read) ? closeOf(read, relayOpen) : null;
+}
+
+/** The card's `n/m`, from a machine advertising `sessionDigest` only: an older daemon's field is not this one. */
+function planOf(read: ReadSession): PlanCount | null {
+  if (!offersSessionDigest(read)) return null;
+  const counts = parsePlanCounts(read.entry.plan);
+  if (counts === undefined) return null;
+  const [done, total] = counts;
+  return {
+    label: `${done}/${total}`,
+    description: `Its plan: ${done} of ${total} ${total === 1 ? "step" : "steps"} done`,
+  };
 }
 
 const REASON_WORDS: Record<NeedsInputReason, string> = {
@@ -892,6 +946,8 @@ function rowOf(
     flag: task.flag === undefined ? null : { label: FLAG_LABELS[task.flag.reason], note: task.flag.note ?? null },
     close: read === undefined ? null : closeOf(read, state.relay.status === "open"),
     sessionTags: read === undefined ? [] : (sessionRows([read.entry], tasks, false, now)[0]?.tags ?? []),
+    plan: read === undefined ? null : planOf(read),
+    progress: read === undefined ? null : progressOf(read, state.relay.status === "open"),
   };
 }
 
@@ -1046,6 +1102,8 @@ function sessionRowOf(
     session,
     sessionAccount: session === null ? null : (account?.part.text ?? null),
     tags: row?.tags ?? [],
+    plan: planOf(read),
+    progress: progressOf(read, relayOpen),
   };
 }
 

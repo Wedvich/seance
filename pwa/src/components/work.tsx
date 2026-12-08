@@ -1,4 +1,11 @@
-import { displayLine, FLEET_LIMIT_MAX, TAG_VALUE_MAX, TASK_REQUEST_LIMITS } from "@seance/shared";
+import {
+  displayLine,
+  FLEET_LIMIT_MAX,
+  TAG_VALUE_MAX,
+  TASK_REQUEST_LIMITS,
+  type PlanStepStatus,
+  type SessionDigestResponse,
+} from "@seance/shared";
 import type { ComponentChildren, JSX } from "preact";
 import { useCallback, useEffect, useId, useRef, useState } from "preact/hooks";
 import type { SessionRow, SessionTagGroup } from "../fleet-view.ts";
@@ -13,6 +20,8 @@ import {
   sectionOf,
   type ArmOp,
   type CloseTarget,
+  type SessionDigestTarget,
+  type PlanCount,
   type LimitView,
   type LineageLine,
   type WorkRow,
@@ -21,6 +30,7 @@ import {
 } from "../work-view.ts";
 import { OLDER_TITLE, type OlderSheetView, type OlderView } from "../older-view.ts";
 import { centeredScrollTop } from "../scroll.ts";
+import { sessionDigestView, STEP_STATUS_WORDS, type SessionDigestView } from "../session-digest-view.ts";
 import type { LabellingState, OlderPick, OlderSheet } from "../state.ts";
 import { StrokeIcon } from "./icons.tsx";
 import { Menu, MenuDivider, MenuItem, MoreTrigger, useMenu, type MenuHandle } from "./menu.tsx";
@@ -270,6 +280,8 @@ export function WorkScreen(props: {
   onCloseSession: (target: CloseTarget) => Promise<void>;
   /** Names an untasked session's conversation (blank clears); resolves null once it landed, else the refusal to show. */
   onRenameSession: (deviceId: string, pane: string, session: string, text: string) => Promise<string | null>;
+  /** Reads the session digest for a row's Progress block, once per opening; null for no readable reply. */
+  onReadSessionDigest: ReadSessionDigest;
 }): JSX.Element {
   const { view, notice, pausing, onCancel, onMarkDone } = props;
   const [armed, setArmed] = useState<string | null>(null);
@@ -503,6 +515,7 @@ export function WorkScreen(props: {
                     onReveal={reveal}
                     closing={closing === row.id}
                     onClose={closeTap}
+                    onReadSessionDigest={props.onReadSessionDigest}
                   />
                 ))}
               {shown &&
@@ -516,6 +529,7 @@ export function WorkScreen(props: {
                     onClose={closeTap}
                     onRename={(rename) => setSessionRename({ row, rename })}
                     onMenuClosed={onMenuClosed}
+                    onReadSessionDigest={props.onReadSessionDigest}
                   />
                 ))}
             </section>
@@ -542,6 +556,7 @@ export function WorkScreen(props: {
                 onOpenLabel={props.onOpenLabel}
                 onStopRepeating={props.onStopRepeating}
                 onReveal={revealOpening}
+                onReadSessionDigest={props.onReadSessionDigest}
                 closing={false}
                 onClose={closeTap}
               />
@@ -720,6 +735,7 @@ function WorkCard(props: {
   closing: boolean;
   /** Close session: arms, then despawns its pane. */
   onClose: (row: WorkRow) => void;
+  onReadSessionDigest: ReadSessionDigest;
 }): JSX.Element {
   const { row, armed, onAct } = props;
   const { inline, continuing } = row;
@@ -798,6 +814,7 @@ function WorkCard(props: {
           </h3>
           <p className="fleet-meta">
             <TimedText line={row.headline} /> · <Time moment={row.age} />
+            {row.plan !== null && <PlanChip plan={row.plan} />}
             {row.autonomy !== null && (
               <span className="fleet-badge work-autonomy" title={`Autonomy: ${row.autonomy}`}>
                 {row.autonomy}
@@ -913,6 +930,7 @@ function WorkCard(props: {
           <TimedText line={row.body} />
         </p>
       )}
+      {row.progress !== null && <SessionProgress target={row.progress} onRead={props.onReadSessionDigest} />}
       {row.sessionTags.length > 0 && <SessionTags groups={row.sessionTags} />}
       {(row.pr !== null || inline !== null || row.answer !== null) && (
         <div className="work-actions">
@@ -997,6 +1015,7 @@ function SessionCard(props: {
   onClose: (row: SessionWorkRow) => void;
   onRename: (rename: NonNullable<SessionRow["rename"]>) => void;
   onMenuClosed: (rowId: string) => void;
+  onReadSessionDigest: ReadSessionDigest;
 }): JSX.Element {
   const { row, armed, onMenuClosed } = props;
   const { rename } = row;
@@ -1051,6 +1070,7 @@ function SessionCard(props: {
             )}
             {row.nameMark === null ? "" : ` · ${row.nameMark}`}
             <span className="fleet-badge work-kind">{row.kind}</span>
+            {row.plan !== null && <PlanChip plan={row.plan} />}
           </p>
         </div>
         {hasMenu && (
@@ -1074,8 +1094,87 @@ function SessionCard(props: {
       <p className="fleet-card-body">
         <TimedText line={row.state} />
       </p>
+      {row.progress !== null && <SessionProgress target={row.progress} onRead={props.onReadSessionDigest} />}
       {row.tags.length > 0 && <SessionTags groups={row.tags} />}
     </section>
+  );
+}
+
+/** The store's `readSessionDigest`, passed down to each card's Progress block. */
+type ReadSessionDigest = (target: SessionDigestTarget) => Promise<SessionDigestResponse | null>;
+
+/** The card's `n/m`: its session's plan, done of total (docs/session-view.md D1). */
+function PlanChip(props: { plan: PlanCount }): JSX.Element {
+  return (
+    <span className="fleet-badge work-plan" title={props.plan.description} aria-label={props.plan.description}>
+      {props.plan.label}
+    </span>
+  );
+}
+
+const STEP_MARKS: Record<PlanStepStatus, string> = { pending: "○", active: "◐", done: "✓" };
+
+/**
+ * The session digest, folded (docs/session-view.md V1c): read once each time the block opens, never polled, held in
+ * this component's state alone and dropped when it closes. Each part shows only when the reply carries it.
+ */
+function SessionProgress(props: { target: SessionDigestTarget; onRead: ReadSessionDigest }): JSX.Element {
+  const { target, onRead } = props;
+  const [view, setView] = useState<SessionDigestView | "reading" | null>(null);
+  // Each opening reads afresh; a reply that lands after its block closed, or after a later opening, is dropped.
+  const opening = useRef(0);
+  const toggled = (open: boolean): void => {
+    const turn = ++opening.current;
+    if (!open) {
+      setView(null);
+      return;
+    }
+    setView("reading");
+    void onRead(target).then((reply) => {
+      if (opening.current === turn) setView(sessionDigestView(reply, Date.now()));
+    });
+  };
+  // A card that unmounts mid-read must not have its reply set state.
+  useEffect(
+    () => () => {
+      opening.current += 1;
+    },
+    [],
+  );
+  return (
+    <details className="session-tags session-progress" onToggle={(event) => toggled(event.newState === "open")}>
+      <summary>Progress</summary>
+      {view === "reading" && <p className="session-progress-line">Reading…</p>}
+      {view !== null && view !== "reading" && view.kind === "failed" && (
+        <p className="session-progress-line">{view.text}</p>
+      )}
+      {view !== null && view !== "reading" && view.kind === "shown" && (
+        <>
+          {view.empty && <p className="session-progress-line">Nothing reported yet</p>}
+          {view.steps.length > 0 && (
+            <ol className="session-progress-plan">
+              {view.steps.map((step) => (
+                <li key={step.key} className={`session-progress-step session-progress-${step.status}`}>
+                  <span className="session-progress-mark" aria-hidden="true">
+                    {STEP_MARKS[step.status]}
+                  </span>
+                  <span className="sr-only">{STEP_STATUS_WORDS[step.status]}: </span>
+                  <span className="session-progress-text">{step.text}</span>
+                </li>
+              ))}
+            </ol>
+          )}
+          {view.stepsCut !== null && <p className="session-progress-line">{view.stepsCut}</p>}
+          {view.tool !== null && (
+            <p className="session-progress-line">
+              <TimedText line={view.tool} />
+            </p>
+          )}
+          {view.git !== null && <p className="session-progress-line">{view.git}</p>}
+          {view.background !== null && <p className="session-progress-line">{view.background}</p>}
+        </>
+      )}
+    </details>
   );
 }
 

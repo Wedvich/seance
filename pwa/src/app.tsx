@@ -114,6 +114,7 @@ export function App(props: { store: Store; push: PushClient }): JSX.Element {
           onFollowUp={(id) => store.followUp(id)}
           onCloseSession={(target) => store.closeSession(target.deviceId, target.pane)}
           onRenameSession={(deviceId, pane, session, text) => store.renameSession(deviceId, pane, session, text)}
+          onReadSessionDigest={(target) => store.readSessionDigest(target)}
           labelling={state.labelling}
           onOpenLabel={(id) => store.openLabel(id)}
           onStopRepeating={(id) => void store.stopRepeating(id)}

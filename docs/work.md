@@ -1,6 +1,7 @@
 # The Work screen: sessions beside tasks
 
-**Status: built and folded into DESIGN.md (Order steps 1 to 3, all 2026-11-24).** The owner's brief (2026-11-23): the
+**Status: built and folded into DESIGN.md (Order steps 1 to 3, all 2026-11-24; WS10 and WS11 since, from
+docs/session-view.md).** The owner's brief (2026-11-23): the
 session list, then the task queue, also lists sessions that are not tasks. This is the place #567 left open when it took
 the session list off the machine card "until its place is decided" (DESIGN.md, "Tags and session identity", "The PWA's
 per-namespace view"). Step 3 renamed the screen from Queue to Work. Every built choice, its rejected alternatives and its
@@ -42,6 +43,11 @@ threat model are recorded in DESIGN.md (index below); what stays here is the own
   Claude One, by folder"), and none while its agent is unknown. A link
   reaches a Claude session only from an app signed into its account, which the PWA cannot see, so the links name it:
   "Open in Claude · Claude One", "Answer in Claude · Claude One". No per-device "signed into" setting (the owner).
+- **WS11. Progress in a row's details, and the plan's `n/m` (2026-12-08, docs/session-view.md V1c).** A row whose
+  session's machine advertises `CAPABILITIES.sessionDigest` folds a Progress block above its Tags: opening it reads the
+  session digest once (never polled; each opening reads afresh, nothing kept after it closes) and shows the plan's
+  steps, the last tool's summary, the diff stat and background work, each only when present. The meta line carries
+  the plan's `n/m` from `SessionEntry.plan`.
 
 ## Where each part is recorded
 
@@ -54,6 +60,7 @@ threat model are recorded in DESIGN.md (index below); what stays here is the own
   Work screen" (the bullet before "The Work screen", which still describes the task rows).
 - Account and agent on the cards, and the links' labels (WS10): DESIGN.md, "Tags and session identity", "A session's
   account", and PWA, "Account and agent on every card".
+- Progress and the plan count (WS11): DESIGN.md, PWA, "Progress on a row, and its plan count".
 - The drain row's links (WS7), `seance close --wait`'s naming and `list_machines`' `window` and `pane`: DESIGN.md,
   "The drain's outside pass", "Surfaces".
 - Close as the graceful despawn: DESIGN.md, Daemon, "Despawn".
