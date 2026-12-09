@@ -23,6 +23,7 @@ import { withReapLock } from "../src/reap.ts";
 import { markClosed, tmuxHarvestPanes } from "../src/exit-status.ts";
 import { EndedTasks } from "../src/session-events.ts";
 import { listClaudeSessions, paneInfo } from "../src/sessions.ts";
+import { isLineage, lineageScope } from "../src/lineage.ts";
 import { sessionName, spawnSession, type SpawnOptions } from "../src/spawn.ts";
 import { CLOSED_OPTION_PREFIX, FIELD_SEP, resolveTargetSession, tmux, tmuxOk } from "../src/tmux.ts";
 import {
@@ -238,10 +239,16 @@ describe("spawnSession (real tmux, real git, stub claude)", () => {
   });
 
   test("spawn answers claude's trust dialog up front in its config", async () => {
-    const claudeConfig = join(home, ".claude.json");
+    // A home of its own: trust is memoized per config file for the process, so in any order after another test's spawn
+    // under the shared home this file's reset would never be written again.
+    const ownHome = await mkdtemp(join(base, "trust-home-"));
+    const claudeConfig = join(ownHome, ".claude.json");
     await Bun.write(claudeConfig, JSON.stringify({ projects: {} }));
 
-    const outcome = await spawnSession({ repo: "myrepo", mode: "here", title: "Trusting" }, repos, WAIT);
+    const outcome = await spawnSession({ repo: "myrepo", mode: "here", title: "Trusting" }, repos, {
+      ...WAIT,
+      home: ownHome,
+    });
 
     expect((await trustOf(claudeConfig))[fixture.repoPath]?.hasTrustDialogAccepted).toBe(true);
     await tmux(["kill-window", "-t", `main:${outcome.window}`]);
@@ -594,6 +601,27 @@ describe("spawnSession (real tmux, real git, stub claude)", () => {
         await killWindow(outcome.window);
       }
     }
+  });
+
+  test("each spawn's pane carries a lineage of its own, in this tmux server's scope", async () => {
+    const seen: string[] = [];
+    for (const title of ["Lineage One", "Lineage Two"]) {
+      // oxlint-disable-next-line no-await-in-loop -- one spawn's record at a time: the stub overwrites it
+      await rm(stub.argvFile, { force: true });
+      // oxlint-disable-next-line no-await-in-loop
+      const outcome = await spawnSession({ repo: "myrepo", mode: "here", title, prompt: "go" }, repos, WAIT);
+      try {
+        // oxlint-disable-next-line no-await-in-loop
+        const lineage = await stub.lineage();
+        expect(lineage !== null && isLineage(lineage)).toBe(true);
+        expect(lineage?.startsWith(`${lineageScope()}.`)).toBe(true);
+        seen.push(lineage ?? "");
+      } finally {
+        // oxlint-disable-next-line no-await-in-loop
+        await killWindow(outcome.window);
+      }
+    }
+    expect(new Set(seen).size).toBe(2);
   });
 
   test("a spawn naming no level runs at checkpoint, and plan alone at steer", async () => {

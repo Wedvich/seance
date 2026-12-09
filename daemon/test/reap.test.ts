@@ -9,6 +9,9 @@ import { tmuxHarvestPanes } from "../src/exit-status.ts";
 import type { FsmonitorDaemon, FsmonitorSeams } from "../src/fsmonitor.ts";
 import { resolveCommonDir } from "../src/gitdir.ts";
 import { LaunchLedger } from "../src/launch-ledger.ts";
+import type { Cwd, ProcessRow, ProcessSeams } from "../src/leftovers.ts";
+import { LINEAGE_ENV, lineageScope, newLineage } from "../src/lineage.ts";
+import { shq } from "../src/shq.ts";
 import {
   DAY_MS,
   formatReport,
@@ -169,12 +172,22 @@ async function reap(repo: Repo, overrides: Partial<ReapOptions> = {}): Promise<R
     deadPaneMinAgeMs: 0,
     pruneLogPath: repo.pruneLog,
     fsmonitor: null,
+    processes: null,
     attachments: repo.attachments,
     refusalsPath: repo.refusals,
     // A fixture's origin is a local path, so the rule never asks GitHub; were it to, this fails rather than reach one.
     gh: join(base, "no-gh"),
     ...overrides,
   });
+}
+
+function alive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 async function exists(path: string): Promise<boolean> {
@@ -693,6 +706,51 @@ describe("reap: séance windows (real tmux, stub claude)", () => {
   );
 
   test(
+    "harvest's close of a dead task pane ends what its session left running, audited under harvest",
+    async () => {
+      const pidFile = join(base, "harvest-leftover");
+      // The running bun, so its first exec is no timed one and macOS's `ps -E` reads its environment.
+      const server = `nohup ${shq(process.execPath)} -e 'await Bun.sleep(600000)' >/dev/null 2>&1 & echo $! > ${shq(pidFile)}`;
+      const dead = await openWindow(
+        `export ${LINEAGE_ENV}=${newLineage()}; ${server}; tmux wait-for reap-left; exec ${stub.failing} --remote-control`,
+      );
+      await tmuxOk(["set-option", "-w", "-t", dead, "remain-on-exit", "on"]);
+      await tmuxOk(["set-option", "-p", "-t", dead, TASK_OPTION, "t-left"]);
+      await tmuxOk(["select-pane", "-t", dead, "-T", "claude session"]);
+      await tmuxOk(["wait-for", "-S", "reap-left"]);
+      await untilDeathStamped(dead);
+      await pollUntil(
+        async () =>
+          (
+            await Bun.file(pidFile)
+              .text()
+              .catch(() => "")
+          ).trim() !== "",
+        "leftover pid",
+      );
+      const leftover = Number((await Bun.file(pidFile).text()).trim());
+      // Its session is over but nothing closed it yet: the dead pane still holds its exit, and the process runs on.
+      expect(alive(leftover)).toBe(true);
+
+      const ledger = LaunchLedger.memory();
+      await ledger.record("t-left");
+      const audited: string[] = [];
+      const tasks = new EndedTasks(
+        ledger,
+        Date.now,
+        tmuxHarvestPanes(reapAudit("harvest", (line) => void audited.push(line))),
+      );
+      await tasks.harvestExits();
+      expect(await paneExists(dead)).toBe(false);
+      await pollUntil(() => !alive(leftover), `leftover ${leftover} to end`);
+      expect(audited).toContainEqual(
+        expect.stringMatching(/^audit reap origin=harvest ended-processes processes=1 sigkill=0 reasons=lineage:1$/u),
+      );
+    },
+    DEATH_STAMP_TEST_TIMEOUT_MS,
+  );
+
+  test(
     "a dead task pane that is harvest's is left even with closing; an untitled one is closed with closing called first, and left without it",
     async () => {
       const repo = await freshRepo();
@@ -936,5 +994,101 @@ describe("reap: fsmonitor daemons (injected — Linux git ships no daemon)", () 
     expect(report.monitors.stopped).toEqual([]);
     expect(report.monitors.kept).toEqual({ inUse: 0, recent: 0, unreadable: 0, unmapped: 0 });
     expect(formatReport(report).join("\n")).not.toContain("fsmonitor");
+  });
+});
+
+describe("leftover processes", () => {
+  /**
+   * A squash-merged worktree reap removes, a young one it keeps, and a process table beside them: orphans in each, one
+   * in a worktree already gone, one whose parent still waits on it, an ended session's and a live session's.
+   */
+  async function table(): Promise<{
+    readonly repo: Repo;
+    readonly removable: string;
+    readonly fake: { readonly seams: ProcessSeams; readonly signalled: string[] };
+  }> {
+    const repo = await freshRepo();
+    const removable = join(repo.path, ".claude", "worktrees", "sq");
+    await addWorktree(repo.path, removable);
+    await commit(removable, "one.txt");
+    await git(removable, "push", "-q", "-u", "origin", "wt-sq");
+    await squashMergeOnOrigin(repo, "wt-sq");
+    await git(repo.path, "fetch", "-q", "--prune", "origin");
+    await age(removable);
+    const young = join(repo.path, ".claude", "worktrees", "young");
+    await addWorktree(repo.path, young);
+    const gone = join(repo.path, ".claude", "worktrees", "long-gone");
+    const scope = lineageScope();
+    const live = `${scope}.liveLiveLive`;
+    const rows: ProcessRow[] = [
+      { pid: 21, ppid: 1, start: "a", lineage: null, orphan: true, tmux: false },
+      { pid: 22, ppid: 1, start: "a", lineage: null, orphan: true, tmux: false },
+      { pid: 23, ppid: 1, start: "a", lineage: null, orphan: true, tmux: false },
+      { pid: 24, ppid: 99, start: "a", lineage: null, orphan: false, tmux: false },
+      { pid: 25, ppid: 1, start: "a", lineage: `${scope}.endedEndedEn`, orphan: true, tmux: false },
+      { pid: 26, ppid: 1, start: "a", lineage: live, orphan: true, tmux: false },
+      { pid: 30, ppid: 1, start: "a", lineage: live, orphan: true, tmux: false },
+    ];
+    const cwds = new Map<number, Cwd>([
+      [21, { path: join(removable, "web"), deleted: false }],
+      [22, { path: young, deleted: false }],
+      [23, { path: gone, deleted: false }],
+      [24, { path: removable, deleted: false }],
+      [25, { path: base, deleted: false }],
+      [26, { path: removable, deleted: false }],
+    ]);
+    const signalled: string[] = [];
+    const seams: ProcessSeams = {
+      list: async () => rows,
+      // Pane 30 is a live session's, carrying the lineage 26 carries.
+      panes: async () => [30],
+      cwds: async (pids) =>
+        new Map(
+          pids.flatMap((pid) => {
+            const cwd = cwds.get(pid);
+            return cwd === undefined ? [] : [[pid, cwd] as const];
+          }),
+        ),
+      signal: (pid, signal) => {
+        signalled.push(`${signal} ${pid}`);
+        const at = rows.findIndex((row) => row.pid === pid);
+        if (at >= 0) rows.splice(at, 1);
+      },
+    };
+    return { repo, removable, fake: { seams, signalled } };
+  }
+
+  test("ends an ended session's processes and orphans in a removed or gone worktree; nothing else, and no worktree more", async () => {
+    const { repo, removable, fake } = await table();
+    const report = await reap(repo, { processes: fake.seams });
+    expect(report.repos[0]?.removedWorktrees.map((w) => w.path)).toEqual([removable]);
+    expect(report.repos[0]?.keptWorktrees.length ?? 0).toBe(0);
+    expect(fake.signalled.toSorted()).toEqual(["SIGTERM 21", "SIGTERM 23", "SIGTERM 25"]);
+    expect(report.processes).toEqual({
+      count: 3,
+      killed: 0,
+      reasons: { lineage: 1, "worktree-removed": 1, "worktree-gone": 1 },
+    });
+    expect(lines).toContain(
+      "audit reap origin=cli ended-processes processes=3 sigkill=0 reasons=lineage:1,worktree-removed:1,worktree-gone:1",
+    );
+    expect(lines.at(-1)).toContain("processes=3");
+    expect(formatReport(report).join("\n")).toContain("ended 3 leftover processes");
+  });
+
+  test("a dry run signals nothing, records nothing, and says what it would end", async () => {
+    const { repo, fake } = await table();
+    const report = await reap(repo, { processes: fake.seams, dryRun: true });
+    expect(fake.signalled).toEqual([]);
+    expect(lines.filter((line) => line.includes("ended-processes"))).toEqual([]);
+    expect(report.processes?.count).toBe(3);
+    expect(formatReport(report).join("\n")).toContain("would end 3 leftover processes");
+  });
+
+  test("a process table or tmux that gives no answer ends nothing", async () => {
+    const { repo, fake } = await table();
+    const report = await reap(repo, { processes: { ...fake.seams, panes: async () => null } });
+    expect(fake.signalled).toEqual([]);
+    expect(report.processes).toBeNull();
   });
 });

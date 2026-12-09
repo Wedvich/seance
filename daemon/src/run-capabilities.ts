@@ -15,6 +15,7 @@ import {
   watchAudit,
   pushAudit,
   reapAudit,
+  sweepAudit,
 } from "./audit.ts";
 import { DespawnFailure, type SessionBackend } from "./backend.ts";
 import { createBranchStates, type BranchStateDeps } from "./branch-state.ts";
@@ -79,6 +80,7 @@ import {
 import { despawnRound } from "./despawn.ts";
 import type { ExclaveScan } from "./exclaves.ts";
 import { platformFsmonitor } from "./fsmonitor.ts";
+import { platformProcesses, sweepLeftoverProcesses } from "./leftovers.ts";
 import { codexSessions } from "./codex/sessions.ts";
 import { createDrainAsk, drainInputShows, sendKeys, type DrainAsk } from "./drain-ask.ts";
 import { pushForTask } from "./handlers.ts";
@@ -805,6 +807,10 @@ const custodianSeat: DaemonCapability = (ctx) => {
           worktree: createWorktreeRule({ tasks: ctx.endedTasks, repos: ctx.repos, listPanes }),
           despawn,
           killPane: async (pane) => (await tmux(["kill-pane", "-t", pane])).exitCode === 0,
+          sweep: async () => {
+            const seams = platformProcesses();
+            return seams === null ? null : sweepLeftoverProcesses(seams);
+          },
           // Without messaging here (no session-events capability) a nudge has no delivery: `unsupported`.
           deliver: (pane, text, expect) =>
             messagesOf.get(ctx)?.deliverAsCustodian(pane, text, expect) ??
@@ -1100,6 +1106,7 @@ const reapSchedule: DaemonCapability = (ctx) => {
           refusalsPath: reapRefusalsPath(),
           attachments: attachmentsRoot(),
           fsmonitor: platformFsmonitor(),
+          processes: platformProcesses(),
         }),
       );
       for (const line of formatReport(report)) log.info(`reap: ${line}`);
@@ -1123,6 +1130,34 @@ const reapSchedule: DaemonCapability = (ctx) => {
 };
 
 /**
+ * How often the daemon ends the leftover processes of sessions that ended with no close of its own (a `/exit` typed in
+ * the pane, a crash): every close Séance makes sweeps at once, so this is only the backstop for those.
+ */
+const LEFTOVER_SWEEP_INTERVAL_MS = 10 * 60_000;
+
+/** Always on, unlike reap's timer: it removes nothing, and ends only processes of sessions no pane holds any more. */
+const leftoverSweep: DaemonCapability = (ctx) => {
+  const seams = platformProcesses();
+  if (seams === null) return { stop: (): void => {} };
+  const audit = sweepAudit(daemonSink);
+  let sweeping = false;
+  const sweep = async (): Promise<void> => {
+    if (sweeping || ctx.stopped()) return;
+    sweeping = true;
+    try {
+      const ended = await sweepLeftoverProcesses(seams);
+      if (ended !== null && ended.count > 0) await audit(ended);
+    } catch (err) {
+      log.warn(`leftover sweep failed: ${err instanceof Error ? err.name : "error"}`);
+    } finally {
+      sweeping = false;
+    }
+  };
+  const timer = setInterval(() => void sweep(), LEFTOVER_SWEEP_INTERVAL_MS);
+  return { stop: (): void => clearInterval(timer) };
+};
+
+/**
  * The capabilities list: started in this order once the relay client exists,
  * stopped in reverse. A subsystem M4 adds (push) is one more entry. The local op socket is not one: it is the surface the entries'
  * `local` handlers are served on, started after all of them.
@@ -1137,6 +1172,7 @@ export const DAEMON_CAPABILITIES: readonly DaemonCapability[] = [
   branchStates,
   rescanSchedule,
   reapSchedule,
+  leftoverSweep,
   custodianSeat,
 ];
 

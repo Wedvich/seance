@@ -8,6 +8,7 @@ import type {
   SpawnRequest,
 } from "@seance/shared";
 import type { Check } from "./check.ts";
+import type { Ended } from "./lineage.ts";
 
 /**
  * The seam between the daemon's protocol frontend (relay client, handlers,
@@ -47,6 +48,8 @@ export interface DespawnResult {
   readonly outcome: DespawnOutcome;
   /** The closed pane's agent when it is not Claude (its start mark, `AgentPanes`), for the audit line. */
   readonly agent?: AgentLoginKind;
+  /** The session's leftover processes the close ended (`leftovers.ts`), for the audit line; absent when none. */
+  readonly processes?: Ended;
 }
 
 export interface SpawnOutcome {

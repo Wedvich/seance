@@ -4,6 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DespawnFailure } from "../src/backend.ts";
 import { despawnSession } from "../src/despawn.ts";
+import { LINEAGE_ENV, newLineage } from "../src/lineage.ts";
+import { shq } from "../src/shq.ts";
 import { isRegistered, listPanes } from "../src/sessions.ts";
 import { resolveTargetSession, tmuxOk } from "../src/tmux.ts";
 import { makeClaudeStub, pollUntil, usePrivateTmux, type ClaudeStub, type PrivateTmux } from "./fixtures.ts";
@@ -45,12 +47,12 @@ async function open(command: string): Promise<string> {
  */
 async function launch(
   wrapper: string,
-  opts: { readonly worktree?: boolean; readonly via?: string } = {},
+  opts: { readonly worktree?: boolean; readonly via?: string; readonly before?: string } = {},
 ): Promise<Launched> {
   records += 1;
   const record = join(base, `record-${records}`);
   const flags = `--remote-control${opts.worktree === true ? " --worktree wt" : ""} --stub-record ${record}`;
-  const paneId = await open(`exec ${opts.via ?? ""}${wrapper} ${flags}`);
+  const paneId = await open(`${opts.before ?? ""}exec ${opts.via ?? ""}${wrapper} ${flags}`);
   const events = async (): Promise<readonly string[]> =>
     (
       await Bun.file(record)
@@ -97,6 +99,68 @@ async function failure(promise: Promise<unknown>): Promise<DespawnFailure> {
   }
   throw new Error("expected a DespawnFailure");
 }
+
+/**
+ * A session as a spawn starts one, its pane carrying a lineage, that first leaves a server running the way a session's
+ * `nohup … &` does: reparented once the session's process exits. The running bun, so its first exec is no timed one and
+ * macOS's `ps -E` can read its environment (it hides a platform binary's). `scrub` starts it without the lineage, as an
+ * `env -i` would.
+ */
+async function launchLeaving(
+  opts: { readonly scrub?: boolean } = {},
+): Promise<Launched & { readonly server: () => Promise<number> }> {
+  records += 1;
+  const pidFile = join(base, `server-${records}`);
+  const unset = opts.scrub === true ? `env -u ${LINEAGE_ENV} ` : "";
+  const server = `${unset}nohup ${shq(process.execPath)} -e 'await Bun.sleep(600000)' >/dev/null 2>&1 &`;
+  const before = `export ${LINEAGE_ENV}=${newLineage()}; ${server} echo $! > ${shq(pidFile)}; `;
+  const launched = await launch(stub.repl, { before });
+  const pid = async (): Promise<number> => {
+    await pollUntil(
+      async () =>
+        (
+          await Bun.file(pidFile)
+            .text()
+            .catch(() => "")
+        ).trim() !== "",
+      `server pid in ${pidFile}`,
+    );
+    return Number((await Bun.file(pidFile).text()).trim());
+  };
+  return { ...launched, server: pid };
+}
+
+describe("despawnSession's leftover processes (real tmux, real process table)", () => {
+  test("a graceful exit ends what the session left running, and says so", async () => {
+    const launched = await launchLeaving();
+    const server = await launched.server();
+    const result = await despawnSession(launched.paneId, { force: false });
+    expect(result.outcome).toBe("exited");
+    expect(result.processes?.count ?? 0).toBeGreaterThanOrEqual(1);
+    await pollUntil(() => !alive(server), `leftover ${server} to end`);
+  });
+
+  test("another live session's leftovers are never touched, until it closes too", async () => {
+    const first = await launchLeaving();
+    const second = await launchLeaving();
+    const firstServer = await first.server();
+    const secondServer = await second.server();
+    await despawnSession(first.paneId, { force: false });
+    await pollUntil(() => !alive(firstServer), `leftover ${firstServer} to end`);
+    // Negative, and settled: the sweep ran inside the despawn that returned.
+    expect(alive(secondServer)).toBe(true);
+    await despawnSession(second.paneId, { force: true });
+    await pollUntil(() => !alive(secondServer), `leftover ${secondServer} to end`);
+  });
+
+  test("a process started without the lineage is still found, as the pane's descendant", async () => {
+    const launched = await launchLeaving({ scrub: true });
+    const server = await launched.server();
+    const result = await despawnSession(launched.paneId, { force: false });
+    expect(result.processes?.reasons.tree ?? 0).toBeGreaterThanOrEqual(1);
+    await pollUntil(() => !alive(server), `scrubbed leftover ${server} to end`);
+  });
+});
 
 describe("despawnSession (real tmux, stub claude)", () => {
   test("an idle session is asked to exit and does — its window closes", async () => {

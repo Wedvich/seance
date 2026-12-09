@@ -933,7 +933,11 @@ would need a fetch), a count of young worktrees on a branch whose upstream is st
 checkout and an hour unused, and any on a directory gone or no longer a repo, reporting
 the memory freed; git starts a new one when a repo next needs it. It also removes a task's fetched
 attachments once its worktree is gone, or once they are 30 days old and no session is
-using them. Every deleted branch
+using them. And it ends leftover processes (dev servers, MCP servers, watchers) of sessions
+that have ended, and orphaned ones left in a worktree it removed or one already gone; it
+kills processes only, never anything on disk. The daemon does the same at every close it
+makes, and every 10 minutes for sessions that ended by themselves (DESIGN.md, "Leftover
+processes"). Every deleted branch
 is in the audit log with its sha, so `git branch <name> <sha>` brings it back. It acts
 by default; run `--dry-run` first.
 

@@ -1,5 +1,6 @@
 import { isTaskId, SIGKILL_STATUS } from "@seance/shared";
 import type { ReapAudit } from "./audit.ts";
+import { platformProcesses, sweepLeftoverProcesses, type ProcessSeams } from "./leftovers.ts";
 import { judgeOomKill, perPass, sampleOom, type OomProbe, type OomSample } from "./oom-kill.ts";
 import { exitStatus, listPanes, paneInfo, type PaneInfo } from "./sessions.ts";
 import { CLOSED_OPTION_PREFIX, EXIT_OPTION_PREFIX, noServer, tmux } from "./tmux.ts";
@@ -76,8 +77,14 @@ export interface HarvestPanes {
   readonly clearClose: (taskId: string) => Promise<unknown>;
 }
 
-/** The real tmux; each pane it closes is audited under origin `harvest`, one line like reap's. */
-export function tmuxHarvestPanes(audit: Pick<ReapAudit, "closedPane">): HarvestPanes {
+/**
+ * The real tmux; each pane it closes is audited under origin `harvest`, one line like reap's, and so are the leftover
+ * processes its session left (`leftovers.ts`): the pane is dead, so only their lineage finds them.
+ */
+export function tmuxHarvestPanes(
+  audit: Pick<ReapAudit, "closedPane" | "endedProcesses">,
+  processes: ProcessSeams | null = platformProcesses(),
+): HarvestPanes {
   return {
     list: listPanes,
     close: async (pane) => {
@@ -93,6 +100,8 @@ export function tmuxHarvestPanes(audit: Pick<ReapAudit, "closedPane">): HarvestP
         return;
       if ((await tmux(["kill-pane", "-t", pane.paneId])).exitCode !== 0) return;
       await audit.closedPane(pane.paneId, pane.windowName, "exit-status");
+      const ended = processes === null ? null : await sweepLeftoverProcesses(processes).catch(() => null);
+      if (ended !== null && ended.count > 0) await audit.endedProcesses(ended);
     },
     server: async () => {
       const result = await tmux(["display-message", "-p", "#{pid}"]);

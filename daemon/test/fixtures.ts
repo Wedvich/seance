@@ -144,6 +144,8 @@ export interface ClaudeStub {
   readonly machineTag: () => Promise<string | null>;
   /** SEANCE_AUTONOMY as the launch saw it, null when unset. Read like `machineTag`. */
   readonly autonomy: () => Promise<string | null>;
+  /** SEANCE_LINEAGE as the launch saw it, null when unset. Read like `machineTag`. */
+  readonly lineage: () => Promise<string | null>;
   /** Polls for the record, then returns everything the launch was fed on stdin. */
   readonly stdin: () => Promise<string>;
   /**
@@ -320,6 +322,7 @@ export async function makeClaudeStub(base: string): Promise<ClaudeStub> {
   const argvFile = `${ok}.argv`;
   const tagFile = `${ok}.tag`;
   const autonomyFile = `${ok}.autonomy`;
+  const lineageFile = `${ok}.lineage`;
   const stdinFile = `${ok}.stdin`;
   // NUL separators: seed prompts carry newlines, so a line-based record would lie.
   // The tag is written first, so a complete argv record implies it landed.
@@ -329,9 +332,10 @@ export async function makeClaudeStub(base: string): Promise<ClaudeStub> {
     ok,
     head +
       [
-        `rm -f "${tagFile}" "${autonomyFile}"`,
+        `rm -f "${tagFile}" "${autonomyFile}" "${lineageFile}"`,
         `if [ -n "\${SEANCE_MACHINE_TAG+x}" ]; then printf '%s' "$SEANCE_MACHINE_TAG" > "${tagFile}"; fi`,
         `if [ -n "\${SEANCE_AUTONOMY+x}" ]; then printf '%s' "$SEANCE_AUTONOMY" > "${autonomyFile}"; fi`,
+        `if [ -n "\${SEANCE_LINEAGE+x}" ]; then printf '%s' "$SEANCE_LINEAGE" > "${lineageFile}"; fi`,
         `printf '%s\\0' "$@" > "${argvFile}"`,
         `if [ ! -t 0 ]; then cat > "${stdinFile}"; fi`,
         `exec -a claude "${versioned}" "${sleeper}" titled`,
@@ -390,6 +394,12 @@ export async function makeClaudeStub(base: string): Promise<ClaudeStub> {
       .text()
       .catch(() => null);
   };
+  const lineage = async (): Promise<string | null> => {
+    await argv();
+    return Bun.file(lineageFile)
+      .text()
+      .catch(() => null);
+  };
   // Non-empty, not merely present: `cat` creates the file before it has copied
   // anything, so existence alone can hand a test the empty prefix.
   const stdin = async (): Promise<string> => {
@@ -420,6 +430,7 @@ export async function makeClaudeStub(base: string): Promise<ClaudeStub> {
     argv,
     machineTag,
     autonomy,
+    lineage,
     stdin,
     runInPane,
   };
@@ -770,8 +781,8 @@ export function makeConfigTrigger(): ConfigTrigger {
   };
 }
 
-/** Captures both streams — `log.ts` splits `error` onto console.error. */
-export async function captureLog(body: () => Promise<void>): Promise<string[]> {
+/** Captures both streams — `log.ts` splits `error` onto console.error. The body sees the lines so far, to wait on one. */
+export async function captureLog(body: (lines: readonly string[]) => Promise<void>): Promise<string[]> {
   const lines: string[] = [];
   const capture = (...args: unknown[]): void => {
     lines.push(args.map(String).join(" "));
@@ -781,7 +792,7 @@ export async function captureLog(body: () => Promise<void>): Promise<string[]> {
   console.log = capture;
   console.error = capture;
   try {
-    await body();
+    await body(lines);
   } catch (err) {
     // A wait that timed out inside the body is the failure the lines explain: keep them in its message.
     const message = err instanceof Error ? err.message : String(err);

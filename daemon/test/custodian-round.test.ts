@@ -560,10 +560,14 @@ describe("the capability bit", () => {
     test(`a seat that ${label} closes a round the last process left, audited reason=off`, async () => {
       const stray = await strayRound();
       let booted: Awaited<ReturnType<typeof boot>> | undefined;
-      const lines = await captureLog(async () => {
+      const lines = await captureLog(async (seen) => {
         booted = await boot(custodian, { sandboxProblem: () => Promise.resolve(problem), drilled });
         await pollUntil(async () => (await paneInfo(stray)) === null, "the stray round pane to close");
-        await Bun.sleep(50);
+        // The end line is the sweep's last, written after the close's own leftover sweep: wait on it, not the pane.
+        await pollUntil(
+          () => seen.some((line) => line.includes("audit custodian") && line.includes("op=end")),
+          "the stray round's end audit line",
+        );
       });
       await booted?.stop();
       const audit = lines.filter((line) => line.includes("audit custodian"));

@@ -54,6 +54,7 @@ import { scanExclaves, tagExclaves, userScopeTargets } from "./exclaves.ts";
 import { markClosed } from "./exit-status.ts";
 import { mcpFleetChecks } from "./fleet.ts";
 import { platformFsmonitor } from "./fsmonitor.ts";
+import { platformProcesses } from "./leftovers.ts";
 import { mcpChecks, runMcpServer } from "./mcp.ts";
 import {
   configDir,
@@ -841,6 +842,7 @@ export async function cmdReap(argv: readonly string[]): Promise<void> {
         refusalsPath: reapRefusalsPath(),
         attachments: attachmentsRoot(),
         fsmonitor: platformFsmonitor(),
+        processes: platformProcesses(),
       }),
     );
     for (const line of formatReport(report)) console.log(line);
