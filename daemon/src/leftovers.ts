@@ -23,8 +23,16 @@ export interface ProcessRow {
   readonly start: string;
   /** Its `LINEAGE_ENV`, or null: none, or an environment this user cannot read (macOS hides a platform binary's). */
   readonly lineage: string | null;
-  /** Reparented to pid 1 or to this user's `systemd --user`: nothing that started it waits on it any more. */
+  /** Reparented to pid 1, this user's `systemd --user` or (WSL2) a root `init`: nothing that started it waits on it any more. */
   readonly orphan: boolean;
+  /** A tmux process (server or client): what runs under one is in a live pane of some server. */
+  readonly tmux: boolean;
+}
+
+/** tmux's name in `comm` or argv[0]; a server may retitle itself `tmux: server`. */
+export function isTmuxName(name: string): boolean {
+  const base = name.slice(name.lastIndexOf("/") + 1);
+  return base === "tmux" || base.startsWith("tmux:");
 }
 
 export interface Cwd {
@@ -93,8 +101,12 @@ export function treeOf(rows: readonly ProcessRow[], root: number): readonly Proc
 export function ownership(rows: readonly ProcessRow[], panes: readonly number[], self: number, scope: string): Owned {
   const live = new Set<number>();
   const lineages = new Set<string>();
-  for (const pane of panes) {
-    for (const row of treeOf(rows, pane)) {
+  // Panes this daemon's server listed, and everything under any tmux process in the same snapshot: every live pane's
+  // process is a tmux server's child, so a session stays live even when the pane list asked another server (`$TMUX`
+  // in a hand-run `seance reap`) or got "no server" from a live one whose socket file was unlinked.
+  const roots = [...panes, ...rows.flatMap((row) => (row.tmux ? [row.pid] : []))];
+  for (const root of roots) {
+    for (const row of treeOf(rows, root)) {
       live.add(row.pid);
       if (row.lineage !== null) lineages.add(row.lineage);
     }
@@ -105,6 +117,9 @@ export function ownership(rows: readonly ProcessRow[], panes: readonly number[],
     guarded.add(pid);
     pid = byPid.get(pid)?.ppid;
   }
+  // Its own children too: an adapter, or the `tmux new-window -e SEANCE_LINEAGE=…` client whose argv `ps -E` reads as
+  // a lineage no pane carries yet.
+  for (const row of treeOf(rows, self)) guarded.add(row.pid);
   return { lineages, live, guarded, scope };
 }
 
@@ -199,19 +214,30 @@ async function survivors(seams: ProcessSeams, ids: readonly Identity[], waitMs: 
   }
 }
 
-/** SIGTERM each, then SIGKILL whichever is still the same process after `waitMs`. */
+export function tallyReasons(picks: readonly Leftover[]): Partial<Record<LeftoverReason, number>> {
+  const reasons: Partial<Record<LeftoverReason, number>> = {};
+  for (const pick of picks) reasons[pick.reason] = (reasons[pick.reason] ?? 0) + 1;
+  return reasons;
+}
+
+/**
+ * SIGTERM each still the same process, then SIGKILL whichever still is after `waitMs`. Re-read first: picks can be
+ * seconds old (reap's `lsof` runs between), and a pid that exited since may name another process by now.
+ */
 export async function endLeftovers(
   seams: ProcessSeams,
   picks: readonly Leftover[],
   waitMs: number = LEFTOVER_WAIT_MS,
 ): Promise<Ended> {
   if (picks.length === 0) return NOTHING_ENDED;
-  for (const pick of picks) seams.signal(pick.pid, "SIGTERM");
-  const stubborn = await survivors(seams, picks, waitMs);
+  const current = await survivors(seams, picks, 0);
+  const still = new Set(current.map((id) => `${id.pid}:${id.start}`));
+  const targets = picks.filter((pick) => still.has(`${pick.pid}:${pick.start}`));
+  if (targets.length === 0) return NOTHING_ENDED;
+  for (const pick of targets) seams.signal(pick.pid, "SIGTERM");
+  const stubborn = await survivors(seams, targets, waitMs);
   for (const id of stubborn) seams.signal(id.pid, "SIGKILL");
-  const reasons: Partial<Record<LeftoverReason, number>> = {};
-  for (const pick of picks) reasons[pick.reason] = (reasons[pick.reason] ?? 0) + 1;
-  return { count: picks.length, killed: stubborn.length, reasons };
+  return { count: targets.length, killed: stubborn.length, reasons: tallyReasons(targets) };
 }
 
 /**
@@ -302,7 +328,10 @@ async function linuxList(): Promise<readonly ProcessRow[] | null> {
     return parsed === null || info === null ? null : { ...parsed, uid: info.uid };
   });
   const all = stats.flatMap((entry) => (entry === null ? [] : [entry]));
-  const reapers = new Set(all.flatMap((p) => (p.comm === "systemd" && p.uid === uid ? [p.pid] : [])));
+  // WSL2 without systemd reparents to its session's `/init`, never pid 1.
+  const reapers = new Set(
+    all.flatMap((p) => ((p.comm === "systemd" && p.uid === uid) || (p.comm === "init" && p.uid === 0) ? [p.pid] : [])),
+  );
   const own = all.filter((p) => p.uid === uid && p.state !== "Z" && p.state !== "X");
   return mapLimit(own, 32, async (p) => {
     const environ = await readFile(`/proc/${p.pid}/environ`, "utf8").catch(() => "");
@@ -312,6 +341,7 @@ async function linuxList(): Promise<readonly ProcessRow[] | null> {
       start: p.start,
       lineage: lineageIn(environ.split("\0")),
       orphan: p.ppid === 1 || reapers.has(p.ppid),
+      tmux: isTmuxName(p.comm),
     };
   });
 }
@@ -332,12 +362,14 @@ export function parsePs(raw: string): readonly ProcessRow[] {
     const state = match[3] ?? "";
     if (state.startsWith("Z")) continue;
     const ppid = Number(match[2]);
+    const command = match[5] ?? "";
     rows.push({
       pid: Number(match[1]),
       ppid,
       start: (match[4] ?? "").replaceAll(/\s+/gu, " "),
-      lineage: lineageIn((match[5] ?? "").split(" ")),
+      lineage: lineageIn(command.split(" ")),
       orphan: ppid === 1,
+      tmux: isTmuxName(command.split(" ", 1)[0] ?? ""),
     });
   }
   return rows;

@@ -14,9 +14,10 @@ import {
   pickLeftovers,
   pickWorktreeOrphans,
   readOwnership,
+  tallyReasons,
   type ProcessSeams,
 } from "./leftovers.ts";
-import type { Ended, LeftoverReason } from "./lineage.ts";
+import type { Ended } from "./lineage.ts";
 import { canonical, inspectCheckout } from "./gitdir.ts";
 import { runDir, tildify } from "./paths.ts";
 import { acquirePidLock, LockHeld } from "./pid-lock.ts";
@@ -452,11 +453,7 @@ async function sweepProcesses(
   ).filter((pick) => !taken.has(pick.pid));
   const picks = [...lineage, ...orphans];
   if (picks.length === 0) return NOTHING_ENDED;
-  if (opts.dryRun) {
-    const reasons: Partial<Record<LeftoverReason, number>> = {};
-    for (const pick of picks) reasons[pick.reason] = (reasons[pick.reason] ?? 0) + 1;
-    return { count: picks.length, killed: 0, reasons };
-  }
+  if (opts.dryRun) return { count: picks.length, killed: 0, reasons: tallyReasons(picks) };
   const ended = await endLeftovers(seams, picks);
   await opts.audit.endedProcesses(ended);
   return ended;

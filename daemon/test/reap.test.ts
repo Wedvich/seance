@@ -1021,13 +1021,13 @@ describe("leftover processes", () => {
     const scope = lineageScope();
     const live = `${scope}.liveLiveLive`;
     const rows: ProcessRow[] = [
-      { pid: 21, ppid: 1, start: "a", lineage: null, orphan: true },
-      { pid: 22, ppid: 1, start: "a", lineage: null, orphan: true },
-      { pid: 23, ppid: 1, start: "a", lineage: null, orphan: true },
-      { pid: 24, ppid: 99, start: "a", lineage: null, orphan: false },
-      { pid: 25, ppid: 1, start: "a", lineage: `${scope}.endedEndedEn`, orphan: true },
-      { pid: 26, ppid: 1, start: "a", lineage: live, orphan: true },
-      { pid: 30, ppid: 1, start: "a", lineage: live, orphan: true },
+      { pid: 21, ppid: 1, start: "a", lineage: null, orphan: true, tmux: false },
+      { pid: 22, ppid: 1, start: "a", lineage: null, orphan: true, tmux: false },
+      { pid: 23, ppid: 1, start: "a", lineage: null, orphan: true, tmux: false },
+      { pid: 24, ppid: 99, start: "a", lineage: null, orphan: false, tmux: false },
+      { pid: 25, ppid: 1, start: "a", lineage: `${scope}.endedEndedEn`, orphan: true, tmux: false },
+      { pid: 26, ppid: 1, start: "a", lineage: live, orphan: true, tmux: false },
+      { pid: 30, ppid: 1, start: "a", lineage: live, orphan: true, tmux: false },
     ];
     const cwds = new Map<number, Cwd>([
       [21, { path: join(removable, "web"), deleted: false }],

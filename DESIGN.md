@@ -1528,13 +1528,13 @@ nothing checked it. The last is the gap they leave.
 - **Ending a closed session's leftover processes** (built 2026-12-09, a threat-model change; Daemon, "Leftover
   processes"): **the daemon signals processes it did not start** — whatever a session left running (dev servers, MCP
   servers, watchers, background shells). Bounded: this user's processes only; only one carrying a lineage of this
-  daemon's tmux server that no live pane's tree carries, one of a pane Séance is closing read as its descendant before
-  the close, or a reparented orphan sitting in a worktree reap just removed or one already gone under a scanned clone's
-  `.claude/worktrees`; never a process in a live pane's tree, the daemon or its ancestors. It kills processes and nothing
-  else: no worktree, branch or transcript is touched, so a wrongly closed session is exactly as findable and resumable
-  as before. No frame, op, MCP tool or custodian verb names a process (the round's `close` triggers it only through the
-  graceful despawn it already ran); every sweep that ends any is audited with counts and reason enums, never a pid's
-  argv, cwd or environment.
+  daemon's tmux server that no live pane's tree carries, one of a pane Séance started and is closing read as its
+  descendant before the close, or a reparented orphan sitting in a worktree reap just removed or one already gone under
+  a scanned clone's `.claude/worktrees`; never a process in a live pane's tree, the daemon, its ancestors or its
+  children. It kills processes and nothing else: no worktree, branch or transcript is touched, so a wrongly closed
+  session is exactly as findable and resumable as before. No frame, op, MCP tool or custodian verb names a process (the
+  round's `close` triggers it only through the graceful despawn or the pane kill it already ran, then sweeps by lineage
+  alone); every sweep that ends any is audited with counts and reason enums, never a pid's argv, cwd or environment.
 - **An adapter is the owner's code at the owner's uid, not contained** (built 2026-11-18, Daemon, "Adapters").
   It can read whatever the owner can, so these bound what Séance grants it, not what it can
   do, and are no sandbox:
@@ -11029,18 +11029,25 @@ escaped it. Reap removed worktrees with such processes still running in them.
   string; per pane, never the tmux server's). Every process the session starts inherits it, nohup'd, setsid'd and
   double-forked alike, until something scrubs its environment. `scope` is a hash of the uid and the tmux socket the
   daemon addresses, so a test's private server or a second daemon on its own socket has another scope and is never
-  judged by this one. A lineage is **live** while any process in a live (not dead) pane's tree carries it; a process
-  carrying a lineage of this scope that is not live belongs to a session that ended. The process table is read before
+  judged by this one. A lineage is **live** while any process in a live (not dead) pane's tree carries it, or any
+  process under a tmux process in the same table read: every live pane's process is a tmux server's child, so a
+  session stays live when the pane list asked another server (`$TMUX` in a hand-run `seance reap` inside another
+  server's pane) or got "no server" from a live one whose socket file was unlinked, either of which would otherwise
+  read every session as ended. A process carrying a lineage of this scope that is not live belongs to a session that
+  ended. The process table is read before
   the panes, so a spawn landing between the two reads can never have its processes read as ended: anything listed was
   started in a pane that already existed. The daemon strips the variable from every child it starts (`childEnv`), and
-  never picks itself or an ancestor: a daemon run inside a session carries that session's lineage.
+  never picks itself, an ancestor or a descendant: a daemon run inside a session carries that session's lineage, and its
+  own `tmux new-window -e SEANCE_LINEAGE=…` client carries a not-yet-live one in its argv, which `ps -E` reads.
 - **Reading it.** Linux: `/proc/<pid>/stat` (parent, start time, zombie state), `/proc/<pid>/environ` and
-  `/proc/<pid>/cwd`, this user's processes only; an orphan is one whose parent is pid 1 or this user's `systemd`
-  (`systemd --user`). macOS: one `ps -U <uid> -wwE -o pid=,ppid=,state=,lstart=,command=` (macOS appends a process's
+  `/proc/<pid>/cwd`, this user's processes only; an orphan is one whose parent is pid 1, this user's `systemd`
+  (`systemd --user`) or a root `init` (WSL2 without systemd reparents to its session's `/init`). macOS: one `ps -U <uid> -wwE -o pid=,ppid=,state=,lstart=,command=` (macOS appends a process's
   environment after its argv) and `lsof -d cwd` for the few orphans the worktree rule asks about; an orphan is one
-  whose parent is launchd. A pid is one process only with its start time, so nothing is signalled on a reused pid.
+  whose parent is launchd. A pid is one process only with its start time, so nothing is signalled on a reused pid: the
+  table is read again just before SIGTERM, since reap's picks are older than its `lsof`.
 - **What a close ends.** Every close Séance makes, then sweeps: the graceful despawn (relay, local, cli, handoff,
-  successor, the custodian's `close`) and the forced one read the pane's process tree first, close the pane as before,
+  successor, the custodian's `close`) and the forced one read the pane's process tree first (only a pane Séance started:
+  a hand-started session's tree is the owner's shell and its jobs), close the pane as before,
   then end every process of an ended lineage plus what of that tree is still the same process and carries no lineage
   or an ended one. Harvest's close of a dead task pane and the custodian's `kill` act sweep by lineage alone (the
   pane's process is long gone, so there is no tree to read). Each sends SIGTERM, then SIGKILL to whatever is still the
@@ -11071,7 +11078,8 @@ escaped it. Reap removed worktrees with such processes still running in them.
   - A process that scrubbed its environment (`env -i`) and was already reparented before its pane's close is found only
     by the worktree rule.
   - `ps -E` prints the environment after the argv with no separator; the last `SEANCE_LINEAGE=` word wins, so a process
-    whose argv quotes an ended lineage and whose environment carries none would be taken as carrying it. Only a
+    whose argv quotes an ended lineage and whose environment carries none would be taken as carrying it. The daemon's
+    own spawn client does (`tmux new-window -e`), so the daemon's descendants are never picked; otherwise only a
     process deliberately quoting a random lineage of a closed session can hit this.
   - A daemon started by hand inside a session (`bun daemon/src/main.ts run` while developing) is that session's process:
     it never picks itself, but `seance reap` or another process's sweep ends it with its session, as any dev server.

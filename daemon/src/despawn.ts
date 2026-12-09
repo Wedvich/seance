@@ -91,8 +91,12 @@ async function close(
   const window = pane.windowName;
   const agent = pane.agent === "claude" ? {} : { agent: pane.agent };
   // Read while the pane's tree is whole: what escaped the lineage (an `env -i`, or on macOS a platform binary whose
-  // environment `ps` can't show) is found only as a descendant, and only before its parents exit.
-  const tree = seams === null || pane.pid === null ? [] : await snapshotTree(seams, pane.pid).catch(() => []);
+  // environment `ps` can't show) is found only as a descendant, and only before its parents exit. Only a pane Séance
+  // started, which `exec`s its agent: a hand-started one's tree is the owner's shell, with jobs of their own in it.
+  const tree =
+    seams === null || pane.pid === null || !(pane.ours || pane.custodian)
+      ? []
+      : await snapshotTree(seams, pane.pid).catch(() => []);
   const waitMs = reapWaitMs ?? DEFAULT_REAP_WAIT_MS;
   let outcome: DespawnResult["outcome"] = "exited";
   if (force || !(await CLOSES[pane.agent](pane, { graceMs: graceMs ?? DEFAULT_GRACE_MS, leaveDead }))) {

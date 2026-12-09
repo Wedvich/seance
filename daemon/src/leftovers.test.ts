@@ -19,7 +19,7 @@ const live = `${SCOPE}.liveLiveLive`;
 const foreign = `${OTHER_SCOPE}.foreignForei`;
 
 function row(pid: number, ppid: number, lineage: string | null, extra: Partial<ProcessRow> = {}): ProcessRow {
-  return { pid, ppid, start: `s${pid}`, lineage, orphan: ppid === 1, ...extra };
+  return { pid, ppid, start: `s${pid}`, lineage, orphan: ppid === 1, tmux: false, ...extra };
 }
 
 // The daemon (500) under launchd; a live pane (100) whose session nohup'd a server (110); an ended session's leftovers
@@ -57,6 +57,15 @@ describe("pickLeftovers", () => {
     expect(pids).not.toContain(200);
   });
 
+  test("never the daemon's children: its spawn's tmux client quotes a lineage no pane carries yet", () => {
+    const pending = `${SCOPE}.pendingPendi`;
+    const rows = [...table, row(510, DAEMON, pending), row(511, 510, null)];
+    const owned = ownership(rows, [PANE], DAEMON, SCOPE);
+    const pids = pickLeftovers(rows, owned, [{ pid: 511, start: "s511" }]).map((pick) => pick.pid);
+    expect(pids).not.toContain(510);
+    expect(pids).not.toContain(511);
+  });
+
   test("a process in a live pane's tree is kept whatever lineage it carries", () => {
     const rows = [...table, row(120, 101, ended)];
     const owned = ownership(rows, [PANE], DAEMON, SCOPE);
@@ -74,6 +83,18 @@ describe("pickLeftovers", () => {
     ];
     const picked = pickLeftovers(rows, owned, tree);
     expect(picked.filter((pick) => pick.reason === "tree").map((pick) => pick.pid)).toEqual([700]);
+  });
+
+  // A live server's socket file unlinked (a /tmp cleaner) answers "no server"; a hand-run `seance reap` inside another
+  // server's pane lists that server's panes. Either way the pane list misses live sessions; the table does not.
+  test("a session under any tmux process is live, even when the pane list came back empty or from another server", () => {
+    const rows = [
+      row(40, 1, null, { tmux: true }),
+      ...table.filter((entry) => entry.pid !== PANE),
+      row(PANE, 40, live),
+    ];
+    const owned = ownership(rows, [], DAEMON, SCOPE);
+    expect(pickLeftovers(rows, owned).map((pick) => pick.pid)).toEqual([200, 201]);
   });
 
   test("a lineage is live while any process in a live pane's tree carries it (macOS hides the pane's own)", () => {
@@ -131,18 +152,23 @@ describe("endLeftovers", () => {
   function fakeSeams(
     stubborn: ReadonlySet<number>,
     reuse: ReadonlySet<number> = new Set(),
+    reusedEarly: ReadonlySet<number> = new Set(),
   ): {
     readonly seams: ProcessSeams;
     readonly sent: string[];
   } {
     const sent: string[] = [];
     const alive = new Set([1, 2, 3]);
+    // A pid in `reuse` names another process once SIGTERM went out; one in `reusedEarly` already did when picked.
+    const termed = new Set<number>();
+    const reused = (pid: number): boolean => reusedEarly.has(pid) || (reuse.has(pid) && termed.has(pid));
     const seams: ProcessSeams = {
-      list: async () => [...alive].map((pid) => row(pid, 1, ended, reuse.has(pid) ? { start: "new" } : {})),
+      list: async () => [...alive].map((pid) => row(pid, 1, ended, reused(pid) ? { start: "new" } : {})),
       panes: async () => [],
       cwds: async () => new Map(),
       signal: (pid, signal) => {
         sent.push(`${signal} ${pid}`);
+        if (signal === "SIGTERM") termed.add(pid);
         if (signal === "SIGKILL" || !stubborn.has(pid)) alive.delete(pid);
       },
     };
@@ -164,6 +190,13 @@ describe("endLeftovers", () => {
     expect(result.killed).toBe(0);
   });
 
+  test("a pid reused between the pick and the signal gets no signal at all", async () => {
+    const { seams, sent } = fakeSeams(new Set(), new Set(), new Set([2]));
+    const result = await endLeftovers(seams, picks, 0);
+    expect(sent).toEqual(["SIGTERM 1", "SIGTERM 3"]);
+    expect(result).toEqual({ count: 2, killed: 0, reasons: { lineage: 2 } });
+  });
+
   test("nothing picked sends nothing", async () => {
     const { seams, sent } = fakeSeams(new Set());
     expect(await endLeftovers(seams, [], 0)).toEqual({ count: 0, killed: 0, reasons: {} });
@@ -180,12 +213,14 @@ describe("parsers", () => {
       `  12     1 Z    ${lstart} (node)`,
       `  13    10 Ss   ${lstart} /usr/bin/python3 -m http.server`,
       `  14     1 S    ${lstart} node x SEANCE_LINEAGE=not-a-lineage`,
+      `  15     1 Ss   ${lstart} /opt/homebrew/bin/tmux new-session -s main HOME=/h`,
     ].join("\n");
     expect(parsePs(raw)).toEqual([
-      { pid: 10, ppid: 1, start: "Wed Dec 9 10:21:33 2026", lineage: ended, orphan: true },
-      { pid: 11, ppid: 10, start: "Wed Dec 9 10:21:33 2026", lineage: ended, orphan: false },
-      { pid: 13, ppid: 10, start: "Wed Dec 9 10:21:33 2026", lineage: null, orphan: false },
-      { pid: 14, ppid: 1, start: "Wed Dec 9 10:21:33 2026", lineage: null, orphan: true },
+      { pid: 10, ppid: 1, start: "Wed Dec 9 10:21:33 2026", lineage: ended, orphan: true, tmux: false },
+      { pid: 11, ppid: 10, start: "Wed Dec 9 10:21:33 2026", lineage: ended, orphan: false, tmux: false },
+      { pid: 13, ppid: 10, start: "Wed Dec 9 10:21:33 2026", lineage: null, orphan: false, tmux: false },
+      { pid: 14, ppid: 1, start: "Wed Dec 9 10:21:33 2026", lineage: null, orphan: true, tmux: false },
+      { pid: 15, ppid: 1, start: "Wed Dec 9 10:21:33 2026", lineage: null, orphan: true, tmux: true },
     ]);
   });
 
