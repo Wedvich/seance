@@ -1,5 +1,5 @@
 import { stat } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { isRecord, type RepoEntry } from "@seance/shared";
 import { pruneAttachments, type AttachmentPruneReason, type PrunedAttachments } from "./attachments.ts";
 import type { ReapAudit } from "./audit.ts";
@@ -8,6 +8,15 @@ import { answerKeepWorktree } from "./agents/claude.ts";
 import { harvestable } from "./exit-status.ts";
 import type { FsmonitorDaemon, FsmonitorSeams } from "./fsmonitor.ts";
 import { hardenedGit } from "./git-hardened.ts";
+import {
+  endLeftovers,
+  NOTHING_ENDED,
+  pickLeftovers,
+  pickWorktreeOrphans,
+  readOwnership,
+  type ProcessSeams,
+} from "./leftovers.ts";
+import type { Ended, LeftoverReason } from "./lineage.ts";
 import { canonical, inspectCheckout } from "./gitdir.ts";
 import { runDir, tildify } from "./paths.ts";
 import { acquirePidLock, LockHeld } from "./pid-lock.ts";
@@ -99,6 +108,11 @@ export interface ReapOptions {
    */
   readonly fsmonitor: FsmonitorSeams | null;
   readonly monitorIdleMs?: number;
+  /**
+   * The process table leftover processes are found in (`platformProcesses()`), null to sweep none. Required for the
+   * same reason as `fsmonitor`: a test that forgot it would signal the developer's own processes.
+   */
+  readonly processes: ProcessSeams | null;
   /**
    * Where fetched attachments live (`attachmentsRoot()`). Required for the same reason as
    * `pruneLogPath`: a test that forgot it would prune the developer's own.
@@ -297,6 +311,11 @@ export interface ReapReport {
   };
   /** Fetched attachments removed (or, dry, that would be). */
   readonly attachments: readonly PrunedAttachments[];
+  /**
+   * Leftover processes ended (or, dry, that would be; `killed` is then 0); null when the process table or tmux gave no
+   * answer, or no table was given.
+   */
+  readonly processes: Ended | null;
 }
 
 export class ReapBusy extends Error {
@@ -355,6 +374,9 @@ export async function runReap(opts: ReapOptions): Promise<ReapReport> {
   const repos = [...reaped, ...refused];
   // After the repos, so a worktree this run removed whose daemon `stop` missed is swept too.
   const kept = monitors === null ? NO_KEPT_MONITORS : await sweepMonitors(monitors, opts, now);
+  // After the panes and the worktrees: a pane this run closed has ended its session, and a removed worktree's orphans
+  // are found by the path it had.
+  const processes = opts.processes === null ? null : await sweepProcesses(opts.processes, repos, targets, opts);
   // After the worktree pass too, so a worktree it removed reads gone.
   const attachments = await pruneAttachments({
     root: opts.attachments,
@@ -386,6 +408,7 @@ export async function runReap(opts: ReapOptions): Promise<ReapReport> {
       panes: panes.closedPanes.length,
       monitors: monitors?.stopped.length ?? 0,
       attachments: attachments.length,
+      processes: processes?.count ?? 0,
     });
   }
   return {
@@ -395,7 +418,48 @@ export async function runReap(opts: ReapOptions): Promise<ReapReport> {
     ...panes,
     monitors: { stopped: monitors?.stopped ?? [], kept, idleMs: opts.monitorIdleMs ?? MONITOR_IDLE_MS },
     attachments,
+    processes,
   };
+}
+
+/** A path as a process's cwd reads it: its parent resolved, so a removed directory compares too. */
+async function asCwd(path: string): Promise<string> {
+  return join(await canonical(dirname(path)), basename(path));
+}
+
+/**
+ * Processes of ended sessions, by lineage, and orphans with none sitting in a worktree this run removed or in a gone
+ * directory under a scanned clone's `.claude/worktrees` (`leftovers.ts`). Kills processes only: it removes nothing, so
+ * it widens no worktree rule and leaves every session as resumable as the rules above left it.
+ */
+async function sweepProcesses(
+  seams: ProcessSeams,
+  repos: readonly RepoReport[],
+  targets: readonly Target[],
+  opts: ReapOptions,
+): Promise<Ended | null> {
+  const read = await readOwnership(seams);
+  if (read === null) return null;
+  const removed = repos.flatMap((repo) => repo.removedWorktrees.map((worktree) => worktree.path));
+  const roots = targets.map(({ repo }) => join(repo.path, ".claude", "worktrees"));
+  const forms = async (paths: readonly string[]): Promise<string[]> => [
+    ...new Set([...paths, ...(await Promise.all(paths.map(asCwd)))]),
+  ];
+  const lineage = pickLeftovers(read.rows, read.owned);
+  const taken = new Set(lineage.map((pick) => pick.pid));
+  const orphans = (
+    await pickWorktreeOrphans(read.rows, read.owned, seams, await forms(removed), await forms(roots))
+  ).filter((pick) => !taken.has(pick.pid));
+  const picks = [...lineage, ...orphans];
+  if (picks.length === 0) return NOTHING_ENDED;
+  if (opts.dryRun) {
+    const reasons: Partial<Record<LeftoverReason, number>> = {};
+    for (const pick of picks) reasons[pick.reason] = (reasons[pick.reason] ?? 0) + 1;
+    return { count: picks.length, killed: 0, reasons };
+  }
+  const ended = await endLeftovers(seams, picks);
+  await opts.audit.endedProcesses(ended);
+  return ended;
 }
 
 const NO_KEPT_MONITORS: KeptMonitors = { inUse: 0, recent: 0, unreadable: 0, unmapped: 0 };
@@ -1016,6 +1080,11 @@ export function formatReport(report: ReapReport): readonly string[] {
             `${stopped} ${plural(report.monitors.stopped.length, "fsmonitor daemon")} (${megabytes(
               report.monitors.stopped.reduce((total, monitor) => total + (monitor.rssKb ?? 0), 0),
             )})`,
+          ]),
+      ...(report.processes === null || report.processes.count === 0
+        ? []
+        : [
+            `${report.dryRun ? "would end" : "ended"} ${plural(report.processes.count, "leftover process", "leftover processes")}`,
           ]),
       `${sum((repo) => repo.dirty.length)} dirty`,
       plural(

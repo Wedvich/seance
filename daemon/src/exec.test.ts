@@ -67,6 +67,17 @@ describe("exec environment", () => {
     }
   });
 
+  // A daemon started inside a session carries its lineage; a child that inherited it would be ended with that session.
+  test("strips a session's lineage, so nothing the daemon starts is ended as that session's leftover", async () => {
+    process.env["SEANCE_LINEAGE"] = "0123abcd.AAAAAAAAAAAA";
+    try {
+      const result = await exec(["sh", "-c", 'echo "${SEANCE_LINEAGE-absent}"']);
+      expect(result.stdout.trim()).toBe("absent");
+    } finally {
+      delete process.env["SEANCE_LINEAGE"];
+    }
+  });
+
   // `default`'s Claude config is the one reached with CLAUDE_CONFIG_DIR unset, so
   // pointing a child at it from inside an exclave session means removing the var.
   test("an undefined override unsets the variable; a string one sets it", async () => {

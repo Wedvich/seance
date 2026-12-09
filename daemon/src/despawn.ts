@@ -5,6 +5,7 @@ import type { AgentDriver } from "./agents/driver.ts";
 import { DespawnFailure, type DespawnResult } from "./backend.ts";
 import { noteClosing } from "./closing-panes.ts";
 import { exec } from "./exec.ts";
+import { platformProcesses, snapshotTree, sweepLeftoverProcesses, type ProcessSeams } from "./leftovers.ts";
 import { PANE_ID } from "./pane-id.ts";
 import { isRegistered, paneInfo, type PaneInfo } from "./sessions.ts";
 import { tmux } from "./tmux.ts";
@@ -32,6 +33,8 @@ export interface DespawnOptions {
    * closing it here would take tmux down (`exit-empty`) with the recorded exit and the close mark.
    */
   readonly leaveDeadTask?: boolean;
+  /** The process table the close's leftovers are found in (`leftovers.ts`); the host's when absent, none when null. */
+  readonly processes?: ProcessSeams | null;
 }
 
 /**
@@ -53,7 +56,8 @@ export async function despawnSession(id: string, opts: DespawnOptions): Promise<
   // A dead pane's process already ended on its own: its session left as `exited`, so there is nothing to note.
   if (pane.pid !== null) noteClosing(pane.paneId, pane.pid);
   const leaveDead = opts.leaveDeadTask === true && pane.taskId !== null;
-  return close(pane, opts.force, opts.graceMs, opts.reapWaitMs, leaveDead);
+  const seams = opts.processes === undefined ? platformProcesses() : opts.processes;
+  return close(pane, opts.force, opts.graceMs, opts.reapWaitMs, leaveDead, seams);
 }
 
 /**
@@ -63,7 +67,7 @@ export async function despawnSession(id: string, opts: DespawnOptions): Promise<
  */
 export async function despawnRound(
   id: string,
-  opts: { readonly graceMs?: number; readonly reapWaitMs?: number } = {},
+  opts: { readonly graceMs?: number; readonly reapWaitMs?: number; readonly processes?: ProcessSeams | null } = {},
 ): Promise<DespawnResult> {
   if (!PANE_ID.test(id)) {
     throw new DespawnFailure("invalid_target", `"${id}" is not a session id — take one from the session list (%12)`);
@@ -72,7 +76,8 @@ export async function despawnRound(
   if (pane === null || !pane.custodian) {
     throw new DespawnFailure("session_not_found", `no session in pane ${id} — it may have exited already`);
   }
-  return close(pane, !isRegistered(pane), opts.graceMs, opts.reapWaitMs, false);
+  const seams = opts.processes === undefined ? platformProcesses() : opts.processes;
+  return close(pane, !isRegistered(pane), opts.graceMs, opts.reapWaitMs, false, seams);
 }
 
 async function close(
@@ -81,14 +86,22 @@ async function close(
   graceMs: number | undefined,
   reapWaitMs: number | undefined,
   leaveDead: boolean,
+  seams: ProcessSeams | null,
 ): Promise<DespawnResult> {
   const window = pane.windowName;
   const agent = pane.agent === "claude" ? {} : { agent: pane.agent };
-  if (!force && (await CLOSES[pane.agent](pane, { graceMs: graceMs ?? DEFAULT_GRACE_MS, leaveDead }))) {
-    return { window, outcome: "exited", ...agent };
+  // Read while the pane's tree is whole: what escaped the lineage (an `env -i`, or on macOS a platform binary whose
+  // environment `ps` can't show) is found only as a descendant, and only before its parents exit.
+  const tree = seams === null || pane.pid === null ? [] : await snapshotTree(seams, pane.pid).catch(() => []);
+  const waitMs = reapWaitMs ?? DEFAULT_REAP_WAIT_MS;
+  let outcome: DespawnResult["outcome"] = "exited";
+  if (force || !(await CLOSES[pane.agent](pane, { graceMs: graceMs ?? DEFAULT_GRACE_MS, leaveDead }))) {
+    await killPane(pane.paneId, waitMs);
+    outcome = "killed";
   }
-  await killPane(pane.paneId, reapWaitMs ?? DEFAULT_REAP_WAIT_MS);
-  return { window, outcome: "killed", ...agent };
+  // Never fails the close it follows: the session is closed either way, and reap's sweep is the backstop.
+  const ended = seams === null ? null : await sweepLeftoverProcesses(seams, tree, waitMs).catch(() => null);
+  return { window, outcome, ...agent, ...(ended === null || ended.count === 0 ? {} : { processes: ended }) };
 }
 
 /**

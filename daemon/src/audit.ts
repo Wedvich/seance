@@ -29,6 +29,7 @@ import type { Check } from "./check.ts";
 import type { CloseRefusal, CustodianReplyCode, KeptWhy } from "./custodian-frame.ts";
 import type { KeepOpenReplyCode } from "./keep-open-frame.ts";
 import { fingerprintText } from "./hash.ts";
+import type { Ended } from "./lineage.ts";
 import { formatLine, log } from "./log.ts";
 import { logPath } from "./paths.ts";
 import type { WatchReplyCode } from "./watch-frame.ts";
@@ -48,6 +49,18 @@ import type { WatchReplyCode } from "./watch-frame.ts";
 export type SpawnOrigin = "relay" | "cli" | "local" | "leader" | "handoff" | "successor";
 
 export type AuditSink = (line: string) => void | Promise<void>;
+
+/**
+ * A close's leftover processes (`leftovers.ts`): counts and reason enums only, never a pid's argv, cwd or environment,
+ * which hold paths and text a session wrote. `sigkill` is how many outlived SIGTERM.
+ */
+export function leftoversNote(ended: Ended | null | undefined): string {
+  if (ended === null || ended === undefined || ended.count === 0) return "";
+  const reasons = Object.entries(ended.reasons)
+    .map(([reason, count]) => `${reason}:${count}`)
+    .join(",");
+  return ` processes=${ended.count} sigkill=${ended.killed} reasons=${reasons}`;
+}
 
 /**
  * Owner-only, like config.json and the sealed PSK blobs — this is the file that
@@ -262,7 +275,9 @@ export function despawnAudit(origin: SpawnOrigin, sink: AuditSink): DespawnAudit
     },
     ok: async (result: DespawnResult): Promise<void> => {
       const agentNote = result.agent === undefined ? "" : ` agent=${result.agent}`;
-      await emit(`ok window=${quote(result.window)} outcome=${result.outcome}${agentNote}`);
+      await emit(
+        `ok window=${quote(result.window)} outcome=${result.outcome}${agentNote}${leftoversNote(result.processes)}`,
+      );
     },
     failed: async (code: string): Promise<void> => {
       await emit(`failed code=${code}`);
@@ -630,12 +645,15 @@ export interface ReapAudit {
   readonly stoppedMonitor: (path: string, pid: number | null, how: string, reason: string) => Promise<void>;
   /** A task's fetched attachments (`pruneAttachments`); `task` is a staging directory's name for `staging`. */
   readonly removedAttachments: (task: string, reason: string) => Promise<void>;
+  /** Leftover processes ended (`leftovers.ts`): one line per sweep, counts and reasons only. */
+  readonly endedProcesses: (ended: Ended) => Promise<void>;
   readonly done: (counts: {
     readonly worktrees: number;
     readonly branches: number;
     readonly panes: number;
     readonly monitors: number;
     readonly attachments: number;
+    readonly processes: number;
   }) => Promise<void>;
 }
 
@@ -661,9 +679,10 @@ export function reapAudit(origin: ReapOrigin, sink: AuditSink): ReapAudit {
     stoppedMonitor: (path, pid, how, reason) =>
       emit(`stopped-fsmonitor path=${quote(path)} pid=${pid ?? "(unknown)"} how=${how} reason=${reason}`),
     removedAttachments: (task, reason) => emit(`removed-attachments task=${quote(task)} reason=${reason}`),
+    endedProcesses: (ended) => emit(`ended-processes${leftoversNote(ended)}`),
     done: (counts) =>
       emit(
-        `done worktrees=${counts.worktrees} branches=${counts.branches} panes=${counts.panes} monitors=${counts.monitors} attachments=${counts.attachments}`,
+        `done worktrees=${counts.worktrees} branches=${counts.branches} panes=${counts.panes} monitors=${counts.monitors} attachments=${counts.attachments} processes=${counts.processes}`,
       ),
   };
 }
@@ -785,6 +804,20 @@ export function repeatAudit(
   };
 }
 
+/**
+ * The daemon's own leftover sweep timer (`leftovers.ts`, `run-capabilities.ts`): processes of sessions that ended with no
+ * close of Séance's own (a `/exit` typed in the pane, a crash). A new surface, so a new origin: never `schedule`, which
+ * is reap's timer and runs only where reap is configured.
+ */
+export type SweepOrigin = "sweep";
+
+export function sweepAudit(sink: AuditSink): (ended: Ended) => Promise<void> {
+  const origin: SweepOrigin = "sweep";
+  return async (ended) => {
+    await sink(`audit sweep origin=${origin} op=ended${leftoversNote(ended)}`);
+  };
+}
+
 /** The daemon starting, killing and ending the custodian seat's round (`custodian-seat.ts`). */
 export type CustodianOrigin = "custodian";
 
@@ -807,6 +840,7 @@ export interface CustodianAudit {
     pane: string,
     taskId: string | null,
     outcome: "exited" | "killed" | "harvested" | CloseRefusal | "not_custodian" | "internal",
+    processes?: Ended,
   ) => Promise<void>;
   /**
    * A flag, by the round's `flag` verb (`by=round`, refused or taken) or the daemon's own after a close kept a
@@ -856,8 +890,10 @@ export function custodianAudit(sink: AuditSink): CustodianAudit {
     refused: async (reason) => {
       await sink(`audit custodian origin=${origin} op=refused reason=${reason}`);
     },
-    close: async (pane, taskId, outcome) => {
-      await sink(`audit custodian origin=${origin} op=close pane=${pane} task=${taskId ?? "-"} outcome=${outcome}`);
+    close: async (pane, taskId, outcome, processes) => {
+      await sink(
+        `audit custodian origin=${origin} op=close pane=${pane} task=${taskId ?? "-"} outcome=${outcome}${leftoversNote(processes)}`,
+      );
     },
     flag: async (pane, taskId, reason, outcome, by) => {
       await sink(

@@ -1,3 +1,5 @@
+import { LINEAGE_ENV } from "./lineage.ts";
+
 export interface ExecResult {
   readonly exitCode: number;
   readonly stdout: string;
@@ -38,6 +40,9 @@ export function childEnv(
   // Children only: the daemon's own process.env must keep it, or a supervisor reload
   // re-resolves the key from another source and silently turns the fleet broker off.
   delete env["CREDENTIALS_DIRECTORY"];
+  // A daemon started inside a session carries its lineage; a child of the daemon's (a tmux server it cold-boots, an
+  // adapter) must not, or that session's close would end it as a leftover (`leftovers.ts`).
+  delete env[LINEAGE_ENV];
   return env;
 }
 

@@ -46,6 +46,7 @@ import { ancestorIn, peerPidSupported } from "./peer.ts";
 import { PANE_ID } from "./pane-id.ts";
 import { SAMPLE_INTERVAL_MS, type PaneActivity } from "./pane-activity.ts";
 import { DEAD_PANE_MIN_AGE_MS, readReapRefusals } from "./reap.ts";
+import type { Ended } from "./lineage.ts";
 import type { EndedTasks } from "./session-events.ts";
 import { classifyPane, listPanes, paneInfo, type PaneInfo, type PaneState } from "./sessions.ts";
 import { capturePane } from "./tmux.ts";
@@ -262,6 +263,11 @@ export interface CustodianVerbDeps {
   readonly despawn: NonNullable<SessionBackend["despawn"]>;
   /** `tmux kill-pane -t`; true when it exited 0. */
   readonly killPane: (pane: string) => Promise<boolean>;
+  /**
+   * Ends the leftover processes of every session that has ended (`leftovers.ts`), after a `kill` act closed a pane with
+   * no despawn of its own; null when the host's table can't be read. Absent, the next close's or reap's sweep does it.
+   */
+  readonly sweep?: () => Promise<Ended | null>;
   /**
    * A nudge's delivery: messaging's local delivery (`Messages.deliverAsCustodian`), the inbox mod's `$.prompt.submit`,
    * never a key. `unsupported` when this daemon wires no messaging.
@@ -611,7 +617,8 @@ export function createCustodianVerbs(deps: CustodianVerbDeps): CustodianVerbs {
       }
       const act = await actOn(verdict, info);
       if ("refused" in act) return await refuseClose(pane, info.taskId, act.refused);
-      await deps.audit.close(pane, info.taskId, act.outcome);
+      // Only when the close ended any: every other close's line stays byte-identical.
+      await deps.audit.close(pane, info.taskId, act.outcome, ...(act.processes === undefined ? [] : [act.processes]));
       const worktree =
         info.taskId === null
           ? null
@@ -654,11 +661,14 @@ export function createCustodianVerbs(deps: CustodianVerbDeps): CustodianVerbs {
   const actOn = async (
     act: CloseAct,
     info: PaneInfo,
-  ): Promise<{ readonly outcome: "exited" | "killed" | "harvested" } | { readonly refused: CloseRefusal }> => {
+  ): Promise<
+    | { readonly outcome: "exited" | "killed" | "harvested"; readonly processes?: Ended }
+    | { readonly refused: CloseRefusal }
+  > => {
     const pane = info.paneId;
     if (act === "despawn") {
       const result = await deps.despawn(pane, { force: false, closing: (taskId) => deps.tasks.closing(taskId) });
-      return { outcome: result.outcome };
+      return { outcome: result.outcome, ...(result.processes === undefined ? {} : { processes: result.processes }) };
     }
     if (act === "harvest") {
       await deps.tasks.harvestExits();
@@ -666,7 +676,13 @@ export function createCustodianVerbs(deps: CustodianVerbDeps): CustodianVerbs {
       return (await infoOf(pane)) === null ? { outcome: "harvested" } : { refused: "too_soon" };
     }
     if (info.taskId !== null) await deps.tasks.closing(info.taskId);
-    if (await deps.killPane(pane)) return { outcome: "killed" };
+    if (await deps.killPane(pane)) {
+      const ended = await deps.sweep?.().catch(() => null);
+      return {
+        outcome: "killed",
+        ...(ended === undefined || ended === null || ended.count === 0 ? {} : { processes: ended }),
+      };
+    }
     // A pane that went by itself is gone; one that is still there and would not die is a failure.
     if ((await infoOf(pane)) === null) return { refused: "gone" };
     throw new Error("kill-pane failed");

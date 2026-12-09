@@ -22,6 +22,7 @@ import { hardenedGit, repoConfigRefusal } from "./git-hardened.ts";
 import { log } from "./log.ts";
 import { parseWorktreeList, parseWorktreeLock, staleClaudeLock } from "./reap-git.ts";
 import { ReapBusy, withReapLock } from "./reap.ts";
+import { LINEAGE_ENV, newLineage } from "./lineage.ts";
 import { readDefaultBranch } from "./scan.ts";
 import { isRegistered, listPanes, paneRunningTask, type PaneInfo } from "./sessions.ts";
 import {
@@ -962,6 +963,9 @@ async function launchWindow(
   // would hand that session's level to every window. A literal of `AUTONOMY_LEVELS`, never a wire string.
   const autonomyEnv = ["-e", `SEANCE_AUTONOMY=${autonomyOf(request)}`];
   const extraEnv = launch.env.flatMap((pair) => ["-e", pair]);
+  // Every process the session starts inherits it, through nohup and setsid too: what of it outlives the pane is found
+  // by it and ended (`leftovers.ts`). Per pane, never the server's: a server-wide one would read every pane as one.
+  const lineageEnv = ["-e", `${LINEAGE_ENV}=${newLineage()}`];
   const target = await resolveTargetSession(opts.tmuxSession);
   let windowId: string;
   let registered: boolean;
@@ -987,6 +991,7 @@ async function launchWindow(
           ...tagEnv,
           ...autonomyEnv,
           ...extraEnv,
+          ...lineageEnv,
           launch.command,
         ])
       ).trim();
