@@ -1320,32 +1320,34 @@ function PreviewBlock(props: {
   now: number;
 }): JSX.Element {
   const block = previewBlock(props.preview, props.machines, props.now);
-  if (block.kind !== "decided") {
-    return (
-      <div id={props.id} className="menu-preview" aria-busy={block.kind === "asking"}>
-        <span className="label">PLACEMENT PREVIEW</span>
-        <p className={block.kind === "failed" ? "decision-headline decision-failed" : "decision-headline"}>
-          {block.kind === "failed" ? block.message : "Asking the scheduler…"}
-        </p>
-      </div>
-    );
-  }
-  // Same tree for a re-ask as for its answer, so the block neither collapses nor moves the menu.
+  const decided = block.kind === "decided";
+  // One tree for every kind, so a re-ask and its answer neither collapse nor move the menu and the headline's node
+  // survives for its status role to announce a change. The role is on the headline alone: the age ticks and must
+  // not be re-read. The group keeps the list and `<time>` legal inside `role="menu"`.
   return (
     <div
       id={props.id}
-      className={block.pending ? "menu-preview menu-preview-pending" : "menu-preview"}
-      aria-busy={block.pending}
+      className={decided && block.pending ? "menu-preview menu-preview-pending" : "menu-preview"}
+      role="group"
+      aria-label="PLACEMENT PREVIEW"
     >
       <span className="label">
         PLACEMENT PREVIEW
-        <span className="decision-age">
-          {" "}
-          · decided <Time moment={block.age} />
-        </span>
+        {decided && (
+          <span className="decision-age">
+            {" "}
+            · decided <Time moment={block.age} />
+          </span>
+        )}
       </span>
-      <p className="decision-headline">{block.headline}</p>
-      {(block.others.length > 0 || block.more !== null) && (
+      <p
+        id={previewHeadlineId(props.id)}
+        className={block.kind === "failed" ? "decision-headline decision-failed" : "decision-headline"}
+        role="status"
+      >
+        {decided ? block.headline : block.kind === "failed" ? block.message : "Asking the scheduler…"}
+      </p>
+      {decided && (block.others.length > 0 || block.more !== null) && (
         <ul className="decision-lines">
           {block.others.map((line) => (
             <DecisionLineItem key={line.id} line={line} quota={false} />
@@ -1356,6 +1358,8 @@ function PreviewBlock(props: {
     </div>
   );
 }
+
+const previewHeadlineId = (blockId: string): string => `${blockId}-headline`;
 
 /**
  * The composer's Queue, split when the leader answers `run-now`: two sibling
@@ -1385,7 +1389,7 @@ function QueueButton(props: {
   return (
     <SplitQueueButton
       face={face}
-      enabled={button.enabled}
+      blocked={button.enabled ? null : button.label}
       busy={button.busy}
       preview={props.preview}
       machines={props.machines}
@@ -1399,7 +1403,8 @@ function QueueButton(props: {
 /** Its own component so the menu's open state mounts and unmounts with the split: a popover removed while open fires no toggle. */
 function SplitQueueButton(props: {
   face: JSX.Element;
-  enabled: boolean;
+  /** Why Queue is blocked (its own label), or null. The chevron stays openable then: the menu holds the preview. */
+  blocked: string | null;
   busy: boolean;
   preview: PreviewState | null;
   machines: readonly Machine[];
@@ -1407,10 +1412,10 @@ function SplitQueueButton(props: {
   pastPause: boolean;
   onStartNow: () => void;
 }): JSX.Element {
-  const { face, enabled, busy, preview } = props;
+  const { face, blocked, busy, preview } = props;
   const menu = useMenu<HTMLDivElement>();
   const previewId = `${menu.id}-preview`;
-  const item = startNowItem(preview, props.pastPause);
+  const item = blocked === null ? startNowItem(preview, props.pastPause) : { sub: blocked, enabled: false };
   return (
     <>
       <div ref={menu.anchor} className={busy ? "split split-busy" : "split"}>
@@ -1419,9 +1424,10 @@ function SplitQueueButton(props: {
         <button
           type="button"
           className="split-more"
-          disabled={!enabled}
+          disabled={busy}
           popovertarget={menu.id}
           aria-label="More ways to start"
+          aria-describedby={preview === null ? undefined : previewHeadlineId(previewId)}
           aria-haspopup="menu"
           aria-expanded={menu.open}
         >

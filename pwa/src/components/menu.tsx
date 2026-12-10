@@ -1,6 +1,6 @@
 import { createContext, type ComponentChildren, type JSX, type RefObject } from "preact";
 import { useCallback, useContext, useEffect, useId, useRef, useState } from "preact/hooks";
-import { menuDirection, menuPlacement, type MenuDirection } from "../menu-placement.ts";
+import { menuDirection, menuPlacement, menuRoom, type MenuDirection } from "../menu-placement.ts";
 
 export type { MenuDirection } from "../menu-placement.ts";
 
@@ -59,6 +59,8 @@ const HoldMenuOpen = createContext<() => void>(() => {});
  * menu's placement preview): nothing in it focusable, so roving focus passes it
  * by, and named by `describedBy` so a screen reader reads it as the menu opens.
  * It must never scroll: a scroll inside the panel closes it like the page's.
+ * Taller than either side of the anchor, it is capped to the roomier side and
+ * the block gives way (`.menu-preview` alone may shrink), never a command.
  */
 export function Menu<T extends HTMLElement>(props: {
   menu: MenuHandle<T>;
@@ -73,12 +75,13 @@ export function Menu<T extends HTMLElement>(props: {
   const node = useRef<HTMLDivElement>(null);
 
   const { anchor: anchorRef } = menu;
-  // `panelHeight` is null at beforetoggle, where the panel is still display:none
+  // `measure` is false at beforetoggle, where the panel is still display:none
   // and unmeasurable: the requested side stands, and the toggle that follows
   // re-places with the real height. data-direction is set by hand to match so
-  // the CSS transform-origin follows the side actually used.
+  // the CSS transform-origin follows the side actually used. The cap from the
+  // last place is lifted first, so the side is picked from the panel's own height.
   const place = useCallback(
-    (panelHeight: number | null): void => {
+    (measure: boolean): void => {
       const anchor = anchorRef.current;
       const el = node.current;
       if (anchor === null || el === null) return;
@@ -87,9 +90,11 @@ export function Menu<T extends HTMLElement>(props: {
       // innerHeight because `position: fixed; bottom` resolves against the
       // viewport, which clientHeight diverges from under a collapsing toolbar.
       const viewport = { width: document.documentElement.clientWidth, height: window.innerHeight };
-      const used = panelHeight === null ? direction : menuDirection(direction, rect, viewport, panelHeight);
+      el.style.maxHeight = "";
+      const used = measure ? menuDirection(direction, rect, viewport, el.offsetHeight) : direction;
       const at = menuPlacement(used, rect, viewport);
       el.dataset.direction = used;
+      el.style.maxHeight = `${menuRoom(used, rect, viewport)}px`;
       el.style.top = at.top === null ? "" : `${at.top}px`;
       el.style.bottom = at.bottom === null ? "" : `${at.bottom}px`;
       el.style.right = `${at.right}px`;
@@ -113,7 +118,7 @@ export function Menu<T extends HTMLElement>(props: {
     if (settling.current !== null) clearTimeout(settling.current);
     settling.current = setTimeout(() => {
       settling.current = null;
-      place(node.current?.offsetHeight ?? null);
+      place(true);
     }, LAYOUT_SETTLE_MS);
   }, [place]);
 
@@ -130,7 +135,7 @@ export function Menu<T extends HTMLElement>(props: {
     };
     const onResize = (): void => {
       if (document.documentElement.clientWidth !== width) return cut();
-      place(node.current?.offsetHeight ?? null);
+      place(true);
     };
     // Content that changes while open (a preview answering) can outgrow the side
     // it opened on: re-pinned on a height change, which also re-picks the side.
@@ -140,7 +145,7 @@ export function Menu<T extends HTMLElement>(props: {
       const now = panel?.offsetHeight ?? 0;
       if (now === height) return;
       height = now;
-      place(now);
+      place(true);
     });
     if (panel !== null) grown.observe(panel);
     window.addEventListener("scroll", dismiss, { capture: true, passive: true });
@@ -156,12 +161,12 @@ export function Menu<T extends HTMLElement>(props: {
 
   const beforeOpen = (): void => {
     delete node.current?.dataset.close;
-    place(null);
+    place(false);
   };
 
   const onToggle = (newState: string): void => {
     menu.onToggle(newState);
-    if (newState === "open") place(node.current?.offsetHeight ?? null);
+    if (newState === "open") place(true);
     // Focus moves only for a keyboard open; a tap shows no highlighted row. A
     // group anchor holds its trigger, so the focused element inside it counts too.
     // Not `:has(:focus-visible)`: it throws where `:has` is missing.

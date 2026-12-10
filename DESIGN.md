@@ -12422,18 +12422,25 @@ as the default.
   **Start now** (2026-10-27): while the verified leader advertises `runNow`, the button is a split
   button — two sibling buttons in one pill, never nested — whose chevron opens the shared menu
   (`components/menu.tsx`) with one item, Start now, under the placement preview (below);
-  without it the chevron is not rendered. The item's sub-line says what the preview above it
+  without it the chevron is not rendered. The chevron stays openable while Queue is blocked
+  (only a press in flight disables it): the menu holds the preview, which a form that cannot
+  queue yet (a half-typed schedule, Codex at Steer) still has, and falling back to the card would
+  pop it in and out under the tiles. Start now is then disabled, its sub-line the Queue button's
+  own label ("Fix the schedule"); the item is `aria-disabled`, so roving focus still reaches it.
+  The item's sub-line says what the preview above it
   does not (`startNowItem` in `decision-view.ts`; 2026-12-10, owner's call from a mock-up): where
   the preview chose a target it is plain "Skip the queue", since the preview's headline names
-  it, while a target it did not choose, a lone candidate held by what `run-now` lifts, is named
+  it (a cap-held candidate beside the chosen one changes nothing here), while a target it did not
+  choose, a lone candidate held by what `run-now` lifts, is named
   ("Skip the queue — spawn on <machine · account>"), since the preview calls that one rejected.
+  It reads the decision the block shows, so a re-ask (the previous answer dimmed) does not flip it.
   A queued task's Start now on the Work screen (`decisionStartNowItem`) has no preview beside it
-  and names the chosen target too. `startNowItem` counts the whole-queue pause beside the caps as lifted while the
-  verified leader advertises `runNowPaused` — "past the pause", "past the pause and the session
-  limit" — and otherwise greys a task the pause alone holds as "The queue is paused"; with a cap-held candidate beside the chosen one it stays generic, since
-  `run-now` weighs both and the held one has no score, so it is plain "Skip the queue", naming
-  neither a machine nor the caps the chosen one would not need lifted; "past the session
-  limit" is only for no chosen target and several cap-held candidates), and it is disabled when
+  and names the chosen target too, except with a cap-held candidate beside the chosen one: `run-now`
+  weighs both and the held one has no score, so it stays plain "Skip the queue", naming neither a
+  machine nor the caps the chosen one would not need lifted. Both count the whole-queue pause beside
+  the caps as lifted while the verified leader advertises `runNowPaused` — "past the pause", "past the
+  pause and the session limit" (only for no chosen target and several cap-held candidates) — and
+  otherwise grey a task the pause alone holds as "The queue is paused"; each is disabled when
   the preview turns every candidate down for more than `run-now` lifts; a candidate held by
   `cap_reached` alone (or, under `runNowPaused`, beside the whole-queue pause) keeps it on, and no preview (asking,
   failed, a pinned form) leaves it on as plain "Skip the queue".
@@ -12506,10 +12513,18 @@ as the default.
   A **placement preview**, asked with both pickers on Auto, sits at the top of the Queue
   button's menu, above Start now (2026-12-10: a card under the tiles was far from the button it
   explains and usually below the fold). In the menu it is a compact block that is no command:
-  its label and age, the headline, and the candidates turned down, at most four rows and a count
+  its label and age, the headline, and the candidates turned down, at most three rows and a count
   of the rest (`previewBlock`), with no disclosure and nothing focusable, so roving focus passes
-  it by; the menu names it with `aria-describedby`, so a screen reader hears it on open. The
-  menu never scrolls (a scroll inside it closes it), hence the cap, and it re-pins, re-picking
+  it by. Each row's machine is clamped to a line and its reason to two, and the headline to two:
+  the panel's height is bounded by the text, not only the row count, since a long name or a
+  reason with its score and spill otherwise outgrew both sides of the anchor and hid Start now
+  (measured 856 px against a 640 px phone). The block is a summary: the placed task's own card
+  holds every reason. The menu never scrolls (a scroll inside it closes it), hence the caps; where
+  it still fits neither side it is capped to the roomier one (`menuRoom`) and the block, never the
+  command, gives way. It is a `group` inside the menu named "PLACEMENT PREVIEW", and the
+  menu and the chevron name it (`aria-describedby`; the chevron the headline only), so a screen
+  reader reads it on a keyboard or a pointer open; the headline is a polite status
+  region, so an answer landing while open is spoken, and the ticking age is not. The menu re-pins, re-picking
   its side, when its height changes while open (an answer landing). Without `runNow` there is
   no menu, so the preview stays a card under the tiles. Either way it asks `route-preview`
   whenever it is (re)asked for — the menu opening asks nothing — its repo changes, the leader changes or is verified, or the socket

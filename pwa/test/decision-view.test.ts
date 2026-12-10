@@ -717,6 +717,12 @@ describe("startNowItem", () => {
     const plain = { sub: "Skip the queue", enabled: true };
     expect(startNowItem(null, true)).toEqual(plain);
     expect(startNowItem({ kind: "loading", repo: "app" }, true)).toEqual(plain);
+    // A re-ask keeps the previous answer on screen, and the item with it.
+    const none = { at: NOW, chosen: null, candidates: [rejected("lxc", "LXC", [{ code: "offline" }])] };
+    expect(startNowItem({ kind: "loading", repo: "app", previous: none }, true)).toEqual({
+      sub: "No machine can take it right now",
+      enabled: false,
+    });
     expect(startNowItem({ kind: "failed", repo: "app", message: "No leader." }, true)).toEqual(plain);
   });
 
@@ -785,7 +791,9 @@ describe("previewBlock", () => {
     );
     if (cut.kind !== "decided") throw new Error(cut.kind);
     expect(cut.headline).toBe("No machine can take it right now.");
-    expect(cut.others.map((line) => line.where)).toEqual(["M0 · work", "M1 · work", "M2 · work", "M3 · work"]);
+    expect(cut.others.map((line) => line.where)).toEqual(
+      many.slice(0, PREVIEW_BLOCK_ROWS).map((c) => `${c.machine} · work`),
+    );
     expect(cut.more).toBe("2 more candidates not shown");
     const trimmed = previewBlock(
       { kind: "ok", repo: "app", decision: { at: NOW, chosen: null, candidates: [], trimmed: 1 } },
@@ -793,6 +801,51 @@ describe("previewBlock", () => {
       NOW,
     );
     expect(trimmed).toMatchObject({ others: [], more: "1 more candidate not shown" });
+  });
+
+  test("sums its own cut with the leader's trim, and shows no count at the cap", () => {
+    const losers = (count: number) =>
+      Array.from({ length: count }, (_, i) => rejected(`m${i}`, `M${i}`, [{ code: "offline" }]));
+    const block = (candidates: readonly Candidate[], trimmed?: number, chosen: Decision["chosen"] = null) =>
+      previewBlock(
+        {
+          kind: "ok",
+          repo: "app",
+          decision: { at: NOW, chosen, candidates, ...(trimmed === undefined ? {} : { trimmed }) },
+        },
+        [],
+        NOW,
+      );
+    const atCap = block(losers(PREVIEW_BLOCK_ROWS));
+    if (atCap.kind !== "decided") throw new Error(atCap.kind);
+    expect(atCap.others).toHaveLength(PREVIEW_BLOCK_ROWS);
+    expect(atCap.more).toBeNull();
+    expect(block(losers(PREVIEW_BLOCK_ROWS + 1))).toMatchObject({ more: "1 more candidate not shown" });
+    expect(block(losers(PREVIEW_BLOCK_ROWS + 2), 3)).toMatchObject({ more: "5 more candidates not shown" });
+    // The winner is the headline's, not a row: it never counts against the cap.
+    const won = block([scored("mac", "Mac", 1), ...losers(PREVIEW_BLOCK_ROWS)], undefined, {
+      deviceId: "mac",
+      exclave: "default",
+      clone: "app",
+    });
+    if (won.kind !== "decided") throw new Error(won.kind);
+    expect(won.others).toHaveLength(PREVIEW_BLOCK_ROWS);
+    expect(won.more).toBeNull();
+  });
+
+  test("a re-ask keeps the previous answer's rows and age", () => {
+    const previous: Decision = {
+      at: NOW - 60_000,
+      chosen: null,
+      candidates: [rejected("lxc", "LXC", [{ code: "offline" }])],
+    };
+    const block = previewBlock({ kind: "loading", repo: "app", previous }, [], NOW);
+    if (block.kind !== "decided") throw new Error(block.kind);
+    expect(block.pending).toBe(true);
+    expect(block.others.map((line) => line.where)).toEqual(["LXC · work"]);
+    const answered = previewBlock({ kind: "ok", repo: "app", decision: previous }, [], NOW);
+    if (answered.kind !== "decided") throw new Error(answered.kind);
+    expect(block.age).toEqual(answered.age);
   });
 });
 

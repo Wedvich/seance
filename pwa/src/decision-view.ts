@@ -254,7 +254,7 @@ export function describeDecision(
 }
 
 /** Candidate rows the Queue menu's preview shows: the popover never scrolls (a scroll inside it would close it). */
-export const PREVIEW_BLOCK_ROWS = 4;
+export const PREVIEW_BLOCK_ROWS = 3;
 
 /** The placement preview as the Queue button's menu shows it: compact, no disclosure, nothing to focus. */
 export type PreviewBlock =
@@ -306,7 +306,9 @@ const SKIP_THE_QUEUE: StartNowItem = { sub: "Skip the queue", enabled: true };
  * still named here: the block calls that one rejected.
  */
 export function startNowItem(preview: PreviewState | null, pastPause: boolean): StartNowItem {
-  const decision = preview?.kind === "ok" ? preview.decision : null;
+  // The decision the block shows: a re-ask must not un-gate the item under a dimmed "no machine can take it".
+  const decision =
+    preview?.kind === "ok" ? preview.decision : preview?.kind === "loading" ? (preview.previous ?? null) : null;
   if (decision !== null && decision.chosen !== null) return SKIP_THE_QUEUE;
   return decisionStartNowItem(decision, pastPause);
 }
