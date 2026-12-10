@@ -37,8 +37,12 @@ const AGENT_PATHS: Readonly<Record<AgentKind, JSX.Element>> = {
   ),
 };
 
-/** An agent's logo in `currentColor`, named by `name` for a screen reader and on hover. */
-export function AgentLogo(props: { kind: AgentKind; name: string; size: number; className?: string }): JSX.Element {
+/**
+ * An agent's logo in `currentColor`, named by `name` for a screen reader and on hover. Without a name it is
+ * decorative, for a logo beside text that already names the agent: a reader would hear the name twice.
+ */
+export function AgentLogo(props: { kind: AgentKind; name?: string; size: number; className?: string }): JSX.Element {
+  const { name } = props;
   return (
     <svg
       className={props.className}
@@ -47,10 +51,9 @@ export function AgentLogo(props: { kind: AgentKind; name: string; size: number; 
       height={props.size}
       fill="currentColor"
       fill-rule="evenodd"
-      role="img"
-      aria-label={props.name}
+      {...(name === undefined ? { "aria-hidden": "true" } : { role: "img", "aria-label": name })}
     >
-      <title>{props.name}</title>
+      {name !== undefined && <title>{name}</title>}
       {AGENT_PATHS[props.kind]}
     </svg>
   );

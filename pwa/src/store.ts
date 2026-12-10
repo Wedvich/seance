@@ -91,7 +91,6 @@ import {
   type DeviceAvailability,
   type DeviceCustodian,
   type ModelPick,
-  OFFERED_EFFORTS_BY_AGENT,
   NO_STARS,
   type PersistedForm,
   type OlderPick,
@@ -133,6 +132,8 @@ import {
   deriveDrainAvailability,
   derivePinAccountAvailability,
   derivePinProblem,
+  effortForPick,
+  pinsAfterMachinePick,
   deriveReportedAvailability,
   deriveTaskTagsAvailability,
   deriveCodexAttachmentsAvailability,
@@ -949,9 +950,12 @@ export class Store {
     if (next.length === 0) void this.refreshPreview();
   }
 
-  /** Pins the machine (null is auto) and clears any verdict. The account pick stays: neither picker resets the other. */
+  /**
+   * Pins the machine (null is auto) and clears any verdict. The machine leads: an account pin it lacks goes back to
+   * auto (`pinsAfterMachinePick`). The Machine · Account sheet stays open, so both halves can be picked in one visit.
+   */
   pickMachine(machine: string | null): void {
-    this.#pick({ machine });
+    this.#pick(pinsAfterMachinePick(this.#state.relay.machines, this.#state.form, machine));
   }
 
   /** Pins the account (null is auto); see `pickMachine`. */
@@ -960,24 +964,15 @@ export class Store {
   }
 
   #pick(pins: Partial<Pick<PersistedForm, "machine" | "account">>): void {
-    // Counted before the patch: clearing the verdict here would otherwise leave
-    // its entry behind once the sheet's back had been spent. Settings is not the
-    // sheet's to close.
-    const open = this.#sheetAndVerdictOpen();
-    const { form, relay } = this.#state;
+    const { form, relay, verdict } = this.#state;
     const next = { ...form, ...pins };
     // The repo stays unless the new pins leave it no clone: then the first in scope takes over.
     const inScope = next.repo === null || scopedRepos(relay.machines, next).some((repo) => repo.origin === next.repo);
     this.#patch({ form: inScope ? next : { ...next, repo: null }, verdict: null });
-    if (open > 0) history.go(-open);
+    // The cleared verdict's entry goes back; layers close by count, so the sheet open over it keeps the one left.
+    if (verdict !== null) history.go(-1);
     // Clears the preview when either is pinned: route-preview drops a pin.
     void this.refreshPreview();
-  }
-
-  /** The history entries a picker's pick closes. */
-  #sheetAndVerdictOpen(): number {
-    const { sheet, verdict } = this.#state;
-    return (sheet === null ? 0 : 1) + (verdict === null ? 0 : 1);
   }
 
   /**
@@ -1007,20 +1002,17 @@ export class Store {
     this.#stars.toggle(origin);
   }
 
-  /** The agent comes with the model, never from its name; a change of agent routes differently, so it asks again. */
-  setModel(pick: ModelPick): void {
+  /**
+   * The agent comes with the model, never from its name; a change of agent routes differently, so it asks again.
+   * `effort` picks both at once (a Model · Effort cell); without it the form's effort stays where the model's agent
+   * offers it (`effortForPick`). One patch, one dismiss: the sheet is one layer.
+   */
+  setModel(pick: ModelPick, effort?: Effort): void {
     const { form } = this.#state;
-    const effort = OFFERED_EFFORTS_BY_AGENT[pick.agent].some((e) => e === form.effort)
-      ? form.effort
-      : DEFAULT_FORM.effort;
-    this.#patch({ form: { ...form, agent: pick.agent, model: pick.model, effort } });
+    const next = effortForPick(pick, effort ?? form.effort);
+    this.#patch({ form: { ...form, agent: pick.agent, model: pick.model, effort: next } });
     this.dismissLayer();
     if (pick.agent !== form.agent) void this.refreshPreview();
-  }
-
-  setEffort(effort: Effort): void {
-    this.#patch({ form: { ...this.#state.form, effort } });
-    this.dismissLayer();
   }
 
   /**

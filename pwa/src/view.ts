@@ -29,10 +29,17 @@ import type {
 import {
   AGENT_LABELS,
   AUTONOMY_LABELS,
+  DEFAULT_FORM,
   EFFORT_LABELS,
+  MODEL_GROUPS,
+  OFFERED_EFFORTS_BY_AGENT,
   modelLabel,
   modelPickOf,
   HELD_MAX,
+  type Effort,
+  type FormAgent,
+  type ModelPick,
+  type OfferedEffort,
   worktreeFor,
   type AccountsState,
   type StarsState,
@@ -140,13 +147,50 @@ export interface StarsView {
   readonly note: string | null;
 }
 
-/** One row of the Machine sheet. */
-export interface MachineChoice {
-  readonly machine: Machine;
+/** A tile with a second line under its value: the pair tiles, which show both halves of their pick. */
+export interface PairTile extends Tile {
   readonly sub: string;
-  readonly disabled: boolean;
-  readonly selected: boolean;
+}
+
+/** One row of a Machine · Account sheet list, Auto (`id` null) first. */
+export interface PickRow {
+  readonly id: string | null;
+  readonly label: string;
+  /** Short, for half a phone's width; ellipsised there, whole in the row's accessible name. */
+  readonly sub: string;
   readonly dot: Dot;
+  readonly selected: boolean;
+  readonly disabled: boolean;
+  /** An offline machine's row offers Forget: the relay refuses to forget a machine it holds a socket for. */
+  readonly forgettable: boolean;
+}
+
+/** The Machine · Account sheet: two lists side by side, each its own single choice. */
+export interface MachineAccountSheet {
+  readonly machines: readonly PickRow[];
+  readonly accounts: readonly PickRow[];
+}
+
+/** One cell of a Model · Effort sheet row: that model at that effort. */
+export interface EffortCell {
+  readonly effort: OfferedEffort;
+  readonly label: string;
+  /** The form's model and effort both. */
+  readonly selected: boolean;
+}
+
+export interface ModelRow {
+  readonly pick: ModelPick;
+  readonly label: string;
+  readonly selected: boolean;
+  /** Only the efforts offered for the model's agent. */
+  readonly efforts: readonly EffortCell[];
+}
+
+export interface ModelGroup {
+  readonly agent: FormAgent;
+  readonly label: string;
+  readonly rows: readonly ModelRow[];
 }
 
 /** The Repo sheet's rescan button, beside its filter: asks every connected machine at once. */
@@ -156,17 +200,6 @@ export interface RepoRescan {
   readonly scanning: boolean;
   /** Names the machines whose rescan failed; null when none did. */
   readonly failure: string | null;
-}
-
-/** One row of the Account sheet: an account some exclave reports signed in. */
-export interface AccountChoice {
-  readonly accountId: string;
-  readonly label: string;
-  readonly sub: string;
-  readonly disabled: boolean;
-  readonly selected: boolean;
-  /** Green while some machine signed in to it is connected, grey when only asleep ones are. */
-  readonly dot: Dot;
 }
 
 /** One chip: the name and × on its first row, size and upload state on its second. */
@@ -222,11 +255,9 @@ export interface ViewModel {
   /** Bare connection state for the settings screen; meta carries the machine counts. */
   readonly relayLine: string;
   readonly banner: Banner | null;
-  readonly machineTile: Tile;
-  readonly accountTile: Tile;
+  readonly machineAccountTile: PairTile;
   readonly repoTile: Tile;
-  readonly modelTile: Tile;
-  readonly effortTile: Tile;
+  readonly modelEffortTile: PairTile;
   readonly autonomyTile: Tile;
   /** The time before which the task is not placed; "Now" with none. The choice resolves at submit, so this is what it means at this render. */
   readonly notBeforeTile: Tile;
@@ -280,11 +311,11 @@ export interface ViewModel {
   readonly repos: readonly AutoRepo[];
   readonly stars: StarsView;
   readonly autoAvailability: AutoAvailability;
-  /** The Auto tile's and row's dot, both pickers'. */
+  /** The Auto tile's and rows' dot, both lists'. */
   readonly autoDot: Dot;
-  readonly machineChoices: readonly MachineChoice[];
+  readonly machineAccountSheet: MachineAccountSheet;
   readonly repoRescan: RepoRescan;
-  readonly accountChoices: readonly AccountChoice[];
+  readonly modelEffortSheet: readonly ModelGroup[];
   /** The preview asks a leader to route the form, which drops a pin: it is shown with both pickers on auto only. */
   readonly previewShown: boolean;
   /**
@@ -1160,9 +1191,21 @@ function hasAccount(machine: Machine, accountId: string): boolean {
 }
 
 /**
+ * The pins a machine pick leaves: the machine leads, so an account not signed in on it goes back to Auto rather
+ * than the machine being refused. A machine the registry doesn't list keeps the account: nothing says it lacks it.
+ */
+export function pinsAfterMachinePick(machines: readonly Machine[], form: Pins, deviceId: string | null): Pins {
+  const picked = deviceId === null ? undefined : machines.find((m) => m.deviceId === deviceId);
+  const { account } = form;
+  const away = picked !== undefined && account !== null && !hasAccount(picked, account);
+  return { machine: deviceId, account: away ? null : account };
+}
+
+/**
  * Why the form's pins can't be queued, mirroring `resolvePlacement` in
- * `daemon/src/auto.ts`: neither picker resets the other, so a pair that no
- * longer fits (the registry changed under a persisted pin) is refused here.
+ * `daemon/src/auto.ts`. A machine pick resets an account it lacks
+ * (`pinsAfterMachinePick`), but a persisted pair the registry changed under no
+ * longer fits without any pick, so it is refused here.
  * One resolver for the button and `Store.spawn`.
  */
 export function derivePinProblem(
@@ -1205,37 +1248,171 @@ export function derivePinProblem(
   return null;
 }
 
-function deriveMachineChoices(state: AppState, now: number): readonly MachineChoice[] {
+/** Auto's sub line in both lists, short enough for half a phone's width; the form's status line says it in full. */
+function autoSub(availability: AutoAvailability): string {
+  if (!availability.available) return "not connected";
+  return availability.note === null ? "scheduler picks" : "waits for a leader";
+}
+
+/** The machine's sub line, shortest first: what stops a pick, then what a pick would wait on, then its repos. */
+function machineSub(machine: Machine, rescan: RescanState, now: number): string {
+  if ((machine.exclaves ?? []).length === 0) return "needs an update";
+  const here = rescan.kind !== "idle" && rescan.deviceIds.includes(machine.deviceId) ? rescan.kind : null;
+  if (here === "scanning") return "scanning…";
+  if (here === "failed") return "couldn't rescan";
+  if (!machine.connected) return `offline · ${formatSeen(lastHeardAt(machine), now)}`;
+  const repos = `${machine.repos.length} ${machine.repos.length === 1 ? "repo" : "repos"}`;
+  // Selectable: a pin on it waits until it reopens, which the form's status says.
+  return closedAt(machine) === null ? `online · ${repos}` : `closed · ${repos}`;
+}
+
+/**
+ * The Machine · Account sheet's two lists. The machine leads: no machine row is disabled for the account pin (a pick
+ * resets an account it lacks, `pinsAfterMachinePick`), and an account the pinned machine lacks is disabled instead.
+ */
+export function deriveMachineAccountSheet(state: AppState, now: number): MachineAccountSheet {
   const { relay, form, rescan } = state;
-  const known = formAccounts(relay.machines, form);
-  return relay.machines
+  const availability = deriveAutoAvailability(relay);
+  const autoDot = presenceDot(relay, availability.available ? "auto" : "off");
+  const auto = (selected: boolean): PickRow => ({
+    id: null,
+    label: "Auto",
+    sub: autoSub(availability),
+    dot: autoDot,
+    selected,
+    disabled: !availability.available,
+    forgettable: false,
+  });
+  const machines = relay.machines
     .toSorted((a, b) => collator.compare(a.name, b.name))
-    .map((machine) => {
-      const base = machine.connected
-        ? `online · ${machine.repos.length} ${machine.repos.length === 1 ? "repo" : "repos"} · last scanned ${formatSeen(machine.scannedAt, now)}`
-        : `offline · last seen ${formatSeen(lastHeardAt(machine), now)}`;
-      let disabled = false;
-      let sub = base;
-      if ((machine.exclaves ?? []).length === 0) {
-        disabled = true;
-        sub = "its daemon needs an update";
-      } else if (form.account !== null && !hasAccount(machine, form.account)) {
-        disabled = true;
-        sub = `${accountNameIn(known, form.account, aliasOf(state.accounts.aliases, form.account))} isn't signed in here`;
-      }
-      const here = rescan.kind !== "idle" && rescan.deviceIds.includes(machine.deviceId) ? rescan.kind : null;
-      // Selectable: a pin on it waits until it reopens, which the form's status says.
-      if (!disabled && closedAt(machine) !== null) sub = `closed to scheduled work · ${sub}`;
-      if (here === "scanning") sub = "scanning…";
-      if (here === "failed") sub = "couldn't rescan — last known list";
+    .map((machine): PickRow => ({
+      id: machine.deviceId,
+      label: machine.name,
+      sub: machineSub(machine, rescan, now),
+      dot: presenceDot(relay, machineDot(machine)),
+      selected: machine.deviceId === form.machine,
+      disabled: (machine.exclaves ?? []).length === 0,
+      forgettable: !machine.connected,
+    }));
+  const known = formAccounts(relay.machines, form);
+  const pinned = form.machine === null ? undefined : relay.machines.find((m) => m.deviceId === form.machine);
+  // Unsorted: `knownAccounts`' first-seen order is the Fleet screen's account cards' order too (`deriveAccounts`).
+  const accounts = known
+    .filter(({ accountId }) => relay.machines.some((m) => hasAccount(m, accountId)))
+    .map(({ accountId }): PickRow => {
+      const where = relay.machines.filter((m) => hasAccount(m, accountId)).map((m) => m.name);
+      const away = pinned !== undefined && !hasAccount(pinned, accountId);
       return {
-        machine,
-        sub,
-        disabled,
-        selected: machine.deviceId === form.machine,
-        dot: presenceDot(relay, machineDot(machine)),
+        id: accountId,
+        label: accountNameIn(known, accountId, aliasOf(state.accounts.aliases, accountId)),
+        sub: away ? `not on ${pinned.name}` : `on ${where.join(", ")}`,
+        dot: presenceDot(relay, relay.machines.some((m) => m.connected && hasAccount(m, accountId)) ? "ok" : "off"),
+        selected: accountId === form.account,
+        disabled: away,
+        forgettable: false,
       };
     });
+  return {
+    machines: [auto(form.machine === null), ...machines],
+    accounts: [auto(form.account === null), ...accounts],
+  };
+}
+
+/** The Model · Effort sheet: a row per model, a cell per effort offered for its agent. */
+export function deriveModelEffortSheet(form: Pick<PersistedForm, "agent" | "model" | "effort">): readonly ModelGroup[] {
+  return MODEL_GROUPS.map(({ agent, picks }) => ({
+    agent,
+    label: AGENT_LABELS[agent],
+    rows: picks.map((pick): ModelRow => {
+      const selected = pick.agent === form.agent && pick.model === form.model;
+      return {
+        pick,
+        label: modelLabel(pick),
+        selected,
+        efforts: OFFERED_EFFORTS_BY_AGENT[pick.agent].map((effort) => ({
+          effort,
+          label: EFFORT_LABELS[effort],
+          selected: selected && effort === form.effort,
+        })),
+      };
+    }),
+  }));
+}
+
+/** The effort a model pick keeps: the form's, where that model's agent offers it, else the default. */
+export function effortForPick(pick: ModelPick, effort: Effort): Effort {
+  return OFFERED_EFFORTS_BY_AGENT[pick.agent].some((e) => e === effort) ? effort : DEFAULT_FORM.effort;
+}
+
+/**
+ * Where the fresh placement preview would start the task now, as "machine · account": the answer the Queue menu shows,
+ * read from the same state. Null while it is asking, failed, chose nothing, or answered for another repo.
+ */
+function previewWhere(state: AppState, repo: AutoRepo | null): string | null {
+  const { preview, relay, form } = state;
+  if (preview?.kind !== "ok" || repo === null || preview.repo !== repo.origin) return null;
+  const { chosen, candidates } = preview.decision;
+  if (chosen === null) return null;
+  const machine = relay.machines.find((m) => m.deviceId === chosen.deviceId);
+  const name = machine?.name ?? candidates.find((c) => c.deviceId === chosen.deviceId)?.machine;
+  if (name === undefined) return null;
+  // A Codex task bills the machine's Codex login, never the exclave that only supplies the clone (`accountOf`).
+  const accountId =
+    form.agent === "claude"
+      ? machine?.exclaves?.find((x) => x.id === chosen.exclave)?.accountId
+      : machine?.logins?.find((login) => login.agent === form.agent)?.accountId;
+  if (accountId === undefined || accountId === null) return name;
+  const account = accountNameIn(
+    formAccounts(relay.machines, form),
+    accountId,
+    aliasOf(state.accounts.aliases, accountId),
+  );
+  return `${name} · ${account}`;
+}
+
+/**
+ * The Machine · Account tile: the machine leads the value, then the account, then "Auto"; the sub line holds the
+ * other half, or with both on Auto where the preview would start it now.
+ */
+export function deriveMachineAccountTile(state: AppState): PairTile {
+  const { relay, form } = state;
+  const { account } = form;
+  const availability = deriveAutoAvailability(relay);
+  const autoDot = presenceDot(relay, availability.available ? "auto" : "off");
+  const known = formAccounts(relay.machines, form);
+  const signedIn = account !== null && relay.machines.some((m) => hasAccount(m, account));
+  const accountText =
+    account === null
+      ? null
+      : `${accountNameIn(known, account, aliasOf(state.accounts.aliases, account))}${signedIn ? "" : " · signed in nowhere"}`;
+  const accountDot = presenceDot(relay, signedIn ? "ok" : "off");
+  const tile = { label: "MACHINE · ACCOUNT", mono: false, tag: null };
+  if (form.machine !== null) {
+    const machine = relay.machines.find((m) => m.deviceId === form.machine) ?? null;
+    return {
+      ...tile,
+      value: machine?.name ?? "Unknown machine",
+      sub: accountText ?? "any account",
+      dot: presenceDot(relay, machineDot(machine)),
+    };
+  }
+  if (accountText !== null) return { ...tile, value: accountText, sub: "any machine", dot: accountDot };
+  const where = previewAsked(form, state.notBefore)
+    ? previewWhere(state, resolveRepo(scopedRepos(relay.machines, form), form))
+    : null;
+  return { ...tile, value: "Auto", sub: where === null ? "any account" : `now on ${where}`, dot: autoDot };
+}
+
+/** The Model · Effort tile: the model, its agent tagged so a GPT model never reads as Claude's, and the effort under it. */
+export function deriveModelEffortTile(form: PersistedForm): PairTile {
+  return {
+    label: "MODEL · EFFORT",
+    value: formModelLabel(form),
+    sub: EFFORT_LABELS[form.effort],
+    mono: false,
+    dot: null,
+    tag: form.agent === "claude" ? null : AGENT_LABELS[form.agent],
+  };
 }
 
 function deriveRepoRescan(state: AppState): RepoRescan {
@@ -1250,28 +1427,6 @@ function deriveRepoRescan(state: AppState): RepoRescan {
     scanning,
     failure: failed.length === 0 ? null : `Couldn't rescan ${failed.join(", ")} — showing the last known list.`,
   };
-}
-
-function deriveAccountChoices(state: AppState): readonly AccountChoice[] {
-  const { relay, form } = state;
-  const known = formAccounts(relay.machines, form);
-  const pinned = form.machine === null ? undefined : relay.machines.find((m) => m.deviceId === form.machine);
-  return known
-    .filter(({ accountId }) => relay.machines.some((m) => hasAccount(m, accountId)))
-    .map(({ accountId }): AccountChoice => {
-      const label = accountNameIn(known, accountId, aliasOf(state.accounts.aliases, accountId));
-      const where = relay.machines.filter((m) => hasAccount(m, accountId)).map((m) => m.name);
-      const away = pinned !== undefined && !hasAccount(pinned, accountId);
-      return {
-        accountId,
-        label,
-        sub: away ? `not signed in on ${pinned.name}` : `on ${where.join(", ")}`,
-        disabled: away,
-        selected: accountId === form.account,
-        dot: presenceDot(relay, relay.machines.some((m) => m.connected && hasAccount(m, accountId)) ? "ok" : "off"),
-      };
-    });
-  // Unsorted: `knownAccounts`' first-seen order is the Fleet screen's account cards' order too (`deriveAccounts`).
 }
 
 function deriveBanner(state: AppState): Banner | null {
@@ -1504,15 +1659,12 @@ function heldRow(entry: HeldTask, relay: RelayState): HeldRow {
 
 export function deriveView(state: AppState, now: number): ViewModel {
   const { relay, form } = state;
-  const { account } = form;
   const machine = form.machine === null ? null : (relay.machines.find((m) => m.deviceId === form.machine) ?? null);
   const repos = scopedRepos(relay.machines, form);
   const repo = resolveRepo(repos, form);
   const worktree = worktreeFor(form, repo?.origin ?? null);
   const problem = derivePinProblem(relay, form, state.accounts.aliases);
   const availability = deriveAutoAvailability(relay);
-  const known = formAccounts(relay.machines, form);
-  const signedIn = account !== null && relay.machines.some((m) => hasAccount(m, account));
   const autoDot = presenceDot(relay, availability.available ? "auto" : "off");
   // A deferred task has no use for the split: Start now would contradict the time just chosen.
   const startNow = deriveRunNowAvailability(relay) && !formDeferred(state, now);
@@ -1576,38 +1728,7 @@ export function deriveView(state: AppState, now: number): ViewModel {
     relayState: relay.status === "open" ? "connected" : relay.settling ? "connecting" : "offline",
     relayLine: deriveRelayLine(relay),
     banner: deriveBanner(state),
-    machineTile:
-      form.machine === null
-        ? {
-            label: "MACHINE",
-            value: "Auto",
-            mono: false,
-            dot: autoDot,
-            tag: null,
-          }
-        : {
-            label: "MACHINE",
-            value: machine?.name ?? "Unknown machine",
-            mono: false,
-            dot: presenceDot(relay, machineDot(machine)),
-            tag: null,
-          },
-    accountTile:
-      account === null
-        ? {
-            label: "ACCOUNT",
-            value: "Auto",
-            mono: false,
-            dot: autoDot,
-            tag: null,
-          }
-        : {
-            label: "ACCOUNT",
-            value: `${accountNameIn(known, account, aliasOf(state.accounts.aliases, account))}${signedIn ? "" : " · signed in nowhere"}`,
-            mono: false,
-            dot: presenceDot(relay, signedIn ? "ok" : "off"),
-            tag: null,
-          },
+    machineAccountTile: deriveMachineAccountTile(state),
     repoTile: {
       label: "REPOSITORY",
       value: repo?.label ?? "No repos",
@@ -1615,21 +1736,7 @@ export function deriveView(state: AppState, now: number): ViewModel {
       dot: null,
       tag: worktree ? "worktree" : null,
     },
-    modelTile: {
-      label: "MODEL",
-      value: formModelLabel(form),
-      mono: false,
-      dot: null,
-      // The agent the pick runs, named on the tile so a GPT model never reads as Claude's.
-      tag: form.agent === "claude" ? null : AGENT_LABELS[form.agent],
-    },
-    effortTile: {
-      label: "EFFORT",
-      value: EFFORT_LABELS[form.effort],
-      mono: false,
-      dot: null,
-      tag: null,
-    },
+    modelEffortTile: deriveModelEffortTile(form),
     autonomyTile,
     notBeforeTile,
     repeatTile,
@@ -1653,7 +1760,7 @@ export function deriveView(state: AppState, now: number): ViewModel {
     startNowPastPause: deriveRunNowPastPause(relay),
     ignoredNote: deriveIgnoredNote(relay),
     machine,
-    account,
+    account: form.account,
     repo,
     repos,
     stars: {
@@ -1667,9 +1774,9 @@ export function deriveView(state: AppState, now: number): ViewModel {
     },
     autoAvailability: availability,
     autoDot,
-    machineChoices: deriveMachineChoices(state, now),
+    machineAccountSheet: deriveMachineAccountSheet(state, now),
     repoRescan: deriveRepoRescan(state),
-    accountChoices: deriveAccountChoices(state),
+    modelEffortSheet: deriveModelEffortSheet(form),
     previewShown,
     previewCard: previewShown && !startNow,
     workAttention: state.queueView?.kind === "ok" && needsAttention(state.queueView.tasks, state.relay.machines),

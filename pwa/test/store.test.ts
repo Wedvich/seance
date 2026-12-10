@@ -255,7 +255,7 @@ describe("layers and history", () => {
     const store = new Store(idleClient());
 
     store.openSettings();
-    store.openSheet("model");
+    store.openSheet("modelEffort");
     expect(fake.entries()).toMatchObject([null, { seance: "layer", depth: 1 }, { seance: "layer", depth: 2 }]);
 
     store.dismissLayer();
@@ -597,8 +597,8 @@ describe("layers and history", () => {
     fake = fakeHistory();
     const store = new Store(idleClient());
 
-    store.openSheet("model");
-    store.openSheet("effort");
+    store.openSheet("modelEffort");
+    store.openSheet("machineAccount");
 
     expect(fake.entries()).toHaveLength(2);
     store.dismissLayer();
@@ -678,7 +678,7 @@ describe("layers and history", () => {
     fake = fakeHistory([null, { seance: "layer", depth: 1 }]);
     const store = new Store(idleClient());
 
-    store.openSheet("model");
+    store.openSheet("modelEffort");
     store.dismissLayer();
     fake.settle(store);
 
@@ -706,18 +706,95 @@ describe("layers and history", () => {
     expect(fake.index()).toBe(0);
   });
 
-  test("picking a machine closes the sheet without touching settings beneath it", () => {
+  test("a machine or account pick keeps the sheet open on its own entry, and back closes only it", () => {
     fake = fakeHistory();
     const store = new Store(idleClient());
 
     store.openSettings();
-    store.openSheet("machine");
+    store.openSheet("machineAccount");
     store.pickMachine("m-1");
+    store.pickAccount("acct-1");
     fake.settle(store);
+    expect(store.getState().sheet).toBe("machineAccount");
+    expect(fake.index()).toBe(2);
 
+    store.dismissLayer();
+    fake.settle(store);
     expect(store.getState().sheet).toBeNull();
     expect(store.getState().settings).toBe(true);
     expect(fake.index()).toBe(1);
+  });
+
+  // The verdict's entry sits under the sheet's; a pick clears the verdict, so it gives one entry back and the
+  // sheet's depth still matches what back closes.
+  test("a pick over a verdict clears it and keeps the sheet, and back then closes the sheet onto the form", async () => {
+    fake = fakeHistory();
+    const client = new ScriptedClient();
+    client.onCreate = async () => {
+      throw new RequestFailure("timeout", "store-put timed out after 10000ms", "relay");
+    };
+    const store = new Store(client, { ...DEFAULT_FORM, prompt: "fix it" });
+    await store.spawn();
+    expect(store.getState().verdict).not.toBeNull();
+    fake.settle(store);
+
+    store.openSheet("machineAccount");
+    store.pickMachine(null);
+    fake.settle(store);
+    expect(store.getState()).toMatchObject({ verdict: null, sheet: "machineAccount" });
+
+    store.dismissLayer();
+    fake.settle(store);
+    expect(store.getState().sheet).toBeNull();
+    expect(fake.index()).toBe(0);
+  });
+
+  // The other order: the verdict lands over a sheet that is already open, so its entry sits above the sheet's.
+  test("a verdict landing over an open sheet, then a pick and back, closes the sheet onto the form", async () => {
+    fake = fakeHistory();
+    const client = new ScriptedClient();
+    let fail: () => void = () => {};
+    client.onCreate = () =>
+      new Promise((_, reject) => {
+        fail = () => reject(new RequestFailure("timeout", "store-put timed out after 10000ms", "relay"));
+      });
+    const store = new Store(client, { ...DEFAULT_FORM, prompt: "fix it" });
+    const spawned = store.spawn();
+    await until(() => client.creates.length === 1, "the send");
+    store.openSheet("machineAccount");
+    fake.settle(store);
+    fail();
+    await spawned;
+    fake.settle(store);
+    expect(store.getState().verdict).not.toBeNull();
+
+    store.pickMachine(null);
+    fake.settle(store);
+    expect(store.getState()).toMatchObject({ verdict: null, sheet: "machineAccount" });
+
+    store.dismissLayer();
+    fake.settle(store);
+    expect(store.getState().sheet).toBeNull();
+    expect(fake.index()).toBe(0);
+  });
+
+  test("a model pick with an effort sets both and closes the sheet; without one it keeps an offered effort", () => {
+    fake = fakeHistory();
+    const store = new Store(idleClient(), { ...DEFAULT_FORM, effort: "low" });
+
+    store.openSheet("modelEffort");
+    store.setModel({ agent: "claude", model: "sonnet" });
+    fake.settle(store);
+    expect(store.getState().form).toMatchObject({ model: "sonnet", effort: "low" });
+    expect(store.getState().sheet).toBeNull();
+    expect(fake.index()).toBe(0);
+
+    store.openSheet("modelEffort");
+    store.setModel({ agent: "claude", model: "opus" }, "xhigh");
+    fake.settle(store);
+    expect(store.getState().form).toMatchObject({ model: "opus", effort: "xhigh" });
+    expect(store.getState().sheet).toBeNull();
+    expect(fake.index()).toBe(0);
   });
 });
 
@@ -4046,7 +4123,7 @@ describe("pinning a task", () => {
     expect(await store.renameAccount("acct-w", "Secret Name")).toBe(true);
     // Both names are display state, so a leak into the spec would be a copy of what the form shows.
     expect(store.getState().accounts.aliases).toEqual({ "acct-w": "Secret Name" });
-    expect(deriveView(store.getState(), Date.now()).accountTile.value).toBe("Secret Name");
+    expect(deriveView(store.getState(), Date.now()).machineAccountTile.value).toBe("Secret Name");
 
     await store.spawn();
     const sealed = JSON.stringify(firstCreate(client).spec);
@@ -4098,7 +4175,7 @@ describe("pinning a task", () => {
     detach();
   });
 
-  test("picking either side drops a repo the new scope doesn't hold, and never touches the other pick", () => {
+  test("picking either side drops a repo the new scope doesn't hold; an account pick never moves the machine", () => {
     const client = pinning();
     const store = new Store(client, { ...form, repo: ORIGIN, machine: "dev-b" });
     store.pickAccount("acct-w");
@@ -4107,6 +4184,15 @@ describe("pinning a task", () => {
     store.pickAccount(null);
     store.pickMachine(null);
     expect(store.getState().form).toMatchObject({ machine: null, account: null });
+  });
+
+  test("the machine leads: picking one the account isn't signed in on resets the account to Auto", () => {
+    const client = pinning();
+    const store = new Store(client, { ...form, account: "acct-w" });
+    store.pickMachine("dev-a");
+    expect(store.getState().form).toMatchObject({ machine: "dev-a", account: "acct-w" });
+    store.pickMachine("dev-b");
+    expect(store.getState().form).toMatchObject({ machine: "dev-b", account: null });
   });
 });
 
@@ -4214,7 +4300,7 @@ describe("authoring a task from the auto form", () => {
   test("opening the After sheet reads the queue; other sheets do not", async () => {
     const client = new ScriptedClient();
     const store = new Store(client, form);
-    store.openSheet("effort");
+    store.openSheet("modelEffort");
     await drain();
     expect(client.queueRequests).toHaveLength(0);
     store.openSheet("after");
@@ -6524,14 +6610,14 @@ describe("a Codex pick", () => {
     const store = new Store(client, form);
     store.setModel(codex);
     store.setAutonomy("auto");
-    expect(deriveView(store.getState(), 0).modelTile).toMatchObject({ value: "Sol", tag: "Codex" });
+    expect(deriveView(store.getState(), 0).modelEffortTile).toMatchObject({ value: "Sol", tag: "Codex" });
     await store.spawn();
     expect(firstCreate(client).spec).toMatchObject({ agent: "codex", model: DEFAULT_CODEX_MODEL, autonomy: "auto" });
 
     const claude = fleet();
     await new Store(claude, form).spawn();
     expect(firstCreate(claude).spec).not.toHaveProperty("agent");
-    expect(deriveView(new Store(claude, form).getState(), 0).modelTile.tag).toBeNull();
+    expect(deriveView(new Store(claude, form).getState(), 0).modelEffortTile.tag).toBeNull();
   });
 
   test("is refused before anything is written at steer, at checkpoint to an item 8 leader, or to one without Codex", async () => {

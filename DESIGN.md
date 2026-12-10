@@ -4186,7 +4186,7 @@ it through the store: an app's `store-put` create, read by the leader on `store-
       (`CODEX_CHECKPOINT_UNAVAILABLE`, which names Auto), or attached files to one that takes files but does not
       advertise `codexAttachments` (`CODEX_ATTACHMENTS_UNAVAILABLE`; a leader taking no files keeps the attachments'
       own words, and `retryEnqueue` re-checks it). A held Codex task is checked against both when sent and
-      fails there, never sent without `agent`. The model tile tags the agent; the queued verdict shows an agent badge
+      fails there, never sent without `agent`. The Model · Effort tile tags the agent; the queued verdict shows an agent badge
       for a non-Claude task (`AGENT_NAMES`); absent reads as Claude, as autonomy omits checkpoint. A Work row has no
       badge: it names the account the task bills (`accountOf`'s reading: the machine's Codex login for a Codex task,
       never the exclave that only supplies the clone) after that agent's logo, Claude's included, and an Older row its
@@ -10441,7 +10441,7 @@ outside pass of an uncommitted tree is refused (`dirty_worktree`).
   reopen needs only `close`.
 - **Surfaces.** The PWA's Fleet screen has an "Open for work" switch in the machine's menu, a Closed
   badge and a confirm sheet; a pin on a closed machine says "<name> is closed: this waits until it
-  reopens" and the picker prefixes "closed to scheduled work". `seance close|open [<machine>]` act on
+  reopens" and the machine picker's sub line reads "closed · N repos". `seance close|open [<machine>]` act on
   this machine when none is named, `seance close --now` sending `now`; MCP `set_machine_open { machine,
   open, drain?, now? }` and a `closed` ISO time or
   null on `list_machines`.
@@ -12213,7 +12213,7 @@ as the default.
   that the dot reports and the cog acts. The three states differ by shape as well
   as hue — solid green with a glow, steady amber behind a sonar ring, hollow red
   ring — so the failed state is not carried by colour alone. While it is the hollow ring, every
-  presence dot on the prompt form (the Machine and Account tiles, every row of their sheets, Auto
+  presence dot on the prompt form (the Machine · Account tile, every row of its sheet, Auto
   included) wears the same ring (`Dot`'s `unreachable`): the registry is then the last one heard,
   and a green dot beside a red relay would claim a presence nobody can see. A settling re-dial
   leaves them as they were, so a brief reconnect doesn't flash the form red. The sonar swells
@@ -12472,15 +12472,15 @@ as the default.
   <machine>**, and writes a `queued` task through `createTask` whether or not a leader is up. The
   MACHINE and ACCOUNT tiles each open a sheet whose first row is Auto; a pick is a `pin` on the
   spec, `{deviceId?, account?}`, ids only (an alias or email is display text and goes in no
-  record). The pickers are independent and neither resets the other: a pair the registry no
+  record). The pickers were independent and neither reset the other (since 2026-12-10 the machine leads: "Paired
+  pickers", below): a pair the registry no
   longer satisfies is refused at the button and again in `Store.spawn` (`derivePinProblem`,
   mirroring `resolvePlacement` in `daemon/src/auto.ts`: an account signed in nowhere, an account
   the picked machine lacks, a machine reporting no exclaves). `pin.account` is written only to a
   verified leader advertising `pinAccount`, since an older one would drop it from the spec; with
   no verified leader it can't be confirmed, so it is refused ("try again once one leads") rather
   than queued, unlike a plain task. A machine pin has no gate. An offline pinned machine is not a
-  block: the task waits for it, and the status line under the prompt and the verdict say so. Rows the other pick rules out
-  are disabled with their reason ("work@acme.dev isn't signed in here"). The repo list is
+  block: the task waits for it, and the status line under the prompt and the verdict say so. The repo list is
   `scopedRepos`: origins across the fleet, narrowed to the picked machine and to the exclaves of
   the picked account, strictly (a clone from a daemon predating exclaves is in no account, as
   `inAccount` has it), and one resolver (`resolveRepo`) serves the tile, the button, the preview
@@ -12843,7 +12843,7 @@ as the default.
   so the screen agrees with itself, at the cost of the clause flickering off through a dark wake
   exactly as that card does. The age is `lastHeardAt(machine)` (`shared/src/status-reader.ts`),
   the later of `lastSeen` and the kept `status.at`, which the machine card's "asleep · last
-  seen", the machine picker's "offline · last seen", Raycast's cached-list age and every
+  seen", the machine picker's "offline · <age> ago", Raycast's cached-list age and every
   `seance mcp` "last seen" (`list_machines`' `lastSeen` included) now read too: while the relay still lists
   a slept socket, `lastSeen` is the register's time, days old, where the last beat is within one
   of the sleep. Every such task sits in its own **Asleep** section, below Waiting, collapsed to
@@ -12976,13 +12976,37 @@ as the default.
   opening its sheet unchanged, Repeat, Requires and Ref listed only where their tile was offered. Nothing set may be
   out of sight, so each option away from its default (autonomy not `DEFAULT_AUTONOMY`, an After edge or `until:
   "reported"`, a Not before time, a Repeat, a Requires trait, a typed ref or URL) is a chip under the prompt card,
-  named ("Autonomy: Auto", never a bare "Auto", which reads as the Machine picker's), opening its sheet, with a ×
+  named ("Autonomy: Auto", never a bare "Auto", which reads as the Machine · Account picker's), opening its sheet, with a ×
   where one store act resets it (Autonomy, Not before, Repeat, Ref; After and Requires have per-item acts only); the
   button carries their count, since the chips can scroll away. `view.ts` derives the rows and chips (`moreRows`,
   `optionChips`). A row's sheet **replaces** More options in its one history layer (`openSheet` replaces a sheet
   already open), so back or a pick lands on the form, where the chip shows the result; stacking would cost a second
   back to reach the form for an option set once. `setAutonomy` dismisses only when the Autonomy sheet is open, since
   the chip's ✕ calls it with none up and a dismiss would pop another layer (a desk's Fleet back stop).
+- **Paired pickers: Machine · Account and Model · Effort** (2026-12-10). The five tiles were set together, never alone
+  (a machine and the account on it, a model and how hard it works), so each pair is now one tile and one sheet. The
+  grid is **MACHINE · ACCOUNT** | **MODEL · EFFORT**, then Repository across. A pair tile's value is its first half
+  and a sub line under it the second (`PairTile`, `deriveMachineAccountTile`, `deriveModelEffortTile`): the machine,
+  or the account when only it is pinned ("any machine" under it), or Auto with "any account" under it; with both on
+  Auto and a fresh preview (`ok`, same repo origin, a chosen target) the sub line is "now on <machine> · <account>",
+  read from the same `PreviewState` the Queue menu shows, no new request. The **Machine · Account sheet**
+  (`SheetKind` `"machineAccount"`, `deriveMachineAccountSheet`) is two lists side by side, Auto first in each, each
+  its own radio group (arrows move and pick) under a heading with a hairline; rows keep the dot and a sub line short
+  enough for half a phone ("online · 2 repos", "offline · 2d ago", "needs an update", "not on Mac"), no quota and no
+  last-scan time. A pick applies at once and the sheet **stays open** until Done, the scrim, Escape or back, so the
+  pair is set in one visit; a pick over a verdict clears it and gives back the verdict's one history entry
+  (`history.go(-1)`) so back still closes the sheet. **The machine leads**: a machine pick resets an account it is
+  not signed in on to Auto (`pinsAfterMachinePick`), so the account list disables what the machine lacks ("not on
+  <machine>") and the machine list disables nothing for the account. This replaces "neither resets the other"
+  (M4 PR 2, above): disabling machines for the account and accounts for the machine at once left a pin that could
+  only be undone by going back to Auto first. `derivePinProblem` still refuses a persisted pair the registry no
+  longer satisfies, since no pick ran. The **Model · Effort sheet** (`"modelEffort"`, `deriveModelEffortSheet`)
+  groups by agent under a heading with the agent's logo (decorative, `AgentLogo` with no name, so the name is not
+  read twice), a row per model with a cell per effort `OFFERED_EFFORTS_BY_AGENT` gives it; a cell picks both and
+  closes, the name picks the model and keeps the effort where offered, else the default (`effortForPick`), and
+  closes (`setModel(pick, effort?)`; `setEffort` is gone). Rejected: keeping four sheets behind two tiles (two taps
+  where one does), a stepper for effort on each row (the cells show every choice at once), closing the Machine ·
+  Account sheet on a pick (setting both halves would cost two opens).
 
 ## MCP server (`seance mcp`) — designed 2026-08-03
 

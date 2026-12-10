@@ -3,15 +3,17 @@ import { deriveFleet } from "../src/fleet-view.ts";
 import type { PickedFile } from "../src/attachments.ts";
 import { REPEAT_DRAFT } from "../src/repeat-form.ts";
 import { matchesFilter } from "../src/sheet-filter.ts";
-import { CAPABILITIES, type ExclaveInfo, type Machine, type RelayState } from "@seance/shared";
+import { CAPABILITIES, type Decision, type ExclaveInfo, type Machine, type RelayState } from "@seance/shared";
 import {
   CLOSED_OLDER,
   DEFAULT_FORM,
   HELD_MAX,
   AVAILABILITY_IDLE,
   CUSTODIAN_CONTROL_IDLE,
+  OFFERED_EFFORTS_BY_AGENT,
   RESCAN_IDLE,
   type PersistedForm,
+  type PreviewState,
   type SessionsView,
   NO_STARS,
 } from "../src/state.ts";
@@ -20,16 +22,23 @@ import {
   canSoftClose,
   deriveCloseAvailability,
   deriveDrainAvailability,
+  deriveModelEffortSheet,
   derivePinProblem,
   deriveReportedAvailability,
   deriveView,
+  effortForPick,
   failedBody,
   formatSeen,
+  pinsAfterMachinePick,
   previewAsked,
   repoRows,
   resolveRepo,
   scopedRepos,
   type AppState,
+  type Dot,
+  type PairTile,
+  type PickRow,
+  type ViewModel,
 } from "../src/view.ts";
 
 const NOW = 1_800_000_000_000;
@@ -369,7 +378,7 @@ describe("banner and button", () => {
       NOW,
     );
     expect(view.machine).toBeNull();
-    expect(view.machineTile).toMatchObject({ value: "Unknown machine", dot: "off" });
+    expect(view.machineAccountTile).toMatchObject({ value: "Unknown machine", sub: "any account", dot: "off" });
     expect(view.formStatus).toBe("The pinned machine isn't listed");
     expect(view.meta).toBe("0 online · 1 asleep · 0 sessions");
   });
@@ -383,17 +392,17 @@ describe("banner and button", () => {
     const view = deriveView(state({ relay: relay({ machines: [closed] }) }, { machine: "dev-1" }), NOW);
     expect(view.button.enabled).toBe(true);
     expect(view.formStatus).toBe("MacBook Pro is closed: this waits until it reopens");
-    expect(view.machineChoices[0]?.sub.startsWith("closed to scheduled work · ")).toBe(true);
-    expect(view.machineChoices[0]?.dot).toBe("closed");
-    expect(view.machineTile.dot).toBe("closed");
+    expect(view.machineAccountSheet.machines[1]?.sub).toBe("closed · 2 repos");
+    expect(view.machineAccountSheet.machines[1]?.dot).toBe("closed");
+    expect(view.machineAccountTile.dot).toBe("closed");
 
     const asleep = deriveView(
       state({ relay: relay({ machines: [{ ...closed, connected: false }] }) }, { machine: "dev-1" }),
       NOW,
     );
-    expect(asleep.machineChoices[0]?.dot).toBe("off");
-    expect(asleep.machineTile.dot).toBe("off");
-    expect(view.machineChoices[0]?.disabled).toBe(false);
+    expect(asleep.machineAccountSheet.machines[1]?.dot).toBe("off");
+    expect(asleep.machineAccountTile.dot).toBe("off");
+    expect(view.machineAccountSheet.machines[1]?.disabled).toBe(false);
   });
 
   test("a close is offered only to a machine that answers it under a verified drain-capable leader", () => {
@@ -440,7 +449,7 @@ describe("banner and button", () => {
     const view = deriveView(state({ relay: relay({ machines: [asleep] }) }, { machine: "dev-1" }), NOW);
     expect(view.banner).toBeNull();
     expect(view.button).toEqual({ label: "Queue on MacBook Pro", enabled: true, busy: false });
-    expect(view.machineTile.dot).toBe("off");
+    expect(view.machineAccountTile.dot).toBe("off");
     expect(view.formStatus).toBe("MacBook Pro is offline — the task waits for it");
   });
 
@@ -450,23 +459,35 @@ describe("banner and button", () => {
     const pinned = { machine: "dev-1", account: "acct-1" };
     const down = deriveView(state({ relay: relay({ status: "retrying", machines: [signedIn] }) }, pinned), NOW);
     expect(down.relayState).toBe("offline");
-    expect(down.machineTile.dot).toBe("unreachable");
-    expect(down.accountTile.dot).toBe("unreachable");
-    expect(down.machineChoices.map((c) => c.dot)).toEqual(["unreachable"]);
-    expect(down.accountChoices.map((c) => c.dot)).toEqual(["unreachable"]);
-    expect(deriveView(state({ relay: relay({ status: "retrying" }) }), NOW).machineTile.dot).toBe("unreachable");
+    const dots = (rows: readonly PickRow[]): Dot[] => rows.map((row) => row.dot);
+    expect(down.machineAccountTile.dot).toBe("unreachable");
+    expect(dots(down.machineAccountSheet.machines)).toEqual(["unreachable", "unreachable"]);
+    expect(dots(down.machineAccountSheet.accounts)).toEqual(["unreachable", "unreachable"]);
+    expect(deriveView(state({ relay: relay({ status: "retrying" }) }), NOW).machineAccountTile.dot).toBe("unreachable");
+    // An account alone leads the tile, with its own dot.
+    const accountOnly = { machine: null, account: "acct-1" };
+    expect(
+      deriveView(state({ relay: relay({ status: "retrying", machines: [signedIn] }) }, accountOnly), NOW)
+        .machineAccountTile.dot,
+    ).toBe("unreachable");
 
     const settling = deriveView(
       state({ relay: relay({ status: "retrying", settling: true, machines: [signedIn] }) }, pinned),
       NOW,
     );
-    expect(settling.machineTile.dot).toBe("ok");
-    expect(settling.accountTile.dot).toBe("ok");
-    expect(settling.machineChoices.map((c) => c.dot)).toEqual(["ok"]);
+    expect(settling.machineAccountTile.dot).toBe("ok");
+    expect(dots(settling.machineAccountSheet.machines.slice(1))).toEqual(["ok"]);
+    expect(dots(settling.machineAccountSheet.accounts.slice(1))).toEqual(["ok"]);
+    expect(
+      deriveView(
+        state({ relay: relay({ status: "retrying", settling: true, machines: [signedIn] }) }, accountOnly),
+        NOW,
+      ).machineAccountTile.dot,
+    ).toBe("ok");
 
     const open = deriveView(state({ relay: relay({ machines: [signedIn] }) }, pinned), NOW);
-    expect(open.machineTile.dot).toBe("ok");
-    expect(open.accountChoices.map((c) => c.dot)).toEqual(["ok"]);
+    expect(open.machineAccountTile.dot).toBe("ok");
+    expect(dots(open.machineAccountSheet.accounts.slice(1))).toEqual(["ok"]);
   });
 
   test("queuing outranks the other labels", () => {
@@ -651,7 +672,7 @@ describe("tile tags", () => {
     expect(deriveView(state({}, { worktree: false }), NOW).repoTile.tag).toBeNull();
     expect(deriveView(state({}, { until: "reported" }), NOW).afterTile.tag).toBe("on report");
     expect(deriveView(state({}, { until: "merged" }), NOW).afterTile.tag).toBeNull();
-    expect(deriveView(state(), NOW).modelTile.tag).toBeNull();
+    expect(deriveView(state(), NOW).modelEffortTile.tag).toBeNull();
   });
 });
 
@@ -698,22 +719,26 @@ describe("the pickers", () => {
       expect(view.autoAvailability).toEqual({ available: true, reason: null, note });
       expect(view.formStatus).toBe(note);
       expect(view.button).toEqual({ label: "Queue", enabled: true, busy: false });
-      expect(view.machineTile).toMatchObject({ value: "Auto", dot: "auto" });
-      expect(view.accountTile).toMatchObject({ label: "ACCOUNT", value: "Auto", dot: "auto" });
+      expect(view.machineAccountTile).toMatchObject({
+        label: "MACHINE · ACCOUNT",
+        value: "Auto",
+        sub: "any account",
+        dot: "auto",
+      });
     }
   });
 
   test("greyed with the reason only while the relay socket is not open", () => {
     const down = deriveView(state({ relay: { ...leader([mac]), status: "retrying" } }), NOW);
     expect(down.autoAvailability).toEqual({ available: false, reason: "Not connected to the relay", note: null });
-    expect(down.machineTile).toMatchObject({ dot: "unreachable" });
+    expect(down.machineAccountTile).toMatchObject({ dot: "unreachable" });
     expect(down.autoDot).toBe("unreachable");
     expect(down.formStatus).toBe("Not connected — a task you queue waits on this phone");
   });
 
   test("a machine pin names the machine on the button and in the status line", () => {
     const view = deriveView(state({ relay: leader([mac, wsl]) }, { machine: "wsl" }), NOW);
-    expect(view.machineTile).toMatchObject({ value: "WSL", dot: "ok" });
+    expect(view.machineAccountTile).toMatchObject({ value: "WSL", sub: "any account", dot: "ok" });
     expect(view.button).toEqual({ label: "Queue on WSL", enabled: true, busy: false });
     expect(view.formStatus).toBe("Pinned to WSL");
   });
@@ -731,16 +756,38 @@ describe("the pickers", () => {
       ),
       NOW,
     );
-    expect(aliased.accountTile).toMatchObject({ value: "Work", dot: "ok" });
+    expect(aliased.machineAccountTile).toMatchObject({ value: "Work", sub: "any machine", dot: "ok" });
     const plain = deriveView(state({ relay: leader([mac]) }, { account: "acct-work" }), NOW);
-    expect(plain.accountTile.value).toBe("work@acme.dev");
+    expect(plain.machineAccountTile.value).toBe("work@acme.dev");
+    // A machine pin leads the tile, and the account is its other half.
+    const both = deriveView(state({ relay: leader([mac]) }, { machine: "mac", account: "acct-work" }), NOW);
+    expect(both.machineAccountTile).toMatchObject({ value: "Mac", sub: "work@acme.dev" });
     expect(plain.button).toEqual({ label: "Queue", enabled: true, busy: false });
+  });
+
+  test("with both pinned the tile shows the pair, ignores a fresh preview, and flags an account signed in nowhere", () => {
+    const repo = "github.com/acme/a";
+    const decision: Decision = {
+      at: NOW,
+      chosen: { deviceId: "mac", exclave: "work", clone: "/r/a" },
+      candidates: [{ deviceId: "mac", machine: "Mac", exclave: "work", rejected: [] }],
+    };
+    const fresh = { kind: "ok", repo, decision } satisfies PreviewState;
+    const pinned = deriveView(
+      state({ relay: leader([mac, wsl]), preview: fresh }, { machine: "mac", account: "acct-work" }),
+      NOW,
+    );
+    expect(pinned.machineAccountTile).toMatchObject({ value: "Mac", sub: "work@acme.dev", dot: "ok" });
+    const nowhere = deriveView(state({ relay: leader([mac]) }, { machine: "mac", account: "acct-gone" }), NOW);
+    expect(nowhere.machineAccountTile).toMatchObject({ value: "Mac" });
+    expect(nowhere.machineAccountTile.sub).toEndWith("signed in nowhere");
+    expect(nowhere.machineAccountTile.dot).toBe("ok");
   });
 
   test("an account no machine reports signed in blocks the button, and says so on the tile", () => {
     const view = deriveView(state({ relay: leader([mac]) }, { account: "acct-gone" }), NOW);
-    expect(view.accountTile.value).toEndWith("signed in nowhere");
-    expect(view.accountTile.dot).toBe("off");
+    expect(view.machineAccountTile.value).toEndWith("signed in nowhere");
+    expect(view.machineAccountTile.dot).toBe("off");
     expect(view.button).toEqual({ label: "Account not signed in", enabled: false, busy: false });
     expect(view.formStatus).toEndWith("isn't signed in on any machine");
   });
@@ -756,7 +803,8 @@ describe("the pickers", () => {
     expect(deriveView(state({ relay: relay({ machines: [mac] }) }, { machine: "mac" }), NOW).button.enabled).toBe(true);
   });
 
-  test("an account the pinned machine lacks is refused; neither picker resets the other", () => {
+  // A machine pick resets such an account; a persisted pair the registry changed under had no pick to.
+  test("a persisted account the pinned machine lacks is refused", () => {
     const aliases = {};
     const form = { ...DEFAULT_FORM, machine: "wsl", account: "acct-work" };
     expect(derivePinProblem(leader([mac, wsl]), form, aliases)).toMatchObject({ label: "Account not on that machine" });
@@ -778,34 +826,39 @@ describe("the pickers", () => {
     expect(view.button).toEqual({ label: "No repo to run", enabled: false, busy: false });
   });
 
-  test("the Machine sheet lists every machine, disabling the ones the account pin or a missing exclave rule out", () => {
+  const machineRows = (view: ViewModel): Record<string, PickRow> =>
+    Object.fromEntries(view.machineAccountSheet.machines.map((row) => [row.label, row]));
+  const accountRows = (view: ViewModel): readonly PickRow[] => view.machineAccountSheet.accounts.slice(1);
+
+  // The machine leads: a pick resets an account it lacks (`pinsAfterMachinePick`), so the account pin disables none.
+  test("the Machine list starts with Auto and disables only a machine with no exclaves", () => {
     const view = deriveView(state({ relay: leader([mac, wsl, bare]) }, { account: "acct-work", machine: "mac" }), NOW);
-    const rows = Object.fromEntries(view.machineChoices.map((c) => [c.machine.name, c]));
-    expect(rows["Mac"]).toMatchObject({
-      disabled: false,
-      selected: true,
-      sub: "online · 2 repos · last scanned just now",
-    });
-    expect(rows["WSL"]).toMatchObject({ disabled: true, selected: false, sub: "work@acme.dev isn't signed in here" });
-    expect(rows["Bare"]).toMatchObject({ disabled: true, sub: "its daemon needs an update" });
+    expect(view.machineAccountSheet.machines.map((row) => row.label)).toEqual(["Auto", "Bare", "Mac", "WSL"]);
+    const rows = machineRows(view);
+    expect(rows["Auto"]).toMatchObject({ id: null, selected: false, disabled: false, sub: "scheduler picks" });
+    expect(rows["Mac"]).toMatchObject({ id: "mac", disabled: false, selected: true, sub: "online · 2 repos" });
+    expect(rows["WSL"]).toMatchObject({ disabled: false, selected: false, sub: "online · 2 repos" });
+    expect(rows["Bare"]).toMatchObject({ disabled: true, sub: "needs an update" });
   });
 
-  test("the Machine sheet shows when a connected machine last scanned, and offline ones when they were last seen", () => {
-    const scanned = machine({ ...mac, scannedAt: NOW - 3 * 3_600_000 });
+  test("Auto is disabled while the relay is not open, and says when a task would wait for a leader", () => {
+    const down = deriveView(state({ relay: { ...leader([mac]), status: "retrying" } }), NOW);
+    expect(down.machineAccountSheet.machines[0]).toMatchObject({ disabled: true, sub: "not connected" });
+    expect(down.machineAccountSheet.accounts[0]).toMatchObject({ disabled: true, sub: "not connected" });
+    const leaderless = deriveView(state({ relay: relay({ machines: [mac] }) }), NOW);
+    expect(leaderless.machineAccountSheet.machines[0]).toMatchObject({ selected: true, sub: "waits for a leader" });
+  });
+
+  test("the Machine list says how many repos an online machine has, and when an offline one was last heard", () => {
     const asleep = machine({ ...wsl, connected: false, lastSeen: NOW - 2 * 86_400_000 });
-    const rows = Object.fromEntries(
-      deriveView(state({ relay: leader([scanned, asleep]) }), NOW).machineChoices.map((c) => [c.machine.name, c]),
-    );
-    expect(rows["Mac"]?.sub).toBe("online · 2 repos · last scanned 3h ago");
-    expect(rows["WSL"]?.sub).toBe("offline · last seen 2d ago");
+    const rows = machineRows(deriveView(state({ relay: leader([mac, asleep]) }), NOW));
+    expect(rows["Mac"]).toMatchObject({ sub: "online · 2 repos", forgettable: false });
+    expect(rows["WSL"]).toMatchObject({ sub: "offline · 2d ago", forgettable: true });
 
     // Its last status beat is newer than the register's lastSeen: the beat says when it slept.
     const beat = { at: (NOW - 5 * 60_000) / 1000, scan: 1, cpu: 1, mem: 1 };
     const slept = machine({ ...wsl, connected: false, lastSeen: NOW - 2 * 86_400_000, status: beat });
-    const choice = deriveView(state({ relay: leader([scanned, slept]) }), NOW).machineChoices.find(
-      (c) => c.machine.name === "WSL",
-    );
-    expect(choice?.sub).toBe("offline · last seen 5m ago");
+    expect(machineRows(deriveView(state({ relay: leader([mac, slept]) }), NOW))["WSL"]?.sub).toBe("offline · 5m ago");
   });
 
   test("a rescan marks the rows it asked, and the Repo sheet's button and failure line", () => {
@@ -817,7 +870,7 @@ describe("the pickers", () => {
       state({ relay: leader([mac, asleep, bare]), rescan: { kind: "scanning", deviceIds: ["mac"] } }),
       NOW,
     );
-    const rows = Object.fromEntries(scanning.machineChoices.map((c) => [c.machine.name, c]));
+    const rows = machineRows(scanning);
     expect(rows["Mac"]?.sub).toBe("scanning…");
     expect(rows["Bare"]?.sub).not.toBe("scanning…");
     expect(scanning.repoRescan).toEqual({ disabled: true, scanning: true, failure: null });
@@ -826,9 +879,15 @@ describe("the pickers", () => {
       state({ relay: leader([mac, asleep, bare]), rescan: { kind: "failed", deviceIds: ["bare"] } }),
       NOW,
     );
-    const failedRows = Object.fromEntries(failed.machineChoices.map((c) => [c.machine.name, c]));
-    expect(failedRows["Bare"]?.sub).toBe("couldn't rescan — last known list");
-    expect(failedRows["Mac"]?.sub).toBe("online · 2 repos · last scanned just now");
+    const failedRows = machineRows(failed);
+    // Its exclaves are missing too, and that is what stops a pick: it outranks the rescan.
+    expect(failedRows["Bare"]?.sub).toBe("needs an update");
+    expect(failedRows["Mac"]?.sub).toBe("online · 2 repos");
+    const failedMac = deriveView(
+      state({ relay: leader([mac, asleep, bare]), rescan: { kind: "failed", deviceIds: ["mac"] } }),
+      NOW,
+    );
+    expect(machineRows(failedMac)["Mac"]?.sub).toBe("couldn't rescan");
     expect(failed.repoRescan).toEqual({
       disabled: false,
       scanning: false,
@@ -842,23 +901,36 @@ describe("the pickers", () => {
   test("an Account row's dot is green while a machine signed in to it is connected, grey when all are asleep", () => {
     const asleep = machine({ ...wsl, connected: false });
     const view = deriveView(state({ relay: leader([mac, asleep]) }), NOW);
-    expect(view.accountChoices.map((c) => [c.accountId, c.dot])).toEqual([
+    expect(accountRows(view).map((row) => [row.id, row.dot])).toEqual([
       ["acct-work", "ok"],
       ["acct-home", "off"],
     ]);
   });
 
-  test("the Account sheet lists accounts some exclave reports, disabling the ones the pinned machine lacks", () => {
+  test("the Account list starts with Auto, then accounts some exclave reports, disabling those the machine lacks", () => {
     const view = deriveView(state({ relay: leader([mac, wsl]) }, { machine: "mac" }), NOW);
-    expect(view.accountChoices.map((c) => [c.accountId, c.disabled, c.sub])).toEqual([
+    expect(view.machineAccountSheet.accounts[0]).toMatchObject({ id: null, label: "Auto", selected: true });
+    expect(accountRows(view).map((row) => [row.id, row.disabled, row.sub])).toEqual([
       ["acct-work", false, "on Mac"],
-      ["acct-home", true, "not signed in on Mac"],
+      ["acct-home", true, "not on Mac"],
     ]);
     const open = deriveView(state({ relay: leader([mac, wsl]) }, { account: "acct-home" }), NOW);
-    expect(open.accountChoices.find((c) => c.accountId === "acct-home")).toMatchObject({
-      selected: true,
-      sub: "on WSL",
+    expect(accountRows(open).find((row) => row.id === "acct-home")).toMatchObject({ selected: true, sub: "on WSL" });
+    expect(open.machineAccountSheet.accounts[0]?.selected).toBe(false);
+  });
+
+  test("a machine pick keeps an account signed in there, and resets one that isn't to Auto", () => {
+    const machines = [mac, wsl];
+    const pinned = { machine: null, account: "acct-work" };
+    expect(pinsAfterMachinePick(machines, pinned, "mac")).toEqual({ machine: "mac", account: "acct-work" });
+    expect(pinsAfterMachinePick(machines, pinned, "wsl")).toEqual({ machine: "wsl", account: null });
+    expect(pinsAfterMachinePick(machines, { machine: "wsl", account: null }, null)).toEqual({
+      machine: null,
+      account: null,
     });
+    // Auto, or a machine the registry no longer lists, says nothing about the account.
+    expect(pinsAfterMachinePick(machines, pinned, null)).toEqual({ machine: null, account: "acct-work" });
+    expect(pinsAfterMachinePick(machines, pinned, "gone")).toEqual({ machine: "gone", account: "acct-work" });
   });
 
   test("the Account sheet lists accounts in the Fleet screen's card order, not by name", () => {
@@ -872,13 +944,110 @@ describe("the pickers", () => {
     };
     const view = deriveView(state({ relay: fleet, accounts: { ...state().accounts, aliases } }), NOW);
     const cards = deriveFleet(fleet.machines, NOW, fleet.scheduler, aliases).accounts;
-    expect(view.accountChoices.map((c) => c.accountId)).toEqual(cards.map((c) => c.accountId));
-    expect(view.accountChoices.map((c) => c.label)).toEqual([
+    expect(accountRows(view).map((row) => row.id)).toEqual(cards.map((c) => c.accountId));
+    expect(accountRows(view).map((row) => row.label)).toEqual([
       "Claude One",
       "Claude Three",
       "Claude Four",
       "Claude Two",
     ]);
+  });
+
+  test("with both on Auto, a fresh preview names where the task would start now, from the state the menu reads", () => {
+    const repo = "github.com/acme/a";
+    const decision: Decision = {
+      at: NOW,
+      chosen: { deviceId: "mac", exclave: "work", clone: "/r/a" },
+      candidates: [{ deviceId: "mac", machine: "Mac", exclave: "work", rejected: [] }],
+    };
+    const fleet = leader([mac, wsl]);
+    const tile = (preview: PreviewState | null, form: Partial<PersistedForm> = {}): PairTile =>
+      deriveView(state({ relay: fleet, preview }, form), NOW).machineAccountTile;
+    expect(tile({ kind: "ok", repo, decision })).toMatchObject({ value: "Auto", sub: "now on Mac · work@acme.dev" });
+    // An alias names the account as everywhere else.
+    const aliased = deriveView(
+      state({
+        relay: fleet,
+        preview: { kind: "ok", repo, decision },
+        accounts: { ...state().accounts, aliases: { "acct-work": "Work" } },
+      }),
+      NOW,
+    );
+    expect(aliased.machineAccountTile.sub).toBe("now on Mac · Work");
+    // Not fresh: still asking, failed, chose nothing, or asked about another repo.
+    expect(tile({ kind: "loading", repo, previous: decision }).sub).toBe("any account");
+    expect(tile({ kind: "failed", repo, message: "no leader" }).sub).toBe("any account");
+    expect(tile({ kind: "ok", repo, decision: { ...decision, chosen: null } }).sub).toBe("any account");
+    expect(tile({ kind: "ok", repo: "github.com/acme/elsewhere", decision }).sub).toBe("any account");
+    // A deferred form asks for no preview, so an old answer says nothing about now.
+    expect(
+      deriveView(
+        state({ relay: fleet, preview: { kind: "ok", repo, decision }, notBefore: { kind: "in", ms: 3_600_000 } }),
+        NOW,
+      ).machineAccountTile.sub,
+    ).toBe("any account");
+  });
+
+  test("a Codex form's preview names the machine's Codex login, not the exclave's account", () => {
+    const repo = "github.com/acme/a";
+    const login = { agent: "codex", accountId: "codex:a:u", email: "gpt@acme.dev", authOk: true } as const;
+    const codexMac = { ...mac, logins: [login] };
+    const decision: Decision = {
+      at: NOW,
+      chosen: { deviceId: "mac", exclave: "work", clone: "/r/a" },
+      candidates: [{ deviceId: "mac", machine: "Mac", exclave: "work", rejected: [] }],
+    };
+    const view = deriveView(
+      state(
+        { relay: leader([codexMac]), preview: { kind: "ok", repo, decision } },
+        { agent: "codex", model: "gpt-6.2-sol" },
+      ),
+      NOW,
+    );
+    expect(view.machineAccountTile.sub).toBe("now on Mac · gpt@acme.dev");
+  });
+});
+
+describe("the Model · Effort pair", () => {
+  test("the tile shows the model, the effort under it, and tags a non-Claude agent", () => {
+    expect(deriveView(state({}, { model: "opus", effort: "high" }), NOW).modelEffortTile).toEqual({
+      label: "MODEL · EFFORT",
+      value: "Opus",
+      sub: "High",
+      mono: false,
+      dot: null,
+      tag: null,
+    });
+    const codex = deriveView(state({}, { agent: "codex", model: "gpt-6.2-sol", effort: "xhigh" }), NOW);
+    expect(codex.modelEffortTile).toMatchObject({ value: "Sol", sub: "Extra", tag: "Codex" });
+  });
+
+  test("the sheet groups models by agent, a cell per offered effort, and marks only the form's own cell", () => {
+    const groups = deriveModelEffortSheet({ agent: "claude", model: "sonnet", effort: "medium" });
+    expect(groups.map((group) => [group.agent, group.label])).toEqual([
+      ["claude", "Claude"],
+      ["codex", "Codex"],
+    ]);
+    for (const group of groups) {
+      for (const row of group.rows) {
+        expect(row.efforts.map((cell) => cell.effort)).toEqual([...OFFERED_EFFORTS_BY_AGENT[group.agent]]);
+      }
+    }
+    const marked = groups.flatMap((group) =>
+      group.rows.flatMap((row) => row.efforts.filter((cell) => cell.selected).map((cell) => [row.label, cell.label])),
+    );
+    expect(marked).toEqual([["Sonnet", "Medium"]]);
+    expect(groups.flatMap((group) => group.rows.filter((row) => row.selected).map((row) => row.label))).toEqual([
+      "Sonnet",
+    ]);
+    // No effort the picker never offers (`max`) has a cell, so a form carrying one marks none.
+    const max = deriveModelEffortSheet({ agent: "claude", model: "opus", effort: "max" });
+    expect(max.flatMap((group) => group.rows.flatMap((row) => row.efforts)).some((cell) => cell.selected)).toBe(false);
+  });
+
+  test("a model pick keeps the effort where its agent offers it, else takes the default", () => {
+    expect(effortForPick({ agent: "codex", model: "gpt-6.2-sol" }, "low")).toBe("low");
+    expect(effortForPick({ agent: "claude", model: "opus" }, "max")).toBe(DEFAULT_FORM.effort);
   });
 });
 

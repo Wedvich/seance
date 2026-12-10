@@ -732,8 +732,11 @@ template a new one starts from.
 ### From the phone
 
 Type what the session should do — or leave the prompt blank to start an empty one —
-then pick where it runs. Tiles open pickers: **machine**, **account**, **repository**,
-**model** (Fable / Opus / Sonnet / Haiku), and **effort** (Low through Max). The rest —
+then pick where it runs. Three tiles open pickers: **Machine · Account**, **Model · Effort** and, across the
+row below, **repository**. Machine · Account shows both lists side by side and stays open while you pick (a
+machine the picked account isn't signed in on resets the account to Auto); **Done** closes it. Model · Effort
+lists each model (Claude: Fable / Opus / Sonnet / Haiku; Codex) with a cell per effort (Low through Extra): tap a
+cell for both, or the name to keep the effort. The rest —
 **Autonomy**, **After**, **Not before**, **Repeat**, **Requires** and **Ref** — sit behind **More options**, the
 sliders button beside the paperclip; each one set away from its default shows as a chip under the prompt card
 ("Autonomy: Auto"), which opens its picker and, where one act resets it, carries a ×, and the button counts them.
@@ -791,10 +794,11 @@ There is no title field: the daemon names the tmux window after the prompt.
 Each machine's repo list comes from its daemon's last scan. **↻** beside the repository
 picker's filter asks every connected machine to rescan at once (offline machines can't
 answer it, and one rescan runs at a time); the picker names any machine that failed, and
-each row in the Machine picker shows when that machine last scanned.
+that machine's row in the Machine · Account picker says it couldn't rescan.
 
-The **Machine** and **Account** pickers each start on **Auto**, which lets the scheduler
-choose; picking a machine or an account pins the task to it. The repository picker lists
+The **Machine** and **Account** lists each start on **Auto**, which lets the scheduler
+choose; picking a machine or an account pins the task to it. With both on Auto, the tile names where the task
+would start now, once the placement preview has answered. The repository picker lists
 repos by origin, across every machine that has a clone (narrowed to the picked machine and
 account), and with both pickers on Auto a placement preview says where it would start and
 why each other machine lost: in the Queue button's menu, above **Start now**, or under the
@@ -845,7 +849,7 @@ scope and its age.
 
 <p align="center">
   <img src="docs/images/machine-sheet.png" width="260"
-       alt="The machine picker: two machines online with their repo counts, one offline with when it was last seen">
+       alt="The machine picker: two machines online with their repo counts, one offline with when it was last seen (the screenshot predates the paired Machine · Account sheet)">
   <img src="docs/images/verdict.png" width="260"
        alt="The success verdict: it's running on studio, naming the tmux window it created">
 </p>
