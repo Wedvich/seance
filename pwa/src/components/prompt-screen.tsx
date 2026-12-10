@@ -726,8 +726,10 @@ function ActiveSheet(props: {
 }
 
 /**
- * One list of the Machine · Account sheet: a single-choice group (the APG radio group: arrow keys move and pick, one
- * tab stop) under its own heading. A pick keeps the sheet open, so moving through the list is cheap to undo.
+ * One list of the Machine · Account sheet: a single-choice group under its own heading, one tab stop, arrow keys moving
+ * focus. Arrows only focus, Space/Enter pick: a machine pick is not neutral (it resets an account the machine lacks and
+ * drops a repo outside its scope, neither restored by moving back), so passing over a row must never pick it. The Forget
+ * buttons sit beside the radios, not in the group; `aria-owns` gathers the radios into it for assistive tech.
  */
 function PickList(props: {
   heading: string;
@@ -753,21 +755,25 @@ function PickList(props: {
     // A Forget button keeps its arrows: it is no radio.
     if (at === -1) return;
     event.preventDefault();
-    const next = radios[(at + step + radios.length) % radios.length];
-    next?.focus();
-    next?.click();
+    radios[(at + step + radios.length) % radios.length]?.focus();
   };
   return (
     <div className="pick-list">
       <h3 className="label pick-heading" id={headingId}>
         {heading}
       </h3>
-      <div role="radiogroup" aria-labelledby={headingId} ref={group} onKeyDown={onKeyDown}>
+      <div
+        role="radiogroup"
+        aria-labelledby={headingId}
+        aria-owns={rows.map((row) => `${headingId}-${row.id ?? ""}`).join(" ")}
+      />
+      <div ref={group} onKeyDown={onKeyDown}>
         {rows.map((row) => (
           <div className="pick-row" key={row.id ?? ""}>
             <button
               type="button"
               role="radio"
+              id={`${headingId}-${row.id ?? ""}`}
               aria-checked={row.selected}
               tabIndex={row === tabStop ? 0 : -1}
               disabled={row.disabled}
@@ -861,6 +867,7 @@ function ModelEffortSheet(props: {
               <button
                 type="button"
                 className={row.selected ? "model-name model-name-selected" : "model-name"}
+                aria-current={row.selected ? "true" : undefined}
                 onClick={() => actions.setModel(row.pick)}
               >
                 {row.label}

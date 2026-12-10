@@ -1066,12 +1066,11 @@
   gap: 10px;
 }
 
-/* An odd tile count would leave a hole beside the last one. */
+/* An odd tile count would leave a hole beside the last one: the form's Repository, its names running long, spans across
+   the Machine · Account and Model · Effort pair. */
 .grid > :last-child:nth-child(odd) {
   grid-column: 1 / -1;
 }
-
-/* The form's three: Machine · Account | Model · Effort, then Repository across (its names run long), as the odd last. */
 
 .tile {
   display: flex;
@@ -1123,6 +1122,15 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* "MACHINE · ACCOUNT" is 17 glyphs: at the .label spacing it wraps in a 360px half tile and sets the two tiles' values at
+   different heights, so tile labels tighten it and never wrap. */
+.tile > .label {
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* A pair tile's other half, under its value; the tile's aria-label carries it whole. */

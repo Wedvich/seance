@@ -111,7 +111,7 @@ export function Sheet(props: {
   // visibly jumping to it. Rects, not offsetTop: the panel is mid slide-in.
   useLayoutEffect(() => {
     const node = list.current;
-    const selected = node?.querySelector<HTMLElement>('[aria-current="true"]');
+    const selected = node?.querySelector<HTMLElement>('[aria-current="true"], [aria-checked="true"]');
     if (!node || !selected) return;
     node.scrollTop = centeredScrollTop(
       {
