@@ -496,19 +496,21 @@ describe("relay store: rules, versions and tombstones", () => {
     const follower = await rigA.join(observer, followerId, []);
     const app = await connectApp(rigA.relay());
     const key = "stars:repos";
+    // The singleton outlives the test before it (and may run before it): every version is relative to what it holds.
+    const base = (await get(app, key))?.version ?? 0;
 
-    expect(await put(follower, key, 0, sealed())).toMatchObject(refused("forbidden"));
-    expect(await put(leader.daemon, key, 0, sealed(), leader.term)).toMatchObject(refused("forbidden"));
-    expect(await put(app, key, 0, sealed())).toMatchObject(written(1));
-    expect(await put(app, key, 1, sealed())).toMatchObject(written(2));
-    expect(await put(app, key, 1, sealed())).toMatchObject(refused("version_conflict"));
-    expect(await put(follower, key, 2, sealed())).toMatchObject(refused("forbidden"));
-    expect(await put(leader.daemon, key, 2, sealed(), leader.term)).toMatchObject(refused("forbidden"));
-    expect(await del(app, key, 2)).toMatchObject(refused("forbidden"));
-    expect(await del(follower, key, 2)).toMatchObject(refused("forbidden"));
-    expect(await del(leader.daemon, key, 2, leader.term)).toMatchObject(refused("forbidden"));
+    expect(await put(follower, key, base, sealed())).toMatchObject(refused("forbidden"));
+    expect(await put(leader.daemon, key, base, sealed(), leader.term)).toMatchObject(refused("forbidden"));
+    expect(await put(app, key, base, sealed())).toMatchObject(written(base + 1));
+    expect(await put(app, key, base + 1, sealed())).toMatchObject(written(base + 2));
+    expect(await put(app, key, base + 1, sealed())).toMatchObject(refused("version_conflict"));
+    expect(await put(follower, key, base + 2, sealed())).toMatchObject(refused("forbidden"));
+    expect(await put(leader.daemon, key, base + 2, sealed(), leader.term)).toMatchObject(refused("forbidden"));
+    expect(await del(app, key, base + 2)).toMatchObject(refused("forbidden"));
+    expect(await del(follower, key, base + 2)).toMatchObject(refused("forbidden"));
+    expect(await del(leader.daemon, key, base + 2, leader.term)).toMatchObject(refused("forbidden"));
     expect(await put(app, "stars:other", 0, sealed())).toMatchObject(refused("invalid_request"));
-    expect((await get(app, key))?.version).toBe(2);
+    expect((await get(app, key))?.version).toBe(base + 2);
 
     app.close();
     await rigA.leave(observer, follower, followerId);

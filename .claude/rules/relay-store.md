@@ -21,7 +21,7 @@ a record and the tombstone's lifetime are task-records.md.
 - Store records live under their own storage namespaces so no key aliases `device:` or `scheduler:term`.
 - Deletes are refused on every prefix but `task:` (the leader's there, and only `task:` keeps tombstones).
 - The app leg creates only under `task:`, `account:` and `stars:` and overwrites only under `account:` and
-  `stars:`; the daemon leg never writes under `stars:` (`daemonWrite`), and the leader hears no
-  `store-changed` for a prefix no daemon writes.
+  `stars:`; the daemon leg never writes under `stars:` (`daemonWrite`), and the leader's daemon socket is
+  nudged for no prefix no daemon writes (app-role legs, daemons' included, still hear `store-changed`).
 - The relay logs no store `env`/`ct` and no line per accepted store read or write — nor one per delivered
   scheduler envelope, `queue-changed` or `store-changed` nudge or credited reply, only their failures.

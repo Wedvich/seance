@@ -136,4 +136,38 @@ describe("LongPress", () => {
     again.press.down(0, 0, false);
     expect(again.press.takeClick()).toBe(false);
   });
+
+  test("a press cancelled by a move or scroll ignores the browser's contextmenu until release", () => {
+    const { press, opened } = rig();
+    press.down(0, 0, true);
+    press.move(LONG_PRESS_SLOP_PX + 1, 0);
+    press.menuRequested();
+    expect(opened()).toBe(0);
+    press.up();
+    expect(opened()).toBe(0);
+    press.menuRequested();
+    expect(opened()).toBe(1);
+
+    const scrolled = rig();
+    scrolled.press.down(0, 0, true);
+    scrolled.press.cancel();
+    scrolled.press.menuRequested();
+    expect(scrolled.opened()).toBe(0);
+  });
+
+  test("pointercancel releases: a later contextmenu opens at once", () => {
+    const { press, opened } = rig();
+    press.down(0, 0, true);
+    press.release();
+    press.menuRequested();
+    expect(opened()).toBe(1);
+  });
+
+  test("a mouse press never released on the row does not block the keyboard menu", () => {
+    const { press, opened } = rig();
+    press.down(0, 0, false);
+    press.key();
+    press.menuRequested();
+    expect(opened()).toBe(1);
+  });
 });

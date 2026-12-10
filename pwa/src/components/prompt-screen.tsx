@@ -1191,17 +1191,16 @@ function RepoSheet(props: {
           onMenu={(anchor) => openStarMenu(row.origin, anchor)}
         />
       ))}
-      {view.stars.offered && (
-        <Menu menu={menu} label="Repository actions">
-          {menuFor !== null && (
-            <MenuItem
-              label={view.stars.repos.includes(menuFor) ? "Unstar" : "Star"}
-              icon={<StarIcon filled={view.stars.repos.includes(menuFor)} size={18} />}
-              onClick={() => actions.toggleStar(menuFor)}
-            />
-          )}
-        </Menu>
-      )}
+      {/* Always mounted: unmounting it while open hides it with no toggle event, leaving `menu.open` stuck true. */}
+      <Menu menu={menu} label="Repository actions">
+        {view.stars.offered && menuFor !== null && (
+          <MenuItem
+            label={view.stars.repos.includes(menuFor) ? "Unstar" : "Star"}
+            icon={<StarIcon filled={view.stars.repos.includes(menuFor)} size={18} />}
+            onClick={() => actions.toggleStar(menuFor)}
+          />
+        )}
+      </Menu>
       {view.stars.note !== null && <p className="sheet-note">{view.stars.note}</p>}
       {view.stars.notice !== null && (
         <p className="sheet-note" role="status">

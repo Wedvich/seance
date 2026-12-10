@@ -373,7 +373,8 @@ export interface StorePrefixRule {
   readonly daemonCreate: boolean;
   /**
    * The daemon leg may overwrite here (the term holder on a fenced prefix). Off: no daemon socket
-   * writes the prefix, and the leader hears none of its writes.
+   * writes the prefix, so the leader's daemon socket is never nudged for it (every app-role leg, daemons'
+   * included, still hears `store-changed`: not a privacy property).
    */
   readonly daemonWrite: boolean;
   /** `leader`: only the term holder deletes. `never`: nobody does, the leader included. */

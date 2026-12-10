@@ -60,7 +60,7 @@ export function RepoRow(props: {
   };
   useEffect(
     () => () => {
-      press.current?.cancel();
+      press.current?.release();
       endPress();
     },
     [],
@@ -87,7 +87,7 @@ export function RepoRow(props: {
           press.current?.up();
         },
         onPointerCancel: () => {
-          press.current?.cancel();
+          press.current?.release();
           endPress();
         },
         onContextMenu: (event) => {

@@ -87,7 +87,7 @@ export class StarredReposStore {
   #reread(): void {
     this.#generation += 1;
     this.#missedHidden = false;
-    void this.#read();
+    void this.#read(true);
   }
 
   /** A `store-changed` nudge: relay plaintext, so only a hint to re-read, and only a newer version is worth it. */
@@ -100,8 +100,8 @@ export class StarredReposStore {
     void this.#read();
   }
 
-  /** True when the relay answered. */
-  async #read(): Promise<boolean> {
+  /** True when the relay answered. A reopen read takes any version: the relay's storage may have been reset. */
+  async #read(reopen = false): Promise<boolean> {
     const generation = this.#generation;
     try {
       const lookup = await this.#client.getStarredRepos();
@@ -115,7 +115,7 @@ export class StarredReposStore {
         return true;
       }
       // Versions only move forward: a read resolving late must not put back what a newer one showed.
-      if (lookup.version < this.#version) return true;
+      if (!reopen && lookup.version < this.#version) return true;
       this.#version = lookup.version;
       const readable = lookup.entry !== null && "repos" in lookup.entry ? lookup.entry : null;
       this.#confirmed = readable === null ? [] : readable.repos;
@@ -163,8 +163,13 @@ export class StarredReposStore {
     this.#writing = true;
     try {
       while (this.#pending[0] !== undefined) {
-        // oxlint-disable-next-line no-await-in-loop -- one write at a time
-        await this.#writeHead();
+        try {
+          // oxlint-disable-next-line no-await-in-loop -- one write at a time
+          await this.#writeHead();
+        } catch {
+          // A seal or WebCrypto failure: never a phantom star, and never retried by itself.
+          this.#drop("it could not be sealed");
+        }
         this.#show({});
       }
     } finally {
@@ -179,6 +184,11 @@ export class StarredReposStore {
       const next = toggledRepos(this.#confirmed, delta.origin, delta.star);
       if (sameSet(next, this.#confirmed)) {
         this.#pending.shift();
+        return;
+      }
+      if (delta.star && next.length > STARRED_REPOS_MAX) {
+        // Another device filled the record since toggle() checked this device's copy.
+        this.#drop(`at most ${STARRED_REPOS_MAX} repos can be starred`);
         return;
       }
       let written;

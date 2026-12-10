@@ -24,6 +24,8 @@ export class LongPress<H> {
   #timer: H | null = null;
   #origin: { readonly x: number; readonly y: number } | null = null;
   #down = false;
+  /** A move past the slop or a scroll ended the press while the pointer is still down. */
+  #cancelled = false;
   #touch = false;
   #fired = false;
   #guard = false;
@@ -39,6 +41,7 @@ export class LongPress<H> {
     this.#timer = null;
     this.#origin = null;
     this.#down = false;
+    this.#cancelled = false;
     this.#fired = false;
   }
 
@@ -62,8 +65,19 @@ export class LongPress<H> {
     if (Math.hypot(x - this.#origin.x, y - this.#origin.y) > LONG_PRESS_SLOP_PX) this.cancel();
   }
 
-  /** A scroll, `pointercancel` or unmount: no open. */
+  /**
+   * A move past the slop or a scroll: no open from this press. The pointer is still down, so a `contextmenu` the
+   * browser sends for it is ignored (opening then would be dismissed by the release that follows).
+   */
   cancel(): void {
+    const down = this.#down;
+    this.#disarm();
+    this.#down = down;
+    this.#cancelled = down;
+  }
+
+  /** `pointercancel` or unmount: the pointer is gone, so nothing is pending. */
+  release(): void {
     this.#disarm();
   }
 
@@ -80,6 +94,7 @@ export class LongPress<H> {
   /** `contextmenu`: with a pointer down, opens on its release; with none (keyboard, a mouse-up menu), at once. */
   menuRequested(): void {
     if (this.#down) {
+      if (this.#cancelled) return;
       if (this.#timer !== null) this.#timers.clear(this.#timer);
       this.#timer = null;
       this.#fired = true;
@@ -95,8 +110,10 @@ export class LongPress<H> {
     return held;
   }
 
-  /** Any key on the row clears a stale guard. */
+  /** Any key on the row clears a stale guard, and a pointer press whose release never reached the row. */
   key(): void {
     this.#guard = false;
+    this.#down = false;
+    this.#cancelled = false;
   }
 }

@@ -300,4 +300,52 @@ describe("starred repos in the store", () => {
     await Bun.sleep(50);
     expect(puts(double)).toEqual([]);
   });
+
+  test("a relay rolled back to one without the prefix withdraws the offer on reopen, with no notice", async () => {
+    const double = startDouble();
+    const store = await openOffered(double);
+    double.legacy = true;
+    for (const ws of double.sockets) ws.close();
+    await pollUntil(() => !store.getState().stars.offered, "the offer to be withdrawn");
+    expect(store.getState().stars).toEqual({ offered: false, repos: [], unreadable: false, notice: null });
+    store.toggleStar(API);
+    await Bun.sleep(50);
+    expect(puts(double)).toEqual([]);
+  });
+
+  test("a write answered invalid_request withdraws the offer and drops the pending toggles", async () => {
+    const double = startDouble();
+    const store = await openOffered(double);
+    double.legacy = true;
+    store.toggleStar(API);
+    expect(store.getState().stars.repos).toEqual([API]);
+    await pollUntil(() => !store.getState().stars.offered, "the offer to be withdrawn");
+    expect(store.getState().stars).toEqual({ offered: false, repos: [], unreadable: false, notice: null });
+  });
+
+  test("a cap filled by another device meanwhile drops the star with the cap's reason and keeps stars offered", async () => {
+    const double = startDouble();
+    const almost = Array.from({ length: STARRED_REPOS_MAX - 1 }, (_, i) => `github.com/acme/repo-${i}`);
+    await plant(double, almost, 1);
+    const store = await openOffered(double);
+    double.muted = true;
+    await plant(double, [...almost, TOOL], 2);
+
+    store.toggleStar(API);
+    await pollUntil(() => store.getState().stars.notice !== null, "the notice");
+    expect(store.getState().stars.notice).toBe("Couldn't star acme/api: at most 16 repos can be starred");
+    expect(store.getState().stars.offered).toBe(true);
+    expect(store.getState().stars.repos).toEqual([...almost, TOOL]);
+    expect(puts(double)).toHaveLength(1);
+  });
+
+  test("a reopen against storage that came back at a lower version still reads it", async () => {
+    const double = startDouble();
+    await plant(double, [API], 5);
+    const store = await openOffered(double);
+    await plant(double, [BLOG], 1);
+    for (const ws of double.sockets) ws.close();
+    await pollUntil(() => store.getState().stars.repos.includes(BLOG), "the lower version to be read");
+    expect(store.getState().stars.repos).toEqual([BLOG]);
+  });
 });

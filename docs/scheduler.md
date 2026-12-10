@@ -112,8 +112,8 @@ schema of record; where a sketch here disagrees with it, `types.ts` wins. What M
   | `quota:fleet`     | any registered daemon          | any registered daemon (CAS)          | never       | no          | 1   | M4      |
   | `stars:repos`     | any app                        | any app (CAS)                        | never       | no          | 1   | 2026-12 |
 
-  No daemon writes `stars:repos` (`daemonWrite: false`), and the leader hears none of its writes:
-  the owner's starred repos are the PWA's alone (DESIGN.md, "Starred repos").
+  No daemon writes `stars:repos` (`daemonWrite: false`), and the leader's daemon socket is never nudged for it
+  (app-role legs still hear `store-changed`; it hides no write timing): the owner's starred repos are the PWA's alone (DESIGN.md, "Starred repos").
 
   Only `task:` tombstones. App-writable records exist for state a person edits from any client
   with no leader up — an account's alias first. Push subscriptions need no prefix of their own:
