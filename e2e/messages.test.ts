@@ -1,9 +1,13 @@
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
-import { rename } from "node:fs/promises";
+import { rename, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { CAPABILITIES, isRecord, type Task } from "@seance/shared";
-import { tmuxOk } from "../daemon/src/tmux.ts";
+import { exec } from "../daemon/src/exec.ts";
+import { PANE_TITLED, tmuxOk } from "../daemon/src/tmux.ts";
 import { bunNamed, pollUntil, underClaude } from "../daemon/test/fixtures.ts";
+import { REPLY_DELIVERED, REPLY_ENDED, type ReplyTarget } from "../pwa/src/reply-view.ts";
+import type { AppState } from "../pwa/src/view.ts";
+import { deriveWork } from "../pwa/src/work-view.ts";
 import {
   cancelTask,
   PSK,
@@ -41,6 +45,7 @@ const DAEMON = join(import.meta.dir, "..", "daemon", "src");
 const PREDECESSOR = `e2e-msg-pred-${crypto.randomUUID()}`;
 const SUCCESSOR = `e2e-msg-succ-${crypto.randomUUID()}`;
 const SECRET = "SECRET-E2E-MESSAGE-TEXT";
+const OWNER_TEXT = "OWNER-E2E-REPLY-TEXT";
 
 const ROUTING_READY =
   (suiteId: string, boxId: string) => (state: Parameters<Parameters<AppHandle["waitForApp"]>[0]>[0]) =>
@@ -332,6 +337,29 @@ for (let i = 0; ; i++) {
   };
 }
 
+/** A git worktree with uncommitted work at the path a machine's launch ledger noted for a task. */
+async function realWorktree(box: "suite" | "box", taskId: string): Promise<void> {
+  const ledger: unknown = JSON.parse(await Bun.file(join(stateDirOf(box), "launched.json")).text());
+  const progress = isRecord(ledger) && Array.isArray(ledger["progress"]) ? ledger["progress"] : [];
+  const noted = progress.find((p): p is Record<string, unknown> => isRecord(p) && p["taskId"] === taskId)?.["path"];
+  if (typeof noted !== "string") throw new Error("the launch ledger noted no worktree for the task");
+  await rm(noted, { recursive: true, force: true });
+  const repo = join(noted, "..", "..", "..");
+  const added = await exec(["git", "worktree", "add", "-q", "-b", `owner-reply-${taskId}`, noted], { cwd: repo });
+  expect(added.exitCode).toBe(0);
+  await Bun.write(join(noted, "owner-reply-wip.txt"), "wip\n");
+}
+
+/** Waits for a pane's stub to title it: only then does its machine's `sessions` list it. */
+async function titled(pane: string): Promise<void> {
+  await pollUntil(
+    async () =>
+      (await tmuxOk(["list-panes", "-a", "-F", `#{pane_id} ${PANE_TITLED}`])).split("\n").includes(`${pane} 1`),
+    `pane ${pane} to be titled`,
+    10_000,
+  );
+}
+
 /** A line the session's inbox has received that contains `needle`. */
 async function received(s: Session, needle: string): Promise<string | undefined> {
   return (await s.inbox()).find((line) => line.push.includes(needle))?.push;
@@ -543,6 +571,105 @@ describe("session messages across machines: sender ↔ leader ↔ target daemon 
       expect((await receivedEntry(t, `${SECRET}-thanks`))?.wake).toBeUndefined();
     } finally {
       if (untasked !== undefined) await tmuxOk(["kill-pane", "-t", untasked.pane]).catch(() => "");
+      await cancelTask(client(), target);
+    }
+  }, 150_000);
+
+  test("the owner's reply from the app's Reply reaches a task's pane on another machine under the owner wrapper; once ended, the continuation carrying it is offered and takes the reply", async () => {
+    const a = app;
+    if (a === undefined) throw new Error("no app");
+    const boxId = machineId("box");
+    const target = await runTask("box");
+    let continuation: string | undefined;
+    try {
+      // The row the screen derives from the box's sessions read, which lists a pane only while its stub has titled
+      // it: read once titled (opening Work reads at once), and before the stand-in session untitles it.
+      await titled(await paneOf(target));
+      a.store.openWork();
+      const replyOn = (state: AppState, taskId: string): ReplyTarget | null =>
+        deriveWork(state, Date.now())
+          .sections.flatMap((s) => s.rows)
+          .find((r) => r.id === taskId)?.reply ?? null;
+      const ready = await a.waitForApp(
+        (state) => replyOn(state, target)?.sendable === true,
+        "the task's row to offer a sendable Reply on a machine advertising ownerReply",
+      );
+      const reply = replyOn(ready, target);
+      if (reply === null) throw new Error("no reply target");
+      expect(reply).toMatchObject({ deviceId: boxId, target: { task: target }, machine: "MsgBox" });
+      const t = await session(target, "box");
+
+      const delivered = await a.store.ownerReply(reply, crypto.randomUUID(), OWNER_TEXT);
+      expect(delivered).toEqual({
+        ok: true,
+        text: REPLY_DELIVERED,
+        mayHaveLanded: false,
+        ended: false,
+        carrying: null,
+      });
+      await pollUntil(
+        async () => (await received(t, OWNER_TEXT)) !== undefined,
+        "the reply in the task's pane",
+        20_000,
+      );
+      const line = await receivedEntry(t, OWNER_TEXT);
+      // A request, so it wakes an idle session; the header only the daemon renders, on the target's machine.
+      expect(line?.messageKind).toBe("request");
+      expect(line?.push).toContain("Your user wrote this to you from the Séance app");
+      expect(line?.push).toContain("`MsgBox`");
+
+      // Cancelled, then continued in its worktree on the same machine: a reply to the ended task names the carrier.
+      const placed = (await taskOf(target))?.assignment;
+      if (placed === undefined) throw new Error("the task was never placed");
+      const targetPane = t.pane;
+      // The stub makes no worktree: a real one with uncommitted work, where the launch was noted, outlives the close's
+      // reap for the continuation to resume in.
+      await realWorktree("box", target);
+      await cancelTask(client(), target);
+      // The stand-in session is no Claude to take the cancel's graceful exit, so its pane is closed here.
+      await tmuxOk(["kill-pane", "-t", targetPane]);
+      await pollUntil(
+        async () => !(await tmuxOk(["list-panes", "-a", "-F", "#{pane_id}"])).split("\n").includes(targetPane),
+        "the cancelled task's pane to close",
+        20_000,
+      );
+      continuation = crypto.randomUUID();
+      const created = await client().createTask({
+        id: continuation,
+        spec: {
+          repo: origin,
+          mode: "continue",
+          prompt: "carry on",
+          continues: { task: target, at: { deviceId: boxId, exclave: placed.exclave, clone: placed.clone } },
+          client: "pwa",
+        },
+        state: "queued",
+        createdAt: Date.now(),
+      });
+      expect(created).toEqual({ ok: true, landedEarlier: false });
+      await running(continuation, "box");
+      // Titled before the ended reply, whose re-read of the box's sessions is what lists it.
+      await titled(await paneOf(continuation));
+
+      const ended = await a.store.ownerReply(reply, crypto.randomUUID(), OWNER_TEXT);
+      expect(ended).toMatchObject({ ok: false, text: REPLY_ENDED, ended: true, carrying: { taskId: continuation } });
+      // Offered, not followed: the owner's next press goes to the continuation's own row.
+      const next = await a.waitForApp(
+        (state) => replyOn(state, continuation ?? "")?.sendable === true,
+        "the continuation's row to offer Reply",
+      );
+      const carried = replyOn(next, continuation);
+      if (carried === null) throw new Error("no continuation reply target");
+      const c = await session(continuation, "box");
+      const sent = await a.store.ownerReply(carried, crypto.randomUUID(), `${OWNER_TEXT} again`);
+      expect(sent.ok).toBe(true);
+      await pollUntil(
+        async () => (await received(c, `${OWNER_TEXT} again`)) !== undefined,
+        "the reply in the continuation's pane",
+        20_000,
+      );
+    } finally {
+      if (continuation !== undefined) await cancelTask(client(), continuation);
       await cancelTask(client(), target);
     }
   }, 150_000);

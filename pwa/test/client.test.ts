@@ -2525,7 +2525,7 @@ describe("store", () => {
   });
 
   // One daemon for the owner's acts: the file's relay caps its registry, so a test does not get a machine of its own.
-  test("the custodian controls, a session rename and a session digest read send their op only to a machine advertising it, a session close despawns, and each shows a refusal as fixed text", async () => {
+  test("the custodian controls, a session rename, a session digest read and an owner reply send their op only to a machine advertising it, a session close despawns, and each shows a refusal as fixed text", async () => {
     const seated = await newDeviceId();
     const plain = await newDeviceId();
     const asked: unknown[] = [];
@@ -2537,11 +2537,13 @@ describe("store", () => {
     let tagCode = "tasked";
     const sessionDigestAsks: unknown[] = [];
     let sessionDigestReply: unknown = null;
+    const ownerReplies: unknown[] = [];
+    let ownerReplyAnswer: unknown = null;
     const daemon = await startFakeDaemon(
       relay,
       key,
       seated,
-      { ...machineInfo("Seated"), capabilities: ["custodian", "sessionTag", "sessionDigest"] },
+      { ...machineInfo("Seated"), capabilities: ["custodian", "sessionTag", "sessionDigest", "ownerReply"] },
       {
         sessions: () => {
           reads += 1;
@@ -2550,6 +2552,10 @@ describe("store", () => {
         "session-digest": (payload) => {
           sessionDigestAsks.push(payload);
           return sessionDigestReply;
+        },
+        "owner-reply": (payload) => {
+          ownerReplies.push(payload);
+          return ownerReplyAnswer;
         },
         "session-tag": (payload) => {
           tagged.push(payload);
@@ -2648,6 +2654,52 @@ describe("store", () => {
       expect(await store.readSessionDigest({ deviceId: seated, pane: "%3" })).toBeNull();
       expect(await store.readSessionDigest({ deviceId: plain, pane: "%3" })).toBeNull();
       expect(sessionDigestAsks).toEqual([{ pane: "%3" }, { pane: "%3" }, { pane: "%3" }]);
+
+      // An owner reply: straight to the machine, exactly id, target and text; each answer as its fixed sentence.
+      const replyTo = (deviceId: string) => ({
+        deviceId,
+        target: { pane: "%3", session: conversation },
+        key: `session:${deviceId}:%3:${conversation}`,
+        name: "triage",
+        machine: "Seated",
+        account: null,
+        waiting: null,
+        sendable: true,
+      });
+      const id = crypto.randomUUID();
+      ownerReplyAnswer = { ok: true, outcome: "delivered" };
+      expect((await store.ownerReply(replyTo(seated), id, "carry on")).text).toBe("Delivered.");
+      expect(ownerReplies).toEqual([{ id, target: { pane: "%3", session: conversation }, text: "carry on" }]);
+      ownerReplyAnswer = { ok: true, outcome: "sent", waiting: "question" };
+      expect((await store.ownerReply(replyTo(seated), id, "x")).text).toBe(
+        "Waiting on a question in the Claude app. A reply will be read after it is answered.",
+      );
+      // A gone session re-reads the machine's sessions, so the card stops offering Reply; an untasked one names no successor.
+      const beforeReply = reads;
+      ownerReplyAnswer = { ok: false, code: "ended", message: "daemon text, never shown", reason: "nolistener" };
+      expect(await store.ownerReply(replyTo(seated), id, "x")).toEqual({
+        ok: false,
+        text: "That session has ended",
+        mayHaveLanded: false,
+        ended: true,
+        carrying: null,
+      });
+      expect(reads).toBe(beforeReply + 1);
+      ownerReplyAnswer = { ok: false, code: "rate_limited", message: "daemon text, never shown" };
+      expect((await store.ownerReply(replyTo(seated), id, "x")).text).toBe(
+        "Too many replies to this machine; wait a minute.",
+      );
+      expect(reads).toBe(beforeReply + 1);
+      // An answer this build cannot read came from the machine, which may have acted: a resend keeps the id.
+      ownerReplyAnswer = { ok: true, outcome: "teleported" };
+      expect(await store.ownerReply(replyTo(seated), id, "x")).toMatchObject({ mayHaveLanded: true });
+      // Never sent to a machine not advertising it.
+      expect(await store.ownerReply(replyTo(plain), id, "x")).toMatchObject({
+        ok: false,
+        mayHaveLanded: false,
+      });
+      expect(ownerReplies).toHaveLength(5);
+      expect(JSON.stringify(store.getState())).not.toContain("carry on");
     } finally {
       stop();
       daemon.close();

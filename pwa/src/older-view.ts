@@ -249,6 +249,7 @@ function archivedRow(
     sessionAccount: null,
     plan: null,
     progress: null,
+    reply: null,
     answer: null,
     autonomy: autonomy === DEFAULT_AUTONOMY ? null : AUTONOMY_LABELS[autonomy],
     // The reason only: the archive keeps no note. What stays on a finished record is the daemon's kept-worktree flag,

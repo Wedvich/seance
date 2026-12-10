@@ -9,6 +9,7 @@ import {
 import type { ComponentChildren, JSX } from "preact";
 import { useCallback, useEffect, useId, useRef, useState } from "preact/hooks";
 import type { SessionRow, SessionTagGroup } from "../fleet-view.ts";
+import type { ReplyOutcome, ReplyTarget } from "../reply-view.ts";
 import {
   ASLEEP_SECTION,
   answerLabel,
@@ -34,6 +35,7 @@ import { sessionDigestView, STEP_STATUS_WORDS, type SessionDigestView } from "..
 import type { LabellingState, OlderPick, OlderSheet } from "../state.ts";
 import { StrokeIcon } from "./icons.tsx";
 import { Menu, MenuDivider, MenuItem, MoreTrigger, useMenu, type MenuHandle } from "./menu.tsx";
+import { ReplySheet } from "./reply.tsx";
 import { Sheet, SheetItem, TileButton, useSheetExit } from "./sheet.tsx";
 import { Toast } from "./toast.tsx";
 import { Time, TimedText } from "./timed.tsx";
@@ -282,8 +284,12 @@ export function WorkScreen(props: {
   onRenameSession: (deviceId: string, pane: string, session: string, text: string) => Promise<string | null>;
   /** Reads the session digest for a row's Progress block, once per opening; null for no readable reply. */
   onReadSessionDigest: ReadSessionDigest;
+  /** Sends the owner's reply from a Reply sheet; resolves to what the sheet says. */
+  onReply: (target: ReplyTarget, id: string, text: string) => Promise<ReplyOutcome>;
 }): JSX.Element {
   const { view, notice, pausing, onCancel, onMarkDone } = props;
+  // The open Reply sheet: a dialog local to this screen, as the session rename is. Held as opened, read live below.
+  const [replying, setReplying] = useState<ReplyTarget | null>(null);
   const [armed, setArmed] = useState<string | null>(null);
   // The row whose close is out: its Close greys until the daemon answers.
   const [closing, setClosing] = useState<string | null>(null);
@@ -413,6 +419,17 @@ export function WorkScreen(props: {
     props.onDiscard();
   };
 
+  const replyRows = view.sections.flatMap((section) => [...section.rows, ...section.sessions]);
+  // The row's target now (`sendable` follows the relay and the machine); a row gone from the list keeps the sheet open
+  // on the target it was opened for, with Send off, so the text is not lost.
+  const replyTarget =
+    replying === null
+      ? null
+      : (replyRows.find((row) => row.reply?.key === replying.key)?.reply ?? { ...replying, sendable: false });
+  const replyOfTask = (taskId: string): ReplyTarget | null =>
+    replyRows.find((row) => row.reply !== null && "task" in row.reply.target && row.reply.target.task === taskId)
+      ?.reply ?? null;
+
   const labelledId = props.labelling?.taskId;
   const labelled =
     labelledId === undefined
@@ -516,6 +533,7 @@ export function WorkScreen(props: {
                     closing={closing === row.id}
                     onClose={closeTap}
                     onReadSessionDigest={props.onReadSessionDigest}
+                    onReply={setReplying}
                   />
                 ))}
               {shown &&
@@ -530,6 +548,7 @@ export function WorkScreen(props: {
                     onRename={(rename) => setSessionRename({ row, rename })}
                     onMenuClosed={onMenuClosed}
                     onReadSessionDigest={props.onReadSessionDigest}
+                    onReply={setReplying}
                   />
                 ))}
             </section>
@@ -604,6 +623,16 @@ export function WorkScreen(props: {
             )
           }
           onClose={() => setSessionRename(null)}
+        />
+      )}
+      {replyTarget !== null && (
+        <ReplySheet
+          key={replyTarget.key}
+          target={replyTarget}
+          replyOfTask={replyOfTask}
+          onSend={props.onReply}
+          onRetarget={setReplying}
+          onClose={() => setReplying(null)}
         />
       )}
       {props.limitsOpen && view.limit !== null && (
@@ -736,9 +765,13 @@ function WorkCard(props: {
   /** Close session: arms, then despawns its pane. */
   onClose: (row: WorkRow) => void;
   onReadSessionDigest: ReadSessionDigest;
+  /** Opens the Reply sheet; absent where a card offers none (Older's archived rows). */
+  onReply?: (target: ReplyTarget) => void;
 }): JSX.Element {
   const { row, armed, onAct } = props;
   const { inline, continuing } = row;
+  const { onReply } = props;
+  const reply = onReply === undefined ? null : row.reply;
   const menu = useMenu();
   // Closing by any means — a pick, an outside tap, Escape, back, a scroll — disarms this row.
   const handle: MenuHandle<HTMLButtonElement> = {
@@ -932,7 +965,7 @@ function WorkCard(props: {
       )}
       {row.progress !== null && <SessionProgress target={row.progress} onRead={props.onReadSessionDigest} />}
       {row.sessionTags.length > 0 && <SessionTags groups={row.sessionTags} />}
-      {(row.pr !== null || inline !== null || row.answer !== null) && (
+      {(row.pr !== null || inline !== null || row.answer !== null || reply !== null) && (
         <div className="work-actions">
           {row.pr !== null && (
             <a
@@ -957,6 +990,11 @@ function WorkCard(props: {
               onClick={() => run[inline](row.id)}
             >
               {INLINE_LABEL[inline]}
+            </button>
+          )}
+          {reply !== null && onReply !== undefined && (
+            <button type="button" className="quiet" onClick={() => onReply(reply)}>
+              Reply
             </button>
           )}
           {row.answer !== null && (
@@ -1016,8 +1054,10 @@ function SessionCard(props: {
   onRename: (rename: NonNullable<SessionRow["rename"]>) => void;
   onMenuClosed: (rowId: string) => void;
   onReadSessionDigest: ReadSessionDigest;
+  onReply: (target: ReplyTarget) => void;
 }): JSX.Element {
   const { row, armed, onMenuClosed } = props;
+  const { reply } = row;
   const { rename } = row;
   const menu = useMenu();
   const handle: MenuHandle<HTMLButtonElement> = {
@@ -1096,6 +1136,13 @@ function SessionCard(props: {
       </p>
       {row.progress !== null && <SessionProgress target={row.progress} onRead={props.onReadSessionDigest} />}
       {row.tags.length > 0 && <SessionTags groups={row.tags} />}
+      {reply !== null && (
+        <div className="work-actions">
+          <button type="button" className="quiet" onClick={() => props.onReply(reply)}>
+            Reply
+          </button>
+        </div>
+      )}
     </section>
   );
 }
