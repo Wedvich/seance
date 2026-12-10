@@ -12521,9 +12521,11 @@ as the default.
   (measured 856 px against a 640 px phone). The block is a summary: the placed task's own card
   holds every reason. The menu never scrolls (a scroll inside it closes it), hence the caps; where
   it still fits neither side it is capped to the roomier one (`menuRoom`) and the block, never the
-  command, gives way. It is a `group` inside the menu named "PLACEMENT PREVIEW", and the
-  menu and the chevron name it (`aria-describedby`; the chevron the headline only), so a screen
-  reader reads it on a keyboard or a pointer open; the headline is a polite status
+  command, gives way: its rows first, the label and headline last (the headline is the answer).
+  Only a menu with such a block is capped; every other menu is left uncapped, since a capped panel
+  scrolls and a scroll inside it closes it. It is a `group` inside the menu named "PLACEMENT PREVIEW", and the
+  menu and the chevron name it (`aria-describedby`; the chevron the headline only, so it is also
+  read when the chevron takes focus), so a screen reader reads it on a keyboard or a pointer open; the headline is a polite status
   region, so an answer landing while open is spoken, and the ticking age is not. The menu re-pins, re-picking
   its side, when its height changes while open (an answer landing). Without `runNow` there is
   no menu, so the preview stays a card under the tiles. Either way it asks `route-preview`

@@ -33,6 +33,24 @@ describe("the waiting rings", () => {
 });
 
 /**
+ * A capped Queue menu (menu.tsx) shrinks the preview block alone, and within it
+ * the rows, never the headline: the headline is the answer the block exists for.
+ */
+describe("the menu's preview block, capped", () => {
+  test("the label and headline keep their height; the rows take the shrink", () => {
+    expect(declarations(".menu-preview")).toContain("flex-shrink: 1");
+    expect(declarations(".menu-preview .label,\n.menu-preview .decision-headline")).toContain("flex-shrink: 0");
+    const rows = declarations(".menu-preview .decision-lines");
+    expect(rows).toContain("min-height: 0");
+    expect(rows).toContain("overflow: hidden");
+  });
+
+  test("a menu's commands never shrink", () => {
+    expect(declarations(".menu > :not\\(.menu-preview\\)")).toContain("flex-shrink: 0");
+  });
+});
+
+/**
  * The close transition holds `display: flex` for its length, so a declaration
  * made only while open snaps back on the first closing frame: the panel fades
  * out as a collapsed row.

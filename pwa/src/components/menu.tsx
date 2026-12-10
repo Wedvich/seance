@@ -59,8 +59,10 @@ const HoldMenuOpen = createContext<() => void>(() => {});
  * menu's placement preview): nothing in it focusable, so roving focus passes it
  * by, and named by `describedBy` so a screen reader reads it as the menu opens.
  * It must never scroll: a scroll inside the panel closes it like the page's.
- * Taller than either side of the anchor, it is capped to the roomier side and
- * the block gives way (`.menu-preview` alone may shrink), never a command.
+ * Taller than either side of the anchor, such a menu is capped to the roomier
+ * side and the block gives way (`.menu-preview` alone may shrink, its rows
+ * before its headline), never a command. A menu with no block is not capped, so
+ * it never becomes a scroller that closes itself.
  */
 export function Menu<T extends HTMLElement>(props: {
   menu: MenuHandle<T>;
@@ -80,6 +82,7 @@ export function Menu<T extends HTMLElement>(props: {
   // re-places with the real height. data-direction is set by hand to match so
   // the CSS transform-origin follows the side actually used. The cap from the
   // last place is lifted first, so the side is picked from the panel's own height.
+  const capped = props.describedBy !== undefined;
   const place = useCallback(
     (measure: boolean): void => {
       const anchor = anchorRef.current;
@@ -91,15 +94,20 @@ export function Menu<T extends HTMLElement>(props: {
       // viewport, which clientHeight diverges from under a collapsing toolbar.
       const viewport = { width: document.documentElement.clientWidth, height: window.innerHeight };
       el.style.maxHeight = "";
+      el.style.overflow = "";
       const used = measure ? menuDirection(direction, rect, viewport, el.offsetHeight) : direction;
       const at = menuPlacement(used, rect, viewport);
       el.dataset.direction = used;
-      el.style.maxHeight = `${menuRoom(used, rect, viewport)}px`;
+      if (capped) {
+        el.style.maxHeight = `${menuRoom(used, rect, viewport)}px`;
+        // Clipped, not scrolled: a scroll inside the panel closes it.
+        el.style.overflow = "hidden";
+      }
       el.style.top = at.top === null ? "" : `${at.top}px`;
       el.style.bottom = at.bottom === null ? "" : `${at.bottom}px`;
       el.style.right = `${at.right}px`;
     },
-    [anchorRef, direction],
+    [anchorRef, capped, direction],
   );
 
   const close = useCallback((): void => node.current?.hidePopover(), []);
@@ -130,28 +138,35 @@ export function Menu<T extends HTMLElement>(props: {
   useEffect(() => {
     if (!menu.open) return;
     const width = document.documentElement.clientWidth;
+    const panel = node.current;
+    let height = panel?.offsetHeight ?? 0;
+    let frame = 0;
     const dismiss = (): void => {
       if (settling.current === null) cut();
     };
     const onResize = (): void => {
       if (document.documentElement.clientWidth !== width) return cut();
       place(true);
+      height = panel?.offsetHeight ?? 0;
     };
     // Content that changes while open (a preview answering) can outgrow the side
     // it opened on: re-pinned on a height change, which also re-picks the side.
-    const panel = node.current;
-    let height = panel?.offsetHeight ?? 0;
+    // Placed on the next frame: re-placing changes the panel's cap, and a size
+    // change made inside the callback is a "loop completed" error.
     const grown = new ResizeObserver(() => {
-      const now = panel?.offsetHeight ?? 0;
-      if (now === height) return;
-      height = now;
-      place(true);
+      if (panel === null || panel.offsetHeight === height) return;
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        place(true);
+        height = panel.offsetHeight;
+      });
     });
     if (panel !== null) grown.observe(panel);
     window.addEventListener("scroll", dismiss, { capture: true, passive: true });
     window.addEventListener("resize", onResize);
     return () => {
       grown.disconnect();
+      cancelAnimationFrame(frame);
       window.removeEventListener("scroll", dismiss, { capture: true });
       window.removeEventListener("resize", onResize);
       if (settling.current !== null) clearTimeout(settling.current);

@@ -1311,7 +1311,10 @@ function PreviewCard(props: {
 /**
  * The placement preview at the top of the Queue button's menu, above Start now:
  * no command, so nothing in it is focusable and roving focus passes it by. The
- * menu names it with `aria-describedby`, so a screen reader hears it on open.
+ * menu names the block and the chevron names the headline (`aria-describedby`,
+ * computed from the node even while the menu is closed). The headline is the
+ * one status region, so an answer landing while open is spoken and the ticking
+ * age is not.
  */
 function PreviewBlock(props: {
   id: string;

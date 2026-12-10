@@ -3459,7 +3459,7 @@
    scrolls: a scroll inside the menu closes it (menu.tsx). */
 .menu-preview {
   /* The one part that gives way when the panel is capped to the room beside its anchor (menu.tsx);
-     the commands never shrink. */
+     the commands never shrink. Inside it the rows go first: the label and headline keep their height. */
   flex-shrink: 1;
   min-height: 0;
   overflow: hidden;
@@ -3469,6 +3469,11 @@
   width: min(18.5rem, calc(100vw - 48px));
   padding: 8px 12px 10px;
   text-align: left;
+}
+
+.menu-preview .label,
+.menu-preview .decision-headline {
+  flex-shrink: 0;
 }
 
 .menu-preview .label {
@@ -3481,6 +3486,8 @@
 
 .menu-preview .decision-lines {
   gap: 6px;
+  min-height: 0;
+  overflow: hidden;
 }
 
 .menu-preview .decision-where {
