@@ -849,7 +849,7 @@ scope and its age.
 
 <p align="center">
   <img src="docs/images/machine-sheet.png" width="260"
-       alt="The machine picker: two machines online with their repo counts, one offline with when it was last seen">
+       alt="The machine picker: two machines online with their repo counts, one offline with when it was last seen (the screenshot predates the paired Machine · Account sheet)">
   <img src="docs/images/verdict.png" width="260"
        alt="The success verdict: it's running on studio, naming the tmux window it created">
 </p>

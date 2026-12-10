@@ -10440,7 +10440,7 @@ outside pass of an uncommitted tree is refused (`dirty_worktree`).
   reopen needs only `close`.
 - **Surfaces.** The PWA's Fleet screen has an "Open for work" switch in the machine's menu, a Closed
   badge and a confirm sheet; a pin on a closed machine says "<name> is closed: this waits until it
-  reopens" and the picker prefixes "closed to scheduled work". `seance close|open [<machine>]` act on
+  reopens" and the machine picker's sub line reads "closed · N repos". `seance close|open [<machine>]` act on
   this machine when none is named, `seance close --now` sending `now`; MCP `set_machine_open { machine,
   open, drain?, now? }` and a `closed` ISO time or
   null on `list_machines`.
@@ -12822,7 +12822,7 @@ as the default.
   so the screen agrees with itself, at the cost of the clause flickering off through a dark wake
   exactly as that card does. The age is `lastHeardAt(machine)` (`shared/src/status-reader.ts`),
   the later of `lastSeen` and the kept `status.at`, which the machine card's "asleep · last
-  seen", the machine picker's "offline · last seen", Raycast's cached-list age and every
+  seen", the machine picker's "offline · <age> ago", Raycast's cached-list age and every
   `seance mcp` "last seen" (`list_machines`' `lastSeen` included) now read too: while the relay still lists
   a slept socket, `lastSeen` is the register's time, days old, where the last beat is within one
   of the sleep. Every such task sits in its own **Asleep** section, below Waiting, collapsed to
