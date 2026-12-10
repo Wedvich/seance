@@ -161,20 +161,26 @@ function rig(): {
   readonly leave: (observer: Client, daemon: Client, id: string) => Promise<void>;
   readonly lead: (observer: Client) => Promise<{ daemon: Client; id: string; term: number }>;
   readonly dismiss: (observer: Client, leader: { daemon: Client; id: string }) => Promise<void>;
+  readonly release: () => Promise<void>;
 } {
   let hub: TestRelay | undefined;
   const listed: string[] = [];
+  // Daemons joined and not yet left: a test that fails before its `leave` would otherwise keep its
+  // listed id connected, and the term with it, so every later `lead` times out.
+  const joined = new Map<string, Client>();
   const current = (): TestRelay => {
     if (hub === undefined) throw new Error("relay not booted");
     return hub;
   };
   const join = async (observer: Client, id: string, roles: readonly string[] = SCHEDULER): Promise<Client> => {
     const daemon = await connectDaemon(current());
+    joined.set(id, daemon);
     daemon.send(await register(id, { roles }));
     await registryWhere(observer, connectedIs(id, true));
     return daemon;
   };
   const leave = async (observer: Client, daemon: Client, id: string): Promise<void> => {
+    joined.delete(id);
     daemon.close();
     await registryWhere(observer, connectedIs(id, false));
   };
@@ -199,6 +205,7 @@ function rig(): {
     stop: async () => {
       const booted = hub;
       hub = undefined;
+      joined.clear();
       await booted?.dispose();
       await Bun.sleep(SETTLE_MS);
     },
@@ -213,6 +220,18 @@ function rig(): {
       return { daemon, id, term };
     },
     dismiss: (observer, leader) => leave(observer, leader.daemon, leader.id),
+    release: async () => {
+      if (joined.size === 0 || hub === undefined) return;
+      const observer = await connectApp(hub);
+      try {
+        for (const [id, daemon] of joined) {
+          // oxlint-disable-next-line no-await-in-loop -- each disconnect is its own registry push
+          await leave(observer, daemon, id);
+        }
+      } finally {
+        observer.close();
+      }
+    },
   };
 }
 
@@ -220,6 +239,7 @@ describe("relay store: rules, versions and tombstones", () => {
   const rigA = rig();
 
   beforeAll(() => rigA.boot());
+  afterEach(() => rigA.release());
   afterAll(() => rigA.stop());
 
   test("an app enqueues with no daemon connected; the record lists and gets back byte-identical", async () => {
@@ -291,25 +311,6 @@ describe("relay store: rules, versions and tombstones", () => {
     expect(await del(leader.daemon, key, 3, leader.term)).toMatchObject(refused("version_conflict"));
     // A key that never existed is the same answer, whatever `expect` says.
     expect(await del(leader.daemon, taskKey(), 0, leader.term)).toMatchObject(refused("version_conflict"));
-
-    app.close();
-    await rigA.dismiss(observer, leader);
-    observer.close();
-  });
-
-  // No tombstone guards `queue:`, so the relay refuses every delete there: resume overwrites the pause, and a
-  // delete could only be a term holder silently unpausing the queue.
-  test("queue:pause is the leader's to create and overwrite, and nobody's to delete", async () => {
-    const observer = await connectApp(rigA.relay());
-    const leader = await rigA.lead(observer);
-    const app = await connectApp(rigA.relay());
-    const env = sealed();
-    expect(await put(leader.daemon, "queue:pause", 0, env, leader.term)).toMatchObject(written(1));
-    expect(await put(leader.daemon, "queue:pause", 1, env, leader.term)).toMatchObject(written(2));
-
-    expect(await del(leader.daemon, "queue:pause", 2, leader.term)).toMatchObject(refused("forbidden"));
-    expect(await del(app, "queue:pause", 2)).toMatchObject(refused("forbidden"));
-    expect(await get(app, "queue:pause")).toEqual({ key: "queue:pause", version: 2, env });
 
     app.close();
     await rigA.dismiss(observer, leader);
@@ -482,137 +483,6 @@ describe("relay store: rules, versions and tombstones", () => {
     expect((await get(app, key))?.version).toBe(4);
     const listed = await list(app, "account:");
     expect(listed.map((record) => record.key)).toEqual(expect.arrayContaining([key, daemonMade]));
-
-    app.close();
-    await rigA.leave(observer, follower, followerId);
-    await rigA.dismiss(observer, leader);
-    observer.close();
-  });
-
-  test("stars: apps write by expect, no daemon socket writes it, nobody deletes", async () => {
-    const observer = await connectApp(rigA.relay());
-    const leader = await rigA.lead(observer);
-    const followerId = await newDeviceId();
-    const follower = await rigA.join(observer, followerId, []);
-    const app = await connectApp(rigA.relay());
-    const key = "stars:repos";
-    // The singleton outlives the test before it (and may run before it): every version is relative to what it holds.
-    const base = (await get(app, key))?.version ?? 0;
-
-    expect(await put(follower, key, base, sealed())).toMatchObject(refused("forbidden"));
-    expect(await put(leader.daemon, key, base, sealed(), leader.term)).toMatchObject(refused("forbidden"));
-    expect(await put(app, key, base, sealed())).toMatchObject(written(base + 1));
-    expect(await put(app, key, base + 1, sealed())).toMatchObject(written(base + 2));
-    expect(await put(app, key, base + 1, sealed())).toMatchObject(refused("version_conflict"));
-    expect(await put(follower, key, base + 2, sealed())).toMatchObject(refused("forbidden"));
-    expect(await put(leader.daemon, key, base + 2, sealed(), leader.term)).toMatchObject(refused("forbidden"));
-    expect(await del(app, key, base + 2)).toMatchObject(refused("forbidden"));
-    expect(await del(follower, key, base + 2)).toMatchObject(refused("forbidden"));
-    expect(await del(leader.daemon, key, base + 2, leader.term)).toMatchObject(refused("forbidden"));
-    expect(await put(app, "stars:other", 0, sealed())).toMatchObject(refused("invalid_request"));
-    expect((await get(app, key))?.version).toBe(base + 2);
-
-    app.close();
-    await rigA.leave(observer, follower, followerId);
-    await rigA.dismiss(observer, leader);
-    observer.close();
-  });
-
-  test("store-changed for a stars: write reaches the other apps and never the leader", async () => {
-    const observer = await connectApp(rigA.relay());
-    const leader = await rigA.lead(observer);
-    const writer = await connectApp(rigA.relay());
-    const reader = await connectApp(rigA.relay());
-    const key = "stars:repos";
-    // The singleton outlives the test before it: write at the version it left.
-    const version = (await get(writer, key))?.version ?? 0;
-
-    expect(await put(writer, key, version, sealed())).toMatchObject(written(version + 1));
-    expect(parseStoreChanged(await reader.waitFor<{ t: string }>("store-changed", 5_000))).toEqual({
-      t: "store-changed",
-      key,
-      version: version + 1,
-    });
-    await leader.daemon.expectNo("store-changed");
-    await writer.expectNo("store-changed");
-
-    writer.close();
-    reader.close();
-    await rigA.dismiss(observer, leader);
-    observer.close();
-  });
-
-  test("quota: any registered daemon writes it and no app does; settings: is the term holder's alone; neither deletes", async () => {
-    const observer = await connectApp(rigA.relay());
-    const leader = await rigA.lead(observer);
-    const followerId = await newDeviceId();
-    const follower = await rigA.join(observer, followerId, []);
-    const app = await connectApp(rigA.relay());
-
-    expect(await put(app, "quota:fleet", 0, sealed())).toMatchObject(refused("forbidden"));
-    expect(await put(follower, "quota:fleet", 0, sealed())).toMatchObject(written(1));
-    expect(await put(leader.daemon, "quota:fleet", 1, sealed())).toMatchObject(written(2));
-    expect(await put(app, "quota:fleet", 2, sealed())).toMatchObject(refused("forbidden"));
-    expect(await del(follower, "quota:fleet", 2)).toMatchObject(refused("forbidden"));
-    expect(await del(leader.daemon, "quota:fleet", 2, leader.term)).toMatchObject(refused("forbidden"));
-
-    expect(await put(app, "settings:vapid", 0, sealed())).toMatchObject(refused("forbidden"));
-    expect(await put(follower, "settings:vapid", 0, sealed(), leader.term)).toMatchObject(refused("not_leader"));
-    expect(await put(leader.daemon, "settings:vapid", 0, sealed(), leader.term)).toMatchObject(written(1));
-    expect(await put(leader.daemon, "settings:vapid", 1, sealed(), leader.term)).toMatchObject(written(2));
-    expect(await del(leader.daemon, "settings:vapid", 2, leader.term)).toMatchObject(refused("forbidden"));
-    expect((await get(app, "settings:vapid"))?.version).toBe(2);
-
-    app.close();
-    await rigA.leave(observer, follower, followerId);
-    await rigA.dismiss(observer, leader);
-    observer.close();
-  });
-
-  test("quota: and queue: take their one key alone; quota:fleet creates", async () => {
-    const observer = await connectApp(rigA.relay());
-    const leader = await rigA.lead(observer);
-    const app = await connectApp(rigA.relay());
-    expect(await put(leader.daemon, "quota:junk", 0, sealed())).toMatchObject(refused("invalid_request"));
-    expect(await put(leader.daemon, "queue:other", 0, sealed(), leader.term)).toMatchObject(refused("invalid_request"));
-    expect(await put(app, "quota:junk", 0, sealed())).toMatchObject(refused("invalid_request"));
-    expect(await ask(app, { t: "store-get", key: "quota:junk" })).toMatchObject(refused("invalid_request"));
-    const current = (await get(app, "quota:fleet"))?.version ?? 0;
-    expect(await put(leader.daemon, "quota:fleet", current, sealed())).toMatchObject(written(current + 1));
-
-    app.close();
-    await rigA.dismiss(observer, leader);
-    observer.close();
-  });
-
-  test("a follower's quota:fleet write nudges the leader, and the leader's own write, with or without the term, does not", async () => {
-    const observer = await connectApp(rigA.relay());
-    const leader = await rigA.lead(observer);
-    const followerId = await newDeviceId();
-    const follower = await rigA.join(observer, followerId, []);
-    const app = await connectApp(rigA.relay());
-    let version = (await get(app, "quota:fleet"))?.version ?? 0;
-
-    expect(await put(follower, "quota:fleet", version, sealed())).toMatchObject(written(version + 1));
-    version += 1;
-    const raw = await leader.daemon.waitFor<{ t: string }>("store-changed", 5_000);
-    expect(parseStoreChanged(raw)).toEqual({ t: "store-changed", key: "quota:fleet", version });
-
-    for (const term of [undefined, leader.term]) {
-      const own = {
-        t: "store-put",
-        key: "quota:fleet",
-        expect: version,
-        env: sealed(),
-        ...(term === undefined ? {} : { term }),
-      };
-      // oxlint-disable-next-line no-await-in-loop -- sequential: each overwrite is at the version the last made
-      expect(await ask(leader.daemon, own, 5_000, "store-changed")).toMatchObject(written(version + 1));
-      version += 1;
-      // oxlint-disable-next-line no-await-in-loop -- a non-event per write
-      await leader.daemon.expectNo("store-changed");
-    }
-    await follower.expectNo("store-changed");
 
     app.close();
     await rigA.leave(observer, follower, followerId);
@@ -808,7 +678,7 @@ describe("relay store: rules, versions and tombstones", () => {
   }, 30_000);
 
   // Its own write and refusal, so the check holds in any test order; run last, it covers this suite's relay.
-  // The caps suite's per-test relays are checked in its `afterEach`.
+  // The per-test relays (singleton keys, caps) are checked in their `afterEach`.
   test("no relay log line holds a record's ciphertext", async () => {
     const app = await connectApp(rigA.relay());
     const key = taskKey();
@@ -826,6 +696,165 @@ describe("relay store: rules, versions and tombstones", () => {
       "the refusal's line",
     );
     expectNoCiphertext(rigA.relay().logs());
+  });
+});
+
+// A relay per test: `queue:`, `quota:`, `settings:` and `stars:` are one key each that nobody deletes, so a
+// test sharing a relay would find the last one's version there and could never create.
+describe("relay store: singleton keys", () => {
+  const rigS = rig();
+
+  beforeEach(() => rigS.boot({ leaders: 1 }));
+  afterEach(async () => {
+    try {
+      expectNoCiphertext(rigS.relay().logs());
+    } finally {
+      await rigS.stop();
+    }
+  });
+
+  test("stars: apps write by expect, no daemon socket writes it, nobody deletes", async () => {
+    const observer = await connectApp(rigS.relay());
+    const leader = await rigS.lead(observer);
+    const followerId = await newDeviceId();
+    const follower = await rigS.join(observer, followerId, []);
+    const app = await connectApp(rigS.relay());
+    const key = "stars:repos";
+
+    expect(await put(follower, key, 0, sealed())).toMatchObject(refused("forbidden"));
+    expect(await put(leader.daemon, key, 0, sealed(), leader.term)).toMatchObject(refused("forbidden"));
+    expect(await put(app, key, 0, sealed())).toMatchObject(written(1));
+    expect(await put(app, key, 1, sealed())).toMatchObject(written(2));
+    expect(await put(app, key, 1, sealed())).toMatchObject(refused("version_conflict"));
+    expect(await put(follower, key, 2, sealed())).toMatchObject(refused("forbidden"));
+    expect(await put(leader.daemon, key, 2, sealed(), leader.term)).toMatchObject(refused("forbidden"));
+    expect(await del(app, key, 2)).toMatchObject(refused("forbidden"));
+    expect(await del(follower, key, 2)).toMatchObject(refused("forbidden"));
+    expect(await del(leader.daemon, key, 2, leader.term)).toMatchObject(refused("forbidden"));
+    expect(await put(app, "stars:other", 0, sealed())).toMatchObject(refused("invalid_request"));
+    expect((await get(app, key))?.version).toBe(2);
+
+    app.close();
+    await rigS.leave(observer, follower, followerId);
+    await rigS.dismiss(observer, leader);
+    observer.close();
+  });
+
+  test("store-changed for a stars: write reaches the other apps and never the leader", async () => {
+    const observer = await connectApp(rigS.relay());
+    const leader = await rigS.lead(observer);
+    const writer = await connectApp(rigS.relay());
+    const reader = await connectApp(rigS.relay());
+    const key = "stars:repos";
+
+    expect(await put(writer, key, 0, sealed())).toMatchObject(written(1));
+    expect(parseStoreChanged(await reader.waitFor<{ t: string }>("store-changed", 5_000))).toEqual({
+      t: "store-changed",
+      key,
+      version: 1,
+    });
+    await leader.daemon.expectNo("store-changed");
+    await writer.expectNo("store-changed");
+
+    writer.close();
+    reader.close();
+    await rigS.dismiss(observer, leader);
+    observer.close();
+  });
+
+  // No tombstone guards `queue:`, so the relay refuses every delete there: resume overwrites the pause, and a
+  // delete could only be a term holder silently unpausing the queue.
+  test("queue:pause is the leader's to create and overwrite, and nobody's to delete", async () => {
+    const observer = await connectApp(rigS.relay());
+    const leader = await rigS.lead(observer);
+    const app = await connectApp(rigS.relay());
+    const env = sealed();
+    expect(await put(leader.daemon, "queue:pause", 0, env, leader.term)).toMatchObject(written(1));
+    expect(await put(leader.daemon, "queue:pause", 1, env, leader.term)).toMatchObject(written(2));
+
+    expect(await del(leader.daemon, "queue:pause", 2, leader.term)).toMatchObject(refused("forbidden"));
+    expect(await del(app, "queue:pause", 2)).toMatchObject(refused("forbidden"));
+    expect(await get(app, "queue:pause")).toEqual({ key: "queue:pause", version: 2, env });
+
+    app.close();
+    await rigS.dismiss(observer, leader);
+    observer.close();
+  });
+
+  test("quota: any registered daemon writes it and no app does; settings: is the term holder's alone; neither deletes", async () => {
+    const observer = await connectApp(rigS.relay());
+    const leader = await rigS.lead(observer);
+    const followerId = await newDeviceId();
+    const follower = await rigS.join(observer, followerId, []);
+    const app = await connectApp(rigS.relay());
+
+    expect(await put(app, "quota:fleet", 0, sealed())).toMatchObject(refused("forbidden"));
+    expect(await put(follower, "quota:fleet", 0, sealed())).toMatchObject(written(1));
+    expect(await put(leader.daemon, "quota:fleet", 1, sealed())).toMatchObject(written(2));
+    expect(await put(app, "quota:fleet", 2, sealed())).toMatchObject(refused("forbidden"));
+    expect(await del(follower, "quota:fleet", 2)).toMatchObject(refused("forbidden"));
+    expect(await del(leader.daemon, "quota:fleet", 2, leader.term)).toMatchObject(refused("forbidden"));
+
+    expect(await put(app, "settings:vapid", 0, sealed())).toMatchObject(refused("forbidden"));
+    expect(await put(follower, "settings:vapid", 0, sealed(), leader.term)).toMatchObject(refused("not_leader"));
+    expect(await put(leader.daemon, "settings:vapid", 0, sealed(), leader.term)).toMatchObject(written(1));
+    expect(await put(leader.daemon, "settings:vapid", 1, sealed(), leader.term)).toMatchObject(written(2));
+    expect(await del(leader.daemon, "settings:vapid", 2, leader.term)).toMatchObject(refused("forbidden"));
+    expect((await get(app, "settings:vapid"))?.version).toBe(2);
+
+    app.close();
+    await rigS.leave(observer, follower, followerId);
+    await rigS.dismiss(observer, leader);
+    observer.close();
+  });
+
+  test("quota: and queue: take their one key alone; quota:fleet creates", async () => {
+    const observer = await connectApp(rigS.relay());
+    const leader = await rigS.lead(observer);
+    const app = await connectApp(rigS.relay());
+    expect(await put(leader.daemon, "quota:junk", 0, sealed())).toMatchObject(refused("invalid_request"));
+    expect(await put(leader.daemon, "queue:other", 0, sealed(), leader.term)).toMatchObject(refused("invalid_request"));
+    expect(await put(app, "quota:junk", 0, sealed())).toMatchObject(refused("invalid_request"));
+    expect(await ask(app, { t: "store-get", key: "quota:junk" })).toMatchObject(refused("invalid_request"));
+    expect(await put(leader.daemon, "quota:fleet", 0, sealed())).toMatchObject(written(1));
+
+    app.close();
+    await rigS.dismiss(observer, leader);
+    observer.close();
+  });
+
+  test("a follower's quota:fleet write nudges the leader, and the leader's own write, with or without the term, does not", async () => {
+    const observer = await connectApp(rigS.relay());
+    const leader = await rigS.lead(observer);
+    const followerId = await newDeviceId();
+    const follower = await rigS.join(observer, followerId, []);
+    const app = await connectApp(rigS.relay());
+
+    expect(await put(follower, "quota:fleet", 0, sealed())).toMatchObject(written(1));
+    let version = 1;
+    const raw = await leader.daemon.waitFor<{ t: string }>("store-changed", 5_000);
+    expect(parseStoreChanged(raw)).toEqual({ t: "store-changed", key: "quota:fleet", version });
+
+    for (const term of [undefined, leader.term]) {
+      const own = {
+        t: "store-put",
+        key: "quota:fleet",
+        expect: version,
+        env: sealed(),
+        ...(term === undefined ? {} : { term }),
+      };
+      // oxlint-disable-next-line no-await-in-loop -- sequential: each overwrite is at the version the last made
+      expect(await ask(leader.daemon, own, 5_000, "store-changed")).toMatchObject(written(version + 1));
+      version += 1;
+      // oxlint-disable-next-line no-await-in-loop -- a non-event per write
+      await leader.daemon.expectNo("store-changed");
+    }
+    await follower.expectNo("store-changed");
+
+    app.close();
+    await rigS.leave(observer, follower, followerId);
+    await rigS.dismiss(observer, leader);
+    observer.close();
   });
 });
 
