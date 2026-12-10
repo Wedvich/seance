@@ -1054,6 +1054,7 @@ describe("leftover processes", () => {
         const at = rows.findIndex((row) => row.pid === pid);
         if (at >= 0) rows.splice(at, 1);
       },
+      exists: (pid) => rows.some((row) => row.pid === pid),
     };
     return { repo, removable, fake: { seams, signalled } };
   }
