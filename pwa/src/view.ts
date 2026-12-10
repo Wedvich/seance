@@ -266,6 +266,11 @@ export interface ViewModel {
   readonly accountChoices: readonly AccountChoice[];
   /** The preview asks a leader to route the form, which drops a pin: it is shown with both pickers on auto only. */
   readonly previewShown: boolean;
+  /**
+   * The preview as a card under the tiles: only where no Start now menu holds it (the split
+   * shows it above Start now), so it never goes unshown.
+   */
+  readonly previewCard: boolean;
   /** A task escalated for input is waiting: the phone's header menu says so. */
   readonly workAttention: boolean;
   readonly attachments: AttachmentsView;
@@ -1465,6 +1470,9 @@ export function deriveView(state: AppState, now: number): ViewModel {
   const known = formAccounts(relay.machines, form);
   const signedIn = account !== null && relay.machines.some((m) => hasAccount(m, account));
   const autoDot = presenceDot(relay, availability.available ? "auto" : "off");
+  // A deferred task has no use for the split: Start now would contradict the time just chosen.
+  const startNow = deriveRunNowAvailability(relay) && !formDeferred(state, now);
+  const previewShown = previewAsked(form, state.notBefore);
   const repeatView = deriveRepeat(state, now);
   const autonomyTile: Tile = {
     label: "AUTONOMY",
@@ -1597,8 +1605,7 @@ export function deriveView(state: AppState, now: number): ViewModel {
     worktreeHint: worktree ? "Branches off the default branch on origin" : "Runs in the repo as it stands",
     formStatus: deriveFormStatus(state, machine, problem, now),
     button: deriveButton(state, machine, repo, problem, now),
-    // A deferred task has no use for the split: Start now would contradict the time just chosen.
-    startNow: deriveRunNowAvailability(relay) && !formDeferred(state, now),
+    startNow,
     startNowPastPause: deriveRunNowPastPause(relay),
     ignoredNote: deriveIgnoredNote(relay),
     machine,
@@ -1610,7 +1617,8 @@ export function deriveView(state: AppState, now: number): ViewModel {
     machineChoices: deriveMachineChoices(state, now),
     repoRescan: deriveRepoRescan(state),
     accountChoices: deriveAccountChoices(state),
-    previewShown: previewAsked(form, state.notBefore),
+    previewShown,
+    previewCard: previewShown && !startNow,
     workAttention: state.queueView?.kind === "ok" && needsAttention(state.queueView.tasks, state.relay.machines),
     attachments: deriveAttachments(state),
   };

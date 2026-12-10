@@ -4,7 +4,8 @@ import { sameMoment, sameSummary, type DecisionLine, type DecisionSummary } from
 import type { Moment } from "../timed.ts";
 import { Time, TimedText } from "./timed.tsx";
 
-function Line(props: { line: DecisionLine; quota: boolean }): JSX.Element {
+/** One candidate's row, as the card lists it; the Queue menu's preview reuses it. */
+export function DecisionLineItem(props: { line: DecisionLine; quota: boolean }): JSX.Element {
   const { line, quota } = props;
   const lead = line.outcome === "chosen" ? "Chose" : line.outcome === "scored" ? "Passed over" : "Rejected";
   return (
@@ -47,7 +48,7 @@ function DecisionCardView(props: DecisionCardProps): JSX.Element {
       <p className="decision-headline">{summary.headline}</p>
       {summary.chosen !== null && (
         <ul className="decision-lines">
-          <Line line={summary.chosen} quota={quota} />
+          <DecisionLineItem line={summary.chosen} quota={quota} />
         </ul>
       )}
       {others > 0 && (
@@ -57,7 +58,7 @@ function DecisionCardView(props: DecisionCardProps): JSX.Element {
           </summary>
           <ul className="decision-lines">
             {summary.others.map((line) => (
-              <Line key={line.id} line={line} quota={quota} />
+              <DecisionLineItem key={line.id} line={line} quota={quota} />
             ))}
             {summary.omitted !== null && <li className="decision-omitted">{summary.omitted.text}</li>}
           </ul>

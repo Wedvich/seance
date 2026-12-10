@@ -54,11 +54,18 @@ const HoldMenuOpen = createContext<() => void>(() => {});
  * isn't in every browser this runs in. Opens down under the anchor or up above
  * it, right edges aligned either way; a `down` menu flips up when it would run
  * past the viewport and fits better above (an `up` one never flips).
+ *
+ * Besides its commands it may hold one block that is no command (the Queue
+ * menu's placement preview): nothing in it focusable, so roving focus passes it
+ * by, and named by `describedBy` so a screen reader reads it as the menu opens.
+ * It must never scroll: a scroll inside the panel closes it like the page's.
  */
 export function Menu<T extends HTMLElement>(props: {
   menu: MenuHandle<T>;
   label: string;
   direction?: MenuDirection;
+  /** Id of the menu's non-command block, for `aria-describedby`. */
+  describedBy?: string;
   children: ComponentChildren;
 }): JSX.Element {
   const { menu } = props;
@@ -125,9 +132,21 @@ export function Menu<T extends HTMLElement>(props: {
       if (document.documentElement.clientWidth !== width) return cut();
       place(node.current?.offsetHeight ?? null);
     };
+    // Content that changes while open (a preview answering) can outgrow the side
+    // it opened on: re-pinned on a height change, which also re-picks the side.
+    const panel = node.current;
+    let height = panel?.offsetHeight ?? 0;
+    const grown = new ResizeObserver(() => {
+      const now = panel?.offsetHeight ?? 0;
+      if (now === height) return;
+      height = now;
+      place(now);
+    });
+    if (panel !== null) grown.observe(panel);
     window.addEventListener("scroll", dismiss, { capture: true, passive: true });
     window.addEventListener("resize", onResize);
     return () => {
+      grown.disconnect();
       window.removeEventListener("scroll", dismiss, { capture: true });
       window.removeEventListener("resize", onResize);
       if (settling.current !== null) clearTimeout(settling.current);
@@ -175,6 +194,7 @@ export function Menu<T extends HTMLElement>(props: {
       popover="auto"
       role="menu"
       aria-label={props.label}
+      aria-describedby={props.describedBy}
       onBeforeToggle={(event) => event.newState === "open" && beforeOpen()}
       onToggle={(event) => onToggle(event.newState)}
       onKeyDown={onKeyDown}

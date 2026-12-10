@@ -3443,6 +3443,48 @@
   color: var(--fg2);
 }
 
+/* The preview in the Queue button's menu, above Start now: the card's type, tighter. Its width is
+   bounded so the right-pinned panel stays on a phone's screen and long reasons wrap. Never
+   scrolls: a scroll inside the menu closes it (menu.tsx). */
+.menu-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: min(18.5rem, calc(100vw - 48px));
+  padding: 8px 12px 10px;
+  text-align: left;
+}
+
+.menu-preview .label {
+  font-size: 0.6875rem;
+}
+
+.menu-preview .decision-headline {
+  font-size: 0.875rem;
+}
+
+.menu-preview .decision-lines {
+  gap: 6px;
+}
+
+.menu-preview .decision-where {
+  font-size: 0.8125rem;
+}
+
+.menu-preview .decision-why {
+  font-size: 0.75rem;
+}
+
+.menu-preview .decision-omitted {
+  font-size: 0.75rem;
+}
+
+/* As .preview-pending: a quick re-ask should not flash. */
+.menu-preview-pending {
+  opacity: 0.55;
+  transition: opacity 120ms 300ms;
+}
+
 /* ---- Work screen ---- */
 
 .work-section {

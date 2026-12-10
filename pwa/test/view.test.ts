@@ -961,6 +961,16 @@ describe("the Start now chevron", () => {
       false,
     );
   });
+
+  test("holds the placement preview, leaving the card under the tiles to a leader without run-now", () => {
+    const capable = machine({ capabilities: [CAPABILITIES.runNow] });
+    const split = deriveView(state({ relay: relay({ machines: [capable], scheduler: leading }) }), NOW);
+    expect(split).toMatchObject({ startNow: true, previewShown: true, previewCard: false });
+    const plain = deriveView(state({ relay: relay({ machines: [machine()], scheduler: leading }) }), NOW);
+    expect(plain).toMatchObject({ startNow: false, previewShown: true, previewCard: true });
+    const pinned = state({ relay: relay({ machines: [machine()], scheduler: leading }) }, { machine: "dev-1" });
+    expect(deriveView(pinned, NOW)).toMatchObject({ previewShown: false, previewCard: false });
+  });
 });
 
 describe("the not-before choice on the form", () => {
@@ -971,6 +981,7 @@ describe("the not-before choice on the form", () => {
     expect(chosen.notBeforeTile.value).not.toBe("Now");
     expect(chosen.startNow).toBe(false);
     expect(chosen.previewShown).toBe(false);
+    expect(chosen.previewCard).toBe(false);
     expect(previewAsked(DEFAULT_FORM, null)).toBe(true);
     expect(previewAsked(DEFAULT_FORM, { kind: "in", ms: 1 })).toBe(false);
   });

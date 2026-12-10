@@ -12,7 +12,10 @@ import {
   describeDecision,
   isPlaced,
   notBeforeLine,
+  decisionStartNowItem,
   pinLine,
+  PREVIEW_BLOCK_ROWS,
+  previewBlock,
   queuedBody,
   requiresLine,
   sameSummary,
@@ -675,9 +678,14 @@ describe("startNowItem", () => {
   const ok = (chosen: Decision["chosen"], candidates: readonly Candidate[]) =>
     ({ kind: "ok", repo: "app", decision: { at: NOW, chosen, candidates } }) as const;
 
-  test("names the machine and account the preview chose", () => {
+  test("leaves the target the preview chose to the preview block above it", () => {
     const preview = ok({ deviceId: "mac", exclave: "default", clone: "app" }, [scored("mac", "Mac", 1)]);
-    expect(startNowItem(preview, true)).toEqual({ sub: "Skip the queue — spawn on Mac · default", enabled: true });
+    expect(startNowItem(preview, true)).toEqual({ sub: "Skip the queue", enabled: true });
+    // A queued task's card has no block beside it: there the target is named.
+    expect(decisionStartNowItem(preview.decision, true)).toEqual({
+      sub: "Skip the queue — spawn on Mac · default",
+      enabled: true,
+    });
   });
 
   test("is disabled when the preview turns every candidate down for more than the caps", () => {
@@ -731,6 +739,60 @@ describe("startNowItem", () => {
     expect(startNowItem(preview, false)).toEqual({ sub: "The queue is paused", enabled: false });
     const capped = ok(null, [rejected("mac", "Mac", [GLOBAL])]);
     expect(startNowItem(capped, false)).toEqual({ sub: "Skip the queue — spawn on Mac · work", enabled: true });
+  });
+});
+
+describe("previewBlock", () => {
+  const machines = [machine("mac", "Mac"), machine("wsl", "WSL")];
+  const decision: Decision = {
+    at: NOW - 120_000,
+    chosen: { deviceId: "mac", exclave: "default", clone: "app" },
+    candidates: [scored("mac", "Mac", 1.5), scored("wsl", "WSL", 2.75), rejected("lxc", "LXC", [{ code: "offline" }])],
+  };
+
+  test("an answer reads as the card's summary: its age, headline and the candidates turned down, not the chosen", () => {
+    const block = previewBlock({ kind: "ok", repo: "app", decision }, machines, NOW);
+    const summary = describeDecision(decision, machines, NOW, "would");
+    expect(block).toEqual({
+      kind: "decided",
+      pending: false,
+      age: { text: "2m ago", at: NOW - 120_000 },
+      headline: "Would start on Mac · default.",
+      others: summary.others,
+      more: null,
+    });
+    expect(summary.others.map((line) => line.where)).toEqual(["WSL · default", "LXC · work"]);
+  });
+
+  test("asking, failing, and a re-ask that keeps the previous answer dimmed", () => {
+    expect(previewBlock({ kind: "loading", repo: "app" }, machines, NOW)).toEqual({ kind: "asking" });
+    expect(previewBlock({ kind: "failed", repo: "app", message: "No leader." }, machines, NOW)).toEqual({
+      kind: "failed",
+      message: "No leader.",
+    });
+    const reasking = previewBlock({ kind: "loading", repo: "app", previous: decision }, machines, NOW);
+    expect(reasking).toMatchObject({ kind: "decided", pending: true, headline: "Would start on Mac · default." });
+  });
+
+  test("never lists more rows than the menu holds, and counts what it cut with the leader's own trim", () => {
+    const many = Array.from({ length: PREVIEW_BLOCK_ROWS + 2 }, (_, i) =>
+      rejected(`m${i}`, `M${i}`, [{ code: "offline" }]),
+    );
+    const cut = previewBlock(
+      { kind: "ok", repo: "app", decision: { at: NOW, chosen: null, candidates: many } },
+      [],
+      NOW,
+    );
+    if (cut.kind !== "decided") throw new Error(cut.kind);
+    expect(cut.headline).toBe("No machine can take it right now.");
+    expect(cut.others.map((line) => line.where)).toEqual(["M0 · work", "M1 · work", "M2 · work", "M3 · work"]);
+    expect(cut.more).toBe("2 more candidates not shown");
+    const trimmed = previewBlock(
+      { kind: "ok", repo: "app", decision: { at: NOW, chosen: null, candidates: [], trimmed: 1 } },
+      [],
+      NOW,
+    );
+    expect(trimmed).toMatchObject({ others: [], more: "1 more candidate not shown" });
   });
 });
 

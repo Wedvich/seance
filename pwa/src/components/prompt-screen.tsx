@@ -12,7 +12,7 @@ import {
   type Machine,
   type TaskUntil,
 } from "@seance/shared";
-import { describeDecision, startNowItem } from "../decision-view.ts";
+import { describeDecision, previewBlock, startNowItem } from "../decision-view.ts";
 import type { AfterSheetView } from "../work-view.ts";
 import {
   AGENT_LABELS,
@@ -35,12 +35,13 @@ import { matchesFilter, splitMatch } from "../sheet-filter.ts";
 import { completeSkill, matchSkills, promptSegments, skillIndex, skillToken } from "../skills.ts";
 import { REPEAT_DRAFT, REPEAT_KIND_LABELS, WEEKDAY_LABELS, type RepeatDraft } from "../repeat-form.ts";
 import { seen, type AttachmentChip, type AttachmentsView, type OptionRow, type ViewModel } from "../view.ts";
-import { DecisionCard } from "./decision.tsx";
+import { DecisionCard, DecisionLineItem } from "./decision.tsx";
 import { AgentLogo } from "./icons.tsx";
-import { Menu, MenuItem, useMenu } from "./menu.tsx";
+import { Menu, MenuDivider, MenuItem, useMenu } from "./menu.tsx";
 import { Seg } from "./seg.tsx";
 import { dotClass, Sheet, SheetItem, SheetSetting, TileButton, useSheetExit } from "./sheet.tsx";
 import { SkillPicker, skillOptionId } from "./skill-picker.tsx";
+import { Time } from "./timed.tsx";
 
 const SKILL_LIST_ID = "skill-list";
 
@@ -1270,7 +1271,8 @@ function AfterSheet(props: {
 
 /**
  * What `auto` would do with the form as it stands, before anything is queued
- * (DESIGN.md, PWA). Shown only while the form is on `auto`.
+ * (DESIGN.md, PWA). Shown only while the form is on `auto`, and only where the
+ * Queue button has no Start now menu to show it in (`PreviewBlock`).
  */
 function PreviewCard(props: {
   preview: PreviewState | null;
@@ -1307,6 +1309,55 @@ function PreviewCard(props: {
 }
 
 /**
+ * The placement preview at the top of the Queue button's menu, above Start now:
+ * no command, so nothing in it is focusable and roving focus passes it by. The
+ * menu names it with `aria-describedby`, so a screen reader hears it on open.
+ */
+function PreviewBlock(props: {
+  id: string;
+  preview: PreviewState;
+  machines: readonly Machine[];
+  now: number;
+}): JSX.Element {
+  const block = previewBlock(props.preview, props.machines, props.now);
+  if (block.kind !== "decided") {
+    return (
+      <div id={props.id} className="menu-preview" aria-busy={block.kind === "asking"}>
+        <span className="label">PLACEMENT PREVIEW</span>
+        <p className={block.kind === "failed" ? "decision-headline decision-failed" : "decision-headline"}>
+          {block.kind === "failed" ? block.message : "Asking the scheduler…"}
+        </p>
+      </div>
+    );
+  }
+  // Same tree for a re-ask as for its answer, so the block neither collapses nor moves the menu.
+  return (
+    <div
+      id={props.id}
+      className={block.pending ? "menu-preview menu-preview-pending" : "menu-preview"}
+      aria-busy={block.pending}
+    >
+      <span className="label">
+        PLACEMENT PREVIEW
+        <span className="decision-age">
+          {" "}
+          · decided <Time moment={block.age} />
+        </span>
+      </span>
+      <p className="decision-headline">{block.headline}</p>
+      {(block.others.length > 0 || block.more !== null) && (
+        <ul className="decision-lines">
+          {block.others.map((line) => (
+            <DecisionLineItem key={line.id} line={line} quota={false} />
+          ))}
+          {block.more !== null && <li className="decision-omitted">{block.more}</li>}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+/**
  * The composer's Queue, split when the leader answers `run-now`: two sibling
  * buttons in one pill, never nested, so Tab reaches both and a press on one
  * never fires the other. Without `run-now` it is the one button, unchanged.
@@ -1314,6 +1365,8 @@ function PreviewCard(props: {
 function QueueButton(props: {
   view: ViewModel;
   preview: PreviewState | null;
+  machines: readonly Machine[];
+  now: number;
   onQueue: () => void;
   onStartNow: () => void;
 }): JSX.Element {
@@ -1335,6 +1388,8 @@ function QueueButton(props: {
       enabled={button.enabled}
       busy={button.busy}
       preview={props.preview}
+      machines={props.machines}
+      now={props.now}
       pastPause={props.view.startNowPastPause}
       onStartNow={props.onStartNow}
     />
@@ -1347,12 +1402,15 @@ function SplitQueueButton(props: {
   enabled: boolean;
   busy: boolean;
   preview: PreviewState | null;
+  machines: readonly Machine[];
+  now: number;
   pastPause: boolean;
   onStartNow: () => void;
 }): JSX.Element {
-  const { face, enabled, busy } = props;
+  const { face, enabled, busy, preview } = props;
   const menu = useMenu<HTMLDivElement>();
-  const item = startNowItem(props.preview, props.pastPause);
+  const previewId = `${menu.id}-preview`;
+  const item = startNowItem(preview, props.pastPause);
   return (
     <>
       <div ref={menu.anchor} className={busy ? "split split-busy" : "split"}>
@@ -1383,7 +1441,13 @@ function SplitQueueButton(props: {
           </svg>
         </button>
       </div>
-      <Menu menu={menu} label="More ways to start">
+      <Menu menu={menu} label="More ways to start" describedBy={preview === null ? undefined : previewId}>
+        {preview !== null && (
+          <>
+            <PreviewBlock id={previewId} preview={preview} machines={props.machines} now={props.now} />
+            <MenuDivider />
+          </>
+        )}
         <MenuItem
           label="Start now"
           icon={<StartNowIcon />}
@@ -1743,6 +1807,8 @@ export function PromptScreen(props: {
             <QueueButton
               view={view}
               preview={view.previewShown ? preview : null}
+              machines={machines}
+              now={now}
               onQueue={actions.spawn}
               onStartNow={actions.startNow}
             />
@@ -1799,7 +1865,7 @@ export function PromptScreen(props: {
 
         {view.ignoredNote !== null && <p className="ignored-note">{view.ignoredNote}</p>}
 
-        {view.previewShown && <PreviewCard preview={preview} machines={machines} now={now} />}
+        {view.previewCard && <PreviewCard preview={preview} machines={machines} now={now} />}
       </div>
 
       {renderedSheet !== null && (
