@@ -283,7 +283,7 @@ export function Sheet(props: {
  * eye-off it replaced said "hidden here, for now". A ✕ is still avoided: it would
  * read as the sheet's own close button one row above it.
  */
-function TrashIcon(): JSX.Element {
+export function TrashIcon(): JSX.Element {
   return (
     <svg
       viewBox="0 0 24 24"
@@ -332,16 +332,24 @@ export function useSheetExit<K>(sheet: K | null): [K | null, boolean, () => void
   return [rendered, closing, () => setRendered(null)];
 }
 
-/** A tile of the prompt form's grid, which opens a sheet; the Work screen's Older filters reuse it. */
-export function TileButton(props: { tile: Tile; offline?: boolean; onClick: () => void }): JSX.Element {
+/**
+ * A tile of the prompt form's grid, which opens a sheet; the Work screen's Older filters reuse it. A pair tile's
+ * `sub` is a second line under the value.
+ */
+export function TileButton(props: {
+  tile: Tile & { readonly sub?: string };
+  offline?: boolean;
+  onClick: () => void;
+}): JSX.Element {
   const { tile, offline = false, onClick } = props;
   const valueClass = tile.mono ? "tile-value tile-value-mono" : "tile-value";
+  const said = [tile.value, tile.tag, tile.sub].filter((part) => part !== null && part !== undefined).join(", ");
   return (
     <button
       type="button"
       className={offline ? "tile card tile-offline" : "tile card"}
       onClick={onClick}
-      aria-label={tile.tag === null ? `${tile.label}: ${tile.value}` : `${tile.label}: ${tile.value}, ${tile.tag}`}
+      aria-label={`${tile.label}: ${said}`}
     >
       <span className="label">{tile.label}</span>
       <span className={valueClass}>
@@ -349,6 +357,7 @@ export function TileButton(props: { tile: Tile; offline?: boolean; onClick: () =
         <span>{tile.value}</span>
         {tile.tag !== null && <span className="tile-tag">{tile.tag}</span>}
       </span>
+      {tile.sub !== undefined && <span className="tile-sub">{tile.sub}</span>}
     </button>
   );
 }

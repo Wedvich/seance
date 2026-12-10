@@ -2789,7 +2789,7 @@ describe("store", () => {
       // Backing out into another sheet mid-scan: the failure lands with no Repo
       // sheet to show it, so it has to still be there on the next open.
       store.onPopState();
-      store.openSheet("model");
+      store.openSheet("modelEffort");
       await waitForApp((state) => state.rescan.kind === "failed", "rescan failure surfaced");
       store.onPopState();
       store.openSheet("repo");

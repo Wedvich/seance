@@ -133,12 +133,11 @@ export const AUTONOMY_HINTS: Record<AutonomyLevel, string> = {
   auto: "Also makes reversible choices itself, and notes each one",
 };
 
+/** `machineAccount` and `modelEffort` are one sheet per pair: the owner picks each pair together. */
 export type SheetKind =
-  | "machine"
-  | "account"
+  | "machineAccount"
   | "repo"
-  | "model"
-  | "effort"
+  | "modelEffort"
   | "autonomy"
   | "after"
   | "requires"

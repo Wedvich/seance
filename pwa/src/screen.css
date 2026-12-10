@@ -1071,14 +1071,7 @@
   grid-column: 1 / -1;
 }
 
-/* The form's five: Machine | Account, Repository across (its names run long), Model | Effort. */
-.prompt-grid > :nth-child(3) {
-  grid-column: 1 / -1;
-}
-
-.prompt-grid > :last-child:nth-child(odd) {
-  grid-column: auto;
-}
+/* The form's three: Machine · Account | Model · Effort, then Repository across (its names run long), as the odd last. */
 
 .tile {
   display: flex;
@@ -1130,6 +1123,17 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* A pair tile's other half, under its value; the tile's aria-label carries it whole. */
+.tile-sub {
+  margin-top: -4px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.8125rem;
+  color: var(--fg2);
 }
 
 .ignored-note {
@@ -1805,23 +1809,182 @@
   flex: none;
 }
 
-/* A heading over a run of items, such as the model sheet's agents; worn with .label, the tiles' voice. */
-.sheet-group {
+/* A list's heading in a paired sheet: worn with .label, the tiles' voice, over a hairline that sets it apart from the
+   rows, with clear space above so it never reads as one of them. */
+.pick-heading,
+.model-heading {
   display: flex;
   align-items: center;
   gap: 6px;
-  margin: 10px 0 2px;
-  padding: 0 13px;
+  margin: 0 0 4px;
+  padding: 0 4px 6px;
+  border-bottom: 1px solid var(--line);
 }
 
-/* The agent's logo before the group's name, faded as on the account card (`.fleet-agent-logo`). */
-.sheet-group-logo {
-  flex: none;
-  opacity: 0.6;
+.model-heading {
+  margin-top: 18px;
 }
 
-.sheet-group:first-child {
+.model-group:first-child .model-heading {
   margin-top: 0;
+}
+
+/* The agent's mark at the heading's own colour and about its cap height; decorative beside the name. */
+.model-heading-logo {
+  flex: none;
+}
+
+/* Machine · Account: two lists side by side, each half a phone's width. */
+.pick-lists {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 10px;
+  align-items: start;
+}
+
+.pick-list {
+  min-width: 0;
+}
+
+.pick-row {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.pick {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+  padding: 10px 8px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  text-align: left;
+  transition: transform 0.12s ease;
+}
+
+.pick-selected {
+  background: var(--sur2);
+  box-shadow: inset 0 0 0 1px var(--acc);
+}
+
+.pick:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.pick:enabled:active {
+  background: color-mix(in oklab, var(--sur2) 88%, var(--fg));
+  transform: scale(0.98);
+}
+
+@media (hover: hover) {
+  .pick:enabled:hover:where(:not(.pick-selected)) {
+    background: color-mix(in oklab, var(--sur) 50%, var(--sur2));
+  }
+}
+
+.pick-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.pick-label,
+.pick-sub {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pick-label {
+  font-size: 0.9375rem;
+  font-weight: 500;
+}
+
+.pick-sub {
+  margin-top: 1px;
+  font-size: 0.75rem;
+  color: var(--fg2);
+}
+
+/* Narrower than the full-width rows' bin: half a phone's width leaves the name little room. */
+.pick-forget {
+  width: 32px;
+  height: 40px;
+}
+
+.pick-empty {
+  padding: 0 4px;
+}
+
+.sheet-done {
+  padding: 13px;
+  font-size: 1rem;
+}
+
+/* Model · Effort: the model's name, then a cell per effort; columns set inline, the same in every row of a group. */
+.model-row {
+  display: grid;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 0;
+}
+
+.model-name,
+.effort-cell {
+  min-width: 0;
+  min-height: 40px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  transition: transform 0.12s ease;
+}
+
+.model-name {
+  padding: 0 4px;
+  overflow: hidden;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.96875rem;
+  font-weight: 500;
+}
+
+.model-name-selected {
+  font-weight: 650;
+}
+
+.effort-cell {
+  padding: 0 2px;
+  background: var(--sur2);
+  font-size: 0.8125rem;
+  color: var(--fg2);
+}
+
+.effort-cell-selected {
+  background: var(--acc);
+  color: var(--acc-fg);
+  font-weight: 600;
+}
+
+.model-name:active,
+.effort-cell:active {
+  transform: scale(0.97);
+}
+
+@media (hover: hover) {
+  .model-name:hover {
+    background: color-mix(in oklab, var(--sur) 50%, var(--sur2));
+  }
+
+  .effort-cell:hover:where(:not(.effort-cell-selected)) {
+    background: color-mix(in oklab, var(--sur2) 94%, var(--fg));
+  }
 }
 
 .sheet-note {

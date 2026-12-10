@@ -1,5 +1,5 @@
-import { Fragment, type JSX, type RefObject, type TargetedKeyboardEvent } from "preact";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
+import { type JSX, type RefObject, type TargetedKeyboardEvent } from "preact";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import {
   AUTONOMY_LEVELS,
   DEFAULT_AUTONOMY,
@@ -15,15 +15,9 @@ import {
 import { describeDecision, previewBlock, startNowItem } from "../decision-view.ts";
 import type { AfterSheetView } from "../work-view.ts";
 import {
-  AGENT_LABELS,
   AUTONOMY_HINTS,
   AUTONOMY_LABELS,
-  OFFERED_EFFORTS_BY_AGENT,
-  EFFORT_LABELS,
-  MODEL_GROUPS,
-  modelLabel,
   type Effort,
-  type FormAgent,
   type ModelPick,
   type NotBeforeChoice,
   type OptionSheet,
@@ -34,24 +28,30 @@ import {
 import { matchesFilter, splitMatch } from "../sheet-filter.ts";
 import { completeSkill, matchSkills, promptSegments, skillIndex, skillToken } from "../skills.ts";
 import { REPEAT_DRAFT, REPEAT_KIND_LABELS, WEEKDAY_LABELS, type RepeatDraft } from "../repeat-form.ts";
-import { repoRows, seen, type AttachmentChip, type AttachmentsView, type OptionRow, type ViewModel } from "../view.ts";
+import {
+  repoRows,
+  seen,
+  type AttachmentChip,
+  type AttachmentsView,
+  type OptionRow,
+  type PickRow,
+  type ViewModel,
+} from "../view.ts";
 import { DecisionCard, DecisionLineItem } from "./decision.tsx";
 import { RepoRow, StarIcon } from "./repo-row.tsx";
 import { AgentLogo } from "./icons.tsx";
 import { Menu, MenuDivider, MenuItem, useMenu } from "./menu.tsx";
 import { Seg } from "./seg.tsx";
-import { dotClass, Sheet, SheetItem, SheetSetting, TileButton, useSheetExit } from "./sheet.tsx";
+import { dotClass, Sheet, SheetItem, SheetSetting, TileButton, TrashIcon, useSheetExit } from "./sheet.tsx";
 import { SkillPicker, skillOptionId } from "./skill-picker.tsx";
 import { Time } from "./timed.tsx";
 
 const SKILL_LIST_ID = "skill-list";
 
 const SHEET_TITLES: Record<SheetKind, string> = {
-  machine: "Where should it run?",
-  account: "Which account?",
+  machineAccount: "Where should it run?",
   repo: "Which repo?",
-  model: "Which model?",
-  effort: "How much effort?",
+  modelEffort: "Which model, how much effort?",
   autonomy: "How much should it decide?",
   after: "Wait for which tasks?",
   requires: "Which traits must it have?",
@@ -94,8 +94,8 @@ export interface PromptActions {
   readonly selectRepo: (repo: string) => void;
   readonly toggleStar: (origin: string) => void;
   readonly rescan: () => void;
-  readonly setModel: (pick: ModelPick) => void;
-  readonly setEffort: (effort: Effort) => void;
+  /** With `effort`, picks both; without, the store keeps the effort where the model's agent offers it. */
+  readonly setModel: (pick: ModelPick, effort?: Effort) => void;
   readonly setAutonomy: (autonomy: AutonomyLevel) => void;
   readonly addAfter: (taskId: string, after: DepAfter) => void;
   readonly removeAfter: (taskId: string) => void;
@@ -598,9 +598,6 @@ function ActiveSheet(props: {
   actions: PromptActions;
   view: ViewModel;
   kind: SheetKind;
-  agent: FormAgent;
-  model: string;
-  effort: Effort;
   autonomy: AutonomyLevel;
   notBefore: NotBeforeChoice | null;
   /** Derived while the After sheet is open, so the list is not rebuilt on every keystroke. */
@@ -615,9 +612,6 @@ function ActiveSheet(props: {
     actions,
     view,
     kind,
-    agent: selectedAgent,
-    model: selectedModel,
-    effort: selectedEffort,
     autonomy: selectedAutonomy,
     notBefore,
     afterSheet,
@@ -659,89 +653,16 @@ function ActiveSheet(props: {
     );
   }
 
-  if (kind === "machine") {
-    const auto = view.autoAvailability;
-    return (
-      <Sheet title={SHEET_TITLES.machine} closing={closing} onExited={onExited} onClose={close}>
-        <SheetItem
-          label="Auto"
-          sub={auto.reason ?? auto.note ?? "the scheduler picks the machine"}
-          dot={view.autoDot}
-          selected={view.machine === null}
-          disabled={!auto.available}
-          onClick={() => actions.pickMachine(null)}
-        />
-        {view.machineChoices.map(({ machine, sub, disabled, selected, dot }) => (
-          <SheetItem
-            key={machine.deviceId}
-            label={machine.name}
-            sub={sub}
-            dot={dot}
-            selected={selected}
-            disabled={disabled}
-            // Only offered while offline: the relay refuses to forget a machine
-            // it holds a socket for, so on a connected row it would do nothing.
-            onRemove={machine.connected ? null : () => actions.removeMachine(machine.deviceId)}
-            removeLabel={`Forget ${machine.name}`}
-            onClick={() => actions.pickMachine(machine.deviceId)}
-          />
-        ))}
-      </Sheet>
-    );
-  }
-
-  if (kind === "account") {
-    return (
-      <Sheet title={SHEET_TITLES.account} closing={closing} onExited={onExited} onClose={close}>
-        <SheetItem
-          label="Auto"
-          sub="the scheduler picks the account"
-          dot={view.autoDot}
-          selected={view.account === null}
-          disabled={!view.autoAvailability.available}
-          onClick={() => actions.pickAccount(null)}
-        />
-        {view.accountChoices.map((choice) => (
-          <SheetItem
-            key={choice.accountId}
-            label={choice.label}
-            sub={choice.sub}
-            dot={choice.dot}
-            selected={choice.selected}
-            disabled={choice.disabled}
-            onClick={() => actions.pickAccount(choice.accountId)}
-          />
-        ))}
-        {view.accountChoices.length === 0 && <p className="sheet-note">No machine reports a signed-in account.</p>}
-      </Sheet>
-    );
+  if (kind === "machineAccount") {
+    return <MachineAccountSheet actions={actions} view={view} closing={closing} onExited={onExited} />;
   }
 
   if (kind === "repo") {
     return <RepoSheet actions={actions} view={view} worktree={worktree} closing={closing} onExited={onExited} />;
   }
 
-  if (kind === "model") {
-    return (
-      <Sheet title={SHEET_TITLES.model} closing={closing} onExited={onExited} onClose={close}>
-        {MODEL_GROUPS.map(({ agent, picks }) => (
-          <Fragment key={agent}>
-            <p className="label sheet-group">
-              <AgentLogo kind={agent} name={AGENT_LABELS[agent]} size={12} className="sheet-group-logo" />
-              {AGENT_LABELS[agent]}
-            </p>
-            {picks.map((pick) => (
-              <SheetItem
-                key={pick.model}
-                label={modelLabel(pick)}
-                selected={pick.agent === selectedAgent && pick.model === selectedModel}
-                onClick={() => actions.setModel(pick)}
-              />
-            ))}
-          </Fragment>
-        ))}
-      </Sheet>
-    );
+  if (kind === "modelEffort") {
+    return <ModelEffortSheet actions={actions} view={view} closing={closing} onExited={onExited} />;
   }
 
   if (kind === "autonomy") {
@@ -797,23 +718,168 @@ function ActiveSheet(props: {
     return <RepeatSheet actions={actions} view={view} closing={closing} onExited={onExited} />;
   }
 
-  if (kind === "after") {
-    return (
-      <Sheet title={SHEET_TITLES.after} closing={closing} onExited={onExited} onClose={close}>
-        {null}
-      </Sheet>
-    );
-  }
-
   return (
-    <Sheet title={SHEET_TITLES.effort} closing={closing} onExited={onExited} onClose={close}>
-      {OFFERED_EFFORTS_BY_AGENT[selectedAgent].map((effort) => (
-        <SheetItem
-          key={effort}
-          label={EFFORT_LABELS[effort]}
-          selected={effort === selectedEffort}
-          onClick={() => actions.setEffort(effort)}
+    <Sheet title={SHEET_TITLES.after} closing={closing} onExited={onExited} onClose={close}>
+      {null}
+    </Sheet>
+  );
+}
+
+/**
+ * One list of the Machine · Account sheet: a single-choice group (the APG radio group: arrow keys move and pick, one
+ * tab stop) under its own heading. A pick keeps the sheet open, so moving through the list is cheap to undo.
+ */
+function PickList(props: {
+  heading: string;
+  rows: readonly PickRow[];
+  onPick: (id: string | null) => void;
+  onForget?: (id: string) => void;
+  empty?: string | null;
+}): JSX.Element {
+  const { heading, rows, onPick, onForget, empty = null } = props;
+  const headingId = useId();
+  const group = useRef<HTMLDivElement>(null);
+  const tabStop = rows.find((row) => row.selected && !row.disabled) ?? rows.find((row) => !row.disabled);
+  const onKeyDown = (event: TargetedKeyboardEvent<HTMLDivElement>): void => {
+    const step =
+      event.key === "ArrowDown" || event.key === "ArrowRight"
+        ? 1
+        : event.key === "ArrowUp" || event.key === "ArrowLeft"
+          ? -1
+          : 0;
+    if (step === 0 || group.current === null) return;
+    const radios = [...group.current.querySelectorAll<HTMLButtonElement>('[role="radio"]:not([disabled])')];
+    const at = radios.findIndex((radio) => radio === document.activeElement);
+    // A Forget button keeps its arrows: it is no radio.
+    if (at === -1) return;
+    event.preventDefault();
+    const next = radios[(at + step + radios.length) % radios.length];
+    next?.focus();
+    next?.click();
+  };
+  return (
+    <div className="pick-list">
+      <h3 className="label pick-heading" id={headingId}>
+        {heading}
+      </h3>
+      <div role="radiogroup" aria-labelledby={headingId} ref={group} onKeyDown={onKeyDown}>
+        {rows.map((row) => (
+          <div className="pick-row" key={row.id ?? ""}>
+            <button
+              type="button"
+              role="radio"
+              aria-checked={row.selected}
+              tabIndex={row === tabStop ? 0 : -1}
+              disabled={row.disabled}
+              className={row.selected ? "pick pick-selected" : "pick"}
+              title={`${row.label} · ${row.sub}`}
+              onClick={() => onPick(row.id)}
+            >
+              <span className={dotClass(row.dot)} />
+              <span className="pick-text">
+                <span className="pick-label">{row.label}</span>
+                <span className="pick-sub">{row.sub}</span>
+              </span>
+            </button>
+            {row.forgettable && row.id !== null && onForget !== undefined && (
+              <button
+                type="button"
+                className="sheet-item-remove pick-forget"
+                aria-label={`Forget ${row.label}`}
+                onClick={() => {
+                  if (row.id !== null) onForget(row.id);
+                }}
+              >
+                <TrashIcon />
+              </button>
+            )}
+          </div>
+        ))}
+      </div>
+      {empty !== null && <p className="sheet-note pick-empty">{empty}</p>}
+    </div>
+  );
+}
+
+function MachineAccountSheet(props: {
+  actions: PromptActions;
+  view: ViewModel;
+  closing: boolean;
+  onExited: () => void;
+}): JSX.Element {
+  const { actions, view, closing, onExited } = props;
+  const { machines, accounts } = view.machineAccountSheet;
+  return (
+    <Sheet
+      title={SHEET_TITLES.machineAccount}
+      closing={closing}
+      onExited={onExited}
+      onClose={actions.dismissLayer}
+      footer={
+        <button type="button" className="primary sheet-done" onClick={actions.dismissLayer}>
+          Done
+        </button>
+      }
+    >
+      <div className="pick-lists">
+        <PickList heading="Machine" rows={machines} onPick={actions.pickMachine} onForget={actions.removeMachine} />
+        <PickList
+          heading="Account"
+          rows={accounts}
+          onPick={actions.pickAccount}
+          empty={accounts.length > 1 ? null : "No machine reports a signed-in account"}
         />
+      </div>
+    </Sheet>
+  );
+}
+
+/** Each model's row: its name keeps the effort (where offered), a cell picks that effort with it; either closes. */
+function ModelEffortSheet(props: {
+  actions: PromptActions;
+  view: ViewModel;
+  closing: boolean;
+  onExited: () => void;
+}): JSX.Element {
+  const { actions, view, closing, onExited } = props;
+  const groupId = useId();
+  return (
+    <Sheet title={SHEET_TITLES.modelEffort} closing={closing} onExited={onExited} onClose={actions.dismissLayer}>
+      {view.modelEffortSheet.map((group) => (
+        <section key={group.agent} className="model-group" aria-labelledby={`${groupId}-${group.agent}`}>
+          <h3 className="label model-heading" id={`${groupId}-${group.agent}`}>
+            <AgentLogo kind={group.agent} size={9} className="model-heading-logo" />
+            {group.label}
+          </h3>
+          {group.rows.map((row) => (
+            <div
+              key={row.pick.model}
+              className="model-row"
+              // One column per offered effort, the same in every row of the group, so the cells line up.
+              style={{ gridTemplateColumns: `minmax(0, 1fr) repeat(${row.efforts.length}, 3.75rem)` }}
+            >
+              <button
+                type="button"
+                className={row.selected ? "model-name model-name-selected" : "model-name"}
+                onClick={() => actions.setModel(row.pick)}
+              >
+                {row.label}
+              </button>
+              {row.efforts.map((cell) => (
+                <button
+                  key={cell.effort}
+                  type="button"
+                  className={cell.selected ? "effort-cell effort-cell-selected" : "effort-cell"}
+                  aria-label={`${row.label}, ${cell.label}`}
+                  aria-current={cell.selected ? "true" : undefined}
+                  onClick={() => actions.setModel(row.pick, cell.effort)}
+                >
+                  {cell.label}
+                </button>
+              ))}
+            </div>
+          ))}
+        </section>
       ))}
     </Sheet>
   );
@@ -1898,11 +1964,13 @@ export function PromptScreen(props: {
         )}
 
         <div className="grid prompt-grid">
-          <TileButton tile={view.machineTile} offline={offline} onClick={() => actions.openSheet("machine")} />
-          <TileButton tile={view.accountTile} onClick={() => actions.openSheet("account")} />
+          <TileButton
+            tile={view.machineAccountTile}
+            offline={offline}
+            onClick={() => actions.openSheet("machineAccount")}
+          />
+          <TileButton tile={view.modelEffortTile} onClick={() => actions.openSheet("modelEffort")} />
           <TileButton tile={view.repoTile} onClick={() => actions.openSheet("repo")} />
-          <TileButton tile={view.modelTile} onClick={() => actions.openSheet("model")} />
-          <TileButton tile={view.effortTile} onClick={() => actions.openSheet("effort")} />
         </div>
 
         {view.ignoredNote !== null && <p className="ignored-note">{view.ignoredNote}</p>}
@@ -1918,9 +1986,6 @@ export function PromptScreen(props: {
             actions={actions}
             view={view}
             kind={renderedSheet}
-            agent={form.agent}
-            model={form.model}
-            effort={form.effort}
             autonomy={autonomy}
             notBefore={notBefore}
             afterSheet={lastAfterSheet.current}
