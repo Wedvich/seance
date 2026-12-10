@@ -102,6 +102,28 @@ describe("authorize", () => {
     }
   });
 
+  test("stars: apps create and overwrite; no daemon writes, the leader included; nobody deletes", () => {
+    const stars = rule("stars:repos");
+    for (const leader of [false, true]) {
+      for (const act of ACTS) expect(authorize(stars, act, "daemon", leader)).toBe("forbidden");
+      expect(authorize(stars, "delete", "app", leader)).toBe("forbidden");
+    }
+    expect(authorize(stars, "create", "app", false)).toBeNull();
+    expect(authorize(stars, "overwrite", "app", false)).toBeNull();
+  });
+
+  test("every existing prefix keeps its daemon overwrite, so a change there is deliberate", () => {
+    for (const r of [
+      STORE_PREFIXES.task,
+      STORE_PREFIXES.queue,
+      STORE_PREFIXES.settings,
+      STORE_PREFIXES.account,
+      STORE_PREFIXES.quota,
+    ])
+      expect(r.daemonWrite).toBe(true);
+    expect(STORE_PREFIXES.stars.daemonWrite).toBe(false);
+  });
+
   test("quota: any registered daemon creates and overwrites, no app writes, nobody deletes", () => {
     const quota = rule("quota:fleet");
     for (const leader of [false, true]) {
@@ -151,7 +173,7 @@ describe("prefix rules", () => {
       expect(STORE_KEY_PATTERN.test(r.key)).toBe(true);
       expect(STORE_KEY_PATTERN.test(`${r.prefix}junk`)).toBe(false);
     }
-    expect(rules.flatMap((r) => ("key" in r ? [r.key] : []))).toEqual(["queue:pause", "quota:fleet"]);
+    expect(rules.flatMap((r) => ("key" in r ? [r.key] : []))).toEqual(["queue:pause", "quota:fleet", "stars:repos"]);
   });
 });
 
@@ -170,6 +192,8 @@ describe("ruleFor", () => {
     expect(ruleFor("queue:pause")).toBe(STORE_PREFIXES.queue);
     expect(ruleFor("account:x")).toBe(STORE_PREFIXES.account);
     expect(ruleFor("quota:fleet")).toBe(STORE_PREFIXES.quota);
+    expect(ruleFor("stars:repos")).toBe(STORE_PREFIXES.stars);
+    expect(ruleFor("stars:x")).toBeNull();
     expect(ruleFor("settings:vapid")).toBe(STORE_PREFIXES.settings);
     expect(ruleFor("push:x")).toBeNull();
     expect(ruleFor("device:x")).toBeNull();

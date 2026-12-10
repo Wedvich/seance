@@ -1,12 +1,12 @@
 ---
 paths:
-  - "shared/src/{task-record,account-record,fleet-quota,traits,tags,crypto}*.ts"
+  - "shared/src/{task-record,account-record,starred-repos,fleet-quota,traits,tags,crypto}*.ts"
   - "scheduler/src/{task,deps,traits,chain-tags,prune,expiry}.ts"
   - "daemon/src/{fleet-quota*,traits*,trait-probes,config,account-cache*,queue-store,store-frames}.ts"
-  - "pwa/src/{account-store,task-tags,scheduler-store,store}.ts"
+  - "pwa/src/{account-store,starred-repos-store,task-tags,scheduler-store,store}.ts"
 ---
 
-# Task, account and quota records
+# Task, account, starred-repos and quota records
 
 Requirements, not observations: DESIGN.md's Threat model and docs/scheduler.md are the record. CLAUDE.md's
 recurring rule "Offer only what the peer advertises" is why every new field carries a dep sentinel. The
@@ -19,6 +19,11 @@ relay's side of the store is relay-store.md; who may write which field is schedu
   `"app"` under op `account`, its sealed version the relay's, its `accountId` HMAC'd under the
   PSK-derived account key to its own key — and an alias is display-only, never used to route, bind or
   place.
+- The starred-repos record is read only through `openStarredReposRecord` (`shared/src/starred-repos.ts`) —
+  sealed to `"app"` under op `starred-repos`, its sealed version the relay's, its key `stars:repos` — written
+  only by the PWA (`pwa/src/starred-repos-store.ts`, never a daemon, MCP, an adapter or a session:
+  `scripts/starred-repos-layering.test.ts`), display-only, and an origin in it never reaches a log, an audit
+  line or a push.
 - No reader deletes a record it cannot read on its own — after a PSK rotation every record reads that way
   — with one bounded exception: the fleet quota writer (`daemon/src/fleet-quota.ts`) overwrites a
   `quota:fleet` record it cannot read, at its version, only once that record has stood unchanged at one

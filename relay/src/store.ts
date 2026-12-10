@@ -85,7 +85,8 @@ export function actOf(frame: Pick<StorePutFrame | StoreDeleteFrame, "t" | "expec
  * those keep no tombstone, so a term holder could otherwise erase a person's
  * pause or alias and re-create it from its own version-1 blob. A prefix that is
  * not term-fenced gives any registered daemon socket the creates and overwrites
- * its rule allows the daemon leg; a fenced one, only the term holder.
+ * its rule allows the daemon leg (`daemonCreate`, `daemonWrite`); a fenced one,
+ * only the term holder.
  */
 export function authorize(rule: StoreRule, act: StoreAct, leg: Role, leader: boolean): StoreErrorCode | null {
   if (act === "delete") {
@@ -94,7 +95,8 @@ export function authorize(rule: StoreRule, act: StoreAct, leg: Role, leader: boo
   }
   if (leg === "daemon") {
     if (rule.termFenced && !leader) return "not_leader";
-    return act === "create" && !rule.daemonCreate ? "forbidden" : null;
+    if (act === "create") return rule.daemonCreate ? null : "forbidden";
+    return rule.daemonWrite ? null : "forbidden";
   }
   if (act === "create") return rule.appCreate ? null : "forbidden";
   return rule.appWrite ? null : "forbidden";

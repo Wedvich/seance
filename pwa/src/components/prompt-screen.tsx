@@ -34,8 +34,9 @@ import {
 import { matchesFilter, splitMatch } from "../sheet-filter.ts";
 import { completeSkill, matchSkills, promptSegments, skillIndex, skillToken } from "../skills.ts";
 import { REPEAT_DRAFT, REPEAT_KIND_LABELS, WEEKDAY_LABELS, type RepeatDraft } from "../repeat-form.ts";
-import { seen, type AttachmentChip, type AttachmentsView, type OptionRow, type ViewModel } from "../view.ts";
+import { repoRows, seen, type AttachmentChip, type AttachmentsView, type OptionRow, type ViewModel } from "../view.ts";
 import { DecisionCard, DecisionLineItem } from "./decision.tsx";
+import { RepoRow, StarIcon } from "./repo-row.tsx";
 import { AgentLogo } from "./icons.tsx";
 import { Menu, MenuDivider, MenuItem, useMenu } from "./menu.tsx";
 import { Seg } from "./seg.tsx";
@@ -91,6 +92,7 @@ export interface PromptActions {
   readonly pickAccount: (accountId: string | null) => void;
   readonly removeMachine: (deviceId: string) => void;
   readonly selectRepo: (repo: string) => void;
+  readonly toggleStar: (origin: string) => void;
   readonly rescan: () => void;
   readonly setModel: (pick: ModelPick) => void;
   readonly setEffort: (effort: Effort) => void;
@@ -1138,7 +1140,19 @@ function RepoSheet(props: {
 }): JSX.Element {
   const { actions, view, worktree, closing, onExited } = props;
   const [query, setQuery] = useState("");
-  const rows = view.repos.filter((repo) => matchesFilter(query, [repo.label, repo.origin]));
+  // The sheet remounts on every open, so this is the starred set at open: rows never move under a finger.
+  const [first] = useState(() => view.stars.repos);
+  const rows = repoRows(view.repos, first, view.stars.repos, view.repo?.origin ?? null).filter((row) =>
+    matchesFilter(query, [row.label, row.origin]),
+  );
+  const menu = useMenu<HTMLElement>();
+  const [menuFor, setMenuFor] = useState<string | null>(null);
+  const openStarMenu = (origin: string, anchor: HTMLElement): void => {
+    setMenuFor(origin);
+    menu.anchor.current = anchor;
+    const panel = document.querySelector<HTMLElement>(`#${CSS.escape(menu.id)}`);
+    if (panel !== null && !panel.matches(":popover-open")) panel.showPopover();
+  };
   const { repoRescan } = view;
   const rescan = (
     <button
@@ -1157,23 +1171,42 @@ function RepoSheet(props: {
       title={SHEET_TITLES.repo}
       closing={closing}
       onExited={onExited}
-      onClose={actions.dismissLayer}
+      onClose={() => {
+        // Escape with the star menu open closes the menu alone.
+        if (!menu.open) actions.dismissLayer();
+      }}
       search={{ label: "Filter repos", query, onQuery: setQuery, action: rescan }}
       footer={
         <SheetSetting title="Fresh worktree" hint={view.worktreeHint} on={worktree} onToggle={actions.toggleWorktree} />
       }
     >
-      {rows.map((repo) => (
-        <SheetItem
-          key={repo.origin}
-          label={repo.label}
-          match={splitMatch(repo.label, query)}
-          mono
-          sub={repo.origin === repo.label ? null : repo.origin}
-          selected={repo.origin === view.repo?.origin}
-          onClick={() => actions.selectRepo(repo.origin)}
+      {rows.map((row) => (
+        <RepoRow
+          key={row.origin}
+          row={row}
+          match={splitMatch(row.label, query)}
+          offered={view.stars.offered}
+          onPick={() => actions.selectRepo(row.origin)}
+          onToggle={() => actions.toggleStar(row.origin)}
+          onMenu={(anchor) => openStarMenu(row.origin, anchor)}
         />
       ))}
+      {/* Always mounted: unmounting it while open hides it with no toggle event, leaving `menu.open` stuck true. */}
+      <Menu menu={menu} label="Repository actions">
+        {view.stars.offered && menuFor !== null && (
+          <MenuItem
+            label={view.stars.repos.includes(menuFor) ? "Unstar" : "Star"}
+            icon={<StarIcon filled={view.stars.repos.includes(menuFor)} size={18} />}
+            onClick={() => actions.toggleStar(menuFor)}
+          />
+        )}
+      </Menu>
+      {view.stars.note !== null && <p className="sheet-note">{view.stars.note}</p>}
+      {view.stars.notice !== null && (
+        <p className="sheet-note" role="status">
+          {view.stars.notice}
+        </p>
+      )}
       {repoRescan.failure !== null && (
         <p className="sheet-note" role="status">
           {repoRescan.failure}

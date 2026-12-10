@@ -88,6 +88,7 @@ import {
   type DeviceCustodian,
   type ModelPick,
   OFFERED_EFFORTS_BY_AGENT,
+  NO_STARS,
   type PersistedForm,
   type OlderPick,
   type OlderSheet,
@@ -95,6 +96,7 @@ import {
   type Verdict,
 } from "./state.ts";
 import { AccountStore } from "./account-store.ts";
+import { StarredReposStore } from "./starred-repos-store.ts";
 import { ARCHIVE_NO_ANSWER, ARCHIVE_UNDELIVERED, ARCHIVE_UNREADABLE, ArchiveStore } from "./archivist-store.ts";
 import { OlderStore } from "./older-store.ts";
 import {
@@ -420,6 +422,7 @@ export class Store {
   #triedOnSocket = new Set<string>();
   readonly #queue: SchedulerStore;
   readonly #accounts: AccountStore;
+  readonly #stars: StarredReposStore;
   readonly #archive: ArchiveStore;
   readonly #older: OlderStore;
   readonly #uploads: UploadQueue;
@@ -444,6 +447,11 @@ export class Store {
       (next) => this.#patch(next),
     );
     this.#accounts = new AccountStore(
+      client,
+      () => this.#state,
+      (next) => this.#patch(next),
+    );
+    this.#stars = new StarredReposStore(
       client,
       () => this.#state,
       (next) => this.#patch(next),
@@ -496,6 +504,7 @@ export class Store {
       limiting: false,
       discarding: false,
       accounts: { aliases: {}, nameable: client.accountsNamed, saving: null, renaming: null, notice: null },
+      stars: NO_STARS,
       archiveStatus: null,
       older: CLOSED_OLDER,
       attachments: restored.files,
@@ -539,6 +548,7 @@ export class Store {
         this.#queue.onShown(relay);
         if (this.#workShown()) this.#readQueueSessions();
         this.#accounts.onShown();
+        this.#stars.onShown();
         this.#archive.sync();
         this.#older.sync();
       });
@@ -556,15 +566,16 @@ export class Store {
         this.#readOnNudge();
       }, wait);
     });
-    const unsubscribeAccounts = this.#client.onStoreChanged((key, version) =>
-      this.#accounts.onStoreChanged(key, version),
-    );
+    const unsubscribeStoreChanged = this.#client.onStoreChanged((key, version) => {
+      this.#accounts.onStoreChanged(key, version);
+      this.#stars.onStoreChanged(key, version);
+    });
     this.#skipStaleEntries();
     this.#onRelay();
     return () => {
       unsubscribe();
       unsubscribeQueue();
-      unsubscribeAccounts();
+      unsubscribeStoreChanged();
       attached = false;
       document.removeEventListener("visibilitychange", onVisibility);
       this.#disarmUndo();
@@ -572,6 +583,7 @@ export class Store {
       this.#clearSessTimers();
       this.#queue.dispose();
       this.#accounts.dispose();
+      this.#stars.dispose();
       this.#archive.dispose();
       this.#older.dispose();
       this.#uploads.dispose();
@@ -646,6 +658,7 @@ export class Store {
     this.#readMovedSessions(woken);
     this.#queue.onOpen(relay, reopened);
     this.#accounts.onOpen(reopened);
+    this.#stars.onOpen(reopened);
   }
 
   /**
@@ -984,6 +997,11 @@ export class Store {
     void this.refreshPreview();
   }
 
+  /** Stars or unstars a repo by origin for every device; display order only. */
+  toggleStar(origin: string): void {
+    this.#stars.toggle(origin);
+  }
+
   /** The agent comes with the model, never from its name; a change of agent routes differently, so it asks again. */
   setModel(pick: ModelPick): void {
     const { form } = this.#state;
@@ -1022,6 +1040,7 @@ export class Store {
     this.#patch({ sheet });
     // The picker lists what the leader holds now, not what the Work screen last read.
     if (sheet === "after") void this.refreshQueue();
+    if (sheet === "repo") this.#stars.clearNotice();
   }
 
   /** Waits on `taskId` at `after`; an edge already held on it is replaced, never doubled. */

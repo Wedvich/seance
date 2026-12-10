@@ -369,8 +369,14 @@ export interface StorePrefixRule {
    * and its creates meet the create floor as an app's do.
    */
   readonly termFenced: boolean;
-  /** The daemon leg may create here (the term holder on a fenced prefix). Overwrites are always the daemon leg's. */
+  /** The daemon leg may create here (the term holder on a fenced prefix). */
   readonly daemonCreate: boolean;
+  /**
+   * The daemon leg may overwrite here (the term holder on a fenced prefix). Off: no daemon socket
+   * writes the prefix, so the leader's daemon socket is never nudged for it (every app-role leg, daemons'
+   * included, still hears `store-changed`: not a privacy property).
+   */
+  readonly daemonWrite: boolean;
   /** `leader`: only the term holder deletes. `never`: nobody does, the leader included. */
   readonly deletes: "leader" | "never";
   /** A delete leaves a tombstone. On wherever apps can create and anyone can delete. */
@@ -397,7 +403,7 @@ export interface StorePrefixRule {
 export const MAX_TASKS = 128;
 
 /**
- * Records across every prefix: the per-prefix caps sum to 202 of it, and the
+ * Records across every prefix: the per-prefix caps sum to 203 of it, and the
  * rest is room for a prefix not yet named. 10 MiB at most.
  */
 export const MAX_RECORDS = 256;
@@ -418,6 +424,9 @@ export const SCHEDULER_SETTINGS_KEY = "settings:scheduler";
 /** The one key under `quota:`. */
 export const QUOTA_KEY = "quota:fleet";
 
+/** The one key under `stars:`. */
+export const STARRED_REPOS_KEY = "stars:repos";
+
 export const STORE_PREFIXES = {
   /**
    * `task:<id>` → a sealed `TaskRecord`. Any app creates at `expect: 0`, so
@@ -430,6 +439,7 @@ export const STORE_PREFIXES = {
     appWrite: false,
     termFenced: true,
     daemonCreate: false,
+    daemonWrite: true,
     deletes: "leader",
     tombstone: true,
     cap: MAX_TASKS,
@@ -446,6 +456,7 @@ export const STORE_PREFIXES = {
     appWrite: false,
     termFenced: true,
     daemonCreate: true,
+    daemonWrite: true,
     deletes: "never",
     tombstone: false,
     cap: 1,
@@ -462,6 +473,7 @@ export const STORE_PREFIXES = {
     appWrite: false,
     termFenced: true,
     daemonCreate: true,
+    daemonWrite: true,
     deletes: "never",
     tombstone: false,
     cap: 8,
@@ -479,6 +491,7 @@ export const STORE_PREFIXES = {
     appWrite: true,
     termFenced: false,
     daemonCreate: true,
+    daemonWrite: true,
     deletes: "never",
     tombstone: false,
     cap: 64,
@@ -495,6 +508,25 @@ export const STORE_PREFIXES = {
     appWrite: false,
     termFenced: false,
     daemonCreate: true,
+    daemonWrite: true,
+    deletes: "never",
+    tombstone: false,
+    cap: 1,
+  },
+  /**
+   * `stars:repos` (`STARRED_REPOS_KEY`) → the owner's starred repos, one sealed
+   * `StarredReposRecord` for the whole fleet. The PWA's alone: apps create and
+   * overwrite by `expect`, no daemon socket writes it, nobody deletes (a
+   * singleton, cleared by overwrite, as `account:` is). Its one key is its cap.
+   */
+  stars: {
+    prefix: "stars:",
+    key: STARRED_REPOS_KEY,
+    appCreate: true,
+    appWrite: true,
+    termFenced: false,
+    daemonCreate: false,
+    daemonWrite: false,
     deletes: "never",
     tombstone: false,
     cap: 1,
@@ -710,6 +742,8 @@ export interface StoreChangedFrame {
  * each daemon's fleet quota writer, `daemon/src/fleet-quota.ts`, and opened only
  * through `openFleetQuotaRecord`) and `settings` (`SettingsRecord`, sealed to
  * SCHEDULER_ID by the leader's settings adapter, `daemon/src/settings-store.ts`).
+ * `starred-repos` (`StarredReposRecord`, sealed to `"app"` by `sealStarredReposRecord`,
+ * `shared/src/starred-repos.ts`, written only by the PWA).
  */
 export const AT_REST_OPS = {
   machineInfo: "machine-info",
@@ -722,6 +756,7 @@ export const AT_REST_OPS = {
   settings: "settings",
   /** `SchedulerSettingsRecord`, sealed to SCHEDULER_ID by the leader's queue-store adapter (`putLimits`). */
   schedulerSettings: "scheduler-settings",
+  starredRepos: "starred-repos",
 } as const;
 
 export type AtRestOp = (typeof AT_REST_OPS)[keyof typeof AT_REST_OPS];
@@ -4450,6 +4485,18 @@ export interface AccountRecord extends VersionBound {
   readonly accountId: string;
   /** Null once cleared: `account:` refuses deletes (decided #8), so a clear is an overwrite. */
   readonly alias: string | null;
+}
+
+/** Origins a person may star, at most: the picker's top, not a catalogue. */
+export const STARRED_REPOS_MAX = 16;
+
+/**
+ * Payload of `stars:repos` (`op: "starred-repos"`, sealed to `"app"` by `sealStarredReposRecord`, read
+ * through `openStarredReposRecord`). `repos` are origins, the identity the Repository picker selects by,
+ * distinct, at most `STARRED_REPOS_MAX`. Display order only: never routes, places or pins.
+ */
+export interface StarredReposRecord extends VersionBound {
+  readonly repos: readonly string[];
 }
 
 /**

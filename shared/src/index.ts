@@ -14,6 +14,7 @@ export * from "./task-prs.ts";
 export * from "./scheduler-text.ts";
 export * from "./task-record.ts";
 export * from "./account-record.ts";
+export * from "./starred-repos.ts";
 export * from "./skill-token.ts";
 export * from "./continue-task.ts";
 export * from "./pr-blocked.ts";
