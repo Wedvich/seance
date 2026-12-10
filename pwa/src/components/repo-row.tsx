@@ -23,8 +23,9 @@ export function StarIcon(props: { filled: boolean; size: number }): JSX.Element 
 
 /**
  * One row of the Repository sheet. Where the relay offers starred repos it gains a star marker, a star
- * button (hover devices; clipped but focusable elsewhere) and a long-press or right-click menu, opened by
- * `onMenu`; where it does not, it renders exactly what `SheetItem` does.
+ * button laid over the row in the marker's place, before the check (hover devices; clipped but focusable
+ * elsewhere), and a long-press or right-click menu, opened by `onMenu`; where it does not, it renders
+ * exactly what `SheetItem` does.
  */
 export function RepoRow(props: {
   row: RepoRowModel;
@@ -121,9 +122,12 @@ export function RepoRow(props: {
         </span>
         {row.sub !== null && <span className="sheet-item-sub">{row.sub}</span>}
       </span>
-      {offered && row.starred && (
-        <span className="sheet-item-star-mark" aria-hidden="true">
-          <StarIcon filled size={14} />
+      {offered && (
+        <span
+          className={row.starred ? "sheet-item-star-mark" : "sheet-item-star-mark sheet-item-star-mark-empty"}
+          aria-hidden="true"
+        >
+          {row.starred && <StarIcon filled size={14} />}
         </span>
       )}
       {row.selected && (
@@ -138,16 +142,24 @@ export function RepoRow(props: {
   return (
     <div className="sheet-item-row sheet-item-starrable">
       {item}
-      <button
-        type="button"
-        className="sheet-item-star"
-        aria-pressed={row.starred}
-        aria-label={`Star ${row.label}`}
-        title={row.starred ? "Unstar" : "Star"}
-        onClick={onToggle}
-      >
-        <StarIcon filled={row.starred} size={16} />
-      </button>
+      {/* Lays the star button over the mark's slot: a hidden copy of the check takes the check's width. */}
+      <span className="sheet-item-star-slot">
+        <button
+          type="button"
+          className="sheet-item-star"
+          aria-pressed={row.starred}
+          aria-label={`Star ${row.label}`}
+          title={row.starred ? "Unstar" : "Star"}
+          onClick={onToggle}
+        >
+          <StarIcon filled={row.starred} size={14} />
+        </button>
+        {row.selected && (
+          <span className="sheet-check sheet-item-star-ghost" aria-hidden="true">
+            ✓
+          </span>
+        )}
+      </span>
     </div>
   );
 }

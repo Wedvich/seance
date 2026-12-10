@@ -1679,9 +1679,42 @@
   margin-left: 8px;
 }
 
+/* An unstarred row's mark is the star button's slot on hover devices, held so a long label ends
+   before the star rather than under it. Touch has no button to make room for. */
+.sheet-item-star-mark-empty {
+  display: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .sheet-item-star-mark-empty {
+    display: flex;
+    width: 14px;
+    height: 14px;
+  }
+}
+
+/* The star button cannot nest in the row's button, so it sits in an overlay laid out like the row's
+   trailing edge: the row's padding and gap, and on the selected row a hidden copy of the check at its
+   margin. Its box is the mark's 14px, so showing it moves nothing and lands it on the mark. */
+.sheet-item-star-slot {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 11px;
+  padding: 0 13px;
+  pointer-events: none;
+}
+
+.sheet-check.sheet-item-star-ghost {
+  margin-left: 8px;
+  visibility: hidden;
+}
+
 /* On touch the star button is clipped (as .sr-only) and takes no taps, but stays focusable: the
-   menu is the touch way in. On hover devices it is a button like .sheet-item-remove, shown on the
-   hovered or focused row, and then stands in for the row's mark. */
+   menu is the touch way in. On hover devices it shows on the hovered or focused row, standing in
+   for the row's mark. */
 .sheet-item-star {
   position: absolute;
   width: 1px;
@@ -1700,18 +1733,20 @@
   color: var(--acc);
 }
 
-/* A keyboard user on any device needs to see where focus is. */
+/* A 28px target around the 14px star; the negative margin keeps its layout box at 14px. A keyboard
+   user on any device needs to see where focus is. */
 .sheet-item-star:focus-visible {
   position: static;
-  width: 40px;
-  height: 40px;
+  width: 28px;
+  height: 28px;
+  margin: -7px;
   overflow: visible;
   clip-path: none;
   display: flex;
   align-items: center;
   justify-content: center;
   flex: none;
-  border-radius: 10px;
+  border-radius: 8px;
   outline: 2px solid var(--acc);
   outline-offset: -2px;
 }
@@ -1719,15 +1754,16 @@
 @media (hover: hover) and (pointer: fine) {
   .sheet-item-star {
     position: static;
-    width: 40px;
-    height: 40px;
+    width: 28px;
+    height: 28px;
+    margin: -7px;
     overflow: visible;
     clip-path: none;
     display: flex;
     align-items: center;
     justify-content: center;
     flex: none;
-    border-radius: 10px;
+    border-radius: 8px;
     pointer-events: auto;
     opacity: 0;
   }
@@ -1741,6 +1777,12 @@
   }
 
   .sheet-item-star:hover {
+    color: var(--acc);
+  }
+
+  /* The pointer on the star leaves the row's button, but the star is inside the row: keep its hover
+     tint. :where() keeps it below the pressed rules. */
+  .sheet-item-starrable:where(:hover) > .sheet-item:where(:enabled:not(.sheet-item-selected)) {
     background: color-mix(in oklab, var(--sur) 50%, var(--sur2));
   }
 }
