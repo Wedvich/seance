@@ -49,6 +49,8 @@ export interface ProcessSeams {
   readonly panes: () => Promise<readonly number[] | null>;
   readonly cwds: (pids: readonly number[]) => Promise<ReadonlyMap<number, Cwd>>;
   readonly signal: (pid: number, signal: "SIGTERM" | "SIGKILL") => void;
+  /** Whether a pid names any process (`kill(pid, 0)`): no table read, and no word on which process it names. */
+  readonly exists: (pid: number) => boolean;
 }
 
 export interface Leftover {
@@ -199,16 +201,26 @@ async function pathExists(path: string): Promise<boolean> {
   return (await stat(path).catch(() => null)) !== null;
 }
 
+/** Of `ids`, those the table still shows as the same process; none when it can't be read (no signal on a guess). */
+async function stillSame(seams: ProcessSeams, ids: readonly Identity[]): Promise<Identity[]> {
+  const rows = await seams.list();
+  if (rows === null) return [];
+  const now = new Set(rows.map((row) => `${row.pid}:${row.start}`));
+  return ids.filter((id) => now.has(`${id.pid}:${id.start}`));
+}
+
+/**
+ * Waits up to `waitMs` for `ids` to exit, then names those still the same process. The wait polls only the pids
+ * (`exists`): a full table read is a `ps -E` of every process's environment on macOS, so it is read once, at the end,
+ * and only when a pid is still taken. A pid reused meanwhile, or a zombie no parent reaped yet, only holds the wait to
+ * its end; the read then tells it apart from a survivor.
+ */
 async function survivors(seams: ProcessSeams, ids: readonly Identity[], waitMs: number): Promise<Identity[]> {
   const deadline = Date.now() + waitMs;
   for (;;) {
-    // oxlint-disable-next-line no-await-in-loop -- polling
-    const rows = await seams.list();
-    // An unreadable table can't tell a survivor from a reused pid: no SIGKILL goes out on a guess.
-    if (rows === null) return [];
-    const now = new Set(rows.map((row) => `${row.pid}:${row.start}`));
-    const alive = ids.filter((id) => now.has(`${id.pid}:${id.start}`));
-    if (alive.length === 0 || Date.now() >= deadline) return alive;
+    const taken = ids.filter((id) => seams.exists(id.pid));
+    if (taken.length === 0) return [];
+    if (Date.now() >= deadline) return stillSame(seams, taken);
     // oxlint-disable-next-line no-await-in-loop -- polling
     await Bun.sleep(POLL_MS);
   }
@@ -230,7 +242,7 @@ export async function endLeftovers(
   waitMs: number = LEFTOVER_WAIT_MS,
 ): Promise<Ended> {
   if (picks.length === 0) return NOTHING_ENDED;
-  const current = await survivors(seams, picks, 0);
+  const current = await stillSame(seams, picks);
   const still = new Set(current.map((id) => `${id.pid}:${id.start}`));
   const targets = picks.filter((pick) => still.has(`${pick.pid}:${pick.start}`));
   if (targets.length === 0) return NOTHING_ENDED;
@@ -438,13 +450,23 @@ function signalQuietly(pid: number, signal: "SIGTERM" | "SIGKILL"): void {
   }
 }
 
+function pidExists(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    // EPERM: taken, by a process this user can't signal (a pid reused by another user's).
+    return err instanceof Error && "code" in err && err.code === "EPERM";
+  }
+}
+
 /** The host's seams: `/proc` on Linux, `ps -E` and `lsof` on macOS; null elsewhere (nothing is ever swept there). */
 export function platformProcesses(): ProcessSeams | null {
   if (process.platform === "linux") {
-    return { list: linuxList, panes: tmuxPanePids, cwds: linuxCwds, signal: signalQuietly };
+    return { list: linuxList, panes: tmuxPanePids, cwds: linuxCwds, signal: signalQuietly, exists: pidExists };
   }
   if (process.platform === "darwin") {
-    return { list: darwinList, panes: tmuxPanePids, cwds: darwinCwds, signal: signalQuietly };
+    return { list: darwinList, panes: tmuxPanePids, cwds: darwinCwds, signal: signalQuietly, exists: pidExists };
   }
   return null;
 }

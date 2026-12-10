@@ -156,14 +156,19 @@ describe("endLeftovers", () => {
   ): {
     readonly seams: ProcessSeams;
     readonly sent: string[];
+    readonly reads: () => number;
   } {
     const sent: string[] = [];
+    let reads = 0;
     const alive = new Set([1, 2, 3]);
     // A pid in `reuse` names another process once SIGTERM went out; one in `reusedEarly` already did when picked.
     const termed = new Set<number>();
     const reused = (pid: number): boolean => reusedEarly.has(pid) || (reuse.has(pid) && termed.has(pid));
     const seams: ProcessSeams = {
-      list: async () => [...alive].map((pid) => row(pid, 1, ended, reused(pid) ? { start: "new" } : {})),
+      list: async () => {
+        reads += 1;
+        return [...alive].map((pid) => row(pid, 1, ended, reused(pid) ? { start: "new" } : {}));
+      },
       panes: async () => [],
       cwds: async () => new Map(),
       signal: (pid, signal) => {
@@ -171,8 +176,9 @@ describe("endLeftovers", () => {
         if (signal === "SIGTERM") termed.add(pid);
         if (signal === "SIGKILL" || !stubborn.has(pid)) alive.delete(pid);
       },
+      exists: (pid) => alive.has(pid),
     };
-    return { seams, sent };
+    return { seams, sent, reads: () => reads };
   }
   const picks = [1, 2, 3].map((pid) => ({ pid, start: `s${pid}`, reason: "lineage" as const }));
 
@@ -195,6 +201,18 @@ describe("endLeftovers", () => {
     const result = await endLeftovers(seams, picks, 0);
     expect(sent).toEqual(["SIGTERM 1", "SIGTERM 3"]);
     expect(result).toEqual({ count: 2, killed: 0, reasons: { lineage: 2 } });
+  });
+
+  // On macOS a read is `ps -E` of every process's environment: the wait polls the pids alone.
+  test("the table is read before SIGTERM and once more only when a pid outlived the wait, never per poll", async () => {
+    const quiet = fakeSeams(new Set());
+    await endLeftovers(quiet.seams, picks, 300);
+    expect(quiet.reads()).toBe(1);
+
+    const stubborn = fakeSeams(new Set([2]));
+    const result = await endLeftovers(stubborn.seams, picks, 300);
+    expect(stubborn.reads()).toBe(2);
+    expect(result.killed).toBe(1);
   });
 
   test("nothing picked sends nothing", async () => {
