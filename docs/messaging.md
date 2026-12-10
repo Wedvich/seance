@@ -105,8 +105,12 @@ and Séance gives them none (DESIGN.md, "Cross-machine").
   for the conversation's life. The hour bounds a reply handle because the handle is a bearer; a subscription is the
   session's own act, usable only over that adapter's stdin, so the hour does not apply to it. Built
   2026-11-18 with 3b: DESIGN.md, "Adapters", "The subscription".
+  **Amended a third time 2026-12-08 (decided by the owner; docs/pwa-reply.md):** "… or by the owner, from the app,
+  at its pane and verified conversation id", re-checked at the act as `session-tag` is. The owner's reply is the
+  owner's sealed act, not a session's frame, so it adds no handle and no address a session can use. Built: DESIGN.md,
+  "Session messages", "The owner's reply".
   **Rejected**, each in DESIGN.md, "Replies by handle": machine + pane id as a general address; a synthetic task id or queue entry for a
-  hand-started session; a leader-held reply table; the Claude session id **for replies** (narrowed 2026-11-17: the reason, a claim taken from a frame, stands for a claim and falls for an id the daemon verified itself, which may name two acts, the owner's `session-tag` and adapter delivery through a subscription; a reply is still by message id); replies on one machine only.
+  hand-started session; a leader-held reply table; the Claude session id **for replies** (narrowed 2026-11-17: the reason, a claim taken from a frame, stands for a claim and falls for an id the daemon verified itself, which may name three acts, the owner's `session-tag`, adapter delivery through a subscription and, from 2026-12-08, the owner's reply; a reply is still by message id); replies on one machine only.
 - **D4. Wake by kind.** A question or request wakes an idle session; a note does not. Built: a note is a
   `$.session.append` row, added at once and read within a running turn too, which does not wake an idle session.
   **Extended 2026-11-14 (`wake`):** a note that answers a question or request the receiving session itself sent

@@ -2094,6 +2094,84 @@ describe("a closed machine", () => {
       expect(Object.keys(createLocalOps(ctx, "leader"))).not.toContain("session-tag");
     });
   });
+
+  describe("the owner-reply op", () => {
+    const session = "1a2b3c4d-1c2d-4e5f-8a9b-0c1d2e3f4a5b";
+    const id = "0f0e0d0c-1b2a-4c3d-8e4f-5a6b7c8d9e0f";
+    const ask = (extra: Record<string, unknown> = {}): Plain =>
+      request("owner-reply", { id, target: { task: "t-1" }, text: "go ahead", ...extra });
+    const trail = (): string[] => lines.filter((l) => l.startsWith("audit owner-reply"));
+
+    test("only an app on the relay leg may reply; the scheduler, another sender and the local socket are refused", async () => {
+      const acts: string[] = [];
+      const ownerReply: HandlerContext["ownerReply"] = (r) => {
+        acts.push(r.text);
+        return Promise.resolve({ ok: true, outcome: "delivered" });
+      };
+      const handle = createHandler({ ...ctx, ownerReply });
+      expect((await handle(ask(), SCHEDULER_ID))?.payload).toMatchObject({ ok: false, code: "refused" });
+      expect((await handle(ask(), "some-machine"))?.payload).toMatchObject({ ok: false, code: "refused" });
+      expect((await handle(ask()))?.payload).toMatchObject({ ok: false, code: "refused" });
+      const local = createHandler({ ...ctx, ownerReply }, "local");
+      expect((await local(ask(), APP_ID))?.payload).toMatchObject({ ok: false, code: "refused" });
+      expect(acts).toEqual([]);
+      expect((await handle(ask(), APP_ID))?.payload).toEqual({ ok: true, outcome: "delivered" });
+      expect(acts).toEqual(["go ahead"]);
+      expect(trail()).toEqual([
+        ...Array.from(
+          { length: 4 },
+          () => "audit owner-reply origin=owner-reply to=- bytes=- waiting=- outcome=refused",
+        ),
+      ]);
+    });
+
+    test("a malformed payload is invalid_request, no messaging is unsupported, the act's code and a throw pass through", async () => {
+      const acts: string[] = [];
+      const handle = createHandler({
+        ...ctx,
+        ownerReply: (r) => {
+          acts.push(r.text);
+          return Promise.resolve({ ok: false, code: "ended", reason: "nolistener" });
+        },
+      });
+      for (const bad of [
+        { id: "nope" },
+        { target: { task: "t-1", pane: "%3" } },
+        { target: { pane: "%3" } },
+        { target: { pane: "3", session } },
+        { target: { pane: "%3", session: "nope" } },
+        { text: "   \n" },
+        { text: 5 },
+        { extra: 1 },
+      ]) {
+        expect((await handle(ask(bad), APP_ID))?.payload).toMatchObject({ ok: false, code: "invalid_request" });
+      }
+      expect(acts).toEqual([]);
+      expect((await handle(ask(), APP_ID))?.payload).toEqual({
+        ok: false,
+        code: "ended",
+        reason: "nolistener",
+        message: "that session has ended",
+      });
+      const untasked = ask({ target: { pane: "%3", session } });
+      expect((await createHandler(ctx)(untasked, APP_ID))?.payload).toMatchObject({ ok: false, code: "unsupported" });
+      const broken = createHandler({ ...ctx, ownerReply: () => Promise.reject(new Error("tmux said go ahead")) });
+      expect((await broken(ask(), APP_ID))?.payload).toMatchObject({ ok: false, code: "internal_error" });
+      expect(trail()).toEqual([
+        ...Array.from(
+          { length: 8 },
+          () => "audit owner-reply origin=owner-reply to=- bytes=- waiting=- outcome=invalid_request",
+        ),
+        'audit owner-reply origin=owner-reply to="untasked" bytes=- waiting=- outcome=unsupported',
+        'audit owner-reply origin=owner-reply to="t-1" bytes=- waiting=- outcome=internal_error',
+      ]);
+      expect(lines.join("\n")).not.toContain("go ahead");
+    });
+
+    test("the leader's in-process ops carry no owner-reply op", () => {
+      expect(Object.keys(createLocalOps(ctx, "leader"))).not.toContain("owner-reply");
+    });
+  });
 });
 
 describe("a task's spawn and the ref it carries", () => {

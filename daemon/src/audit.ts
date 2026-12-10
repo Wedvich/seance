@@ -17,6 +17,7 @@ import {
   type FailureReason,
   type FlagReason,
   type MessageKind,
+  type OwnerReplyWaiting,
   type SpawnClient,
   type SpawnRequest,
   type SuccessorTrigger,
@@ -1198,6 +1199,29 @@ export function messageAudit(sink: AuditSink): MessageAudit {
             : "custodian";
     await sink(
       `audit message origin=${origin} dir=${line.dir} from=${from} to=${quote(line.to)} kind=${line.kind} bytes=${line.bytes ?? "-"} outcome=${line.outcome}`,
+    );
+  };
+}
+
+export type OwnerReplyOrigin = "owner-reply";
+
+/** One `owner-reply` line: who it was for, never the text, the app's id, a pane or a conversation id. */
+export type OwnerReplyAudit = (line: {
+  /** A task id, the constant `untasked` (a conversation id is a reader's handle), or null before the target parsed. */
+  readonly to: string | null;
+  readonly bytes: number | null;
+  readonly waiting: OwnerReplyWaiting | null;
+  /** `delivered`, `sent`, or the error code answered. */
+  readonly outcome: string;
+}) => Promise<void>;
+
+/** The owner's reply (docs/pwa-reply.md): one line per reply on the target daemon, none for a replay. */
+export function ownerReplyAudit(sink: AuditSink): OwnerReplyAudit {
+  const origin: OwnerReplyOrigin = "owner-reply";
+  return async (line) => {
+    const to = line.to === null ? "-" : quote(line.to);
+    await sink(
+      `audit owner-reply origin=${origin} to=${to} bytes=${line.bytes ?? "-"} waiting=${line.waiting ?? "-"} outcome=${line.outcome}`,
     );
   };
 }

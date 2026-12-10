@@ -12,6 +12,7 @@ import {
   MESSAGE_RATE,
   MESSAGE_ROUTE_MAX,
   messageStub,
+  ownerMessage,
   receiptNote,
   renderAdapterMessage,
   renderMessage,
@@ -27,10 +28,18 @@ import {
   type MessageReceiptRequest,
   type MessageReceiptResponse,
   type MessageSender,
+  type OwnerReplyRequest,
+  type OwnerReplyWaiting,
   type ReplyHandle,
   type SessionMessage,
 } from "@seance/shared";
-import { CUSTODIAN_SENDER, type AdapterMessageOutcome, type CustodianSender, type MessageAudit } from "./audit.ts";
+import {
+  CUSTODIAN_SENDER,
+  type AdapterMessageOutcome,
+  type CustodianSender,
+  type MessageAudit,
+  type OwnerReplyAudit,
+} from "./audit.ts";
 import { log } from "./log.ts";
 import {
   LISTENER_GRACE_MS,
@@ -78,6 +87,9 @@ const HOUR_MS = 3_600_000;
 export const REPLY_HANDLE_TTL_MS = HOUR_MS;
 export const REPLY_HANDLE_MAX = 256;
 
+/** The owner's replies remembered for de-duplication: far above what `MESSAGE_RATE` lets through in `REPLAY_RETAIN_MS`. */
+export const OWNER_REPLAY_MAX = 256;
+
 /** What a reply's audit lines and held items name as the recipient: a constant, never the message id (a bearer handle). */
 const REPLY_LABEL = "reply";
 
@@ -113,7 +125,9 @@ export interface MessagesDeps {
    */
   readonly route?: (message: SessionMessage) => Promise<boolean>;
   /** Session identity: what subscribes a sender to an adapter, and what a `toSession` delivery resolves through. */
-  readonly conversations?: Pick<Conversations, "verifiedFor" | "atAct">;
+  readonly conversations?: Pick<Conversations, "verifiedFor" | "atAct" | "untaskedAt" | "process">;
+  /** The owner's reply's one line per reply (`deliverAsOwner`); absent, none is written. */
+  readonly ownerAudit?: OwnerReplyAudit;
   /** Every exclave's config dir, where a `claude` process's `sessions/<pid>.json` says it is a session (`nestedClaude`). */
   readonly configDirs?: () => readonly string[];
 }
@@ -185,6 +199,26 @@ export type CustodianDelivery =
       readonly code: "gone" | "untasked" | "unsupported" | "no_listener" | "too_long" | "stopping";
     };
 
+/** What became of the owner's reply (`deliverAsOwner`): the op's answer, less its fixed message text. */
+export type OwnerDelivery =
+  | { readonly ok: true; readonly outcome: "delivered" | "sent"; readonly waiting?: OwnerReplyWaiting }
+  | {
+      readonly ok: false;
+      readonly code:
+        | "unknown"
+        | "ended"
+        | "starting"
+        | "tasked"
+        | "moved"
+        | "unverified"
+        | "ambiguous"
+        | "too_long"
+        | "rate_limited"
+        | "stopping"
+        | "unsupported";
+      readonly reason?: "nolistener";
+    };
+
 /** The pane process and task the caller's counts were written under: a delivery to anything else is `gone`. */
 export interface CustodianTarget {
   readonly pid: number;
@@ -208,6 +242,14 @@ export interface Messages {
    * task, or the grace. Reads and places nothing, so the seat's due check can ask without a nudge.
    */
   readonly canDeliver: (pane: string, expect: CustodianTarget) => Promise<boolean>;
+  /**
+   * The owner's reply (docs/pwa-reply.md), from the sealed `owner-reply` op: one `request` in the daemon-rendered owner
+   * wrapper, by the same listener write or hold a message takes. To a live pane carrying a task the ledger holds, or to
+   * the one live process an untasked conversation names, re-checked at the act (`untaskedAt`). No peer binding (the
+   * sealed op bound the caller) and one `owner` bucket per daemon. De-duplicated by the app's `id` for
+   * `REPLAY_RETAIN_MS`, held as a promise so a replay racing the first gets its answer; the id goes no further.
+   */
+  readonly deliverAsOwner: (request: OwnerReplyRequest) => Promise<OwnerDelivery>;
   /**
    * The leader's forward of a message routed here (`deliver-message`): to the live pane carrying the resolved task, by
    * the same listener write or hold a local message takes. De-duplicated by message id for `REPLAY_RETAIN_MS`, since a
@@ -381,7 +423,7 @@ interface Held {
   readonly adapter?: string;
   /** The adapter asked for a turn (`wake: true`): submitted even as a note, on any listener it meets. */
   readonly wake?: true;
-  /** An adapter's delivery: its later outcome goes to the adapter (a `delivery` frame), not the message audit. */
+  /** Its later outcome goes here, not the message audit: an adapter's (a `delivery` frame), or nowhere for the owner's reply. */
   readonly settle?: (outcome: AdapterDeliveryOutcome) => void;
   /** Its own grace, from the moment it was held: one timer per inbox would age a later message by an earlier one's clock. */
   timer: ReturnType<typeof setTimeout> | null;
@@ -1305,6 +1347,101 @@ export function createMessages(deps: MessagesDeps): Messages {
     return wouldPlace(target, target.taskId, launched);
   };
 
+  /** The dialog the target's session reports open, from its own events: the reply waits behind it (`$.prompt.submit`). */
+  const waitingOf = (paneId: string): OwnerReplyWaiting | undefined => {
+    const view = deps.conversations?.process(paneId) ?? null;
+    if (view?.state !== "needs-input") return undefined;
+    // A dialog it names no kind of is still one the reply waits behind.
+    return view.reason ?? "input";
+  };
+
+  const placeOwner = async (request: OwnerReplyRequest): Promise<OwnerDelivery> => {
+    const { target, text } = request;
+    const bytes = Buffer.byteLength(text, "utf8");
+    const to = "task" in target ? target.task : "untasked";
+    const line = (outcome: string, waiting?: OwnerReplyWaiting): void => {
+      if (deps.ownerAudit === undefined) return;
+      void deps
+        .ownerAudit({ to, bytes, waiting: waiting ?? null, outcome })
+        .catch((err: unknown) => log.warn(`messages: audit write failed: ${String(err)}`));
+    };
+    const refuse = (code: Extract<OwnerDelivery, { ok: false }>["code"], reason?: "nolistener"): OwnerDelivery => {
+      line(code);
+      return { ok: false, code, ...(reason === undefined ? {} : { reason }) };
+    };
+    if (stopped) return refuse("stopping");
+    // Always pushed, never a stub: a stub needs `read_messages`, which Codex has none of.
+    if (bytes > MESSAGE_PUSH_MAX) return refuse("too_long");
+    if (!admit("owner")) return refuse("rate_limited");
+
+    let pane: BoundPane | undefined;
+    let only: SessionKey | undefined;
+    let launched: number | undefined;
+    if ("task" in target) {
+      // Addressed only as messaging addresses a task: a live pane carrying a task this machine's ledger holds.
+      launched = deps.launchedAt(target.task);
+      if (launched === undefined) return refuse("unknown");
+      const panes = await deps.panes();
+      sweep(panes);
+      const candidates = panes.filter((p) => !p.dead && p.taskId === target.task);
+      pane = candidates.find((p) => listeners.has(p.id)) ?? candidates[0];
+      // No pane yet within the launch grace is a session still starting, as `send` answers `held`: the app may retry.
+      if (pane === undefined) return refuse(now() - launched <= graceMs ? "starting" : "ended");
+    } else {
+      if (deps.conversations === undefined) return refuse("unsupported");
+      const act = await deps.conversations.untaskedAt(target.pane, target.session);
+      if (!act.ok) return refuse(act.code);
+      // Listed after the check, never before: a pane that respawned under it must not be swept from an older read.
+      const panes = await deps.panes();
+      sweep(panes);
+      pane = panes.find((p) => p.id === act.pane && !p.dead);
+      if (pane === undefined) return refuse("ended");
+      // `atAct`'s key is the `claude` process's: the reply is that process's alone, never the next one in the pane.
+      only = act.key;
+    }
+    const waiting = waitingOf(pane.id);
+    const item: Held = {
+      id: mintId(),
+      to,
+      messageKind: "request",
+      push: ownerMessage({ machine: deps.machine, text }),
+      ...(only === undefined ? {} : { only }),
+      from: null,
+      bytes,
+      // The op's own audit line is its record: a held reply's later fate writes no `message` line.
+      settle: () => {},
+      timer: null,
+    };
+    const placed = place(pane, pane.taskId, launched, item);
+    if (placed === "nolistener") return refuse("ended", "nolistener");
+    line(placed, waiting);
+    return { ok: true, outcome: placed, ...(waiting === undefined ? {} : { waiting }) };
+  };
+
+  /** The owner's replies by the app's id, held as promises so a replay racing the first is answered by it. */
+  const ownerReplies = new Map<string, { readonly reply: Promise<OwnerDelivery>; readonly at: number }>();
+
+  const deliverAsOwner: Messages["deliverAsOwner"] = (request) => {
+    const t = now();
+    for (const [id, entry] of ownerReplies) {
+      if (t - entry.at >= REPLAY_RETAIN_MS) ownerReplies.delete(id);
+    }
+    const known = ownerReplies.get(request.id);
+    if (known !== undefined) return known.reply;
+    const reply = placeOwner(request);
+    ownerReplies.set(request.id, { reply, at: t });
+    // A failure (a tmux read that threw) placed nothing: a retry of the id must try again, not replay the failure.
+    reply.catch(() => {
+      if (ownerReplies.get(request.id)?.reply === reply) ownerReplies.delete(request.id);
+    });
+    // A rate-limited flood still lands here: past the cap the oldest goes, which costs only a replay's de-duplication.
+    for (const id of ownerReplies.keys()) {
+      if (ownerReplies.size <= OWNER_REPLAY_MAX) break;
+      ownerReplies.delete(id);
+    }
+    return reply;
+  };
+
   const canListen: Messages["canListen"] = (paneId, expect) => {
     if (stopped) return false;
     const listener = listeners.get(paneId);
@@ -1619,6 +1756,7 @@ export function createMessages(deps: MessagesDeps): Messages {
     listen,
     send,
     deliverAsCustodian,
+    deliverAsOwner,
     canDeliver,
     canListen,
     deliverWatchNote,

@@ -41,6 +41,37 @@ throughout.
 - `send-message.ts` and `message-frame.ts` are in `seance mcp`'s closure, and `inbox-cli.ts` is silent
   because its stdout is the mod's data channel.
 
+## The owner's reply
+
+DESIGN.md, "Session messages", "The owner's reply", and the Threat model's "The owner's reply is the
+owner's turn"; docs/pwa-reply.md.
+
+- `owner-reply` is the owner's sealed act (CLAUDE.md): only sealed `from: "app"` on the relay leg,
+  parsed by `parseOwnerReplyRequest` into a fresh value, named by no daemon module but `handlers.ts`
+  (and `audit.ts`'s origin), and on none of `LOCAL_OPS`, `BROKER_OPS` or MCP; `deliverAsOwner` and
+  `ownerMessage` stay out of `seance mcp`'s and the broker client's closures
+  (`message-layering.test.ts`). It never goes through the leader.
+- The daemon's third way into a pane's inbox is `Messages.deliverAsOwner`: no peer binding (the sealed
+  op bound the caller), one `owner` bucket per daemon at `MESSAGE_RATE`, a task target only at a live
+  pane carrying a task the ledger holds, an untasked one only through `Conversations.untaskedAt` (the
+  checks `session-tag` makes, one function) and then only for that `claude` (`only`).
+- Only the daemon renders the owner's header (`ownerMessage`), as one `request` line, its `push` whole
+  (never a stub, at most `MESSAGE_PUSH_MAX`, else `too_long`), under a fresh line id that enters no
+  handle table. `MESSAGE_KINDS`, `parseMessageFrame`, an adapter's `deliver` and a custodian verb never
+  choose it, and every other sender's body stays `fenced`. Giving any of them a way to render it is a
+  threat-model change.
+- A reply carries the user's full authority, approvals included (the owner's decision, 2026-12-08); its
+  wrapper and both standing instructions say only an unfenced header is the user (the fence is the defence,
+  not the header's place in a turn).
+  It still never answers a dialog: a pane waiting on any (`needs-input`, whatever its reason) gets the
+  reply queued and the answer `waiting`. A task with no pane yet within its launch grace is `starting`.
+- It is de-duplicated by the app's `id` for `REPLAY_RETAIN_MS`, at most `OWNER_REPLAY_MAX` ids, and the
+  app's id reaches no line, log or session.
+- One audit line per reply under origin `owner-reply` (a task id or the constant `untasked`, byte
+  count, `waiting`, outcome), never a `message` line, text, id, pane or conversation id.
+- `CAPABILITIES.ownerReply` is advertised only beside `messages`; a client offers a reply only to a
+  machine advertising it.
+
 ## A Codex session: the daemon's own inbox
 
 DESIGN.md, "Session messages", "A Codex session"; docs/codex.md item 12.
@@ -59,10 +90,10 @@ DESIGN.md, "Session messages", "A Codex session"; docs/codex.md item 12.
 
 ## A session with no task
 
-**It is reached only as a reply, by the id of a message it sent, or by an adapter on its own machine
-through a subscription the session made by messaging it, keyed by its verified conversation id**
-(DESIGN.md "Replies by handle" and "Adapters"; docs/messaging.md D3, amended; "Tags and session
-identity").
+**It is reached only as a reply, by the id of a message it sent, by an adapter on its own machine
+through a subscription the session made by messaging it, keyed by its verified conversation id, or by
+the owner's reply at its pane and verified conversation id (below)** (DESIGN.md "Replies by handle",
+"Adapters" and "The owner's reply"; docs/messaging.md D3, amended; "Tags and session identity").
 
 - The subscription is kept at rest in `conversations.json`, refused when two live processes claim the
   id, usable only over that adapter's stdin.

@@ -23,6 +23,7 @@ import type {
   SessionEntry,
   SessionsResponse,
   SessionTagResponse,
+  OwnerReplyResponse,
   SpawnRequest,
   SpawnResponse,
   TaskProgress,
@@ -51,6 +52,7 @@ import {
   parsePushBranchRequest,
   parseSessionDigestRequest,
   parseSessionTagRequest,
+  parseOwnerReplyRequest,
   parseUsageRequest,
   quote,
   REPLY_JSON_BUDGET,
@@ -65,9 +67,11 @@ import {
   availabilityAudit,
   custodianOwnerAudit,
   pushAudit,
+  ownerReplyAudit,
   sessionTagAudit,
   spawnAudit,
   type AuditSink,
+  type OwnerReplyAudit,
   type CustodianOwnerAudit,
   type DespawnAudit,
   type PushAudit,
@@ -144,6 +148,11 @@ export interface HandlerContext {
    * `unsupported`. Throws when the pane listing or `conversations.json` cannot be written.
    */
   readonly sessionTag?: Conversations["label"];
+  /**
+   * The owner's reply into a live session (`Messages.deliverAsOwner`), for the `owner-reply` op; absent, answered
+   * `unsupported`. It writes its own audit line once it has the request.
+   */
+  readonly ownerReply?: Messages["deliverAsOwner"];
   /**
    * The owner's read of one pane's session digest (`SessionDigests.read`), for the `session-digest` op; absent,
    * answered `unsupported`. Session text: an app alone gets it.
@@ -999,6 +1008,58 @@ async function handleSessionTag(
   }
 }
 
+const OWNER_REPLY_MESSAGES = {
+  unsupported: "this daemon runs no messaging",
+  unknown: "no such session here",
+  ended: "that session has ended",
+  starting: "that session is still starting: try again in a moment",
+  tasked: "that session runs a task: reply to it by its task",
+  moved: "that pane now holds another session",
+  unverified: "that session's conversation is not verified",
+  ambiguous: "more than one session claims that conversation",
+  too_long: "the reply is longer than 8 KiB",
+  rate_limited: "too many replies to this machine: wait a minute",
+  stopping: "this daemon is stopping",
+} as const;
+
+/**
+ * `owner-reply`: the owner's text into one live session here (docs/pwa-reply.md). The owner's sealed act, as
+ * `session-tag` is: only an app, on the relay leg, never the scheduler, the local socket, the broker or MCP; parsed into
+ * a fresh value. Delivery, its re-checks, the rate and the de-duplication are `Messages.deliverAsOwner`'s.
+ */
+async function handleOwnerReply(
+  ctx: HandlerContext,
+  audit: OwnerReplyAudit,
+  payload: unknown,
+  from: string | undefined,
+  origin: SpawnOrigin,
+): Promise<OwnerReplyResponse> {
+  if (origin !== "relay" || from !== APP_ID) {
+    await audit({ to: null, bytes: null, waiting: null, outcome: "refused" });
+    return { ok: false, code: "refused", message: "only an app may reply to a session" };
+  }
+  const request = parseOwnerReplyRequest(payload);
+  if (request === null) {
+    await audit({ to: null, bytes: null, waiting: null, outcome: "invalid_request" });
+    return { ok: false, code: "invalid_request", message: "malformed owner-reply request" };
+  }
+  const to = "task" in request.target ? request.target.task : "untasked";
+  if (ctx.ownerReply === undefined) {
+    await audit({ to, bytes: null, waiting: null, outcome: "unsupported" });
+    return { ok: false, code: "unsupported", message: OWNER_REPLY_MESSAGES.unsupported };
+  }
+  try {
+    const outcome = await ctx.ownerReply(request);
+    if (outcome.ok) return outcome;
+    return { ...outcome, message: OWNER_REPLY_MESSAGES[outcome.code] };
+  } catch (err) {
+    await audit({ to, bytes: null, waiting: null, outcome: "internal_error" });
+    // Its class alone: a pane listing's or a session file's message could carry tmux's text or a path.
+    log.error(`owner-reply: could not act (${err instanceof Error ? err.name : typeof err})`);
+    return { ok: false, code: "internal_error", message: "could not deliver the reply" };
+  }
+}
+
 /**
  * `session-digest`: one pane's session digest for the owner (docs/session-view.md V1). A read, not an act, that hands
  * session text out, so only an app on the relay leg gets it, never the scheduler, the local socket or MCP. Audited by
@@ -1244,6 +1305,7 @@ export function createHandler(
   const availabilityTrail = availabilityAudit(origin, ctx.auditSink);
   const custodianTrail = custodianOwnerAudit(origin, ctx.auditSink);
   const sessionTagTrail = sessionTagAudit(origin, ctx.auditSink);
+  const ownerReplyTrail = ownerReplyAudit(ctx.auditSink);
   return async (plain: Plain, from?: string, replied?: Promise<unknown>): Promise<Plain | null> => {
     await auditRequest(ctx, origin, plain.op, plain.id);
 
@@ -1280,6 +1342,8 @@ export function createHandler(
           return { payload: await handleCustodian(ctx, custodianTrail, plain.payload, from, origin) };
         case "session-tag":
           return { payload: await handleSessionTag(ctx, sessionTagTrail, plain.payload, from, origin) };
+        case "owner-reply":
+          return { payload: await handleOwnerReply(ctx, ownerReplyTrail, plain.payload, from, origin) };
         case "session-digest":
           return { payload: await handleSessionDigest(ctx, plain.payload, from, origin) };
         case "metrics":

@@ -516,6 +516,11 @@ export function taskTagEntries(
 /** A tmux pane id, as `SessionEntry.id` carries it. */
 const PANE_ID = /^%\d{1,10}$/u;
 
+/** A tmux pane id, as `SessionEntry.id` carries it and an app addresses an untasked session by. */
+export function isPaneId(value: unknown): value is string {
+  return typeof value === "string" && PANE_ID.test(value);
+}
+
 const SESSION_TAG_FIELDS: ReadonlySet<string> = new Set(["pane", "session", "key", "value"]);
 
 /**

@@ -748,6 +748,7 @@ export type OpName =
   | "availability"
   | "custodian"
   | "session-tag"
+  | "owner-reply"
   | "session-digest"
   | "rescan"
   | "metrics"
@@ -821,6 +822,8 @@ export const OP_TIMEOUT_MS = {
   custodian: 10_000,
   // A pane listing, at most one session-file read and one small write.
   "session-tag": 10_000,
+  // A pane listing, at most one session-file read and one line written to a listener.
+  "owner-reply": 10_000,
   // A pane listing and three git reads, run side by side, each with its own 5 s timeout (`SESSION_DIGEST_GIT_TIMEOUT_MS`).
   "session-digest": 15_000,
   metrics: 15_000,
@@ -1386,6 +1389,10 @@ export interface MachineInfo {
  * `sessionAccount`: as a daemon, sends `SessionEntry.accountId` on an app's `sessions` (docs/session-view.md D6).
  * Advertised unconditionally: the exclave scan always runs. The PWA names an untasked session's account only on a
  * machine advertising it, and reads an entry's `accountId` from no other.
+ * `ownerReply`: as a daemon, answers `owner-reply` (docs/pwa-reply.md): the owner's reply into a tasked session by task
+ * id or an untasked one by its pane and verified conversation, Claude and Codex alike. Advertised beside `messages`
+ * (delivery needs a bound listener). Daemon half only: the leader takes no part. An older daemon ignores the unknown op,
+ * which an app sees only as a timeout, so the PWA offers a reply only on a machine advertising it.
  */
 export const CAPABILITIES = {
   metrics: "metrics",
@@ -1431,6 +1438,7 @@ export const CAPABILITIES = {
   repeat: "repeat",
   sessionDigest: "sessionDigest",
   sessionAccount: "sessionAccount",
+  ownerReply: "ownerReply",
 } as const;
 
 export type Capability = (typeof CAPABILITIES)[keyof typeof CAPABILITIES];
@@ -2426,6 +2434,64 @@ export type SessionTagResponse =
   | { readonly ok: false; readonly code: SessionTagErrorCode; readonly message: string };
 
 /**
+ * `owner-reply`, app → daemon, sealed `from: "app"` on the relay leg only (docs/pwa-reply.md; DESIGN.md, "Session
+ * messages", "The owner's reply"): the owner's text for one live session on this machine, delivered as a turn under the
+ * daemon's owner wrapper. Sent straight to the target machine, never through the leader. `id` is the app's, minted per
+ * press, used only to de-duplicate a replay; it reaches neither the session nor a log.
+ */
+export interface OwnerReplyRequest {
+  readonly id: string;
+  readonly target: OwnerReplyTarget;
+  readonly text: string;
+}
+
+/** A tasked session by its task id; an untasked one by its pane and verified conversation id, as `session-tag` names one. */
+export type OwnerReplyTarget = { readonly task: string } | { readonly pane: string; readonly session: string };
+
+/**
+ * `unknown`: no launch of that task here, or no such pane. `ended`: the session is gone (`reason: "nolistener"`: its
+ * inbox has no listener past the grace). `tasked`: an untasked address names a pane now running a task (address it by
+ * the task). `starting`: the task's launch is within its grace and its pane is not up yet: retry. `moved`, `unverified`, `ambiguous`: the conversation's re-check at the act (`atAct`). `too_long`: the text
+ * passes `MESSAGE_PUSH_MAX`. `refused`: not sealed by an app on the relay leg. `unsupported`: this daemon runs no
+ * messaging. `stopping`: it is shutting down.
+ */
+export const OWNER_REPLY_ERROR_CODES = [
+  "invalid_request",
+  "refused",
+  "unsupported",
+  "unknown",
+  "ended",
+  "starting",
+  "tasked",
+  "moved",
+  "unverified",
+  "ambiguous",
+  "too_long",
+  "rate_limited",
+  "stopping",
+  ...TRANSPORT_ERROR_CODES,
+] as const;
+
+export type OwnerReplyErrorCode = (typeof OWNER_REPLY_ERROR_CODES)[number];
+
+/**
+ * `delivered`: written to the session's live listener (or handed to its Codex connection). `sent`: held within the
+ * listener grace. `waiting`: the session reports a dialog open; the reply is queued behind it and read once it is answered.
+ */
+export type OwnerReplyResponse =
+  | {
+      readonly ok: true;
+      readonly outcome: "delivered" | "sent";
+      readonly waiting?: OwnerReplyWaiting;
+    }
+  | {
+      readonly ok: false;
+      readonly code: OwnerReplyErrorCode;
+      readonly message: string;
+      readonly reason?: "nolistener";
+    };
+
+/**
  * `session-digest`, app → daemon, sealed `from: "app"` on the relay leg only (docs/session-view.md D1): the session
  * digest of the pane's newest live process, read when a row's details open. A read, not an act; refused from the
  * scheduler, absent from the local op socket and MCP.
@@ -2915,6 +2981,14 @@ export type SessionState = (typeof SESSION_STATES)[number];
 export const NEEDS_INPUT_REASONS = ["question", "permission", "elicitation"] as const;
 
 export type NeedsInputReason = (typeof NEEDS_INPUT_REASONS)[number];
+
+/**
+ * The dialog a `needs-input` session reports (`input`: one it names no kind of): an owner's reply is queued behind it
+ * and does not answer it.
+ */
+export const OWNER_REPLY_WAITING = [...NEEDS_INPUT_REASONS, "input"] as const;
+
+export type OwnerReplyWaiting = (typeof OWNER_REPLY_WAITING)[number];
 
 /**
  * Bounds `SessionEvent.tool` and `Task.inputTool`: display-only, `[A-Za-z0-9_-]`

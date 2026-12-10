@@ -147,6 +147,39 @@ describe("who may send session-tag", () => {
 });
 
 /**
+ * `owner-reply` is the owner's act from the PWA alone, as `session-tag` is: the relay leg's handler is the one daemon
+ * module that answers it, and no tool or broker call reaches `deliverAsOwner`, the one path that renders the owner's
+ * header.
+ */
+describe("who may send owner-reply", () => {
+  test("only handlers.ts names the op, and the broker does not carry it", async () => {
+    const naming: string[] = [];
+    for await (const file of new Bun.Glob("**/*.ts").scan(SRC)) {
+      if (file.endsWith(".test.ts")) continue;
+      // oxlint-disable-next-line no-await-in-loop -- a walk
+      if ((await readFile(join(SRC, file), "utf8")).includes('"owner-reply"')) naming.push(file);
+    }
+    // `audit.ts` names it as the audit origin, a line formatter that sends nothing.
+    expect(naming.toSorted()).toEqual(["audit.ts", "handlers.ts"]);
+    expect(BROKER_OPS).not.toContain("owner-reply");
+  });
+
+  for (const entry of ["mcp.ts", "broker-client.ts"]) {
+    test(`${entry}'s run-time closure names neither the op, its parser nor the owner's renderer`, async () => {
+      const reached = await valueClosure(entry);
+      expect(reached.has(entry)).toBe(true);
+      // `audit.ts` is every origin's line formatters, `ownerReplyAudit` among them: it sends nothing.
+      const sources = await Promise.all(
+        [...reached].filter((file) => file !== "audit.ts").map((file) => readFile(join(SRC, file), "utf8")),
+      );
+      for (const source of sources) {
+        expect(source).not.toMatch(/owner-reply|OwnerReply|ownerReply|deliverAsOwner|ownerMessage/u);
+      }
+    });
+  }
+});
+
+/**
  * The round runs `seanced` under a sandbox that reads only `daemon/`, `shared/` and `node_modules/` of the checkout
  * (`toolchainAllow`, `custodian-launch.ts`): a static import from `main.ts` that left `daemon/src` or named another
  * workspace (`@seance/scheduler`, whose source is `scheduler/src`) would make every verb fail inside the round, with
