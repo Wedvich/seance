@@ -604,6 +604,7 @@ describe("session messages across machines: sender ↔ leader ↔ target daemon 
         ok: true,
         text: REPLY_DELIVERED,
         mayHaveLanded: false,
+        unsent: false,
         ended: false,
         carrying: null,
       });

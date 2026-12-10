@@ -10,6 +10,25 @@ import { TimedText } from "./timed.tsx";
 const AUTHORITY_HINT = "Read as you typing it, with your full authority, approvals included.";
 const OFFLINE_HINT = "Not connected: the draft is kept here until you can send it.";
 
+interface Unanswered {
+  readonly id: string;
+  readonly text: string;
+  readonly at: number;
+}
+
+/**
+ * The last press per target that got no answer: a resend of the same text inside the daemon's replay window reuses its
+ * id. Outside the sheet, since "May have landed" sends the owner to check the session, which closes it.
+ */
+const unanswered = new Map<string, Unanswered>();
+
+function holdUnanswered(key: string, press: Unanswered): void {
+  for (const [k, held] of unanswered) {
+    if (press.at - held.at >= REPLAY_RETAIN_MS) unanswered.delete(k);
+  }
+  unanswered.set(key, press);
+}
+
 /**
  * The owner's reply to one live session (docs/pwa-reply.md, "PWA surfaces"): a composer, the session's machine and
  * account, and before the press the dialog a reply would wait behind. The text is kept as a draft per target until it
@@ -30,8 +49,6 @@ export function ReplySheet(props: {
   const [text, setText] = useState(() => readReplyDraft(target.key));
   const [sending, setSending] = useState(false);
   const [outcome, setOutcome] = useState<ReplyOutcome | null>(null);
-  // The last press that got no answer: a resend of the same text inside the daemon's replay window reuses its id.
-  const unanswered = useRef<{ readonly id: string; readonly text: string; readonly at: number } | null>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   const inputId = useId();
   const outcomeId = useId();
@@ -49,15 +66,19 @@ export function ReplySheet(props: {
 
   const send = (): void => {
     if (sending || !target.sendable || !replyFits(text)) return;
-    const held = unanswered.current;
+    const held = unanswered.get(target.key);
     const id =
-      held !== null && held.text === text && Date.now() - held.at < REPLAY_RETAIN_MS ? held.id : crypto.randomUUID();
+      held !== undefined && held.text === text && Date.now() - held.at < REPLAY_RETAIN_MS
+        ? held.id
+        : crypto.randomUUID();
     setSending(true);
     setOutcome(null);
     void onSend(target, id, text).then((answer) => {
       setSending(false);
       setOutcome(answer);
-      unanswered.current = answer.mayHaveLanded ? { id, text, at: held?.id === id ? held.at : Date.now() } : null;
+      // An attempt that never left says nothing about the one before it, which keeps its id.
+      if (answer.mayHaveLanded) holdUnanswered(target.key, { id, text, at: held?.id === id ? held.at : Date.now() });
+      else if (!answer.unsent) unanswered.delete(target.key);
       if (!answer.ok) return;
       clearReplyDraft(target.key);
       setText("");

@@ -2316,6 +2316,15 @@ describe("sessions on the Work screen", () => {
       ]);
     });
 
+    test("a second pane of a listed task offers none: its task's Reply reaches the pane the ledger launched", () => {
+      const view = rows(
+        [task("t", { state: "running", assignment: at })],
+        [entry("%1", { taskId: "t" }), entry("%5", { taskId: "t" })],
+      );
+      expect(view.tasks[0]?.reply?.key).toBe("task:t");
+      expect(view.sessions.map((r) => [r.kind, r.reply])).toEqual([["Another session of a task", null]]);
+    });
+
     test("none from a machine not advertising ownerReply, for a task not running or waiting, or without a session read listing it", () => {
       const running = task("t", { state: "running", assignment: at });
       const listed = [entry("%1", { taskId: "t" }), entry("%2", { tags: verified })];

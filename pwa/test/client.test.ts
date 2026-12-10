@@ -2681,6 +2681,7 @@ describe("store", () => {
         ok: false,
         text: "That session has ended",
         mayHaveLanded: false,
+        unsent: false,
         ended: true,
         carrying: null,
       });
@@ -2697,6 +2698,7 @@ describe("store", () => {
       expect(await store.ownerReply(replyTo(plain), id, "x")).toMatchObject({
         ok: false,
         mayHaveLanded: false,
+        unsent: true,
       });
       expect(ownerReplies).toHaveLength(5);
       expect(JSON.stringify(store.getState())).not.toContain("carry on");

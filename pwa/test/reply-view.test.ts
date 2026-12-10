@@ -42,6 +42,7 @@ describe("the Reply sheet's texts", () => {
       ok: true,
       text: REPLY_DELIVERED,
       mayHaveLanded: false,
+      unsent: false,
       ended: false,
       carrying: null,
     });
@@ -61,8 +62,16 @@ describe("the Reply sheet's texts", () => {
   });
 
   test("no answer: a timeout may have landed, a send that never left could not", () => {
-    expect(replyUnanswered(true, "Thad")).toMatchObject({ text: REPLY_MAY_HAVE_LANDED, mayHaveLanded: true });
-    expect(replyUnanswered(false, "Thad")).toMatchObject({ text: "Couldn't reach Thad.", mayHaveLanded: false });
+    expect(replyUnanswered(true, "Thad")).toMatchObject({
+      text: REPLY_MAY_HAVE_LANDED,
+      mayHaveLanded: true,
+      unsent: false,
+    });
+    expect(replyUnanswered(false, "Thad")).toMatchObject({
+      text: "Couldn't reach Thad.",
+      mayHaveLanded: false,
+      unsent: true,
+    });
   });
 
   test("a reply fits with something besides whitespace, up to the cap in UTF-8 bytes", () => {

@@ -1178,7 +1178,11 @@ function sessionRowOf(
     tags: row?.tags ?? [],
     plan: planOf(read),
     progress: progressOf(read, relayOpen),
-    reply: replyOf(read, row?.name ?? entry.window, account?.part ?? null, waitingOf(read.live), relayOpen),
+    // None on a second pane of a listed task: `{ task }` reaches the pane its machine's ledger launched, not this one,
+    // and would share the task row's key, so the open sheet could resolve to either.
+    reply: listed
+      ? null
+      : replyOf(read, row?.name ?? entry.window, account?.part ?? null, waitingOf(read.live), relayOpen),
   };
 }
 

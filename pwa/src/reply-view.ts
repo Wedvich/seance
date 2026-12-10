@@ -90,6 +90,8 @@ export interface ReplyOutcome {
   readonly text: string;
   /** No answer came (a timeout, a dropped socket): a resend of the same text reuses the id, which the daemon de-duplicates. */
   readonly mayHaveLanded: boolean;
+  /** Never left the app: an earlier press that may have landed keeps its id for the next resend. */
+  readonly unsent: boolean;
   /** The session is gone: the store has read the queue again, and `carrying` names the task carrying its work, if any. */
   readonly ended: boolean;
   /** The task now carrying an ended task's work (its successor or continuation), offered, never followed on its own. */
@@ -101,7 +103,7 @@ export function replyOutcome(
   reply: OwnerReplyResponse,
   target: Pick<ReplyTarget, "account" | "machine">,
 ): ReplyOutcome {
-  const base = { mayHaveLanded: false, ended: false, carrying: null };
+  const base = { mayHaveLanded: false, unsent: false, ended: false, carrying: null };
   if (reply.ok) {
     const text =
       reply.waiting === undefined
@@ -121,6 +123,7 @@ export function replyUnanswered(mayHaveLanded: boolean, machine: string): ReplyO
     ok: false,
     text: mayHaveLanded ? REPLY_MAY_HAVE_LANDED : `Couldn't reach ${machine}.`,
     mayHaveLanded,
+    unsent: !mayHaveLanded,
     ended: false,
     carrying: null,
   };
