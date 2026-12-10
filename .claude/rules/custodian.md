@@ -1,7 +1,7 @@
 ---
 paths:
   - "daemon/src/custodian-*.ts"
-  - "daemon/src/{seat-record,pane-activity,pane-activity-store,pane-holds,despawn,sessions,reap,reap-git,commands,status}.ts"
+  - "daemon/src/{seat-record,pane-activity,pane-activity-store,pane-holds,despawn,sessions,reap,reap-git,reap-refusal-counts,commands,status}.ts"
   - "daemon/test/custodian-*.ts"
   - "pwa/src/fleet-view.ts"
 ---

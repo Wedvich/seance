@@ -325,7 +325,7 @@ function rig(over: Partial<CustodianVerbDeps> = {}, notesName = "notes.md"): Rig
       state.keys.push(args.join(" "));
       return Promise.resolve(state.keysOk);
     },
-    readRefusals: () => Promise.resolve({ refusals: [] }),
+    readRefusals: () => Promise.resolve({ at: NOW, worktrees: [] }),
     notesPath: join(dir, notesName),
     seat: {
       count: (verb, ok) => counts.push(`${verb} ${ok ? "ok" : "refused"}`),
@@ -475,7 +475,11 @@ describe("sessions", () => {
     if (!reply.ok || reply.verb !== "sessions") throw new Error("not a sessions reply");
     expect(reply.now).toBe(NOW);
     expect(reply.retainedSince).toBe(NOW - 3 * CLOSE_AFTER);
-    expect(reply.reapRefusals).toEqual({ refusals: [] });
+    expect(reply.reapRefusals).toEqual({
+      at: NOW,
+      total: 0,
+      byWhy: { dirty: 0, unpushed: 0, unevaluated: 0, locked: 0 },
+    });
     expect(reply.panes.map((p) => [p.pane, p.owner, p.close])).toEqual([
       ["%1", "ours", "ok"],
       ["%2", "foreign", "foreign"],
@@ -499,6 +503,34 @@ describe("sessions", () => {
     const reply = await r.verbs.handle(sessions, process.pid);
     if (!reply.ok || reply.verb !== "sessions") throw new Error("not a sessions reply");
     expect(reply.panes[0]).toMatchObject({ pane: "%1", turnEnded: true, asks: true, close: "waiting" });
+  });
+
+  test("reap's refusals arrive as counts, so a long refusals file cannot push the reply past the persist threshold", async () => {
+    const whys = ["dirty", "unpushed", "unevaluated", "locked"] as const;
+    const worktrees = Array.from({ length: 2000 }, (_, i) => ({
+      repo: "fleet/repo",
+      path: `/work/repo/.claude/worktrees/kept-${i}`,
+      branch: `worktree-kept-${i}`,
+      why: whys[i % whys.length] ?? "dirty",
+      detail: "1",
+    }));
+    const r = rig({ readRefusals: () => Promise.resolve({ at: NOW - 1, worktrees }) });
+    r.state.panes = [info({ taskId: "t-1" })];
+    const reply = await r.verbs.handle(sessions, process.pid);
+    if (!reply.ok || reply.verb !== "sessions") throw new Error("not a sessions reply");
+    expect(reply.reapRefusals).toEqual({
+      at: NOW - 1,
+      total: 2000,
+      byWhy: { dirty: 500, unpushed: 500, unevaluated: 500, locked: 500 },
+    });
+    expect(JSON.stringify(reply).length).toBeLessThan(4096);
+  });
+
+  test("no readable refusals file is null, not zero kept", async () => {
+    const r = rig({ readRefusals: () => Promise.resolve(null) });
+    const reply = await r.verbs.handle(sessions, process.pid);
+    if (!reply.ok || reply.verb !== "sessions") throw new Error("not a sessions reply");
+    expect(reply.reapRefusals).toBeNull();
   });
 
   test("a failure listing the panes is internal, and counted as refused", async () => {
