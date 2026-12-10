@@ -1685,11 +1685,20 @@
   display: none;
 }
 
+/* Hidden, it is still the check's sibling: give the check back its trailing-edge margin. */
+.sheet-item-star-mark-empty + .sheet-check {
+  margin-left: auto;
+}
+
 @media (hover: hover) and (pointer: fine) {
   .sheet-item-star-mark-empty {
     display: flex;
     width: 14px;
     height: 14px;
+  }
+
+  .sheet-item-star-mark-empty + .sheet-check {
+    margin-left: 8px;
   }
 }
 
@@ -1781,9 +1790,18 @@
   }
 
   /* The pointer on the star leaves the row's button, but the star is inside the row: keep its hover
-     tint. :where() keeps it below the pressed rules. */
+     tint. :where() holds this at (0,2,0), under the pressed rules' (0,3,0). */
   .sheet-item-starrable:where(:hover) > .sheet-item:where(:enabled:not(.sheet-item-selected)) {
     background: color-mix(in oklab, var(--sur) 50%, var(--sur2));
+  }
+
+  /* The overlay shares the row's box, so the same press-down keeps the star on its slot. */
+  .sheet-item-star-slot {
+    transition: transform 0.12s ease;
+  }
+
+  .sheet-item-starrable:has(> .sheet-item:enabled:active) .sheet-item-star-slot {
+    transform: scale(0.98);
   }
 }
 
