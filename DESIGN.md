@@ -10835,7 +10835,8 @@ it judges by the refs on disk. Code: `reap.ts` (orchestration, report, lock),
   - _What it kept_ (C23): each acting run replaces `reap-refusals.json` in the state dir (0600,
     `ReapRefusals`, read by `readReapRefusals`) with every worktree kept `dirty` (with its change count),
     `unpushed` (with its kept-worktree reason), `unevaluated` (with the unknown reason) or `locked` (with
-    its branch, null when detached), so the custodian's `sessions` verb can say what holds disk. A repo the
+    its branch, null when detached), so the custodian's `sessions` verb can say what holds disk (as counts per
+    reason, `countReapRefusals`: the rows grow without bound, and the reply has to stay readable). A repo the
     run skipped (stopped before it, no `origin/HEAD`) keeps the previous file's rows. A file, not daemon
     memory: the CLI's reap is another process. A dry run writes none; a failed write fails nothing.
 - **"Untouched"** is the newest mtime among the worktree's git-dir `HEAD`,
@@ -15960,7 +15961,11 @@ read a screen through `tmux capture-pane` and a PR through `gh`, both of which n
   time retention began (`retainedSince`: a pane with no state before it is "unobserved after a restart", not a
   hung one; from 2026-11-17 it reaches back to the oldest entry a restart took back from `custodian/activity.json`
   and a sample confirmed, and a provisional one reads as no state until then: "Per-pane retention and the screen
-  sampler") and the reap refusals file as read (DESIGN.md, "Nothing lost"), so a report says what holds disk. No
+  sampler") and the reap refusals file counted per reason (`reapRefusals`: `at`, `total`, `byWhy`; null when there is
+  no readable file; DESIGN.md, "Nothing lost"), so a report says what holds disk. Counts, never the rows: on 2026-12-10
+  a 176-row file (~30 KB) pushed every reply past Claude Code's ~30 KB persist threshold into the denied
+  `<config dir>/projects/`, and for at least 20 rounds the round read only the 2 KB preview and never saw most panes,
+  each round still `healthy`. No
   screen text is returned: a screen is read in memory to judge a close and dropped. Classification runs four at a
   time.
 - **`capture` (4b)** answers the bottom of one pane's visible screen as plain text (`capture-pane` with no attributes: the

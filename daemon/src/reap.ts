@@ -1,6 +1,7 @@
 import { stat } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { isRecord, type RepoEntry } from "@seance/shared";
+import { REAP_REFUSAL_WHYS, type ReapRefusalWhy } from "./reap-refusal-counts.ts";
 import { pruneAttachments, type AttachmentPruneReason, type PrunedAttachments } from "./attachments.ts";
 import type { ReapAudit } from "./audit.ts";
 import { mapLimit } from "./concurrency.ts";
@@ -191,7 +192,7 @@ export interface ReapRefusal {
   readonly repo: string;
   readonly path: string;
   readonly branch: string | null;
-  readonly why: "dirty" | "unpushed" | "unevaluated" | "locked";
+  readonly why: ReapRefusalWhy;
   readonly detail?: string;
 }
 
@@ -200,7 +201,7 @@ export interface ReapRefusals {
   readonly worktrees: readonly ReapRefusal[];
 }
 
-const REFUSAL_WHYS: ReadonlySet<unknown> = new Set(["dirty", "unpushed", "unevaluated", "locked"]);
+const REFUSAL_WHYS: ReadonlySet<unknown> = new Set(REAP_REFUSAL_WHYS);
 
 function isRefusal(value: unknown): value is ReapRefusal {
   if (!isRecord(value)) return false;

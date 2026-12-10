@@ -45,7 +45,8 @@ import { custodianNotesPath, reapRefusalsPath } from "./paths.ts";
 import { ancestorIn, peerPidSupported } from "./peer.ts";
 import { PANE_ID } from "./pane-id.ts";
 import { SAMPLE_INTERVAL_MS, type PaneActivity } from "./pane-activity.ts";
-import { DEAD_PANE_MIN_AGE_MS, readReapRefusals } from "./reap.ts";
+import { countReapRefusals } from "./reap-refusal-counts.ts";
+import { DEAD_PANE_MIN_AGE_MS, readReapRefusals, type ReapRefusals } from "./reap.ts";
 import type { Ended } from "./lineage.ts";
 import type { EndedTasks } from "./session-events.ts";
 import { classifyPane, listPanes, paneInfo, type PaneInfo, type PaneState } from "./sessions.ts";
@@ -282,7 +283,7 @@ export interface CustodianVerbDeps {
    * a key (docs/codex.md, item 11). True once the server took it. Absent, `interrupt` answers a Codex pane `unsupported`.
    */
   readonly codexInterrupt?: (pane: { readonly paneId: string; readonly pid: number }) => Promise<boolean>;
-  readonly readRefusals?: () => Promise<unknown>;
+  readonly readRefusals?: () => Promise<ReapRefusals | null>;
   readonly notesPath?: string;
   readonly seat: VerbSeat;
   readonly settings: Pick<CustodianConfig, "closeAfterMinutes" | "maxNudges" | "interruptAfterMinutes">;
@@ -527,7 +528,7 @@ export function createCustodianVerbs(deps: CustodianVerbDeps): CustodianVerbs {
       now,
       retainedSince: deps.retainedSince(),
       panes: views,
-      reapRefusals: await readRefusals(),
+      reapRefusals: countReapRefusals(await readRefusals()),
     };
   };
 

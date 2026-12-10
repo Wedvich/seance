@@ -4,6 +4,7 @@
 // frame's do.
 import { isRecord, type FlagReason } from "@seance/shared";
 import { PANE_ID } from "./pane-id.ts";
+import type { ReapRefusalCounts } from "./reap-refusal-counts.ts";
 
 export const CUSTODIAN_FRAME_VERSION = 1;
 
@@ -177,8 +178,8 @@ export type CustodianReply =
        */
       readonly retainedSince: number | null;
       readonly panes: readonly CustodianPaneView[];
-      /** The file reap last wrote (DESIGN.md, "Nothing lost"), as read; null when none. */
-      readonly reapRefusals: unknown;
+      /** The file reap last wrote (DESIGN.md, "Nothing lost"), counted per reason; null when none or unreadable. */
+      readonly reapRefusals: ReapRefusalCounts | null;
     }
   | {
       readonly ok: true;
