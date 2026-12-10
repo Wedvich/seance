@@ -235,7 +235,7 @@ Edit `~/.config/seance/config.json`:
 - `traits` — optional: what this machine's exclaves can do that others cannot, as names you choose:
   `{ "atlas": {}, "gpu": { "exclaves": ["work"] } }`. A trait with no `exclaves` is carried by
   every exclave on the machine; with them, only by those. A task that requires a trait
-  (`seance spawn --requires atlas`, the `requires` field in MCP, or the Requires tile in the app)
+  (`seance spawn --requires atlas`, the `requires` field in MCP, or Requires under More options in the app)
   is placed only on an exclave that carries all of them, and waits otherwise. Only this file
   declares a trait: nothing on the wire can. Names are lowercase letters, digits and `-`; a mistake
   fails the load. A trait may also name a health check:
@@ -733,16 +733,19 @@ template a new one starts from.
 
 Type what the session should do — or leave the prompt blank to start an empty one —
 then pick where it runs. Tiles open pickers: **machine**, **account**, **repository**,
-**model** (Fable / Opus / Sonnet / Haiku), and **effort** (Low through Max), plus the
-authoring ones below. **Fresh worktree** is the switch under the repository list (on by default, and the
+**model** (Fable / Opus / Sonnet / Haiku), and **effort** (Low through Max). The rest —
+**Autonomy**, **After**, **Not before**, **Repeat**, **Requires** and **Ref** — sit behind **More options**, the
+sliders button beside the paperclip; each one set away from its default shows as a chip under the prompt card
+("Autonomy: Auto"), which opens its picker and, where one act resets it, carries a ×, and the button counts them.
+**Fresh worktree** is the switch under the repository list (on by default, and the
 tile shows a `worktree` tag while it is; off runs the session in the repo as it stands). The form remembers
 the choice per repository, so picking one again brings back what you last chose there. Then queue it — or, from the chevron beside **Queue**,
 **Start now**, which queues it and asks the scheduler to place it at once, past its
 session limit and a paused queue (shown only while the scheduler's leader supports it; a paused
-account still holds it). The **Not before** tile holds the task back until a time: in 1 or 2 hours,
+account still holds it). **Not before** holds the task back until a time: in 1 or 2 hours,
 tonight (21:00), tomorrow morning (08:00) or a picked date-time. The Queue shows it as waiting
 until that time, and Start now is not offered beside it (it skips the wait from the Queue's card).
-The **Repeat** tile beside it queues the next run each time one finishes: every N hours, every N
+**Repeat** queues the next run each time one finishes: every N hours, every N
 days, daily or weekdays, weekly on some days, monthly on a day or an nth weekday, or cron or RRULE
 text, in this device's zone, with the next three runs shown. Every N hours runs first at once; the
 others first at their first time (from Not before, if set). Cancelling any run ends the series; a

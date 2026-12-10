@@ -607,6 +607,47 @@ describe("layers and history", () => {
     expect(fake.index()).toBe(0);
   });
 
+  test("an option opened from More options replaces it, and a pick there lands back on the form", () => {
+    fake = fakeHistory();
+    const store = new Store(idleClient());
+
+    store.openSheet("more");
+    store.openSheet("autonomy");
+    expect(store.getState().sheet).toBe("autonomy");
+    expect(fake.entries()).toHaveLength(2);
+
+    store.setAutonomy("auto");
+    fake.settle(store);
+    expect(store.getState()).toMatchObject({ sheet: null, autonomy: "auto" });
+    expect(fake.index()).toBe(0);
+  });
+
+  test("an option opened from More options whose picks do not dismiss is closed back to the form", () => {
+    fake = fakeHistory();
+    const store = new Store(idleClient());
+
+    store.openSheet("more");
+    store.openSheet("notBefore");
+    store.dismissLayer();
+    fake.settle(store);
+    expect(store.getState().sheet).toBeNull();
+    expect(fake.index()).toBe(0);
+  });
+
+  // The form's chip clears with no sheet up: nothing else open may close with it.
+  test("setting autonomy with no sheet open leaves other layers alone", () => {
+    fake = fakeHistory();
+    const store = new Store(idleClient());
+
+    store.setAutonomy("auto");
+    store.openSettings();
+    store.setAutonomy("checkpoint");
+    fake.settle(store);
+
+    expect(store.getState()).toMatchObject({ settings: true, autonomy: "checkpoint" });
+    expect(fake.index()).toBe(1);
+  });
+
   // A reload with settings open (saving credentials, a service worker update)
   // resumes on its entry with nothing showing; back from there must be the OS's.
   test("launching on an entry whose layers are gone steps back to the base", () => {

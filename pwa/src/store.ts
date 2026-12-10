@@ -1000,9 +1000,13 @@ export class Store {
     this.dismissLayer();
   }
 
+  /**
+   * A pick on the Autonomy sheet closes it; the form's chip clears with no sheet up, where a dismiss would close
+   * whatever other layer is open (on a desk, the Fleet column's back stop).
+   */
   setAutonomy(autonomy: AutonomyLevel): void {
     this.#patch({ autonomy });
-    this.dismissLayer();
+    if (this.#state.sheet === "autonomy") this.dismissLayer();
   }
 
   /** Remembered for the repo the form resolves to, so picking that repo again brings it back. */

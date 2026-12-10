@@ -144,7 +144,16 @@ export type SheetKind =
   | "requires"
   | "ref"
   | "notBefore"
-  | "repeat";
+  | "repeat"
+  | "more";
+
+/**
+ * The options kept off the form's grid, in the More options sheet's order: each opens its own sheet, from a row of
+ * that sheet or from its chip under the prompt card.
+ */
+export const OPTION_SHEETS = ["autonomy", "after", "notBefore", "repeat", "requires", "ref"] as const;
+
+export type OptionSheet = (typeof OPTION_SHEETS)[number];
 
 /**
  * The Not before choice, kept as what was picked and resolved at submit (`resolveNotBefore`): an "in 2 h"

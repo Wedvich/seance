@@ -688,6 +688,125 @@
   }
 }
 
+/* The paperclip's twin, so both read as the bar's tools; the count rides its corner. */
+.compose-more {
+  position: relative;
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  background: transparent;
+  color: var(--fg2);
+  transition: transform 0.12s ease;
+}
+
+.compose-more:active {
+  transform: scale(0.94);
+}
+
+@media (hover: hover) {
+  .compose-more:hover {
+    color: var(--acc);
+    border-color: var(--acc);
+  }
+}
+
+.compose-more-count {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  display: grid;
+  place-items: center;
+  min-width: 1rem;
+  height: 1rem;
+  padding: 0 4px;
+  border-radius: 0.5rem;
+  background: var(--acc);
+  color: var(--sur);
+  font-size: 0.6875rem;
+  font-weight: 700;
+  line-height: 1;
+}
+
+/* Every option set off the grid, under the card: wraps rather than scrolls, so none hides. */
+.option-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.option-chip {
+  display: flex;
+  align-items: stretch;
+  min-width: 0;
+  max-width: 100%;
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  background: var(--sur2);
+  font-size: 0.8125rem;
+}
+
+.option-chip-open {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  min-height: 40px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 20px;
+  background: transparent;
+  color: var(--fg);
+  text-align: left;
+}
+
+.option-chip-name {
+  flex: none;
+  color: var(--fg2);
+}
+
+.option-chip-value {
+  min-width: 0;
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.option-chip-mono {
+  font-family: var(--mono);
+  font-variant-ligatures: none;
+  font-weight: 500;
+}
+
+/* The chip's own hit target, the paperclip's size, so a clear never lands as an open. */
+.option-chip-clear {
+  flex: none;
+  width: 40px;
+  min-height: 40px;
+  margin-left: -8px;
+  padding: 0;
+  border: 0;
+  border-radius: 0 20px 20px 0;
+  background: transparent;
+  color: var(--fg2);
+  font-size: 1.125rem;
+}
+
+@media (hover: hover) {
+  .option-chip-open:hover .option-chip-value,
+  .option-chip-clear:hover {
+    color: var(--acc);
+  }
+}
+
 /* Sized to its label rather than the card; a long blocked label ("Waiting for the
    relay", "Queue on <machine>") ellipsizes instead of pushing the paperclip out. */
 .compose-bar > .primary,
@@ -950,6 +1069,15 @@
 /* An odd tile count would leave a hole beside the last one. */
 .grid > :last-child:nth-child(odd) {
   grid-column: 1 / -1;
+}
+
+/* The form's five: Machine | Account, Repository across (its names run long), Model | Effort. */
+.prompt-grid > :nth-child(3) {
+  grid-column: 1 / -1;
+}
+
+.prompt-grid > :last-child:nth-child(odd) {
+  grid-column: auto;
 }
 
 .tile {
@@ -1405,6 +1533,17 @@
   from {
     background-color: transparent;
   }
+}
+
+/* A sheet that replaces another in place (More options -> a row's sheet) skips the enter animation, so the scrim does not
+   dim afresh. Not while closing: the exit must still play. */
+.sheet-swap {
+  display: contents;
+}
+
+.sheet-swap-in .scrim:not(.scrim-closing),
+.sheet-swap-in .scrim:not(.scrim-closing) .sheet {
+  animation: none;
 }
 
 /* Mirrored exit: state has already dropped the sheet; the DOM lingers only for this. */

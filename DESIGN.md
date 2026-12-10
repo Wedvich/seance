@@ -12850,6 +12850,21 @@ as the default.
   `interactive-widget=resizes-content` (changes every screen's layout under the keyboard, Chrome-only, and iOS ignores
   it, so script is needed anyway); the VirtualKeyboard API (Chrome-only, a global opt-in); moving Opened / Merged / Done
   into the footer (it is per task, so it stays on each row); a filter on the short sheets.
+- **Rarely used options behind More options** (2026-12-10). The grid had grown to up to 11 equal tiles, and the owner
+  changes Machine, Account, Repository, Model and Effort often, Autonomy and After rarely, and had never touched Not
+  before, Repeat, Requires or Ref. The grid keeps those five (Machine | Account, Repository across, Model | Effort);
+  the other six (the AUTONOMY, AFTER, NOT BEFORE, REPEAT, REQUIRES and REF tiles above) left it for a **More options**
+  sheet opened by a sliders button beside the paperclip, a row per option showing its tile's value (and tag) and
+  opening its sheet unchanged, Repeat, Requires and Ref listed only where their tile was offered. Nothing set may be
+  out of sight, so each option away from its default (autonomy not `DEFAULT_AUTONOMY`, an After edge or `until:
+  "reported"`, a Not before time, a Repeat, a Requires trait, a typed ref or URL) is a chip under the prompt card,
+  named ("Autonomy: Auto", never a bare "Auto", which reads as the Machine picker's), opening its sheet, with a ×
+  where one store act resets it (Autonomy, Not before, Repeat, Ref; After and Requires have per-item acts only); the
+  button carries their count, since the chips can scroll away. `view.ts` derives the rows and chips (`moreRows`,
+  `optionChips`). A row's sheet **replaces** More options in its one history layer (`openSheet` replaces a sheet
+  already open), so back or a pick lands on the form, where the chip shows the result; stacking would cost a second
+  back to reach the form for an option set once. `setAutonomy` dismisses only when the Autonomy sheet is open, since
+  the chip's ✕ calls it with none up and a dismiss would pop another layer (a desk's Fleet back stop).
 
 ## MCP server (`seance mcp`) — designed 2026-08-03
 

@@ -3,6 +3,7 @@ import {
   CAPABILITIES,
   closedAt,
   creatorTaskTags,
+  DEFAULT_AUTONOMY,
   endedBySignal,
   fleetTraits,
   formatNotBefore,
@@ -47,6 +48,8 @@ import {
   type RescanState,
   type SessionsView,
   type SheetKind,
+  OPTION_SHEETS,
+  type OptionSheet,
   type NotBeforeChoice,
   resolveNotBeforeChoice,
   type AccountOpenAsk,
@@ -218,6 +221,13 @@ export interface ViewModel {
   /** Null while the leader takes no task tags and the form carries no ref: there is nothing to enter. */
   readonly refTile: Tile | null;
   readonly ref: RefView;
+  /** The More options sheet: the options kept off the grid, each listed only where its tile would be offered. */
+  readonly moreRows: readonly OptionRow[];
+  /**
+   * The options set away from their default, as chips under the prompt card, so nothing set is out of sight;
+   * empty when none is.
+   */
+  readonly optionChips: readonly OptionRow[];
   /**
    * The verified leader takes `until: "reported"` and `after: "done"` (DESIGN.md, capabilities),
    * or no relay can say: a held task is checked when it is sent.
@@ -940,6 +950,87 @@ function deriveRef(state: AppState): RefView {
   return { ref: ref.ref, url: ref.url, problem };
 }
 
+type OptionTiles = Readonly<Record<OptionSheet, Tile | null>>;
+
+/** One of the options kept off the grid, as a row of the More options sheet or a chip under the prompt card. */
+export interface OptionRow {
+  readonly sheet: OptionSheet;
+  /** The option as a person reads it; a chip leads with it, so "Auto" never reads as the Machine picker's. */
+  readonly name: string;
+  readonly value: string;
+  readonly mono: boolean;
+  readonly dot: Dot | null;
+}
+
+const OPTION_NAMES: Record<OptionSheet, string> = {
+  autonomy: "Autonomy",
+  after: "After",
+  notBefore: "Not before",
+  repeat: "Repeat",
+  requires: "Requires",
+  ref: "Ref",
+};
+
+function optionRow(sheet: OptionSheet, tile: Tile): OptionRow {
+  return {
+    sheet,
+    name: OPTION_NAMES[sheet],
+    value: tile.tag === null ? tile.value : `${tile.value} · ${tile.tag}`,
+    mono: tile.mono,
+    dot: tile.dot,
+  };
+}
+
+function deriveMoreRows(options: OptionTiles): readonly OptionRow[] {
+  return OPTION_SHEETS.flatMap((sheet) => {
+    const tile = options[sheet];
+    return tile === null ? [] : [optionRow(sheet, tile)];
+  });
+}
+
+/** Whether the option differs from what a fresh form holds. */
+function optionSet(state: AppState, sheet: OptionSheet): boolean {
+  switch (sheet) {
+    case "autonomy":
+      return state.autonomy !== DEFAULT_AUTONOMY;
+    case "after":
+      return state.form.after.length > 0 || state.form.until === "reported";
+    case "notBefore":
+      return state.notBefore !== null;
+    case "repeat":
+      return state.repeat !== null;
+    case "requires":
+      return state.form.requires.length > 0;
+    case "ref":
+      return state.ref.ref.trim() !== "" || state.ref.url.trim() !== "";
+  }
+}
+
+function deriveOptionChips(state: AppState, options: OptionTiles, ref: RefView): readonly OptionRow[] {
+  return OPTION_SHEETS.flatMap((sheet): OptionRow[] => {
+    if (!optionSet(state, sheet)) return [];
+    // The report switch alone is still set: the chip names it rather than "None".
+    if (sheet === "after" && state.form.after.length === 0) {
+      return [{ sheet, name: OPTION_NAMES.after, value: "on report", mono: false, dot: null }];
+    }
+    // A URL typed without a ref is set too, and its tile can be absent (no leader takes tags).
+    if (sheet === "ref") {
+      const typed = ref.ref.trim() === "" ? ref.url.trim() : ref.ref.trim();
+      return [
+        {
+          sheet,
+          name: OPTION_NAMES.ref,
+          value: typed === "" ? "None" : typed,
+          mono: typed !== "",
+          dot: ref.problem === null ? null : "off",
+        },
+      ];
+    }
+    const tile = options[sheet];
+    return tile === null ? [] : [optionRow(sheet, tile)];
+  });
+}
+
 function requiresValue(requires: PersistedForm["requires"]): string {
   if (requires.length === 0) return "Any";
   return requires.length <= 2 ? requires.join(", ") : `${requires.length} traits`;
@@ -1375,6 +1466,58 @@ export function deriveView(state: AppState, now: number): ViewModel {
   const signedIn = account !== null && relay.machines.some((m) => hasAccount(m, account));
   const autoDot = presenceDot(relay, availability.available ? "auto" : "off");
   const repeatView = deriveRepeat(state, now);
+  const autonomyTile: Tile = {
+    label: "AUTONOMY",
+    value: AUTONOMY_LABELS[state.autonomy],
+    mono: false,
+    dot: null,
+    tag: null,
+  };
+  const notBeforeTile: Tile = {
+    label: "NOT BEFORE",
+    value: state.notBefore === null ? "Now" : formatNotBefore(resolveNotBeforeChoice(state.notBefore, now)),
+    mono: false,
+    dot: null,
+    tag: null,
+  };
+  const repeatTile = deriveRepeatTile(state, repeatView);
+  const afterTile: Tile = {
+    label: "AFTER",
+    value: afterValue(form.after),
+    mono: false,
+    dot: null,
+    tag: form.until === "reported" ? "on report" : null,
+  };
+  const requiresTile: Tile | null =
+    fleetTraits(relay.machines).size === 0 && form.requires.length === 0
+      ? null
+      : {
+          label: "REQUIRES",
+          value: requiresValue(form.requires),
+          mono: false,
+          dot: form.requires.length > 0 && !deriveTraitsAvailability(relay) ? "off" : null,
+          tag: null,
+        };
+  const refView = deriveRef(state);
+  const refTile: Tile | null =
+    !deriveTaskTagsAvailability(relay) && state.ref.ref.trim() === ""
+      ? null
+      : {
+          label: "REF",
+          value: state.ref.ref.trim() === "" ? "None" : state.ref.ref.trim(),
+          mono: state.ref.ref.trim() !== "",
+          // Same rule as the Ref chip: a malformed ref warns too, a blank one (which sends nothing) does not.
+          dot: refView.problem === null ? null : "off",
+          tag: null,
+        };
+  const options: OptionTiles = {
+    autonomy: autonomyTile,
+    after: afterTile,
+    notBefore: notBeforeTile,
+    repeat: repeatTile,
+    requires: requiresTile,
+    ref: refTile,
+  };
 
   return {
     meta: deriveMeta(state),
@@ -1435,45 +1578,17 @@ export function deriveView(state: AppState, now: number): ViewModel {
       dot: null,
       tag: null,
     },
-    autonomyTile: { label: "AUTONOMY", value: AUTONOMY_LABELS[state.autonomy], mono: false, dot: null, tag: null },
-    notBeforeTile: {
-      label: "NOT BEFORE",
-      value: state.notBefore === null ? "Now" : formatNotBefore(resolveNotBeforeChoice(state.notBefore, now)),
-      mono: false,
-      dot: null,
-      tag: null,
-    },
-    repeatTile: deriveRepeatTile(state, repeatView),
+    autonomyTile,
+    notBeforeTile,
+    repeatTile,
     repeat: repeatView,
-    afterTile: {
-      label: "AFTER",
-      value: afterValue(form.after),
-      mono: false,
-      dot: null,
-      tag: form.until === "reported" ? "on report" : null,
-    },
-    requiresTile:
-      fleetTraits(relay.machines).size === 0 && form.requires.length === 0
-        ? null
-        : {
-            label: "REQUIRES",
-            value: requiresValue(form.requires),
-            mono: false,
-            dot: form.requires.length > 0 && !deriveTraitsAvailability(relay) ? "off" : null,
-            tag: null,
-          },
+    afterTile,
+    requiresTile,
     requires: deriveRequires(state),
-    refTile:
-      !deriveTaskTagsAvailability(relay) && state.ref.ref === ""
-        ? null
-        : {
-            label: "REF",
-            value: state.ref.ref.trim() === "" ? "None" : state.ref.ref.trim(),
-            mono: state.ref.ref.trim() !== "",
-            dot: state.ref.ref !== "" && !deriveTaskTagsAvailability(relay) ? "off" : null,
-            tag: null,
-          },
-    ref: deriveRef(state),
+    refTile,
+    ref: refView,
+    moreRows: deriveMoreRows(options),
+    optionChips: deriveOptionChips(state, options, refView),
     reportedAvailable: deriveReportedOffered(relay),
     held: state.held.map((entry) => heldRow(entry, relay)),
     heldDropped: heldDroppedText(state.heldDropped),
