@@ -1012,6 +1012,7 @@ const OWNER_REPLY_MESSAGES = {
   unsupported: "this daemon runs no messaging",
   unknown: "no such session here",
   ended: "that session has ended",
+  starting: "that session is still starting: try again in a moment",
   tasked: "that session runs a task: reply to it by its task",
   moved: "that pane now holds another session",
   unverified: "that session's conversation is not verified",

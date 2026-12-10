@@ -17,6 +17,7 @@ import {
   type FailureReason,
   type FlagReason,
   type MessageKind,
+  type OwnerReplyWaiting,
   type SpawnClient,
   type SpawnRequest,
   type SuccessorTrigger,
@@ -1173,7 +1174,7 @@ export type OwnerReplyAudit = (line: {
   /** A task id, the constant `untasked` (a conversation id is a reader's handle), or null before the target parsed. */
   readonly to: string | null;
   readonly bytes: number | null;
-  readonly waiting: "question" | "permission" | null;
+  readonly waiting: OwnerReplyWaiting | null;
   /** `delivered`, `sent`, or the error code answered. */
   readonly outcome: string;
 }) => Promise<void>;

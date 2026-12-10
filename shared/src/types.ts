@@ -2448,15 +2448,10 @@ export interface OwnerReplyRequest {
 /** A tasked session by its task id; an untasked one by its pane and verified conversation id, as `session-tag` names one. */
 export type OwnerReplyTarget = { readonly task: string } | { readonly pane: string; readonly session: string };
 
-/** The dialog a `needs-input` session reports: a reply is queued behind it and does not answer it. */
-export const OWNER_REPLY_WAITING = ["question", "permission"] as const;
-
-export type OwnerReplyWaiting = (typeof OWNER_REPLY_WAITING)[number];
-
 /**
  * `unknown`: no launch of that task here, or no such pane. `ended`: the session is gone (`reason: "nolistener"`: its
  * inbox has no listener past the grace). `tasked`: an untasked address names a pane now running a task (address it by
- * the task). `moved`, `unverified`, `ambiguous`: the conversation's re-check at the act (`atAct`). `too_long`: the text
+ * the task). `starting`: the task's launch is within its grace and its pane is not up yet: retry. `moved`, `unverified`, `ambiguous`: the conversation's re-check at the act (`atAct`). `too_long`: the text
  * passes `MESSAGE_PUSH_MAX`. `refused`: not sealed by an app on the relay leg. `unsupported`: this daemon runs no
  * messaging. `stopping`: it is shutting down.
  */
@@ -2466,6 +2461,7 @@ export const OWNER_REPLY_ERROR_CODES = [
   "unsupported",
   "unknown",
   "ended",
+  "starting",
   "tasked",
   "moved",
   "unverified",
@@ -2985,6 +2981,14 @@ export type SessionState = (typeof SESSION_STATES)[number];
 export const NEEDS_INPUT_REASONS = ["question", "permission", "elicitation"] as const;
 
 export type NeedsInputReason = (typeof NEEDS_INPUT_REASONS)[number];
+
+/**
+ * The dialog a `needs-input` session reports (`input`: one it names no kind of): an owner's reply is queued behind it
+ * and does not answer it.
+ */
+export const OWNER_REPLY_WAITING = [...NEEDS_INPUT_REASONS, "input"] as const;
+
+export type OwnerReplyWaiting = (typeof OWNER_REPLY_WAITING)[number];
 
 /**
  * Bounds `SessionEvent.tool` and `Task.inputTool`: display-only, `[A-Za-z0-9_-]`

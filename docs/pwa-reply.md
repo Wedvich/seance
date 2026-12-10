@@ -74,7 +74,7 @@ relay leg and follows CLAUDE.md's **owner's sealed act** rule, the same way `ses
 OwnerReplyRequest  { id, target, text }
   target = { task: <taskId> }                     // a tasked session
          | { pane: <paneId>, session: <convId> }  // an untasked one: session-tag's address
-OwnerReplyResponse { ok: true, outcome: "delivered" | "sent", waiting?: "question" | "permission" }
+OwnerReplyResponse { ok: true, outcome: "delivered" | "sent", waiting?: "question" | "permission" | "elicitation" | "input" }
                  | { ok: false, code, message, reason?: "nolistener" }
 ```
 
@@ -88,6 +88,7 @@ OwnerReplyResponse { ok: true, outcome: "delivered" | "sent", waiting?: "questio
   - `unknown`: no launch record of the task.
   - `ended`: the session is gone, or no live pane carries the task; with `reason: "nolistener"`, no listener and none
     expected (past the grace for a task, at once for an untasked pane, which no launch gives a grace).
+  - `starting`: the task's launch is within its grace and no pane carries it yet; retry. A send answers `held` here.
   - `tasked`: an untasked address names a pane that carries a task; reply to it by its task.
   - `moved`, `unverified`, `ambiguous`: `atAct`'s answers for an untasked target (`moved` also when the pane's newest
     process claims another conversation).
@@ -150,7 +151,8 @@ correctly. Codex's `createCodexDelivery` treats a request the same way.
 - `delivered` means the line was written to a live listener or handed to the Codex connection. It carries the same
   accepted gaps as a session's message: the orphaned child's 2-second window, and a turn the server refuses.
 - `sent` means the reply is held within the 120-second listener grace.
-- `waiting` is set when the session's own events report `needs-input` with `reason: "question"` or a permission wait.
+- `waiting` is set when the session's own events report `needs-input`: its `reason` (`question`, `permission`,
+  `elicitation`), or `input` when the event names none.
   `$.prompt.submit` "waits a dialog out" (DESIGN.md, "What a request may not do"), so the reply is queued behind the
   dialog. It will be read once the dialog is answered, and does not answer the dialog. The PWA says so (below).
 - **The real confirmation is the turn itself.** In the session view it arrives as the event model's `message` event
@@ -242,7 +244,7 @@ A new origin, `owner-reply` (`.claude/rules/audit.md`: a new surface adds an ori
 reply on the target daemon, carrying no text, id, pane or conversation id:
 
 ```
-audit owner-reply origin=owner-reply to=<"<task>"|untasked> bytes=<n> waiting=<-|question|permission> outcome=<delivered|sent|code>
+audit owner-reply origin=owner-reply to=<"<task>"|untasked> bytes=<n> waiting=<-|question|permission|elicitation|input> outcome=<delivered|sent|code>
 ```
 
 - A task id is fine, as in `message` lines.
@@ -279,7 +281,7 @@ audit owner-reply origin=owner-reply to=<"<task>"|untasked> bytes=<n> waiting=<-
 - **Task card** (Work screen, docs/work.md). A running, `needs-input` or idle task on an `ownerReply` machine gets a
   **Reply** action. It opens a bottom sheet with the composer, the account and the agent (Claude/Codex badge, as the
   session view's cards show), and the window title.
-  - With `needs-input` and `reason: "question"` or a permission wait, the sheet leads with "Waiting on a question in
+  - With `needs-input` (any `waiting`), the sheet leads with "Waiting on a question in
     the Claude app (account `<alias>`). A reply will be read after it is answered", and the composer stays enabled.
   - A task under Needs you because its turn ended asking in prose (`asks`, docs/work.md WS9) is the case Reply is
     for: there is no dialog, so the sheet carries no warning and `waiting` stays unset. Reply sits beside the row's
@@ -296,6 +298,7 @@ audit owner-reply origin=owner-reply to=<"<task>"|untasked> bytes=<n> waiting=<-
   - `delivered`: "Delivered."
   - `sent`: "Waiting for the session's inbox (up to 2 min)."
   - `waiting`: the dialog sentence above.
+  - `starting`: "That session is still starting; try again in a moment."
   - `ended`: "That session has ended", plus a "send to the task carrying it now" offer when the queue names one.
   - A transport timeout: "May have landed; check the view before sending again." A resend inside `REPLAY_RETAIN_MS`
     with the same `id` is de-duplicated.

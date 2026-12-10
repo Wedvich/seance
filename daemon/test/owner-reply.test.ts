@@ -48,7 +48,7 @@ interface Daemon {
   readonly messages: Messages;
 }
 
-function boot(opts: { readonly graceMs?: number } = {}): Daemon {
+function boot(opts: { readonly graceMs?: number; readonly panes?: typeof listPanePids } = {}): Daemon {
   const table = createConversations({
     configDirs: () => [join(base, ".claude")],
     launchSession: (id) => ended.launchSession(id),
@@ -63,7 +63,7 @@ function boot(opts: { readonly graceMs?: number } = {}): Daemon {
     conversations: table,
   });
   const messages = createMessages({
-    panes: listPanePids,
+    panes: opts.panes ?? listPanePids,
     windowName: () => Promise.resolve("Sender"),
     launchedAt: (id) => ended.launchedAt(id),
     machine: "box",
@@ -268,28 +268,43 @@ describe("a reply to a tasked session", () => {
     expect(inbox.lines()).toHaveLength(1);
     await reportState(d, s, { state: "needs-input", reason: "permission" });
     expect(await d.messages.deliverAsOwner(ask({ task }, "and this"))).toMatchObject({ waiting: "permission" });
+    await reportState(d, s, { state: "needs-input", reason: "elicitation" });
+    expect(await d.messages.deliverAsOwner(ask({ task }, "and that"))).toMatchObject({ waiting: "elicitation" });
     await reportState(d, s, { state: "busy" });
     expect(await d.messages.deliverAsOwner(ask({ task }, "now busy"))).toEqual({ ok: true, outcome: "delivered" });
-    expect(ownerLines.map((l) => l.match(/waiting=(\S+)/u)?.[1])).toEqual(["question", "permission", "-"]);
+    // A dialog it names no kind of is still waited behind.
+    await reportState(d, s, { state: "needs-input" });
+    expect(await d.messages.deliverAsOwner(ask({ task }, "and then"))).toMatchObject({ waiting: "input" });
+    expect(ownerLines.map((l) => l.match(/waiting=(\S+)/u)?.[1])).toEqual([
+      "question",
+      "permission",
+      "elicitation",
+      "-",
+      "input",
+    ]);
   });
 
-  test("a task never launched here is unknown, one with no live pane ended, and no listener past the grace ended nolistener", async () => {
+  test("a task never launched here is unknown, one with no pane starting within the grace and ended past it, and no listener past the grace ended nolistener", async () => {
     const d = boot({ graceMs: 60_000 });
     expect(await d.messages.deliverAsOwner(ask({ task: "task-or-never" }, "anyone?"))).toEqual({
       ok: false,
       code: "unknown",
     });
     const paneless = await launch(conv(4));
-    expect(await d.messages.deliverAsOwner(ask({ task: paneless }, "anyone?"))).toEqual({ ok: false, code: "ended" });
+    expect(await d.messages.deliverAsOwner(ask({ task: paneless }, "anyone?"))).toEqual({
+      ok: false,
+      code: "starting",
+    });
     const task = await launch(conv(5));
     await claudePane(task);
     clock.now += 61_000;
+    expect(await d.messages.deliverAsOwner(ask({ task: paneless }, "anyone?"))).toEqual({ ok: false, code: "ended" });
     expect(await d.messages.deliverAsOwner(ask({ task }, "anyone?"))).toEqual({
       ok: false,
       code: "ended",
       reason: "nolistener",
     });
-    expect(ownerLines.map((l) => l.match(/outcome=(\S+)/u)?.[1])).toEqual(["unknown", "ended", "ended"]);
+    expect(ownerLines.map((l) => l.match(/outcome=(\S+)/u)?.[1])).toEqual(["unknown", "starting", "ended", "ended"]);
   });
 
   test("is held within the listener grace and delivered when the listener binds", async () => {
@@ -393,6 +408,19 @@ describe("the owner's bucket and caps", () => {
     expect((await d.messages.deliverAsOwner(ask({ task }, "next minute"))).ok).toBe(true);
     d.messages.stop();
     expect(await d.messages.deliverAsOwner(ask({ task }, "x"))).toEqual({ ok: false, code: "stopping" });
+  });
+
+  test("a reply that failed is not remembered: a retry of its id is placed afresh", async () => {
+    let failing = true;
+    const d = boot({
+      graceMs: 60_000,
+      panes: () => (failing ? Promise.reject(new Error("tmux read failed")) : listPanePids()),
+    });
+    const task = await launch(conv(30));
+    const request = ask({ task }, "try again");
+    await expect(d.messages.deliverAsOwner(request)).rejects.toThrow("tmux read failed");
+    failing = false;
+    expect(await d.messages.deliverAsOwner(request)).toEqual({ ok: false, code: "starting" });
   });
 
   test("past OWNER_REPLAY_MAX remembered ids the oldest is forgotten, so a flood cannot grow the table", async () => {

@@ -207,6 +207,7 @@ export type OwnerDelivery =
       readonly code:
         | "unknown"
         | "ended"
+        | "starting"
         | "tasked"
         | "moved"
         | "unverified"
@@ -1350,7 +1351,8 @@ export function createMessages(deps: MessagesDeps): Messages {
   const waitingOf = (paneId: string): OwnerReplyWaiting | undefined => {
     const view = deps.conversations?.process(paneId) ?? null;
     if (view?.state !== "needs-input") return undefined;
-    return view.reason === "question" || view.reason === "permission" ? view.reason : undefined;
+    // A dialog it names no kind of is still one the reply waits behind.
+    return view.reason ?? "input";
   };
 
   const placeOwner = async (request: OwnerReplyRequest): Promise<OwnerDelivery> => {
@@ -1372,8 +1374,6 @@ export function createMessages(deps: MessagesDeps): Messages {
     if (bytes > MESSAGE_PUSH_MAX) return refuse("too_long");
     if (!admit("owner")) return refuse("rate_limited");
 
-    const panes = await deps.panes();
-    sweep(panes);
     let pane: BoundPane | undefined;
     let only: SessionKey | undefined;
     let launched: number | undefined;
@@ -1381,13 +1381,19 @@ export function createMessages(deps: MessagesDeps): Messages {
       // Addressed only as messaging addresses a task: a live pane carrying a task this machine's ledger holds.
       launched = deps.launchedAt(target.task);
       if (launched === undefined) return refuse("unknown");
+      const panes = await deps.panes();
+      sweep(panes);
       const candidates = panes.filter((p) => !p.dead && p.taskId === target.task);
       pane = candidates.find((p) => listeners.has(p.id)) ?? candidates[0];
-      if (pane === undefined) return refuse("ended");
+      // No pane yet within the launch grace is a session still starting, as `send` answers `held`: the app may retry.
+      if (pane === undefined) return refuse(now() - launched <= graceMs ? "starting" : "ended");
     } else {
       if (deps.conversations === undefined) return refuse("unsupported");
       const act = await deps.conversations.untaskedAt(target.pane, target.session);
       if (!act.ok) return refuse(act.code);
+      // Listed after the check, never before: a pane that respawned under it must not be swept from an older read.
+      const panes = await deps.panes();
+      sweep(panes);
       pane = panes.find((p) => p.id === act.pane && !p.dead);
       if (pane === undefined) return refuse("ended");
       // `atAct`'s key is the `claude` process's: the reply is that process's alone, never the next one in the pane.
@@ -1424,6 +1430,10 @@ export function createMessages(deps: MessagesDeps): Messages {
     if (known !== undefined) return known.reply;
     const reply = placeOwner(request);
     ownerReplies.set(request.id, { reply, at: t });
+    // A failure (a tmux read that threw) placed nothing: a retry of the id must try again, not replay the failure.
+    reply.catch(() => {
+      if (ownerReplies.get(request.id)?.reply === reply) ownerReplies.delete(request.id);
+    });
     // A rate-limited flood still lands here: past the cap the oldest goes, which costs only a replay's de-duplication.
     for (const id of ownerReplies.keys()) {
       if (ownerReplies.size <= OWNER_REPLAY_MAX) break;

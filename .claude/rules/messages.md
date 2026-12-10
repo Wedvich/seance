@@ -61,9 +61,10 @@ owner's turn"; docs/pwa-reply.md.
   choose it, and every other sender's body stays `fenced`. Giving any of them a way to render it is a
   threat-model change.
 - A reply carries the user's full authority, approvals included (the owner's decision, 2026-12-08); its
-  wrapper and both standing instructions say only an unfenced header at the top of a turn is the user.
-  It still never answers a dialog: a pane waiting on one gets the reply queued and the answer
-  `waiting`.
+  wrapper and both standing instructions say only an unfenced header is the user (the fence is the defence,
+  not the header's place in a turn).
+  It still never answers a dialog: a pane waiting on any (`needs-input`, whatever its reason) gets the
+  reply queued and the answer `waiting`. A task with no pane yet within its launch grace is `starting`.
 - It is de-duplicated by the app's `id` for `REPLAY_RETAIN_MS`, at most `OWNER_REPLAY_MAX` ids, and the
   app's id reaches no line, log or session.
 - One audit line per reply under origin `owner-reply` (a task id or the constant `untasked`, byte
