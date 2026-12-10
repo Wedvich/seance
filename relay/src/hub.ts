@@ -801,7 +801,8 @@ export class Hub extends DurableObject<Env> {
     const version = frame.t === "store-put" ? result.version : 0;
     if (rule.appWrite) this.#nudgeApps(ws, frame.key, version);
     // A frame that held the term is the leader's own write: no read to find the leader. One without a term (a non-fenced prefix) may still be its socket's, which `#nudgeLeader` checks.
-    if (!leader) await this.#nudgeLeader(ws, frame.key, version);
+    // No daemon socket writes a prefix without `daemonWrite`, so its daemon has no business with the key (and an older daemon build would log a warning per nudge).
+    if (!leader && rule.daemonWrite) await this.#nudgeLeader(ws, frame.key, version);
   }
 
   /** Either leg's attachment, for a spread that writes one floor's window back: each leg's carries its own. */
@@ -850,7 +851,8 @@ export class Hub extends DurableObject<Env> {
    * key was written by anyone else: an app, or, under a prefix that is not
    * term-fenced, another daemon socket. Only the term socket's own writes are
    * skipped, since it made them. With no such socket nothing is sent: the next
-   * leader reconciles from `store-list` at takeover.
+   * leader reconciles from `store-list` at takeover. Called only for a prefix
+   * with `daemonWrite`: one no daemon writes is not the leader's to hear about.
    */
   async #nudgeLeader(writer: WebSocket, key: string, version: number): Promise<void> {
     const record = await this.#leaderRecord();

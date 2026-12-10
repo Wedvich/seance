@@ -101,6 +101,8 @@ import {
   TASK_PRS_MAX_LENGTH,
   TASK_SPEC_LIMITS,
   TOOL_NAME_MAX_LENGTH,
+  STARRED_REPOS_MAX,
+  type StarredReposRecord,
   type AccountRecord,
   type ArchiveIngestSource,
   type ArchiveMetricsRequest,
@@ -2345,6 +2347,20 @@ export function parseAccountRecord(value: unknown): AccountRecord | null {
   // Only the writer trims; a record that is not what it would have written is not one of ours.
   if (alias !== null && alias !== alias.trim()) return null;
   return { version: value["version"], accountId: value["accountId"], alias };
+}
+
+/** Shape only: that it is the record under `stars:repos` is `openStarredReposRecord`'s to check. */
+export function parseStarredReposRecord(value: unknown): StarredReposRecord | null {
+  if (!isRecord(value) || !isVersion(value["version"])) return null;
+  const { repos } = value;
+  if (!Array.isArray(repos) || repos.length > STARRED_REPOS_MAX) return null;
+  const origins: string[] = [];
+  for (const origin of repos) {
+    if (!isName(origin, TASK_REQUEST_LIMITS.repo)) return null;
+    origins.push(origin);
+  }
+  if (new Set(origins).size !== origins.length) return null;
+  return { version: value["version"], repos: origins };
 }
 
 export function parseFleetQuotaEntry(value: unknown): FleetQuotaEntry | null {

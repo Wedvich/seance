@@ -9,6 +9,7 @@ import {
   AT_REST_OPS,
   OP_TIMEOUT_MS,
   QUOTA_KEY,
+  STARRED_REPOS_KEY,
   PUSH_SUBSCRIBE_OP,
   PUSH_UNSUBSCRIBE_OP,
   SCHEDULER_ID,
@@ -20,6 +21,7 @@ import {
   STORE_TIMEOUT_MS,
   TOKEN_PARAM,
   type AccountRecord,
+  type StarredReposRecord,
   type AgentLogin,
   type AppStoreRequestFrame,
   type AppFrame,
@@ -120,6 +122,7 @@ import { startSlotTimer } from "./slot-timer.ts";
 import { sanitizeStatus } from "./status-reader.ts";
 import { quote } from "./fmt.ts";
 import { openFleetQuotaRecord } from "./fleet-quota.ts";
+import { openStarredReposRecord, sealStarredReposRecord, starredReposRecord } from "./starred-repos.ts";
 import { openTaskListing, openTaskRecord, sealTaskRecord, taskKey, type UnreadableRecord } from "./task-record.ts";
 import {
   accountRecord,
@@ -318,6 +321,20 @@ export interface AccountWritten {
   readonly key: string;
   /** The record as sealed: version `expect + 1`. */
   readonly record: AccountRecord;
+}
+
+export interface StarredReposLookup {
+  readonly ok: true;
+  /** The relay's version of the key, unreadable record included, so a toggle can overwrite it; 0 when absent. */
+  readonly version: number;
+  /** Null: the store holds no record at the key. */
+  readonly entry: StarredReposRecord | UnreadableRecord | null;
+}
+
+export interface StarredReposWritten {
+  readonly ok: true;
+  /** The record as sealed: version `expect + 1`. */
+  readonly record: StarredReposRecord;
 }
 
 type UploadRefusalCode = Exclude<AttachmentHttpCode, "stored" | "allowance_exhausted">;
@@ -2476,7 +2493,7 @@ export class RelayClient {
 
   /**
    * Called when the relay says another client wrote an app-writable record
-   * (`account:`: `getAccountRecord` re-reads it). Only an app's client hears it, as with `onQueueChanged`.
+   * (`account:`, `stars:`: `getAccountRecord`, `getStarredRepos` re-read them). Only an app's client hears it, as with `onQueueChanged`.
    * Relay plaintext, prefix unchecked: a hint to re-read through the store's own
    * open path, never data — trust neither `key` nor `version` past that.
    */
@@ -2712,6 +2729,55 @@ export class RelayClient {
       return null;
     }
     return { ok: true, key, record };
+  }
+
+  /**
+   * The owner's starred repos (`stars:repos`). A refusal comes back raw: a relay that predates `stars:`
+   * answers this read `invalid_request` (the key is no store key to it), which is how a caller learns the
+   * prefix is missing, so `invalid_request` here is the one signal not to offer stars. Needs no account key.
+   * Logs no origin.
+   */
+  async getStarredRepos(): Promise<StarredReposLookup | StoreRefusal | null> {
+    const reply = await this.#store({ t: "store-get", id: crypto.randomUUID(), key: STARRED_REPOS_KEY });
+    if (reply?.t === "store-refused") return { ok: false, code: reply.code };
+    if (reply?.t !== "store-record") return this.#storeKindMismatch(reply);
+    if (reply.record === null) return { ok: true, version: 0, entry: null };
+    if (reply.record.key !== STARRED_REPOS_KEY) {
+      this.#wireLog("dropped", `re=${quote(reply.re)} t=${reply.t} reason=store-key`);
+      return null;
+    }
+    const read = await openStarredReposRecord(this.#key, reply.record);
+    if (typeof read === "string") {
+      this.#wireLog("skipped", "prefix=stars count=1");
+      return {
+        ok: true,
+        version: reply.record.version,
+        entry: { key: STARRED_REPOS_KEY, version: reply.record.version, reason: read },
+      };
+    }
+    return { ok: true, version: reply.record.version, entry: read };
+  }
+
+  /**
+   * Sets the starred repos as a compare-and-set at `expect`, the version the caller last read (0: none).
+   * A lost race answers `version_conflict`. A set that is no record (over the cap, repeated or too long an
+   * origin) is `unbuildable`, never `invalid_request`, which callers read as "this relay predates `stars:`".
+   */
+  async putStarredRepos(repos: readonly string[], expect: number): Promise<StarredReposWritten | StoreRefusal | null> {
+    const record = starredReposRecord(repos, expect + 1);
+    if (record === null) return { ok: false, code: "unbuildable" };
+    const env = await sealStarredReposRecord(this.#key, APP_ID, record);
+    if (env.ct.length > (expect === 0 ? STORE_CREATE_MAX_CT_LENGTH : STORE_MAX_CT_LENGTH)) {
+      return { ok: false, code: "too_large" };
+    }
+    const reply = await this.#store({ t: "store-put", id: crypto.randomUUID(), key: STARRED_REPOS_KEY, expect, env });
+    if (reply?.t === "store-refused") return { ok: false, code: reply.code };
+    if (reply?.t !== "store-written") return this.#storeKindMismatch(reply);
+    if (reply.version !== expect + 1) {
+      this.#wireLog("dropped", `re=${quote(reply.re)} t=${reply.t} reason=store-version`);
+      return null;
+    }
+    return { ok: true, record };
   }
 
   /** Same object back when nothing moved: `useState` bails out on reference equality. */

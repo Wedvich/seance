@@ -188,7 +188,7 @@ function rig(): {
       await Bun.sleep(SETTLE_MS);
       // A fresh relay lists only its own ids: one left over from the last boot could never lead.
       listed.length = 0;
-      listed.push(...(await Promise.all(Array.from({ length: opts.leaders ?? 16 }, () => newDeviceId()))));
+      listed.push(...(await Promise.all(Array.from({ length: opts.leaders ?? 20 }, () => newDeviceId()))));
       hub = await startRelay(TOKEN, {
         leaders: listed,
         captureLogs: true,
@@ -485,6 +485,57 @@ describe("relay store: rules, versions and tombstones", () => {
 
     app.close();
     await rigA.leave(observer, follower, followerId);
+    await rigA.dismiss(observer, leader);
+    observer.close();
+  });
+
+  test("stars: apps write by expect, no daemon socket writes it, nobody deletes", async () => {
+    const observer = await connectApp(rigA.relay());
+    const leader = await rigA.lead(observer);
+    const followerId = await newDeviceId();
+    const follower = await rigA.join(observer, followerId, []);
+    const app = await connectApp(rigA.relay());
+    const key = "stars:repos";
+
+    expect(await put(follower, key, 0, sealed())).toMatchObject(refused("forbidden"));
+    expect(await put(leader.daemon, key, 0, sealed(), leader.term)).toMatchObject(refused("forbidden"));
+    expect(await put(app, key, 0, sealed())).toMatchObject(written(1));
+    expect(await put(app, key, 1, sealed())).toMatchObject(written(2));
+    expect(await put(app, key, 1, sealed())).toMatchObject(refused("version_conflict"));
+    expect(await put(follower, key, 2, sealed())).toMatchObject(refused("forbidden"));
+    expect(await put(leader.daemon, key, 2, sealed(), leader.term)).toMatchObject(refused("forbidden"));
+    expect(await del(app, key, 2)).toMatchObject(refused("forbidden"));
+    expect(await del(follower, key, 2)).toMatchObject(refused("forbidden"));
+    expect(await del(leader.daemon, key, 2, leader.term)).toMatchObject(refused("forbidden"));
+    expect(await put(app, "stars:other", 0, sealed())).toMatchObject(refused("invalid_request"));
+    expect((await get(app, key))?.version).toBe(2);
+
+    app.close();
+    await rigA.leave(observer, follower, followerId);
+    await rigA.dismiss(observer, leader);
+    observer.close();
+  });
+
+  test("store-changed for a stars: write reaches the other apps and never the leader", async () => {
+    const observer = await connectApp(rigA.relay());
+    const leader = await rigA.lead(observer);
+    const writer = await connectApp(rigA.relay());
+    const reader = await connectApp(rigA.relay());
+    const key = "stars:repos";
+    // The singleton outlives the test before it: write at the version it left.
+    const version = (await get(writer, key))?.version ?? 0;
+
+    expect(await put(writer, key, version, sealed())).toMatchObject(written(version + 1));
+    expect(parseStoreChanged(await reader.waitFor<{ t: string }>("store-changed", 5_000))).toEqual({
+      t: "store-changed",
+      key,
+      version: version + 1,
+    });
+    await leader.daemon.expectNo("store-changed");
+    await writer.expectNo("store-changed");
+
+    writer.close();
+    reader.close();
     await rigA.dismiss(observer, leader);
     observer.close();
   });
