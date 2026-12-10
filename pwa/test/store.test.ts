@@ -622,6 +622,18 @@ describe("layers and history", () => {
     expect(fake.index()).toBe(0);
   });
 
+  test("an option opened from More options whose picks do not dismiss is closed back to the form", () => {
+    fake = fakeHistory();
+    const store = new Store(idleClient());
+
+    store.openSheet("more");
+    store.openSheet("notBefore");
+    store.dismissLayer();
+    fake.settle(store);
+    expect(store.getState().sheet).toBeNull();
+    expect(fake.index()).toBe(0);
+  });
+
   // The form's chip clears with no sheet up: nothing else open may close with it.
   test("setting autonomy with no sheet open leaves other layers alone", () => {
     fake = fakeHistory();

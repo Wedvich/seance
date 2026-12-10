@@ -1002,7 +1002,7 @@ function optionSet(state: AppState, sheet: OptionSheet): boolean {
     case "requires":
       return state.form.requires.length > 0;
     case "ref":
-      return state.ref.ref !== "" || state.ref.url !== "";
+      return state.ref.ref.trim() !== "" || state.ref.url.trim() !== "";
   }
 }
 
@@ -1498,17 +1498,18 @@ export function deriveView(state: AppState, now: number): ViewModel {
           dot: form.requires.length > 0 && !deriveTraitsAvailability(relay) ? "off" : null,
           tag: null,
         };
+  const refView = deriveRef(state);
   const refTile: Tile | null =
-    !deriveTaskTagsAvailability(relay) && state.ref.ref === ""
+    !deriveTaskTagsAvailability(relay) && state.ref.ref.trim() === ""
       ? null
       : {
           label: "REF",
           value: state.ref.ref.trim() === "" ? "None" : state.ref.ref.trim(),
           mono: state.ref.ref.trim() !== "",
-          dot: state.ref.ref !== "" && !deriveTaskTagsAvailability(relay) ? "off" : null,
+          // Same rule as the Ref chip: a malformed ref warns too, a blank one (which sends nothing) does not.
+          dot: refView.problem === null ? null : "off",
           tag: null,
         };
-  const refView = deriveRef(state);
   const options: OptionTiles = {
     autonomy: autonomyTile,
     after: afterTile,

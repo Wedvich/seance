@@ -1109,5 +1109,37 @@ describe("More options and the chips under the prompt card", () => {
     expect(deriveView(unrouted, NOW).optionChips).toEqual([
       { sheet: "requires", name: "Requires", value: "atlas", mono: false, dot: "off" },
     ]);
+    const bad = state({ relay: full, repeat: { ...REPEAT_DRAFT, kind: "cron", cron: "not cron" } });
+    expect(deriveView(bad, NOW).optionChips).toEqual([
+      expect.objectContaining({ sheet: "repeat", name: "Repeat", dot: "off" }),
+    ]);
+    const noRepeat = state({
+      relay: relay({ machines: [machine()], scheduler: leading }),
+      repeat: { ...REPEAT_DRAFT, kind: "daily", at: "09:00" },
+    });
+    expect(deriveView(noRepeat, NOW).optionChips).toEqual([
+      { sheet: "repeat", name: "Repeat", value: "Daily at 09:00", mono: false, dot: "off" },
+    ]);
+  });
+
+  test("Not before reads as the time it holds the task until", () => {
+    const view = deriveView(state({ notBefore: { kind: "in", ms: 3_600_000 } }), NOW);
+    expect(view.optionChips).toEqual([
+      { sheet: "notBefore", name: "Not before", value: view.notBeforeTile.value, mono: false, dot: null },
+    ]);
+    expect(view.notBeforeTile.value).toMatch(/\d/u);
+    expect(view.notBeforeTile.value).not.toBe("Now");
+  });
+
+  test("a blank ref sends nothing, so it is no chip; a malformed one warns on the chip and the row alike", () => {
+    expect(chips(state({ relay: full, ref: { ref: "  ", url: " " } }))).toEqual([]);
+    const blank = deriveView(state({ relay: full, ref: { ref: "  ", url: "" } }), NOW);
+    expect(blank.moreRows.find((row) => row.sheet === "ref")).toMatchObject({ value: "None", dot: null });
+    const untagged = deriveView(state({ relay: relay({ machines: [machine()] }), ref: { ref: "  ", url: "" } }), NOW);
+    expect(untagged.refTile).toBeNull();
+
+    const malformed = deriveView(state({ relay: full, ref: { ref: "ENG-1", url: "" } }), NOW);
+    expect(malformed.optionChips).toEqual([{ sheet: "ref", name: "Ref", value: "ENG-1", mono: true, dot: "off" }]);
+    expect(malformed.moreRows.find((row) => row.sheet === "ref")).toMatchObject({ value: "ENG-1", dot: "off" });
   });
 });
