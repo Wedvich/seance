@@ -358,6 +358,7 @@ function usePromptActions(store: Store): PromptActions {
       pickAccount: (accountId) => store.pickAccount(accountId),
       removeMachine: (deviceId) => store.removeMachine(deviceId),
       selectRepo: (repo) => store.selectRepo(repo),
+      toggleStar: (origin) => store.toggleStar(origin),
       rescan: () => void store.rescan(),
       setModel: (model) => store.setModel(model),
       setEffort: (effort) => store.setEffort(effort),

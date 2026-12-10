@@ -565,6 +565,20 @@ export interface AccountsState {
   readonly notice: string | null;
 }
 
+/** Starred repos (`stars:repos`): the Repository picker's top, the same on every device. */
+export interface StarsState {
+  /** The relay answered a read of the record: false until then, and against a relay that predates it. */
+  readonly offered: boolean;
+  /** Origins as shown: the last set read or written, with toggles still out applied. */
+  readonly repos: readonly string[];
+  /** The record there can't be read here (another PSK, junk): shown as none; the next toggle replaces it. */
+  readonly unreadable: boolean;
+  /** The last failed toggle, as a sentence; cleared by the next toggle or by opening the picker. */
+  readonly notice: string | null;
+}
+
+export const NO_STARS: StarsState = { offered: false, repos: [], unreadable: false, notice: null };
+
 /**
  * The next task's ref as typed (`creator.ref` and its URL, DESIGN.md, "Task tags"). Transient like the autonomy level, so
  * never persisted: a ref names one task's work and must not ride along unnoticed on the next.

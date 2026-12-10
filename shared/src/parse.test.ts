@@ -2315,7 +2315,8 @@ describe("store", () => {
   test("keys are a known prefix and a routing id; an unknown prefix is no key", () => {
     for (const rule of Object.values<StorePrefixRule>(STORE_PREFIXES))
       expect(isStoreKey(rule.key ?? `${rule.prefix}x`)).toBe(true);
-    for (const bad of ["queue:x", "queue:pause2", "quota:x", "quota:", "stars:x", "stars:", "stars:repos2"]) expect(isStoreKey(bad)).toBe(false);
+    for (const bad of ["queue:x", "queue:pause2", "quota:x", "quota:", "stars:x", "stars:", "stars:repos2"])
+      expect(isStoreKey(bad)).toBe(false);
     expect(isStoreKey(`task:${"a".repeat(ROUTING_ID_MAX_LENGTH)}`)).toBe(true);
     for (const bad of [
       `task:${"a".repeat(ROUTING_ID_MAX_LENGTH + 1)}`,

@@ -8,6 +8,7 @@ import {
   DEFAULT_FORM,
   RESCAN_IDLE,
   type Verdict,
+  NO_STARS,
 } from "../src/state.ts";
 import {
   screenKey,
@@ -67,6 +68,7 @@ function state(overrides: Partial<AppState> = {}): AppState {
     limiting: false,
     discarding: false,
     accounts: { aliases: {}, nameable: true, saving: null, renaming: null, notice: null },
+    stars: NO_STARS,
     attachments: [],
     attachNotice: null,
     heldDropped: [],

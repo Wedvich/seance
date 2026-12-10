@@ -173,11 +173,7 @@ describe("prefix rules", () => {
       expect(STORE_KEY_PATTERN.test(r.key)).toBe(true);
       expect(STORE_KEY_PATTERN.test(`${r.prefix}junk`)).toBe(false);
     }
-    expect(rules.flatMap((r) => ("key" in r ? [r.key] : []))).toEqual([
-      "queue:pause",
-      "quota:fleet",
-      "stars:repos",
-    ]);
+    expect(rules.flatMap((r) => ("key" in r ? [r.key] : []))).toEqual(["queue:pause", "quota:fleet", "stars:repos"]);
   });
 });
 

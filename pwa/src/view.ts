@@ -35,6 +35,7 @@ import {
   HELD_MAX,
   worktreeFor,
   type AccountsState,
+  type StarsState,
   type HeldTask,
   type HistoryView,
   type LabellingState,
@@ -118,6 +119,25 @@ export interface AutoAvailability {
 export interface AutoRepo {
   readonly origin: string;
   readonly label: string;
+}
+
+/** One row of the Repository sheet. */
+export interface RepoRow {
+  readonly origin: string;
+  readonly label: string;
+  /** The origin where it says more than the label; null when they read alike. */
+  readonly sub: string | null;
+  readonly starred: boolean;
+  readonly selected: boolean;
+}
+
+/** What the Repository sheet shows of the starred repos. */
+export interface StarsView {
+  /** The relay holds starred repos: when false the sheet is exactly what it was before them. */
+  readonly offered: boolean;
+  readonly repos: readonly string[];
+  readonly notice: string | null;
+  readonly note: string | null;
 }
 
 /** One row of the Machine sheet. */
@@ -258,6 +278,7 @@ export interface ViewModel {
   readonly repo: AutoRepo | null;
   /** Every repo in scope of the pins. */
   readonly repos: readonly AutoRepo[];
+  readonly stars: StarsView;
   readonly autoAvailability: AutoAvailability;
   /** The Auto tile's and row's dot, both pickers'. */
   readonly autoDot: Dot;
@@ -346,6 +367,7 @@ export interface AppState {
   /** Unreadable records being discarded. */
   readonly discarding: boolean;
   readonly accounts: AccountsState;
+  readonly stars: StarsState;
   /**
    * The archivist's last `archive-status` reply and the machine it came from, for the Fleet screen's card;
    * null until one lands, and dropped when the seat moves or the archivist is offline.
@@ -1075,6 +1097,28 @@ export function scopedRepos(machines: readonly Machine[], pins: Pins): readonly 
 }
 
 /**
+ * The Repository sheet's rows: `repos` (already label-sorted by `scopedRepos`) with those whose origin is
+ * in `first` before the rest, each half keeping that order. `first` is the starred set when the sheet
+ * opened, so a row never moves under the finger; `starred` is the live set, which only flags a row.
+ */
+export function repoRows(
+  repos: readonly AutoRepo[],
+  first: readonly string[],
+  starred: readonly string[],
+  selected: string | null,
+): readonly RepoRow[] {
+  const top = new Set(first);
+  const row = ({ origin, label }: AutoRepo): RepoRow => ({
+    origin,
+    label,
+    sub: origin === label ? null : origin,
+    starred: starred.includes(origin),
+    selected: origin === selected,
+  });
+  return [...repos.filter((r) => top.has(r.origin)), ...repos.filter((r) => !top.has(r.origin))].map(row);
+}
+
+/**
  * `route-preview` drops a pin (`parseTaskRequest`), so a pinned form would be previewed as an unpinned one: it is not asked.
  * Nor is a form with a not-before time: the preview would say where it would start now, which it will not.
  */
@@ -1612,6 +1656,15 @@ export function deriveView(state: AppState, now: number): ViewModel {
     account,
     repo,
     repos,
+    stars: {
+      offered: state.stars.offered,
+      repos: state.stars.offered ? state.stars.repos : [],
+      notice: state.stars.notice,
+      note:
+        state.stars.offered && state.stars.unreadable
+          ? "Starred repos saved elsewhere can't be read here; starring one replaces them"
+          : null,
+    },
     autoAvailability: availability,
     autoDot,
     machineChoices: deriveMachineChoices(state, now),

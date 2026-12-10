@@ -13,6 +13,7 @@ import {
   type OlderList,
   type OlderState,
   type QueueState,
+  NO_STARS,
 } from "../src/state.ts";
 import type { AppState } from "../src/view.ts";
 
@@ -103,6 +104,7 @@ function state(
     limiting: false,
     discarding: false,
     accounts: { aliases: {}, nameable: true, saving: null, renaming: null, notice: null },
+    stars: NO_STARS,
     attachments: [],
     attachNotice: null,
     heldDropped: [],

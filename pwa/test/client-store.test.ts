@@ -387,6 +387,72 @@ async function storedAccount(
   };
 }
 
+describe("starred repos", () => {
+  const STARS = "stars:repos";
+  const storedStars = async (repos: readonly string[], version: number, at = STARS): Promise<StoreRecord> => ({
+    key: at,
+    version,
+    env: await sealAtRest(key, { to: APP_ID, from: APP_ID }, AT_REST_OPS.starredRepos, { version, repos }),
+  });
+
+  test("a relay that predates the prefix answers invalid_request, passed through raw", async () => {
+    const double = startDouble();
+    const client = await connect(double, STORE_TIMEOUT_MS, true);
+    double.answer = (frame) => ({ t: "store-refused", re: frame["id"], code: "invalid_request" });
+    expect(await client.getStarredRepos()).toEqual({ ok: false, code: "invalid_request" });
+  });
+
+  test("an absent record reads as version 0; a record reads with its relay version", async () => {
+    const double = startDouble();
+    const client = await connect(double, STORE_TIMEOUT_MS, true);
+    expect(await client.getStarredRepos()).toEqual({ ok: true, version: 0, entry: null });
+    double.records.set(STARS, await storedStars(["a", "b"], 3));
+    expect(await client.getStarredRepos()).toEqual({ ok: true, version: 3, entry: { version: 3, repos: ["a", "b"] } });
+  });
+
+  test("another key's record is no answer; an unreadable one comes back with its reason", async () => {
+    const double = startDouble();
+    const client = await connect(double, STORE_TIMEOUT_MS, true);
+    const elsewhere = await storedStars(["a"], 1, "stars:other");
+    double.answer = (frame) => ({ t: "store-record", re: frame["id"], record: elsewhere });
+    expect(await client.getStarredRepos()).toBeNull();
+    double.answer = null;
+    double.records.set(STARS, { ...(await storedStars(["a"], 1)), version: 2 });
+    expect(await client.getStarredRepos()).toEqual({
+      ok: true,
+      version: 2,
+      entry: { key: STARS, version: 2, reason: "version_mismatch" },
+    });
+  });
+
+  test("a put creates at expect 0, overwrites at the held version, and a stale expect conflicts", async () => {
+    const double = startDouble();
+    const client = await connect(double, STORE_TIMEOUT_MS, true);
+    expect(await client.putStarredRepos(["a"], 0)).toEqual({ ok: true, record: { version: 1, repos: ["a"] } });
+    expect(double.received.at(-1)).toMatchObject({ t: "store-put", key: STARS, expect: 0 });
+    expect(await client.putStarredRepos(["a", "b"], 1)).toEqual({
+      ok: true,
+      record: { version: 2, repos: ["a", "b"] },
+    });
+    expect(await client.putStarredRepos(["c"], 1)).toEqual({ ok: false, code: "version_conflict" });
+  });
+
+  test("a put answered at the wrong version is no answer", async () => {
+    const double = startDouble();
+    const client = await connect(double, STORE_TIMEOUT_MS, true);
+    double.answer = (frame) => ({ t: "store-written", re: frame["id"], version: 5 });
+    expect(await client.putStarredRepos(["a"], 0)).toBeNull();
+  });
+
+  test("a set that is no record is unbuildable and sends nothing", async () => {
+    const double = startDouble();
+    const client = await connect(double, STORE_TIMEOUT_MS, true);
+    const seventeen = Array.from({ length: 17 }, (_, i) => `r${i}`);
+    expect(await client.putStarredRepos(seventeen, 0)).toEqual({ ok: false, code: "unbuildable" });
+    expect(double.received).toEqual([]);
+  });
+});
+
 describe("account records", () => {
   test("a rename is a compare-and-set: create at 0, overwrite at the held version, a stale expect conflicts", async () => {
     const double = startDouble();

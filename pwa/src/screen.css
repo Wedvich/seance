@@ -1653,6 +1653,98 @@
   opacity: 0.55;
 }
 
+/* A pressed starrable row opens a menu on release: no native callout or selection while held. */
+.sheet-item-starrable {
+  position: relative;
+}
+
+.sheet-item-starrable .sheet-item {
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.sheet-item-starrable .sheet-item[data-pressed] {
+  background: color-mix(in oklab, var(--sur2) 88%, var(--fg));
+}
+
+.sheet-item-star-mark {
+  flex: none;
+  display: flex;
+  margin-left: auto;
+  color: var(--acc);
+}
+
+.sheet-item-star-mark + .sheet-check {
+  margin-left: 8px;
+}
+
+/* On touch the star button is clipped (as .sr-only) and takes no taps, but stays focusable: the
+   menu is the touch way in. On hover devices it is a button like .sheet-item-remove, shown on the
+   hovered or focused row, and then stands in for the row's mark. */
+.sheet-item-star {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  pointer-events: none;
+  border: 0;
+  background: transparent;
+  color: var(--fg2);
+  padding: 0;
+}
+
+.sheet-item-star[aria-pressed="true"] {
+  color: var(--acc);
+}
+
+/* A keyboard user on any device needs to see where focus is. */
+.sheet-item-star:focus-visible {
+  position: static;
+  width: 40px;
+  height: 40px;
+  overflow: visible;
+  clip-path: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  border-radius: 10px;
+  outline: 2px solid var(--acc);
+  outline-offset: -2px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .sheet-item-star {
+    position: static;
+    width: 40px;
+    height: 40px;
+    overflow: visible;
+    clip-path: none;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex: none;
+    border-radius: 10px;
+    pointer-events: auto;
+    opacity: 0;
+  }
+
+  .sheet-item-row:is(:hover, :focus-within) .sheet-item-star {
+    opacity: 1;
+  }
+
+  .sheet-item-row:is(:hover, :focus-within) .sheet-item-star-mark {
+    visibility: hidden;
+  }
+
+  .sheet-item-star:hover {
+    background: color-mix(in oklab, var(--sur) 50%, var(--sur2));
+  }
+}
+
 .sheet-item-selected {
   background: var(--sur2);
 }

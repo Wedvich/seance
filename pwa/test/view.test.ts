@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { deriveFleet } from "../src/fleet-view.ts";
 import type { PickedFile } from "../src/attachments.ts";
 import { REPEAT_DRAFT } from "../src/repeat-form.ts";
+import { matchesFilter } from "../src/sheet-filter.ts";
 import { CAPABILITIES, type ExclaveInfo, type Machine, type RelayState } from "@seance/shared";
 import {
   CLOSED_OLDER,
@@ -12,6 +13,7 @@ import {
   RESCAN_IDLE,
   type PersistedForm,
   type SessionsView,
+  NO_STARS,
 } from "../src/state.ts";
 import {
   canDrainNow,
@@ -24,6 +26,7 @@ import {
   failedBody,
   formatSeen,
   previewAsked,
+  repoRows,
   resolveRepo,
   scopedRepos,
   type AppState,
@@ -114,6 +117,7 @@ function state(overrides: Partial<AppState> = {}, form: Partial<PersistedForm> =
     limiting: false,
     discarding: false,
     accounts: { aliases: {}, nameable: true, saving: null, renaming: null, notice: null },
+    stars: NO_STARS,
     attachments: [],
     attachNotice: null,
     heldDropped: [],
@@ -575,6 +579,42 @@ describe("repo scope", () => {
   test("both pins intersect", () => {
     expect(origins(scopedRepos(machines, { machine: "mac", account: "acct-home" }))).toEqual(["github.com/me/blog"]);
     expect(scopedRepos(machines, { machine: "wsl", account: "acct-home" })).toEqual([]);
+  });
+
+  test("repoRows puts the starred-at-open first, each half in label order, and a later star flags without moving", () => {
+    const repos = scopedRepos(machines, { machine: null, account: null });
+    const first = ["github.com/me/blog", "github.com/acme/tool"];
+    const rows = repoRows(repos, first, first, "github.com/acme/api");
+    expect(rows.map((r) => r.label)).toEqual(["acme/tool", "me/blog", "acme/api", "acme/x"]);
+    expect(rows.map((r) => r.starred)).toEqual([true, true, false, false]);
+    expect(rows.map((r) => r.selected)).toEqual([false, false, true, false]);
+
+    const later = repoRows(repos, first, [...first, "github.com/acme/x"], null);
+    expect(later.map((r) => r.label)).toEqual(["acme/tool", "me/blog", "acme/api", "acme/x"]);
+    expect(later.at(-1)?.starred).toBe(true);
+  });
+
+  test("repoRows ignores a first origin not in scope, keeps order through a filter, and drops a sub that repeats the label", () => {
+    const repos = scopedRepos(machines, { machine: "wsl", account: null });
+    const rows = repoRows(repos, ["github.com/me/blog", "github.com/acme/tool"], [], null);
+    expect(rows.map((r) => r.origin)).toEqual(["github.com/acme/tool", "github.com/acme/api"]);
+    expect(rows.filter((r) => matchesFilter("acme", [r.label, r.origin])).map((r) => r.origin)).toEqual([
+      "github.com/acme/tool",
+      "github.com/acme/api",
+    ]);
+    const bare = repoRows([{ origin: "x", label: "x" }], [], [], null);
+    expect(bare[0]?.sub).toBeNull();
+    expect(rows[0]?.sub).toBe("github.com/acme/tool");
+  });
+
+  test("deriveView shows no stars and no note while the relay offers none, and the note when the record is unreadable", () => {
+    const base = state({ relay: relay({ machines }) });
+    const off = deriveView({ ...base, stars: { offered: false, repos: ["x"], unreadable: true, notice: null } }, NOW);
+    expect(off.stars).toEqual({ offered: false, repos: [], notice: null, note: null });
+    const bad = deriveView({ ...base, stars: { offered: true, repos: [], unreadable: true, notice: null } }, NOW);
+    expect(bad.stars.note).toContain("can't be read here");
+    const good = deriveView({ ...base, stars: { offered: true, repos: ["x"], unreadable: false, notice: "n" } }, NOW);
+    expect(good.stars).toEqual({ offered: true, repos: ["x"], notice: "n", note: null });
   });
 
   test("resolveRepo keeps the remembered origin while it is in scope, else the first", () => {

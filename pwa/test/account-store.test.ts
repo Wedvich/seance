@@ -245,7 +245,10 @@ function stubRetryTimer(): {
   };
 }
 
-const gets = (double: Double): number => double.received.filter((frame) => frame["t"] === "store-get").length;
+const accountKeyed = (frame: Frame): boolean => typeof frame["key"] === "string" && frame["key"].startsWith("account:");
+// The stars read every store sends on open is another record's frame.
+const gets = (double: Double): number =>
+  double.received.filter((frame) => frame["t"] === "store-get" && accountKeyed(frame)).length;
 const lists = (double: Double): number => double.received.filter((frame) => frame["t"] === "store-list").length;
 
 describe("account aliases in the store", () => {
@@ -591,7 +594,7 @@ describe("account aliases in the store", () => {
     await Bun.sleep(50);
     expect(store.getState().accounts.aliases).toEqual({});
     expect(store.getState().accounts.notice).toBeNull();
-    expect(double.received).toEqual([]);
+    expect(double.received.filter((frame) => accountKeyed(frame) || frame["prefix"] === "account:")).toEqual([]);
   });
 });
 
