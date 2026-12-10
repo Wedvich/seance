@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { menuDirection, menuPlacement } from "../src/menu-placement.ts";
+import { menuDirection, menuPlacement, menuRoom } from "../src/menu-placement.ts";
 
 const viewport = { width: 400, height: 800 };
 
@@ -51,5 +51,15 @@ describe("menuDirection", () => {
 
   test("an up request stays up even where it overruns the top", () => {
     expect(menuDirection("up", { top: 20, bottom: 64 }, viewport, panel)).toBe("up");
+  });
+});
+
+describe("menuRoom", () => {
+  test("is the room menuDirection weighs on the side used, never negative", () => {
+    const short = { height: 640 };
+    expect(menuRoom("down", { top: 260, bottom: 301 }, short)).toBe(333);
+    expect(menuRoom("up", { top: 320, bottom: 361 }, short)).toBe(314);
+    expect(menuRoom("up", { top: 2, bottom: 40 }, short)).toBe(0);
+    expect(menuRoom("down", { top: 600, bottom: 640 }, short)).toBe(0);
   });
 });

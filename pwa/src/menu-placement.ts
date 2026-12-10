@@ -28,6 +28,21 @@ export function menuPlacement(
 }
 
 /**
+ * Height the panel may take on `direction`'s side, the room `menuDirection` weighs.
+ * A panel taller than both sides is capped to it and gives up the block it can
+ * spare (`.menu-preview`) rather than run past the viewport, where it cannot be
+ * scrolled to: a scroll closes the menu.
+ */
+export function menuRoom(
+  direction: MenuDirection,
+  anchor: { readonly top: number; readonly bottom: number },
+  viewport: { readonly height: number },
+): number {
+  const room = direction === "up" ? anchor.top - MENU_OFFSET : viewport.height - anchor.bottom - MENU_OFFSET;
+  return Math.max(0, room);
+}
+
+/**
  * The side a menu opens on. An `up` request is kept as is; a `down` one flips
  * up when the panel overruns the viewport below the anchor and fits above, or
  * when neither side fits and above has more room.

@@ -1416,10 +1416,21 @@
 
 /* Disabled and busy: both halves the lone button's disabled tone. */
 .split:has(.primary:disabled),
+.split:has(.primary:disabled) .split-more,
 .split-more:disabled {
   background: var(--sur2);
   color: var(--fg2);
   cursor: default;
+}
+
+/* Queue blocked but the chevron open to the preview: it keeps its own press and open tints. */
+.split:has(.primary:disabled) .split-more:enabled {
+  cursor: pointer;
+}
+
+.split:has(.primary:disabled) .split-more:enabled:active,
+.split:has(.primary:disabled) .split-more[aria-expanded="true"] {
+  background: color-mix(in srgb, var(--fg) 10%, var(--sur2));
 }
 
 .split:has(.primary:disabled) .split-divider {
@@ -3443,6 +3454,83 @@
   color: var(--fg2);
 }
 
+/* The preview in the Queue button's menu, above Start now: the card's type, tighter. Its width is
+   bounded so the right-pinned panel stays on a phone's screen and long reasons wrap. Never
+   scrolls: a scroll inside the menu closes it (menu.tsx). */
+.menu-preview {
+  /* The one part that gives way when the panel is capped to the room beside its anchor (menu.tsx);
+     the commands never shrink. Inside it the rows go first: the label and headline keep their height. */
+  flex-shrink: 1;
+  min-height: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: min(18.5rem, calc(100vw - 48px));
+  padding: 8px 12px 10px;
+  text-align: left;
+}
+
+.menu-preview .label,
+.menu-preview .decision-headline {
+  flex-shrink: 0;
+}
+
+.menu-preview .label {
+  font-size: 0.6875rem;
+}
+
+.menu-preview .decision-headline {
+  font-size: 0.875rem;
+}
+
+.menu-preview .decision-lines {
+  gap: 6px;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.menu-preview .decision-where {
+  font-size: 0.8125rem;
+}
+
+.menu-preview .decision-why {
+  font-size: 0.75rem;
+}
+
+/* Height is bounded, not just the row count: a long machine name or a reason with its score and spill
+   would otherwise grow the panel past both sides of its anchor, hiding Start now. The full reasons
+   are on the placed task's card. */
+.menu-preview .decision-headline,
+.menu-preview .decision-where,
+.menu-preview .decision-why {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.menu-preview .decision-headline {
+  -webkit-line-clamp: 2;
+}
+
+.menu-preview .decision-where {
+  -webkit-line-clamp: 1;
+}
+
+.menu-preview .decision-why {
+  -webkit-line-clamp: 2;
+}
+
+.menu-preview .decision-omitted {
+  font-size: 0.75rem;
+}
+
+/* As .preview-pending: a quick re-ask should not flash. */
+.menu-preview-pending {
+  opacity: 0.55;
+  transition: opacity 120ms 300ms;
+}
+
 /* ---- Work screen ---- */
 
 .work-section {
@@ -3947,6 +4035,10 @@
     opacity: 0;
     transform: translateY(var(--menu-slide)) scale(0.98);
   }
+}
+
+.menu > :not(.menu-preview) {
+  flex-shrink: 0;
 }
 
 .menu-item {

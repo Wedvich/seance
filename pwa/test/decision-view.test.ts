@@ -12,7 +12,10 @@ import {
   describeDecision,
   isPlaced,
   notBeforeLine,
+  decisionStartNowItem,
   pinLine,
+  PREVIEW_BLOCK_ROWS,
+  previewBlock,
   queuedBody,
   requiresLine,
   sameSummary,
@@ -675,9 +678,14 @@ describe("startNowItem", () => {
   const ok = (chosen: Decision["chosen"], candidates: readonly Candidate[]) =>
     ({ kind: "ok", repo: "app", decision: { at: NOW, chosen, candidates } }) as const;
 
-  test("names the machine and account the preview chose", () => {
+  test("leaves the target the preview chose to the preview block above it", () => {
     const preview = ok({ deviceId: "mac", exclave: "default", clone: "app" }, [scored("mac", "Mac", 1)]);
-    expect(startNowItem(preview, true)).toEqual({ sub: "Skip the queue — spawn on Mac · default", enabled: true });
+    expect(startNowItem(preview, true)).toEqual({ sub: "Skip the queue", enabled: true });
+    // A queued task's card has no block beside it: there the target is named.
+    expect(decisionStartNowItem(preview.decision, true)).toEqual({
+      sub: "Skip the queue — spawn on Mac · default",
+      enabled: true,
+    });
   });
 
   test("is disabled when the preview turns every candidate down for more than the caps", () => {
@@ -709,6 +717,12 @@ describe("startNowItem", () => {
     const plain = { sub: "Skip the queue", enabled: true };
     expect(startNowItem(null, true)).toEqual(plain);
     expect(startNowItem({ kind: "loading", repo: "app" }, true)).toEqual(plain);
+    // A re-ask keeps the previous answer on screen, and the item with it.
+    const none = { at: NOW, chosen: null, candidates: [rejected("lxc", "LXC", [{ code: "offline" }])] };
+    expect(startNowItem({ kind: "loading", repo: "app", previous: none }, true)).toEqual({
+      sub: "No machine can take it right now",
+      enabled: false,
+    });
     expect(startNowItem({ kind: "failed", repo: "app", message: "No leader." }, true)).toEqual(plain);
   });
 
@@ -731,6 +745,107 @@ describe("startNowItem", () => {
     expect(startNowItem(preview, false)).toEqual({ sub: "The queue is paused", enabled: false });
     const capped = ok(null, [rejected("mac", "Mac", [GLOBAL])]);
     expect(startNowItem(capped, false)).toEqual({ sub: "Skip the queue — spawn on Mac · work", enabled: true });
+  });
+});
+
+describe("previewBlock", () => {
+  const machines = [machine("mac", "Mac"), machine("wsl", "WSL")];
+  const decision: Decision = {
+    at: NOW - 120_000,
+    chosen: { deviceId: "mac", exclave: "default", clone: "app" },
+    candidates: [scored("mac", "Mac", 1.5), scored("wsl", "WSL", 2.75), rejected("lxc", "LXC", [{ code: "offline" }])],
+  };
+
+  test("an answer reads as the card's summary: its age, headline and the candidates turned down, not the chosen", () => {
+    const block = previewBlock({ kind: "ok", repo: "app", decision }, machines, NOW);
+    const summary = describeDecision(decision, machines, NOW, "would");
+    expect(block).toEqual({
+      kind: "decided",
+      pending: false,
+      age: { text: "2m ago", at: NOW - 120_000 },
+      headline: "Would start on Mac · default.",
+      others: summary.others,
+      more: null,
+    });
+    expect(summary.others.map((line) => line.where)).toEqual(["WSL · default", "LXC · work"]);
+  });
+
+  test("asking, failing, and a re-ask that keeps the previous answer dimmed", () => {
+    expect(previewBlock({ kind: "loading", repo: "app" }, machines, NOW)).toEqual({ kind: "asking" });
+    expect(previewBlock({ kind: "failed", repo: "app", message: "No leader." }, machines, NOW)).toEqual({
+      kind: "failed",
+      message: "No leader.",
+    });
+    const reasking = previewBlock({ kind: "loading", repo: "app", previous: decision }, machines, NOW);
+    expect(reasking).toMatchObject({ kind: "decided", pending: true, headline: "Would start on Mac · default." });
+  });
+
+  test("never lists more rows than the menu holds, and counts what it cut with the leader's own trim", () => {
+    const many = Array.from({ length: PREVIEW_BLOCK_ROWS + 2 }, (_, i) =>
+      rejected(`m${i}`, `M${i}`, [{ code: "offline" }]),
+    );
+    const cut = previewBlock(
+      { kind: "ok", repo: "app", decision: { at: NOW, chosen: null, candidates: many } },
+      [],
+      NOW,
+    );
+    if (cut.kind !== "decided") throw new Error(cut.kind);
+    expect(cut.headline).toBe("No machine can take it right now.");
+    expect(cut.others.map((line) => line.where)).toEqual(
+      many.slice(0, PREVIEW_BLOCK_ROWS).map((c) => `${c.machine} · work`),
+    );
+    expect(cut.more).toBe("2 more candidates not shown");
+    const trimmed = previewBlock(
+      { kind: "ok", repo: "app", decision: { at: NOW, chosen: null, candidates: [], trimmed: 1 } },
+      [],
+      NOW,
+    );
+    expect(trimmed).toMatchObject({ others: [], more: "1 more candidate not shown" });
+  });
+
+  test("sums its own cut with the leader's trim, and shows no count at the cap", () => {
+    const losers = (count: number) =>
+      Array.from({ length: count }, (_, i) => rejected(`m${i}`, `M${i}`, [{ code: "offline" }]));
+    const block = (candidates: readonly Candidate[], trimmed?: number, chosen: Decision["chosen"] = null) =>
+      previewBlock(
+        {
+          kind: "ok",
+          repo: "app",
+          decision: { at: NOW, chosen, candidates, ...(trimmed === undefined ? {} : { trimmed }) },
+        },
+        [],
+        NOW,
+      );
+    const atCap = block(losers(PREVIEW_BLOCK_ROWS));
+    if (atCap.kind !== "decided") throw new Error(atCap.kind);
+    expect(atCap.others).toHaveLength(PREVIEW_BLOCK_ROWS);
+    expect(atCap.more).toBeNull();
+    expect(block(losers(PREVIEW_BLOCK_ROWS + 1))).toMatchObject({ more: "1 more candidate not shown" });
+    expect(block(losers(PREVIEW_BLOCK_ROWS + 2), 3)).toMatchObject({ more: "5 more candidates not shown" });
+    // The winner is the headline's, not a row: it never counts against the cap.
+    const won = block([scored("mac", "Mac", 1), ...losers(PREVIEW_BLOCK_ROWS)], undefined, {
+      deviceId: "mac",
+      exclave: "default",
+      clone: "app",
+    });
+    if (won.kind !== "decided") throw new Error(won.kind);
+    expect(won.others).toHaveLength(PREVIEW_BLOCK_ROWS);
+    expect(won.more).toBeNull();
+  });
+
+  test("a re-ask keeps the previous answer's rows and age", () => {
+    const previous: Decision = {
+      at: NOW - 60_000,
+      chosen: null,
+      candidates: [rejected("lxc", "LXC", [{ code: "offline" }])],
+    };
+    const block = previewBlock({ kind: "loading", repo: "app", previous }, [], NOW);
+    if (block.kind !== "decided") throw new Error(block.kind);
+    expect(block.pending).toBe(true);
+    expect(block.others.map((line) => line.where)).toEqual(["LXC · work"]);
+    const answered = previewBlock({ kind: "ok", repo: "app", decision: previous }, [], NOW);
+    if (answered.kind !== "decided") throw new Error(answered.kind);
+    expect(block.age).toEqual(answered.age);
   });
 });
 

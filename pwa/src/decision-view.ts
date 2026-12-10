@@ -253,32 +253,85 @@ export function describeDecision(
   };
 }
 
+/** Candidate rows the Queue menu's preview shows: the popover never scrolls (a scroll inside it would close it). */
+export const PREVIEW_BLOCK_ROWS = 3;
+
+/** The placement preview as the Queue button's menu shows it: compact, no disclosure, nothing to focus. */
+export type PreviewBlock =
+  | { readonly kind: "asking" }
+  | { readonly kind: "failed"; readonly message: string }
+  | {
+      readonly kind: "decided";
+      /** A re-ask in flight: the previous answer stands, dimmed. */
+      readonly pending: boolean;
+      readonly age: Moment;
+      readonly headline: string;
+      /** The candidates turned down, the record's order, cut to `PREVIEW_BLOCK_ROWS`. */
+      readonly others: readonly DecisionLine[];
+      /** What the cut and the leader's own trim left out; null when every candidate shows. */
+      readonly more: string | null;
+    };
+
+export function previewBlock(preview: PreviewState, machines: readonly Machine[], now: number): PreviewBlock {
+  const pending = preview.kind === "loading";
+  const decision = preview.kind === "ok" ? preview.decision : pending ? preview.previous : undefined;
+  if (decision === undefined) {
+    return preview.kind === "failed" ? { kind: "failed", message: preview.message } : { kind: "asking" };
+  }
+  const summary = describeDecision(decision, machines, now, "would");
+  const others = summary.others.slice(0, PREVIEW_BLOCK_ROWS);
+  const left = summary.others.length - others.length + (summary.omitted?.count ?? 0);
+  return {
+    kind: "decided",
+    pending,
+    age: seen(decision.at, now),
+    headline: summary.headline,
+    others,
+    more: left === 0 ? null : `${left} more ${left === 1 ? "candidate" : "candidates"} not shown`,
+  };
+}
+
 /** The Queue button's Start now row: what skipping the queue would do, read off the placement preview. */
 export interface StartNowItem {
   readonly sub: string;
   readonly enabled: boolean;
 }
 
+const SKIP_THE_QUEUE: StartNowItem = { sub: "Skip the queue", enabled: true };
+
 /**
+ * The prompt form's Start now, under the menu's preview block: where the preview
+ * chose a target the block already names it, so the sub-line does not. A target
+ * the preview did not choose (a lone candidate held by what `run-now` lifts) is
+ * still named here: the block calls that one rejected.
+ */
+export function startNowItem(preview: PreviewState | null, pastPause: boolean): StartNowItem {
+  // The decision the block shows: a re-ask must not un-gate the item under a dimmed "no machine can take it".
+  const decision =
+    preview?.kind === "ok" ? preview.decision : preview?.kind === "loading" ? (preview.previous ?? null) : null;
+  if (decision !== null && decision.chosen !== null) return SKIP_THE_QUEUE;
+  return decisionStartNowItem(decision, pastPause);
+}
+
+/**
+ * Start now for a task already queued (its latest decision, if the leader has
+ * made one), where nothing beside it names a target.
+ *
  * The preview routes with the limit and the pause applied, so a candidate turned
  * down for what `run-now` lifts alone (`liftable`) is one it would take; anything
- * else it rejects holds Start now too. No preview to go by (asking, failed, a
+ * else it rejects holds Start now too. No decision to go by (asking, failed, a
  * pinned form) is no reason to block a tap the leader answers for itself.
  * `pastPause`: the verified leader's `run-now` lifts a whole-queue pause
  * (`CAPABILITIES.runNowPaused`).
  */
-export function startNowItem(preview: PreviewState | null, pastPause: boolean): StartNowItem {
-  return decisionStartNowItem(preview?.kind === "ok" ? preview.decision : null, pastPause);
-}
-
-/** `startNowItem` for a task already queued: its latest decision, if the leader has made one. */
 export function decisionStartNowItem(decision: Decision | null, pastPause: boolean): StartNowItem {
-  const plain = { sub: "Skip the queue", enabled: true };
-  if (decision === null) return plain;
+  if (decision === null) return SKIP_THE_QUEUE;
   const chosen = chosenName(decision);
   const held = decision.candidates.filter((c) => liftable(c, pastPause));
   // `run-now` weighs the held candidates too, unscored in the preview, so the target it picks is unknown.
-  if (chosen !== null) return held.length === 0 ? { sub: `Skip the queue — spawn on ${chosen}`, enabled: true } : plain;
+  if (chosen !== null) {
+    return held.length === 0 ? { sub: `Skip the queue — spawn on ${chosen}`, enabled: true } : SKIP_THE_QUEUE;
+  }
   const [only] = held;
   if (only === undefined) {
     // A leader that keeps the pause: say the pause holds it, not that no machine could take it.

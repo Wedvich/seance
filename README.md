@@ -796,8 +796,9 @@ each row in the Machine picker shows when that machine last scanned.
 The **Machine** and **Account** pickers each start on **Auto**, which lets the scheduler
 choose; picking a machine or an account pins the task to it. The repository picker lists
 repos by origin, across every machine that has a clone (narrowed to the picked machine and
-account), and with both pickers on Auto a placement preview under the tiles says where it
-would start and why each other machine lost. **Queue** (or **Queue on <machine>**) puts the
+account), and with both pickers on Auto a placement preview says where it would start and
+why each other machine lost: in the Queue button's menu, above **Start now**, or under the
+tiles where the scheduler offers no Start now. **Queue** (or **Queue on <machine>**) puts the
 task in the relay's queue, and the queued verdict
 shows the decision behind it, and why it waits while it does. With no scheduler leading
 (no machine on the relay's `SCHEDULER_LEADERS` is connected — step 4), or one that
