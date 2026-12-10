@@ -765,6 +765,25 @@ describe("the pickers", () => {
     expect(plain.button).toEqual({ label: "Queue", enabled: true, busy: false });
   });
 
+  test("with both pinned the tile shows the pair, ignores a fresh preview, and flags an account signed in nowhere", () => {
+    const repo = "github.com/acme/a";
+    const decision: Decision = {
+      at: NOW,
+      chosen: { deviceId: "mac", exclave: "work", clone: "/r/a" },
+      candidates: [{ deviceId: "mac", machine: "Mac", exclave: "work", rejected: [] }],
+    };
+    const fresh = { kind: "ok", repo, decision } satisfies PreviewState;
+    const pinned = deriveView(
+      state({ relay: leader([mac, wsl]), preview: fresh }, { machine: "mac", account: "acct-work" }),
+      NOW,
+    );
+    expect(pinned.machineAccountTile).toMatchObject({ value: "Mac", sub: "work@acme.dev", dot: "ok" });
+    const nowhere = deriveView(state({ relay: leader([mac]) }, { machine: "mac", account: "acct-gone" }), NOW);
+    expect(nowhere.machineAccountTile).toMatchObject({ value: "Mac" });
+    expect(nowhere.machineAccountTile.sub).toEndWith("signed in nowhere");
+    expect(nowhere.machineAccountTile.dot).toBe("ok");
+  });
+
   test("an account no machine reports signed in blocks the button, and says so on the tile", () => {
     const view = deriveView(state({ relay: leader([mac]) }, { account: "acct-gone" }), NOW);
     expect(view.machineAccountTile.value).toEndWith("signed in nowhere");

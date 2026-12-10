@@ -749,6 +749,35 @@ describe("layers and history", () => {
     expect(fake.index()).toBe(0);
   });
 
+  // The other order: the verdict lands over a sheet that is already open, so its entry sits above the sheet's.
+  test("a verdict landing over an open sheet, then a pick and back, closes the sheet onto the form", async () => {
+    fake = fakeHistory();
+    const client = new ScriptedClient();
+    let fail: () => void = () => {};
+    client.onCreate = () =>
+      new Promise((_, reject) => {
+        fail = () => reject(new RequestFailure("timeout", "store-put timed out after 10000ms", "relay"));
+      });
+    const store = new Store(client, { ...DEFAULT_FORM, prompt: "fix it" });
+    const spawned = store.spawn();
+    await until(() => client.creates.length === 1, "the send");
+    store.openSheet("machineAccount");
+    fake.settle(store);
+    fail();
+    await spawned;
+    fake.settle(store);
+    expect(store.getState().verdict).not.toBeNull();
+
+    store.pickMachine(null);
+    fake.settle(store);
+    expect(store.getState()).toMatchObject({ verdict: null, sheet: "machineAccount" });
+
+    store.dismissLayer();
+    fake.settle(store);
+    expect(store.getState().sheet).toBeNull();
+    expect(fake.index()).toBe(0);
+  });
+
   test("a model pick with an effort sets both and closes the sheet; without one it keeps an offered effort", () => {
     fake = fakeHistory();
     const store = new Store(idleClient(), { ...DEFAULT_FORM, effort: "low" });
