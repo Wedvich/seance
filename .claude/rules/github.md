@@ -42,6 +42,11 @@ record; docs/gh-watch.md indexes the watch decisions. The daemon's own watch tab
   `CAPABILITIES.watches` (never `from: "app"`, never the archivist) or in process, parsed fresh and past
   the one `schedulerGuard`. A `watch-event` is acted on only sealed from the scheduler or in process,
   parsed by `parseWatchEvent`. Neither frame names a pane, a task or a session.
+- A watch's review activity (`m<i>`) is read only for a PR whose set entry carries `comments` and `since`, only
+  while that poll read it open or draft and not under the reserve, selecting no body, path or id. Logins, the
+  leader's own `viewer{ login }` included, are compared in memory within the run and never logged, stored or sent;
+  a `comments` event carries only counts, the review-state enum and a time. A failed run, or one with no usable
+  `viewer`, gives no reading and changes nothing else.
 - A watch never changes a task's `PrStatus` or record nor a poller class (`daemon/src/watch-registry.ts`
   imports no scheduler and no `log.ts`).
 - The fleet caps (100 PRs, 100 runs), the per-device cap (64) and the reserve for tasks' reads (under 500

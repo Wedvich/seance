@@ -1,6 +1,9 @@
 # Watch stop rules and review activity for `watch_github`
 
-**Status: draft, nothing built.** Drafted 2026-12-02, one of the specs indexed in docs/roadmap.md. Most of the stop
+**Status: decided; leader built, daemon not built.** Drafted 2026-12-02, one of the specs indexed in docs/roadmap.md.
+The owner took all six recommendations on 2026-12-10 (below). Build steps 1 (spike S5) and 2 (shared and leader) are
+built (2026-12-10), recorded in DESIGN.md ("PR status", "Review activity"); step 3 (daemon and MCP) is ahead. S5
+changed the key from a `databaseId` to a time (P1, "The key"). Most of the stop
 rules a PR watch needs already hold in Séance. The one real gap is that a watch never wakes a session on review
 activity, so there is nothing for a "comment-only wakes" rule to count yet. This spec adds an opt-in `comments` event
 to PR watches and a cap on comment-only wakes. Every other rule is either built or argued against below. The record of
@@ -37,37 +40,51 @@ fleet's own GitHub user that is newer than the watch.
 
 - **What counts.**
   - Counted: issue comments (`comments`) and submitted reviews (`reviews`). Every inline review comment and reply
-    belongs to a review, so reading reviews also covers review threads. **Spike S5 confirms this.**
+    belongs to a review, so reading reviews also covers review threads. **Confirmed by S5** (below).
   - Not counted: edits and reactions.
   - Not counted: anything whose author login equals the leader's own `viewer{ login }`. The fleet's sessions all post
     as that one user (DESIGN.md "Watches", the opening bullet), so their own replies would otherwise wake the session
-    that wrote them. That user is also the owner, though: see open question 2.
+    that wrote them. That user is also the owner, though: decision 2 accepts it.
 - **New since when.** The set entry gains `since` (the watch's creation time in ms, which the daemon already keeps as
   its made time). An item counts only when its `createdAt` / `submittedAt` is at or after `since`.
   - A new leader holds no baseline (the registry is soft state, W9). Carrying `since` in the set means a takeover
     neither re-baselines nor repeats anything.
   - A replacing add sends a new `since`. That is right: the session has just acted.
-- **The key.** `comments:<id>`, where `<id>` is the largest `databaseId` among the counted items (1–20 digits). The
-  event is level-triggered like the others: it is due while the reading's largest id is above the largest one in the
-  watch's `seen` and its acknowledged keys. Ids rise, so the last 8 keys in `seen` are enough. A key is not
-  terminal.
+- **The key.** `comments:<at>`, where `<at>` is the newest counted item's `createdAt` or `submittedAt` in unix ms
+  (1–16 digits). The event is level-triggered like the others: it is due while the reading holds an item later than
+  every `comments:` key in the watch's `seen` and its acknowledged keys. A key is not terminal.
+  - _Drafted as the largest `databaseId`; S5 refuted that._ Issue comments and reviews number their ids apart, so a
+    new issue comment can carry a lower id than a review already told, and a pending review keeps the id it got when
+    started, so a human's review begun before a bot's and submitted after it carries the lower id. A time has neither
+    fault. **Accepted:** an item in the same second as the newest told one, read by a poll in between, waits for the
+    next activity.
+  - Step 3: the daemon keeps the newest `comments:` key in `seen` however many keys follow it. With only the last 8,
+    a few pushes after a comment drop it, and a new leader would count from `since` again.
 - **The note** stays a fixed text built only from enums, counts and the rebuilt PR URL. Example: "Automated note from
   séance…: watch w on <PR URL>: new review activity: 2 comments, 1 review (changes requested). Read it with `gh pr view
-  --comments`." Review states come from GitHub's closed enum (`APPROVED`, `CHANGES_REQUESTED`, `COMMENTED`,
+  --comments`." As built (step 2) it names two reads, since `gh pr view --comments` shows no inline review comment:
+  that one, and `gh api repos/<o>/<r>/pulls/<n>/comments`. Review states come from GitHub's closed enum (`APPROVED`, `CHANGES_REQUESTED`, `COMMENTED`,
   `DISMISSED`). **No comment body, author login or path ever goes into the note**: they are third parties' text on the
-  way to a model. The session reads them itself with its own `gh`, which costs one read per wake, under the cap in P2.
+  way to a model. The session reads them itself with its own `gh`, which costs one or two reads per wake, under the cap in P2.
 - **The query.** A fifth alias run, `m<i>`, in runs of `BLOCKED_CHUNK` (10), only for watches with `comments` set. It
   runs after the watch-only blocked reads and under the same reserve rule:
-  `pullRequest(number:){ comments(last:20){ nodes{ databaseId createdAt author{ login } } } reviews(last:20){ nodes{
-  databaseId submittedAt state author{ login } } } }`, plus `viewer{ login }` and `rateLimit{…}` once per query.
+  `pullRequest(number:){ comments(last:20){ nodes{ createdAt author{ login } } } reviews(last:20){ nodes{
+  submittedAt state author{ login } } } }`, plus `viewer{ login }` and `rateLimit{…}` once per query. As built it
+  reads only PRs this poll read open or draft, and selects no `databaseId` (the key is a time).
   - Variables and alias-only query text, as today.
   - `last:20` truncation is harmless: a burst larger than that still raises the largest id.
   - A failed or limited run gives no comment reading this poll. It never suspends the watch or changes a poller class
     (the watch-only rule in "Watched targets"), and `limited` ends the poll as anywhere.
   - It is not folded into the blocked read (`b<i>`). That read is already the slow one (3–8 s for 50), and its failure
     drops the watch's checks reading. Comments must not cost a CI wake.
-- **Cost (unmeasured; spike S5).** By GitHub's documented node-count formula, 10 PRs × 2 connections of 20 should cost
-  about 1 point, the same as a blocked read of 10 (S1). S5 measures it the way S1 did before anything is built.
+- **Cost: spike S5 (2026-12-10), beside S1.** One read each, the query as drafted (with `databaseId`), on this
+  repo's newest PRs: **10 aliases cost 1 point (0.6 s), 50 cost 1 point (0.8 s)**, as GitHub's node-count formula
+  predicts and as a blocked read of 10 does (S1). Coverage, on a public PR with three review threads, each replied to
+  (one read): every inline comment, each reply included, named a `pullRequestReview` that `reviews` listed. A reply
+  is its own `COMMENTED` review, `submittedAt` its own time, so the `reviews` read sees it. A pending review's
+  comments are created before its `submittedAt`, which is the time that counts. Ids from that read: issue comments
+  near 4.4e9, reviews near 5.7e9, the evidence for "The key" above. Four reads in all (two finding a PR with
+  threads), spaced 30 s or more.
 
 ### P2. The comment-only stop rule: mute comments, don't end the watch
 
@@ -76,7 +93,7 @@ fleet's own GitHub user that is newer than the watch.
 - Any other event placed in a note resets it: `checks`, `conflict`, or a `suspended` that wakes. A replacing add starts
   a new entry at 0. The usual pattern is a push after a review comment, which brings a new head and then a `checks`
   event, so a session that acts on feedback never reaches the cap.
-- At `WATCH_COMMENT_RUN_MAX` (recommend 10; open question 3), the daemon:
+- At `WATCH_COMMENT_RUN_MAX` (10, decision 3), the daemon:
   - places a fixed `comments_muted` note, with wake, once;
   - clears `comments` on the entry, so the next set leaves the field out and the leader stops the `m<i>` read for it.
 - The watch keeps its checks, conflict and merge events. `comments_muted` is a local kind, like `fleet_full`, and never
@@ -93,15 +110,15 @@ fleet's own GitHub user that is newer than the watch.
   `unreadable`). A fleet-wide failure (a spent budget, `gh` logged out) is a property of the poller, not of the watch.
   Ending every watch on it would push every waiting session back to its own `gh` polling. That polling would run
   against the same failing token or empty budget, the 2026-11-17 outage in reverse. The single `suspended` note already
-  tells the session, and the 24 h TTL bounds the custodian hold. **No change** (open question 4).
+  tells the session, and the 24 h TTL bounds the custodian hold. **No change** (decision 4).
 - **A 2-minute pace.** Séance's 60 s single clock is decided ("One clock"). A comment read on that clock is bounded by
   the 100-PR fleet cap and the reserve, so the pace does not need to change.
 - **Wake on "passed required checks" only.** Séance's `pass` judges every context (S2), which is deliberate: an
   optional failing check still interests a session babysitting its PR. **No change.**
 - **Merge-queue drops.** This is adjacent, not a stop rule. A `dequeued:<head>` event (`isInMergeQueue` going from true
   to false with the PR still open) would read a field the blocked read already selects. It is left out of this spec
-  because I could not find a fleet repo that uses a merge queue (they use auto-merge, `gh pr merge --auto`). Open
-  question 5.
+  because I could not find a fleet repo that uses a merge queue (they use auto-merge, `gh pr merge --auto`).
+  Deferred (decision 5).
 
 ### The seam with docs/work-lifecycle.md
 
@@ -126,13 +143,14 @@ fleet's own GitHub user that is newer than the watch.
   present or both absent). An older leader's `parseEntry` refuses an unknown key (`ENTRY_KEYS`). The entry is then
   refused `invalid`, and the daemon would end the watch. So a daemon sends either field only to a verified leader that
   advertises `CAPABILITIES.watchComments`, and an add with `comments` is refused `unsupported` without it.
-- **`watch-event` body**: a new kind, `comments`, with `{ id: <digits>, comments: <0..20>, reviews: <0..20>, states:
-  <subset of the review enum> }`. The key grammar gains `comments:[1-9][0-9]{0,19}`. A leader sends this kind only for
+- **`watch-event` body**: a new kind, `comments`, with `{ at: <unix ms>, comments: <0..20>, reviews: <0..20>, states:
+  <the counted reviews' distinct states, in enum order> }`, at least one item in all and `states` empty exactly when
+  `reviews` is 0. The key grammar gains `comments:[1-9][0-9]{0,15}` (built, step 2). A leader sends this kind only for
   a watch whose set asked for it, so only to a daemon that sent `comments`. No second sentinel is needed.
 - **Daemon-local kind** `comments_muted`: never on the wire and never in `seen`.
 - **`watches.json`** gains `comments` and `commentRun`. An older daemon's loader (`savedEntry`,
   `daemon/src/watches-store.ts:50`) ignores unknown fields. But it drops a whole entry whose `seen` holds a key that
-  `isWatchKey` does not know, so after a rollback every watch that was told a `comments:<id>` is lost (open question 6).
+  `isWatchKey` does not know, so after a rollback every watch that was told a `comments:<at>` is lost (decision 6).
 - **MCP** `watch_github` gains `comments`. The gate (`watchGate`) adds the capability check.
 
 **Threat model.** This is a new act, so it is a threat-model change, recorded in DESIGN.md in the same change.
@@ -166,9 +184,10 @@ fleet's own GitHub user that is newer than the watch.
 Each step is one PR and updates DESIGN.md ("Watches", "PR status", Threat model, "MCP server") and docs/gh-watch.md's
 index.
 
-1. **Spike S5 (no product code).** Measure the `m<i>` query's cost for 10 and 50 PRs, and that `reviews` covers inline
+1. **Spike S5 (no product code). Done 2026-12-10** (P1, "Cost"). Measure the `m<i>` query's cost for 10 and 50 PRs, and that `reviews` covers inline
    replies. Do it once, with `rateLimit{ cost }` and a single read. Record the result beside S1.
-2. **Shared and leader.**
+2. **Shared and leader. Built 2026-12-10** (DESIGN.md, "PR status", "Review activity"). `watchNote`'s `comments`
+   paragraph came with it, since the formatter's switch is exhaustive; `comments_muted` stays step 3's.
    - `shared/src/watch.ts`: the key, body, set fields and parsers; `CAPABILITIES.watchComments`.
    - `watch-registry.ts`: due rule, `since`.
    - `pr-status.ts`: the `m<i>` run, `viewer`, reserve.
@@ -182,22 +201,21 @@ index.
 4. **Outside this repo** (proposed, not applied, as in docs/gh-watch.md): /ship and the tower-defense team's role
    files use `comments: true` only where a session is meant to answer review.
 
-## Open questions for the owner
+## Decided by the owner (2026-12-10)
 
-1. **Is there demand?** /ship's merges need no review except in `pengefix-ai-knowledge` and `pengefix-compliance`. The
-   users would be sessions whose PRs get bot or human review. _Recommendation:_ build it. The tower-defense team's
-   reviewer sessions and the Claude GitHub App reviews are both current cases, and the opt-in costs the rest nothing.
-2. **"From others" when the fleet is one GitHub user.** Excluding the viewer also excludes the owner's own review
-   comments and another session's (the tower-defense reviewers sign comments as the same user). _Recommendation:_
-   exclude the viewer, and say in the tool's description that agent-to-agent review should go by `send_message`. The
-   alternative, counting everyone, lets a session wake itself and leans entirely on the cap.
-3. **`WATCH_COMMENT_RUN_MAX`.** _Recommendation:_ 10. At Séance's pace that is at least 10 minutes of
-   back-and-forth with no push.
-4. **End watches after a long fleet-wide suspension?** _Recommendation:_ no (P3). Revisit only if the custodian hold
-   is seen keeping idle sessions open for a whole 24 h TTL behind a dead token.
-5. **Merge-queue drops (`dequeued:<head>`).** _Recommendation:_ defer until a repo uses a merge queue. It is one key
-   and no new read.
-6. **Rollback and `watches.json`.** An older daemon drops an entry whose `seen` holds a `comments:` key, so a rollback
-   ends those watches at restart (the session gets no note). _Recommendation:_ accept it. It only hits watches that
-   opted in, during a rollback. The fix (an older loader skipping unknown keys) would loosen a parser that exists to
-   refuse a hand-edited file.
+All six recommendations were taken.
+
+1. **Build it.** The tower-defense team's reviewer sessions and the Claude GitHub App reviews are current cases, and the
+   opt-in costs the rest nothing.
+2. **"From others" excludes the viewer.** That also excludes the owner's own review comments and another session's,
+   since the fleet is one GitHub user. `watch_github`'s description says agent-to-agent review goes by `send_message`
+   (step 3). Counting everyone would let a session wake itself and lean entirely on the cap.
+3. **`WATCH_COMMENT_RUN_MAX` = 10.** At Séance's pace that is at least 10 minutes of back-and-forth with no push.
+4. **Watches do not end after a long fleet-wide suspension** (P3). Revisit only if the custodian hold is seen keeping
+   idle sessions open for a whole 24 h TTL behind a dead token.
+5. **Merge-queue drops (`dequeued:<head>`) are deferred** until a repo uses a merge queue. It is one key and no new
+   read.
+6. **A rollback ending opted-in comment watches is accepted.** An older daemon drops an entry whose `seen` holds a
+   `comments:` key, so a rollback ends those watches at restart without a note. It hits only watches that opted in,
+   during a rollback; the fix (an older loader skipping unknown keys) would loosen a parser that exists to refuse a
+   hand-edited file.

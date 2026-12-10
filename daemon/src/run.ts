@@ -445,6 +445,10 @@ export async function startDaemon(opts: RunOpts = {}): Promise<DaemonHandle> {
         // It was advertised from step 2, before the frame existed: a daemon of that build closes a `watch` frame as
         // malformed, which a client reads as `unsupported` (DESIGN.md, "Watches").
         CAPABILITIES.watches,
+        // Unconditional, a leader's half for now: any daemon may lead, and this build's registry takes a set entry's
+        // `comments` and `since` and its poller reads review activity (docs/watch-comments.md, build step 2). The
+        // daemon half (the frame field, the mute) is step 3's; until then no daemon sends either field.
+        CAPABILITIES.watchComments,
         // Unconditional: any daemon may lead, and any takes `SpawnRequest.ref` (display text, noted in its ledger).
         CAPABILITIES.taskTags,
         // A host that cannot name a socket's peer, or whose binding fails its probe, refuses every inbox listener,

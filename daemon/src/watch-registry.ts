@@ -1,13 +1,16 @@
 import {
+  commentsToldAt,
   isTerminalKey,
   quote,
   watchJsonBytes,
   watchKeyOf,
   watchTargetKey,
+  WATCH_COMMENT_READ_MAX,
   WATCH_EVENT_JSON_MAX,
   WATCH_FLEET_PRS,
   WATCH_FLEET_RUNS,
   WATCH_PASSING_CONCLUSIONS,
+  WATCH_REVIEW_STATES,
   WATCH_SET_MAX,
   type GithubPr,
   type GithubRun,
@@ -21,6 +24,7 @@ import {
   type WatchFailing,
   type WatchGeneration,
   type WatchRefusal,
+  type WatchReviewState,
   type WatchSuspendReason,
 } from "@seance/shared";
 
@@ -74,9 +78,24 @@ export type RunReading =
       readonly failing: readonly WatchFailing[];
     };
 
+/**
+ * One item of a PR's review activity from someone other than the poller's own GitHub user (the viewer filter is the
+ * poller's, so the login never leaves it): an issue comment, or a submitted review with its state. `at` is its
+ * `createdAt` or `submittedAt`, unix ms.
+ */
+export interface CommentItem {
+  readonly at: number;
+  readonly review?: WatchReviewState;
+}
+
+/** A PR's review activity as one `m<i>` alias read it: at most `WATCH_COMMENT_READ_MAX` of each kind. */
+export type CommentReading = readonly CommentItem[];
+
 export interface WatchedPr {
   readonly key: string;
   readonly pr: GithubPr;
+  /** Some live watch on this PR asked for its review activity: the poller reads it (`m<i>`) when it is open. */
+  readonly comments?: true;
 }
 
 export interface WatchedRun {
@@ -88,7 +107,12 @@ export interface WatchedRun {
 export interface PollerWatches {
   readonly wanted: (now: number) => { readonly prs: readonly WatchedPr[]; readonly runs: readonly WatchedRun[] };
   readonly read: (
-    readings: { readonly prs: ReadonlyMap<string, PrReading>; readonly runs: ReadonlyMap<string, RunReading> },
+    readings: {
+      readonly prs: ReadonlyMap<string, PrReading>;
+      readonly runs: ReadonlyMap<string, RunReading>;
+      /** Review activity by PR key, only for an open PR the same poll read and a run that answered. */
+      readonly comments?: ReadonlyMap<string, CommentReading>;
+    },
     now: number,
   ) => void;
   /**
@@ -131,6 +155,8 @@ interface WatchState {
   grace: number;
   readonly seen: Set<string>;
   acked: string[];
+  /** The set's opt-in review activity; a replacing set with the same id may clear it (the daemon's mute). */
+  comments: { readonly since: number } | null;
   nullStreak: number;
   lastReadAt: number;
   suspension: Suspension | null;
@@ -171,6 +197,7 @@ export function createWatchRegistry(deps: WatchRegistryDeps): WatchRegistry {
   const devices = new Map<string, Device>();
   const prReadings = new Map<string, Held<PrReading>>();
   const runReadings = new Map<string, Held<RunReading>>();
+  const commentReadings = new Map<string, Held<CommentReading>>();
 
   function expire(now: number): void {
     for (const [id, device] of devices) {
@@ -195,6 +222,7 @@ export function createWatchRegistry(deps: WatchRegistryDeps): WatchRegistry {
       grace: HEAD_GRACE_POLLS,
       seen: new Set(watch.seen),
       acked: [],
+      comments: watch.comments ?? null,
       nullStreak: 0,
       lastReadAt: now,
       suspension: null,
@@ -206,6 +234,7 @@ export function createWatchRegistry(deps: WatchRegistryDeps): WatchRegistry {
     for (const device of devices.values()) for (const w of device.watches.values()) live.add(w.targetKey);
     for (const key of prReadings.keys()) if (!live.has(key)) prReadings.delete(key);
     for (const key of runReadings.keys()) if (!live.has(key)) runReadings.delete(key);
+    for (const key of commentReadings.keys()) if (!live.has(key)) commentReadings.delete(key);
   }
 
   /** Item 2: the refusals and the entries kept, in set order. */
@@ -256,6 +285,7 @@ export function createWatchRegistry(deps: WatchRegistryDeps): WatchRegistry {
       const headOf = watch.target.kind === "pr" ? watch.head : undefined;
       if (old !== undefined && old.targetKey === watchTargetKey(watch.target) && old.setHead === headOf) {
         for (const key of watch.seen) old.seen.add(key);
+        old.comments = watch.comments ?? null;
         next.set(watch.id, old);
       } else {
         next.set(watch.id, fresh(watch, now));
@@ -278,6 +308,10 @@ export function createWatchRegistry(deps: WatchRegistryDeps): WatchRegistry {
     if (watch.target.kind === "pr") {
       const held = prReadings.get(watch.targetKey);
       if (held !== undefined && held.at === watch.lastReadAt) prDue(watch, held.reading, bodies);
+      const activity = commentReadings.get(watch.targetKey);
+      if (watch.comments !== null && activity !== undefined && activity.at === watch.lastReadAt) {
+        commentsDue(watch, watch.comments.since, activity.reading, bodies);
+      }
     } else {
       const held = runReadings.get(watch.targetKey);
       if (held !== undefined && held.at === watch.lastReadAt) runDue(watch, held.reading, bodies);
@@ -322,6 +356,25 @@ export function createWatchRegistry(deps: WatchRegistryDeps): WatchRegistry {
         break;
       }
     }
+  }
+
+  /**
+   * Activity at or after the set's `since` and later than every `comments:` key told (`commentsToldAt`): times, which
+   * a new leader can judge from `seen` alone, so a takeover neither re-baselines nor repeats. One item in the same
+   * second as the newest told one, read by a poll in between, waits for the next activity: accepted.
+   */
+  function commentsDue(watch: WatchState, since: number, reading: CommentReading, out: WatchEventBody[]): void {
+    const told = commentsToldAt([...watch.seen, ...watch.acked]);
+    const newer = reading.filter((item) => item.at >= since && (told === null || item.at > told));
+    if (newer.length === 0) return;
+    const reviews = newer.flatMap((item) => (item.review === undefined ? [] : [item.review]));
+    out.push({
+      kind: "comments",
+      at: Math.max(...newer.map((item) => item.at)),
+      comments: Math.min(newer.length - reviews.length, WATCH_COMMENT_READ_MAX),
+      reviews: Math.min(reviews.length, WATCH_COMMENT_READ_MAX),
+      states: WATCH_REVIEW_STATES.filter((state) => reviews.includes(state)),
+    });
   }
 
   function runDue(watch: WatchState, r: RunReading, out: WatchEventBody[]): void {
@@ -496,7 +549,12 @@ export function createWatchRegistry(deps: WatchRegistryDeps): WatchRegistry {
         for (const w of device.watches.values()) {
           if (isDone(w)) continue;
           if (w.target.kind === "pr") {
-            if (!prs.has(w.targetKey)) prs.set(w.targetKey, { key: w.targetKey, pr: w.target.pr });
+            const comments = w.comments !== null || prs.get(w.targetKey)?.comments === true;
+            prs.set(w.targetKey, {
+              key: w.targetKey,
+              pr: w.target.pr,
+              ...(comments ? { comments: true as const } : {}),
+            });
           } else if (!runs.has(w.targetKey)) {
             runs.set(w.targetKey, { key: w.targetKey, run: w.target.run });
           }
@@ -509,6 +567,7 @@ export function createWatchRegistry(deps: WatchRegistryDeps): WatchRegistry {
       expire(now);
       for (const [key, reading] of readings.prs) prReadings.set(key, { reading, at: now });
       for (const [key, reading] of readings.runs) runReadings.set(key, { reading, at: now });
+      for (const [key, reading] of readings.comments ?? []) commentReadings.set(key, { reading, at: now });
       for (const device of devices.values()) {
         for (const w of device.watches.values()) {
           const held = w.target.kind === "pr" ? prReadings.get(w.targetKey) : runReadings.get(w.targetKey);

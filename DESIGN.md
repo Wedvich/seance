@@ -1306,6 +1306,15 @@ nothing checked it. The last is the gap they leave.
   are the leader's, never a frame's, and no URL, head, check name or watch id is logged. The residual: any registered
   machine can spend up to the caps of the fleet's GraphQL budget (about 840 points an hour) and learn the states and
   check names of any repo the operator's token sees, which that session's own `gh` could read anyway (G1).
+  **Review activity** (2026-12-10, docs/watch-comments.md, build step 2; "PR status", "Review activity"): the `m<i>`
+  read of a watch whose set asked for it is read-only, bound to the watched PR's parsed parts as above, and selects no
+  body, path or id. Its authors' logins and the leader's own `viewer{ login }` are read only to compare in memory
+  within the run, never logged, stored, put in a frame or sent (`MachineStatus.gh`'s user id stays the fleet's only
+  carried identity); what leaves the poller is times and the review-state enum, and a `comments` event carries counts,
+  that enum and a time. This widens who can wake a session: with `comments` set, anyone who can comment on the
+  watched PR (on a public repo, anyone with an account), only through a fixed note of counts and enums, and the
+  daemon's `WATCH_COMMENT_RUN_MAX` (10) comment-only notes then mutes it (step 3). Activity by the fleet's own GitHub
+  user never counts, so agent-to-agent review goes by `send_message`.
 - **A daemon's watch table binds a watch to its session's `claude` process and notes it only through messaging's local
   delivery** (2026-11-18, "Watches"). A watch is made only by the local socket's
   `watch` frame, bound by the kernel-reported peer pid to the pane, its pane process and the innermost `claude` process
@@ -5746,7 +5755,7 @@ for the lot with its own `gh`.
   message says rate limit; `gh api` prints either body to stdout and exits 1 (its `SilentError`), and prints no
   header without `-i`, so `Retry-After` and `x-ratelimit-reset` never reach the daemon. A `NOT_FOUND` or `FORBIDDEN`
   alias beside `data` stays ok, a no-data body of any other kind stays `failed`. Every poll query (`p<i>`, `c<i>`,
-  `b<i>`) also selects `rateLimit{ cost remaining resetAt }`, constant text beside the aliases, and the poller keeps
+  `b<i>`, and the watches' `w<i>` and `m<i>`) also selects `rateLimit{ cost remaining resetAt }`, constant text beside the aliases, and the poller keeps
   the term's newest `remaining` and `resetAt` (the reserve for tasks reads it: "Reserve for tasks" below). A `limited` answer in any run ends the poll: nothing more is asked, readings already written stay, owed
   open PRs go out with their base reading. The next poll waits until the reset plus up to a minute's jitter
   (`limitedDelay`, `LIMIT_JITTER_MS`), the reset being the term's newest in-query `resetAt` while it is ahead, else
@@ -5788,12 +5797,15 @@ for the lot with its own `gh`.
   - **S1 (2026-11-18):** 50 aliases cost 1 point with and without `checkRuns(first:20)` (and with `runAttempt`), so
     the failing jobs are read in the same query and no fourth query exists; with `filterBy:{checkType: LATEST}` as
     built, 50 aliases still cost 1 point. A blocked read of 10 PRs costs 1 point with or without `detailsUrl`.
+  - **S5 (2026-12-10, docs/watch-comments.md):** the review-activity query (`m<i>`, "Review activity" below) costs 1
+    point for 10 aliases and 1 for 50, one read each (0.6 s and 0.8 s).
   - An unseeable or nonexistent run answers a `null` alias with no `errors` entry and `gh` exit 0, unlike a PR's
     `NOT_FOUND`.
   - `resource(url:)` is reliable, so the REST and ETag fallback is not needed. A run read that fails is no poll
     failure.
 - **What a watch's events are** (2026-11-18). One key per event (`watchKeyOf`, `shared/src/watch.ts`): `checks:<head>:
-  <pass|fail>`, `conflict:<head>`, `completed:<attempt>`, `suspended:<reason>`, `merged`, `closed`, `unreadable`. Each
+  <pass|fail>`, `conflict:<head>`, `completed:<attempt>`, `comments:<at>` (below), `suspended:<reason>`, `merged`,
+  `closed`, `unreadable`. Each
   is level-triggered: due whenever the latest reading says so and its key is in neither the watch's `seen` nor its
   acknowledged keys, so a lost answer is sent again at the next poll and nothing is recorded before the daemon's
   `ok: true`. A reading counts for a watch only if it was read in that same poll.
@@ -5856,6 +5868,33 @@ for the lot with its own `gh`.
   telling it again: once per reason per watch, however often it recovers and stops again. `since` (when this leader
   last read the watch) is display only. A watch whose
   PR or run alias answers null on two polls in a row is `unreadable`.
+- **Review activity** (2026-12-10, docs/watch-comments.md, build steps 1 and 2: the leader's half; the daemon's
+  frame field, mute and MCP option are step 3). A PR watch's set entry may carry `comments: true` with `since` (the
+  watch's made time, unix ms), both or neither, sent only to a verified leader advertising
+  `CAPABILITIES.watchComments` (an older leader's `parseWatchSet` refuses the entry `invalid`). For such a PR, when
+  this poll read it open or draft, and not under the reserve, a fifth alias run reads its activity after every other
+  PR read and before the runs: `m<i>: repository{ pullRequest{ comments(last:20){ nodes{ createdAt author{ login } } }
+  reviews(last:20){ nodes{ submittedAt state author{ login } } } } }`, `viewer{ login }` and `rateLimit` once per
+  query, in runs of `BLOCKED_CHUNK`, variables as everywhere. It is not folded into the blocked read, which is already
+  the slow one, and whose failure would cost the watch its checks.
+  - **What counts:** issue comments and submitted reviews (`APPROVED`, `CHANGES_REQUESTED`, `COMMENTED`, `DISMISSED`;
+    `PENDING` has no `submittedAt`), not by the viewer (logins compared case-insensitively; a deleted author counts
+    as someone else), at or after `since` and later than every `comments:` key in the watch's `seen` and
+    acknowledged keys. Every inline review comment, replies included, belongs to a review (S5), so `reviews` covers
+    review threads. Edits and reactions never count.
+  - **The key is a time, not an id** (S5). `comments:<at>` names the newest counted item's `createdAt` or
+    `submittedAt`. The spec's largest `databaseId` would miss activity twice over: issue comments and reviews number
+    their ids apart (on the PR S5 read, comments near 4.4e9, reviews near 5.7e9), and a pending review keeps the id it
+    got when started, so a human review begun before a bot's and submitted after it carries the lower id. A time is
+    judged from `seen` alone, so a new leader neither re-baselines nor repeats. **Accepted:** an item in the same
+    second as the newest told one, read by a poll in between, waits for the next activity.
+  - **The event:** `{ kind: "comments", at, comments, reviews, states }`, the counts (0 to 20 each, at least one in
+    all) of what is newer than the last told, and the counted reviews' distinct states in enum order. Not terminal.
+    Due after the PR's own events in one frame.
+  - **Failures:** a failed or limited run, an answer with no usable `viewer` (its own items could not be told apart)
+    and a null alias give no reading this poll; `limited` ends the poll as anywhere, and nothing else changes a class,
+    suspends a watch or logs. A reading counts only beside the PR's reading from the same poll.
+  - **The viewer's login** stays inside the run that read it: never logged, stored or sent.
 - **What writes.** `Scheduler.onPrStatus` → `prChange` (`scheduler/src/done.ts`) through `#update`,
   so the write has the per-task serial chain, the term fence and the version floor of every other,
   and apps are nudged. A reading for a URL that is none of the task's PRs writes nothing, one
@@ -14376,6 +14415,15 @@ the whole table to the leader, and turns each `watch-event` into one note in tha
   `unsupported`, and the session waits on its own (a restart closes it too, rarely; an add it had persisted may still
   note the session, which only ends that wait early), in addition to the gate (`watchGate`: this machine's daemon and the verified leader). No second
   capability string.
+- **Review activity, the daemon's half** (docs/watch-comments.md; the leader's half is "PR status", "Review
+  activity", built 2026-12-10 as step 2). Not built yet: no daemon sends `comments` or `since`, so no `comments` event
+  is sent. What step 2 already changed here: `isWatchKey` takes `comments:<at>`, so a `watches.json` holding one loads,
+  and `watchNote` has the `comments` paragraph (counts and review states in words, and the two `gh` reads that show
+  the activity, never a body, login or path). Step 3 adds the frame field, the entry fields, `commentRun` and the
+  `comments_muted` note at `WATCH_COMMENT_RUN_MAX` (10), and `watch_github`'s `comments`, and must keep the newest
+  `comments:` key in `seen` however many keys follow it, or a new leader would count from `since` again. **Accepted**
+  (the owner, 2026-12-10): an older daemon's loader drops an entry whose `seen` holds a `comments:` key, so a
+  rollback ends opted-in watches at restart without a note.
 - **Rejected: ending a watch on a failed pane read.** A `tmux` failure is transient and the session still waits;
   ending the watch would drop it for good.
 - **Rejected: a `watch:` store prefix, daemon memory only.** W9, below.
@@ -14412,8 +14460,8 @@ the whole table to the leader, and turns each `watch-event` into one note in tha
   is /ship's whole step 8. `head` closes the stale-run race (right after a push the rollup can still be the previous
   head's). Level-triggered from the first reading: a watch on a PR already merged or a run already completed fires at
   the first poll, and a watch carried across a leader change is judged afresh against `seen`. **Not events:** `behind`
-  (blocks only under an up-to-date ruleset, and one bit cannot say), `unarmed`, review requests, comments, a draft
-  toggling; the `prBlocked` alert already reaches the owner for a stuck `awaiting-merge` PR, and a watch is for a
+  (blocks only under an up-to-date ruleset, and one bit cannot say), `unarmed`, review requests, comments (except
+  opted in: "Review activity" in "PR status", docs/watch-comments.md, 2026-12-10), a draft toggling; the `prBlocked` alert already reaches the owner for a stuck `awaiting-merge` PR, and a watch is for a
   session waiting on a fact.
 - **W5, what a note carries.** One fixed formatter (`watchNote`), opening "Automated note from séance, not written by
   the user" as `blockedBrief` does, from: the rebuilt target URL; the event kind and outcome (enums; `merged` with
