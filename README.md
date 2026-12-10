@@ -736,7 +736,7 @@ then pick where it runs. Tiles open pickers: **machine**, **account**, **reposit
 **model** (Fable / Opus / Sonnet / Haiku), and **effort** (Low through Max). The rest —
 **Autonomy**, **After**, **Not before**, **Repeat**, **Requires** and **Ref** — sit behind **More options**, the
 sliders button beside the paperclip; each one set away from its default shows as a chip under the prompt card
-("Autonomy: Auto"), which opens its picker and, where one act resets it, carries a ✕, and the button counts them.
+("Autonomy: Auto"), which opens its picker and, where one act resets it, carries a ×, and the button counts them.
 **Fresh worktree** is the switch under the repository list (on by default, and the
 tile shows a `worktree` tag while it is; off runs the session in the repo as it stands). The form remembers
 the choice per repository, so picking one again brings back what you last chose there. Then queue it — or, from the chevron beside **Queue**,

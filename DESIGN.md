@@ -12858,7 +12858,7 @@ as the default.
   opening its sheet unchanged, Repeat, Requires and Ref listed only where their tile was offered. Nothing set may be
   out of sight, so each option away from its default (autonomy not `DEFAULT_AUTONOMY`, an After edge or `until:
   "reported"`, a Not before time, a Repeat, a Requires trait, a typed ref or URL) is a chip under the prompt card,
-  named ("Autonomy: Auto", never a bare "Auto", which reads as the Machine picker's), opening its sheet, with a ✕
+  named ("Autonomy: Auto", never a bare "Auto", which reads as the Machine picker's), opening its sheet, with a ×
   where one store act resets it (Autonomy, Not before, Repeat, Ref; After and Requires have per-item acts only); the
   button carries their count, since the chips can scroll away. `view.ts` derives the rows and chips (`moreRows`,
   `optionChips`). A row's sheet **replaces** More options in its one history layer (`openSheet` replaces a sheet
