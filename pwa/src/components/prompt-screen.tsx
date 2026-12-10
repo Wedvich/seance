@@ -1,4 +1,4 @@
-import { Fragment, type JSX, type TargetedKeyboardEvent } from "preact";
+import { Fragment, type JSX, type RefObject, type TargetedKeyboardEvent } from "preact";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import {
   AUTONOMY_LEVELS,
@@ -464,12 +464,23 @@ function AttachButton(props: {
 
 /**
  * The composer bar's way to the options kept off the grid. The badge counts the options set, since their chips can
- * be scrolled out of view; it is decoration, the chips themselves being what a screen reader reads.
+ * be scrolled out of view; it is drawn only, so the name carries the count for a screen reader.
  */
-function MoreButton(props: { set: number; onOpen: () => void }): JSX.Element {
-  const { set, onOpen } = props;
+function MoreButton(props: {
+  set: number;
+  onOpen: () => void;
+  buttonRef: RefObject<HTMLButtonElement | null>;
+}): JSX.Element {
+  const { set, onOpen, buttonRef } = props;
   return (
-    <button type="button" className="compose-more" aria-label="More options" title="More options" onClick={onOpen}>
+    <button
+      ref={buttonRef}
+      type="button"
+      className="compose-more"
+      aria-label={set > 0 ? `More options, ${set} set` : "More options"}
+      title="More options"
+      onClick={onOpen}
+    >
       <svg
         viewBox="0 0 24 24"
         width="20"
@@ -512,8 +523,12 @@ function optionClear(actions: PromptActions, sheet: OptionSheet): (() => void) |
 }
 
 /** Every option set away from its default, under the prompt card: a tap opens its sheet, ✕ clears it where it can. */
-function OptionChips(props: { chips: readonly OptionRow[]; actions: PromptActions }): JSX.Element | null {
-  const { chips, actions } = props;
+function OptionChips(props: {
+  chips: readonly OptionRow[];
+  actions: PromptActions;
+  moreButton: RefObject<HTMLButtonElement | null>;
+}): JSX.Element | null {
+  const { chips, actions, moreButton } = props;
   if (chips.length === 0) return null;
   return (
     <ul className="option-chips" aria-label="Options set">
@@ -529,7 +544,16 @@ function OptionChips(props: { chips: readonly OptionRow[]; actions: PromptAction
               </span>
             </button>
             {clear !== null && (
-              <button type="button" className="option-chip-clear" aria-label={`Clear ${chip.name}`} onClick={clear}>
+              <button
+                type="button"
+                className="option-chip-clear"
+                aria-label={`Clear ${chip.name}`}
+                onClick={() => {
+                  // The chip leaves the DOM with its focus; the More button is the one stop that stays.
+                  moreButton.current?.focus({ preventScroll: true });
+                  clear();
+                }}
+              >
                 ×
               </button>
             )}
@@ -623,6 +647,7 @@ function ActiveSheet(props: {
             key={row.sheet}
             label={row.name}
             sub={row.value}
+            subMono={row.mono}
             dot={row.dot}
             onClick={() => actions.openSheet(row.sheet)}
           />
@@ -1428,6 +1453,25 @@ export function PromptScreen(props: {
   const opens = useRef({ count: 0, wasOpen: false });
   if (sheet !== null && !opens.current.wasOpen) opens.current.count += 1;
   opens.current.wasOpen = sheet !== null;
+  const moreButton = useRef<HTMLButtonElement>(null);
+  // A sheet that replaces another one (More options -> a row) skips the enter animation: stable for that sheet's life.
+  const shown = useRef<{ count: number; kind: SheetKind | null; swapped: boolean }>({
+    count: 0,
+    kind: null,
+    swapped: false,
+  });
+  if (renderedSheet === null) shown.current = { count: 0, kind: null, swapped: false };
+  else if (shown.current.kind !== renderedSheet || shown.current.count !== opens.current.count) {
+    const swapped = shown.current.kind !== null && shown.current.count === opens.current.count;
+    shown.current = { count: opens.current.count, kind: renderedSheet, swapped };
+  }
+
+  // A chip cleared from its own sheet takes the focus the sheet would have returned to; land on the More button.
+  useEffect(() => {
+    if (renderedSheet !== null) return;
+    const active = document.activeElement;
+    if (active === null || active === document.body) moreButton.current?.focus({ preventScroll: true });
+  }, [renderedSheet]);
 
   // Open from the prompt text and caret, never focus: a tap on a row blurs the
   // textarea before its click lands on some browsers, and a focus-driven picker
@@ -1695,7 +1739,7 @@ export function PromptScreen(props: {
           )}
           <div className="compose-bar">
             <AttachButton offered={attachOffered} locked={view.attachments.addLocked} onAdd={actions.addFiles} />
-            <MoreButton set={view.optionChips.length} onOpen={() => actions.openSheet("more")} />
+            <MoreButton set={view.optionChips.length} onOpen={() => actions.openSheet("more")} buttonRef={moreButton} />
             <QueueButton
               view={view}
               preview={view.previewShown ? preview : null}
@@ -1705,7 +1749,7 @@ export function PromptScreen(props: {
           </div>
         </div>
 
-        <OptionChips chips={view.optionChips} actions={actions} />
+        <OptionChips chips={view.optionChips} actions={actions} moreButton={moreButton} />
 
         {view.formStatus !== null && <p className="compose-status">{view.formStatus}</p>}
 
@@ -1759,23 +1803,25 @@ export function PromptScreen(props: {
       </div>
 
       {renderedSheet !== null && (
-        <ActiveSheet
-          // The kind too: a More options row swaps sheets in place, and the next one must mount afresh (focus, scroll).
-          key={`${opens.current.count}:${renderedSheet}`}
-          actions={actions}
-          view={view}
-          kind={renderedSheet}
-          agent={form.agent}
-          model={form.model}
-          effort={form.effort}
-          autonomy={autonomy}
-          notBefore={notBefore}
-          afterSheet={lastAfterSheet.current}
-          worktree={view.worktree}
-          until={form.until}
-          closing={sheetClosing}
-          onExited={unmountSheet}
-        />
+        <div className={shown.current.swapped ? "sheet-swap sheet-swap-in" : "sheet-swap"}>
+          <ActiveSheet
+            // The kind too: a More options row swaps sheets in place, and the next one must mount afresh (focus, scroll).
+            key={`${opens.current.count}:${renderedSheet}`}
+            actions={actions}
+            view={view}
+            kind={renderedSheet}
+            agent={form.agent}
+            model={form.model}
+            effort={form.effort}
+            autonomy={autonomy}
+            notBefore={notBefore}
+            afterSheet={lastAfterSheet.current}
+            worktree={view.worktree}
+            until={form.until}
+            closing={sheetClosing}
+            onExited={unmountSheet}
+          />
+        </div>
       )}
     </>
   );

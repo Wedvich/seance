@@ -356,6 +356,8 @@ export function TileButton(props: { tile: Tile; offline?: boolean; onClick: () =
 export function SheetItem(props: {
   label: string;
   sub?: string | null;
+  /** Sets `sub` in the mono face, for a value that is a code (a ref, a cron rule). */
+  subMono?: boolean;
   selected?: boolean;
   disabled?: boolean;
   mono?: boolean;
@@ -372,6 +374,7 @@ export function SheetItem(props: {
   const {
     label,
     sub = null,
+    subMono = false,
     selected = false,
     disabled = false,
     mono = false,
@@ -402,7 +405,7 @@ export function SheetItem(props: {
             </>
           )}
         </span>
-        {sub !== null && <span className="sheet-item-sub">{sub}</span>}
+        {sub !== null && <span className={subMono ? "sheet-item-sub sheet-item-mono" : "sheet-item-sub"}>{sub}</span>}
       </span>
       {selected && (
         <span className="sheet-check" aria-hidden="true">

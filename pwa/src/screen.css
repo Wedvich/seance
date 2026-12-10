@@ -1535,6 +1535,17 @@
   }
 }
 
+/* A sheet that replaces another in place (More options -> a row's sheet) skips the enter animation, so the scrim does not
+   dim afresh. Not while closing: the exit must still play. */
+.sheet-swap {
+  display: contents;
+}
+
+.sheet-swap-in .scrim:not(.scrim-closing),
+.sheet-swap-in .scrim:not(.scrim-closing) .sheet {
+  animation: none;
+}
+
 /* Mirrored exit: state has already dropped the sheet; the DOM lingers only for this. */
 .scrim-closing {
   animation: scrim-out 0.2s ease-in both;
