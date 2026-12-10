@@ -103,13 +103,17 @@ schema of record; where a sketch here disagrees with it, `types.ts` wins. What M
   prefix, applied by the relay; store rules v2 (M4 wave 0, below) put every policy on the
   prefix's `STORE_PREFIXES` entry and added M4's prefixes:
 
-  | Prefix            | Create                         | Overwrite                            | Delete      | Term-fenced | Cap | Lands |
-  | ----------------- | ------------------------------ | ------------------------------------ | ----------- | ----------- | --- | ----- |
-  | `task:<id>`       | any app                        | leader only                          | leader only | yes         | 128 | M3    |
-  | `queue:pause`     | leader only                    | leader only                          | never       | yes         | 1   | M3    |
-  | `settings:<name>` | leader only                    | leader only                          | never       | yes         | 8   | M4    |
-  | `account:<hmac>`  | any app, any registered daemon | any app, any registered daemon (CAS) | never       | no          | 64  | M4    |
-  | `quota:fleet`     | any registered daemon          | any registered daemon (CAS)          | never       | no          | 1   | M4    |
+  | Prefix            | Create                         | Overwrite                            | Delete      | Term-fenced | Cap | Lands   |
+  | ----------------- | ------------------------------ | ------------------------------------ | ----------- | ----------- | --- | ------- |
+  | `task:<id>`       | any app                        | leader only                          | leader only | yes         | 128 | M3      |
+  | `queue:pause`     | leader only                    | leader only                          | never       | yes         | 1   | M3      |
+  | `settings:<name>` | leader only                    | leader only                          | never       | yes         | 8   | M4      |
+  | `account:<hmac>`  | any app, any registered daemon | any app, any registered daemon (CAS) | never       | no          | 64  | M4      |
+  | `quota:fleet`     | any registered daemon          | any registered daemon (CAS)          | never       | no          | 1   | M4      |
+  | `stars:repos`     | any app                        | any app (CAS)                        | never       | no          | 1   | 2026-12 |
+
+  No daemon writes `stars:repos` (`daemonWrite: false`), and the leader hears none of its writes:
+  the owner's starred repos are the PWA's alone (DESIGN.md, "Starred repos").
 
   Only `task:` tombstones. App-writable records exist for state a person edits from any client
   with no leader up — an account's alias first. Push subscriptions need no prefix of their own:

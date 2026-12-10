@@ -484,7 +484,15 @@ Séance's noise is cover for a real intruder.
    has stood unchanged for `FLEET_QUOTA_STALL_MS` (24 h awake; Scheduler, "Fleet quota
    record" — why it waits). The residual: a holder that rewrites junk faster than that
    keeps the record unread, and readers fall back to the statuses alone, as before
-   the record existed. Rotating the token stops more and clears none. Registry growth is bounded in the DO by a
+   the record existed. Store rules v3 (2026-12-10) add `stars:`, one singleton
+   (`stars:repos`) holding the owner's starred repos: app-writable (create and overwrite by
+   `expect`, under the write floor), never a daemon's — `StorePrefixRule.daemonWrite` is false,
+   so a daemon socket's create or overwrite there is `forbidden`, the leader's included — and
+   never deleted. A holder can overwrite it with junk (the PWA then shows no stars and a note
+   until the owner's next toggle replaces it), cannot roll it back (the reader binds the sealed
+   version to the relay's) and cannot read or forge an origin; it learns when the owner stars
+   and roughly how many repos from the blob's length. The record is display order only and
+   routes, places and pins nothing, so a forged one reorders a picker at worst. Rotating the token stops more and clears none. Registry growth is bounded in the DO by a
    32-entry cap that turns away only _unknown_ ids — so a full registry locks
    out machines you have not added yet and never knocks a known one offline —
    plus a per-socket register rate limit, which bounds write rate as the entry
@@ -1950,7 +1958,7 @@ Who owns each frame in code — the place to change when a frame changes:
 | op `session-event` (→`"scheduler"`)                                                          | `daemon/src/session-events.ts` via `sendToScheduler()` in `daemon/src/relay-client.ts`; on the leader's own machine, `Leader.onSession` in process                                                                                                                                                                                                                                                                                                                           | `daemon/src/leader.ts`: opened by the term's leg (`onEvent` in `shared/src/app-client.ts`, under the daemon's one scheduler `ReplayGuard`), validated by `parseSessionEvent`, applied by `Scheduler.onSession`                                                                                                                                                                                          |
 | `store-list` / `store-get` / `store-put` / `store-delete`                                    | apps via `shared/src/app-client.ts` (list/get/create); the leader's daemon socket via `daemon/src/queue-store.ts` and `daemon/src/settings-store.ts`, with `term` on writes; the fleet broker's enqueue (`daemon/src/broker.ts`)                                                                                                                                                                                                                                             | parsed and bounded in `relay/src/wire.ts`, rules in `relay/src/store.ts`, dispatched by `relay/src/hub.ts` `#onStoreFrame`                                                                                                                                                                                                                                                                              |
 | `store-listed` / `store-record` / `store-written` / `store-refused`                          | `relay/src/hub.ts` `#onStoreFrame`, answering from `relay/src/store.ts`                                                                                                                                                                                                                                                                                                                                                                                                      | `parseStoreReply` in `shared/src/parse.ts`; correlated on `re` by the app-client, which settles a reply it cannot read as `null` at once, and by the queue and settings stores                                                                                                                                                                                                                          |
-| `store-changed`                                                                              | `relay/src/hub.ts` `#nudgeLeader`, to the leader's term socket after a write it did not make; `#nudgeApps`, to other apps after an `account:` write                                                                                                                                                                                                                                                                                                                          | `daemon/src/relay-client.ts` `onStoreChanged` → `daemon/src/leader.ts` `Leader.onStoreChanged`, via `parseStoreChanged` (`task:` keys only); `shared/src/app-client.ts`, via `parseStoreChanged`, to `onStoreChanged` listeners (`pwa/src/account-store.ts` re-reads an `account:` key on one)                                                                                                          |
+| `store-changed`                                                                              | `relay/src/hub.ts` `#nudgeLeader`, to the leader's term socket after a write it did not make; `#nudgeApps`, to other apps after an `account:` or `stars:` write                                                                                                                                                                                                                                                                                                              | `daemon/src/relay-client.ts` `onStoreChanged` → `daemon/src/leader.ts` `Leader.onStoreChanged`, via `parseStoreChanged` (`task:` keys only); `shared/src/app-client.ts`, via `parseStoreChanged`, to `onStoreChanged` listeners (`pwa/src/account-store.ts` re-reads an `account:` key on one, `pwa/src/starred-repos-store.ts` `stars:repos`)                                                          |
 | records `task` / `pause-state` (at rest)                                                     | `task`: `sealTaskRecord` (`shared/src/task-record.ts`), by the app-client's `createTask` and the queue store; a continue task (`TaskSpec.continues`, from `shared/src/continue-task.ts`) is written the same way, and the leader dispatches it as a `spawn` with `mode: "continue"` (`#dispatch` in `scheduler/src/scheduler.ts`); `pause-state`: `sealAtRest`, by the queue store                                                                                           | `task`: `openTaskRecord` (`shared/src/task-record.ts`) — `openAtRest`, no replay guard, sealed `to: "scheduler"`, then `bindTaskRecord`; `pause-state`: `openAtRest` and `parsePauseRecord` in the queue store, held by `Scheduler.load`                                                                                                                                                                |
 | op `set-limits` (→`"scheduler"`, built 2026-11-17) and record `scheduler-settings` (at rest) | an app via `shared/src/app-client.ts` `setLimits`: `pwa/src/scheduler-store.ts` (the Queue screen's Session limit sheet), only to a verified leader advertising `CAPABILITIES.limits`; the record: `sealAtRest`, by the queue store's `putLimits`, under `settings:scheduler`                                                                                                                                                                                                | `daemon/src/leader-requests.ts` `answer`, parsed by `parseSetLimitsRequest`, run by `Scheduler.setLimits` (`scheduler/src/limits.ts`); the record: `openAtRest` and `parseSchedulerSettingsRecord` in the queue store's `getLimits`, held to the version floor, read by `Scheduler.load` (Scheduler, "Session limit")                                                                                   |
 | ops `mark-done` / `run-now` / `pause` / `resume` / `discard`                                 | an app via `shared/src/app-client.ts`: `pwa/src/scheduler-store.ts` (the Queue screen; `run-now` also the Prompt screen's Start now; an account's `pause`/`resume` also the Fleet screen's account switch); `run-now` also `daemon/src/auto.ts` (`startAuto`, `startQueuedAuto`: MCP's `start_task` and `spawn_session` `start`, `seance start` and `spawn --start`); an account's `pause`/`resume` also `daemon/src/availability-client.ts` `setAccountOpen` (`seance close | open --account`, MCP `set_account_open`)                                                                                                                                                                                                                                                                                                                                                                | `daemon/src/leader-requests.ts` `answer`, parsed by `parsePauseRequest` / `parseResumeRequest` / `parseDiscardRequest`, run by `Scheduler.pause` / `resume`, `Scheduler.markDone`, `Scheduler.runNow` and `Scheduler.discard` |
@@ -1973,6 +1981,7 @@ Who owns each frame in code — the place to change when a frame changes:
 | op `branch-state` (→`"scheduler"`)                                                           | `daemon/src/branch-state.ts` via `RelayClient.sendBranchState()`; on the leader's own machine `run-capabilities.ts` hands it in process to `leader.onBranchState` instead (Scheduler, "Branch state")                                                                                                                                                                                                                                                                        | `daemon/src/leader.ts` `onEvent`, via `parseBranchState`, into the one `onBranchState` sink, which feeds the library                                                                                                                                                                                                                                                                                    |
 | record `quota` (at rest)                                                                     | `sealFleetQuotaRecord` (`shared/src/fleet-quota.ts`), by each daemon's fleet quota writer (`daemon/src/fleet-quota.ts`) on its own socket                                                                                                                                                                                                                                                                                                                                    | `openFleetQuotaRecord` (`shared/src/fleet-quota.ts`) — `openAtRest`, sealed `to: "app"`, `parseFleetQuotaRecord`, sealed `version` the store's — by the app-client's `refreshFleetQuota` (the PWA and the leader's leg) and the writer; stored under `quota:fleet` (_Scheduler_, "Fleet quota record")                                                                                                  |
 | record `account` (at rest)                                                                   | `sealAccountRecord` (`shared/src/account-record.ts`) from the PWA's rename                                                                                                                                                                                                                                                                                                                                                                                                   | `openAccountRecord`, which opens at rest then `parseAccountRecord` and binds version and key; stored under `account:` (_Scheduler_, "The store")                                                                                                                                                                                                                                                        |
+| record `starred-repos` (at rest)                                                             | `sealStarredReposRecord` (`shared/src/starred-repos.ts`) from the PWA's star toggle                                                                                                                                                                                                                                                                                                                                                                                          | `openStarredReposRecord` (`shared/src/starred-repos.ts`), which opens at rest then `parseStarredReposRecord` and binds key and version; stored under `stars:repos` (_Scheduler_, "Starred repos")                                                                                                                                                                                                       |
 | record `settings` (at rest)                                                                  | `sealAtRest` with op `settings`, by the leader's settings store (`createSettingsStore` in `daemon/src/settings-store.ts`), creating `settings:main` once at a term's start when none exists (Scheduler, "Settings record")                                                                                                                                                                                                                                                   | `openAtRest` with its op, then `parseSettingsRecord`, bound to its key and sealed version and held to the version floor, by the same store; an app's `store-get` opens it the same way once the PWA reads it (M4, Web Push); its `diskAlerts`, `authAlerts`, `archivistSilence`: the leader's own, one update (`daemon/src/machine-alerts.ts`); stored under `settings:main` (_Scheduler_, "The store") |
 | op `push-subscribe` (→`"scheduler"`)                                                         | `shared/src/app-client.ts` `pushSubscribe`, from `pwa/src/push.ts` (the Settings Notifications card, and a silent re-send after a page load when permission is already granted and push not turned off, retried while the leader starts; sent with the `deviceLabel` label, and the re-send is also the one-time label backfill for a browser already held without one)                                                                                                      | the term's `answer` in `daemon/src/leader-requests.ts`: `parsePushSubscribeRequest`, then one `update` of the settings record (_Scheduler_, "Web Push"); a leader that predates the op answers `invalid_request` as it does any op it does not handle                                                                                                                                                   |
 | op `push-unsubscribe` (→`"scheduler"`)                                                       | `shared/src/app-client.ts` `pushUnsubscribe`, from `pwa/src/push.ts` `disablePush` (the Notifications card's Turn off, after the browser unsubscribed) and `removeDevice` (the card's per-row Remove for another device)                                                                                                                                                                                                                                                     | the term's `answer` in `daemon/src/leader-requests.ts`: `parsePushUnsubscribeRequest`, then one `update` of the settings record that drops the endpoint, none when it is not held (_Scheduler_, "Web Push"); a leader that predates the op answers `invalid_request`                                                                                                                                    |
@@ -2817,7 +2826,8 @@ an old peer's frames parse as before. Mixed versions:
 Repos are **pushed, not pulled**: they ride the encrypted register blob, so
 the PWA's repo picker renders from the machine registry alone and works for
 offline machines. Rejected: one combined poll op returning repos + sessions
-together (re-sends registry data on every poll, useless offline).
+together (re-sends registry data on every poll, useless offline). The picker lists
+the owner's starred repos first (Scheduler, "Starred repos"), re-sorted each time it opens.
 
 ## Scheduler
 
@@ -3025,8 +3035,8 @@ enforces is what it can see: who is asking, the key, a version and a size.
   | `store-meta:counts`                 | `{ total, prefixes: { "task:": n, ... }, tombstones }` | kept counts: every DO `list` reads values, and a full `task:` is large (_Send size_) |
 
 - **Who may write**, per `STORE_PREFIXES` and the leg. Each prefix's rule carries every policy
-  the relay applies — `appCreate`, `appWrite`, `termFenced`, `daemonCreate`, `deletes`,
-  `tombstone`, `cap` — and `relay/src/store.ts` names no prefix (store rules v2, 2026-10-20). A
+  the relay applies — `appCreate`, `appWrite`, `termFenced`, `daemonCreate`, `daemonWrite`,
+  `deletes`, `tombstone`, `cap` — and `relay/src/store.ts` names no prefix (store rules v2, 2026-10-20). A
   daemon here is a registered socket; "leader" is the socket the current term was issued to,
   with that term on the frame (`holdsTerm`).
 
@@ -3042,6 +3052,8 @@ enforces is what it can see: who is asking, the key, a version and a size.
   | `account:`  | daemon | allowed, write floor                        | allowed, write floor      | `forbidden`               |           |     |
   | `quota:`    | app    | `forbidden`                                 | `forbidden`               | `forbidden`               | no        | 1   |
   | `quota:`    | daemon | allowed, write floor                        | allowed, write floor      | `forbidden`               |           |     |
+  | `stars:`    | app    | allowed, write floor                        | allowed, write floor      | `forbidden`               | no        | 1   |
+  | `stars:`    | daemon | `forbidden`                                 | `forbidden`               | `forbidden`               |           |     |
 
   A `term` on an app frame is dropped by the parser, so it authorizes nothing: an app overwrite
   carrying the current term is still `forbidden`; on a prefix that is not term-fenced a daemon's
@@ -3055,7 +3067,8 @@ enforces is what it can see: who is asking, the key, a version and a size.
   daemon socket an app's rights (#14: that leg needs a signed register on top of the token, so it
   is harder to open than the app leg), and `quota:` is the daemons' alone — any daemon's, since
   the fleet quota record is written by each machine on its own cadence. A singleton prefix
-  accepts one key: `queue:` only `queue:pause`, `quota:` only `quota:fleet` (`StorePrefixRule.key`,
+  accepts one key: `queue:` only `queue:pause`, `quota:` only `quota:fleet`, `stars:` only
+  `stars:repos` (`StorePrefixRule.key`,
   enforced by `ruleFor` and `STORE_KEY_PATTERN` together), any other `invalid_request`; a cap of
   one alone let a token holder take the slot with junk and, deletes being refused, keep it. And no daemon creates
   under `task:`, the leader included (2026-10-18, M3 review S4): since `submit` went only apps
@@ -3160,15 +3173,20 @@ enforces is what it can see: who is asking, the key, a version and a size.
   rule is now the writing socket, not the leg. Nothing goes to followers, nothing for the term
   socket's own writes, and nothing with no leader connected: the next leader reconciles from
   `store-list` at takeover. The leader acts only on `task:` keys (`Leader.onStoreChanged`).
-  `#nudgeLeader` in `hub.ts` sends it. After a write under an `appWrite` prefix (`account:`), on
-  either leg, it also goes to every app socket but the writer (`#nudgeApps`), so an alias set in
-  one client shows in another; `task:` is creatable by apps but not app-writable, and its changes
+  `#nudgeLeader` in `hub.ts` sends it, and only for a prefix with `daemonWrite` (store rules v3):
+  no daemon socket writes `stars:`, so its daemon has no business with the key, and an older
+  daemon build would log a warning per nudge. (Daemons' app-role legs still hear it through
+  `#nudgeApps`, as for `account:`; the gate is not a way of hiding write timing from daemons.)
+  After a write under an `appWrite` prefix (`account:`, `stars:`), on
+  either leg, it also goes to every app socket but the writer (`#nudgeApps`), so an alias or a
+  star set in one client shows in another; `task:` is creatable by apps but not app-writable, and its changes
   reach apps as the leader's `queue-changed`. Only send failures are logged — a line per fan-out
   would be a timeline of edits. The app-client parses it with `parseStoreChanged` (it has no
   `re`, so it is no reply) and hands `key, version` to `onStoreChanged` listeners; a malformed one
   is `wire dropped reason=frame`. The PWA's `AccountStore` subscribes and re-reads the `account:` key
   it names, once the key passes `isStoreKey` and its version is newer than the one held
-  (_Scheduler_, "Account records").
+  (_Scheduler_, "Account records"); its `StarredReposStore` does the same for `stars:repos`
+  (_Scheduler_, "Starred repos").
 - **Logging.** One line per refusal — `store refused t=… key=… leg=… code=…`, with no `key=` on
   `version_conflict` (the normal answer to an enqueue retry and to leader races, so a key with a
   time would link task ids to retries) — and none for an accepted read or write: per-write lines would be the queue's activity timeline (Threat model,
@@ -5261,6 +5279,55 @@ error.
   logo, MCP's `exclaves` and `logins`), so signing a machine in to Codex never retags a Claude account. Two agent
   logins of one email take the org tag on their ids less the prefix (`org ws-1aaaa`). _Corrected at build:_
   item 2 had tagged both kinds with their org halves, the Codex one as `org codex:ab`.
+
+### Starred repos — built 2026-12-10
+
+The owner stars a repo in the prompt form's Repository picker (long-press or right-click a row,
+or the star on a hovered row), and every device lists starred repos first. The record is one
+sealed `stars:repos` (`STARRED_REPOS_KEY`) in the relay's store, `{ version, repos }` with at
+most `STARRED_REPOS_MAX` (16) distinct origins, op `starred-repos`, sealed to `"app"`.
+`shared/src/starred-repos.ts` is what a record is and who reads it how (`openStarredReposRecord`:
+key, recipient, op, shape, and the sealed version equal to the relay's, so a rolled-back blob
+reads `version_mismatch`; `from` unchecked, as for accounts), `RelayClient.getStarredRepos` /
+`putStarredRepos` the app leg, `pwa/src/starred-repos-store.ts` the PWA's side. Identity is the
+origin string, exactly what the picker selects by and a task's `spec.repo` carries. It is display
+order only: it never routes, places or pins, and no daemon, MCP tool, adapter, Raycast command
+or the archivist reads or writes it (`scripts/starred-repos-layering.test.ts`).
+
+- **Offer only what the peer advertises.** The relay advertises no capabilities, so the PWA
+  probes through the store itself: it reads `stars:repos` whenever its socket opens, and offers
+  stars (the marker, the button, the menu) only once a `store-record` answer came back. A relay
+  that predates the prefix answers `invalid_request` (the key fails `isStoreKey`), after which the
+  picker is exactly what it was and nothing is sent. Any other outcome (timeout, disconnect, another
+  refusal) leaves the offer as it was. A put the relay answers `invalid_request` for (a rollback to
+  such a relay) drops the pending toggles and withdraws the offer. A set the client cannot build
+  (over the cap, an origin past `TASK_REQUEST_LIMITS.repo`) is the local code `unbuildable`, never
+  `invalid_request`, which callers read as "this relay predates `stars:`".
+- **Writes** are optimistic compare-and-set at the version held, one at a time. A toggle is a
+  delta, so on `version_conflict` the store re-reads and applies the same delta once more, which
+  cannot drop another client's star (an alias's "save again" flow would); a second conflict, or
+  any other failure, drops the delta, puts the row back and shows a notice. Another client's write
+  arrives as `store-changed` and a re-read, on a hidden tab at the next show.
+- **An unreadable record** (another PSK, junk) reads as no stars with a note in the sheet; it is
+  never deleted (deletes are refused) and never overwritten by a read, and the owner's next toggle
+  overwrites it at the relay's version.
+- **The cap** refuses a 17th star with a notice. Nothing is ever pruned automatically: the
+  registry's machine list omits skewed, unbound and unopenable entries and settles on a timer, so
+  "no machine lists this origin" is not knowable, and a prune would silently drop the owner's stars
+  fleet-wide. Only an owner's toggle removes a star.
+- **The picker** lists the repos starred when it opened first, then the rest, each half in label
+  order; starring while it is open flags a row without moving it. Touch opens the menu on
+  _release_ of a ~450 ms press, never from the timer: a native `popover="auto"` is light-dismissed
+  by the `pointerup` of a press that began with no popover open, so a menu shown while a pointer is
+  down closes at once (`pwa/src/long-press.ts`).
+
+Why a new prefix and not a key under `account:`: `account:` lets every registered daemon socket
+create and overwrite, which this record must refuse (hence `StorePrefixRule.daemonWrite`, and the
+leader's nudge gated on it), shares a cap of 64, and every `account:` lister (the PWA, `seance mcp`,
+Raycast, the archivist) would meet an extra record it reports as an unreadable account. Why "star"
+and not "pin": a task's machine and account are already "Pinned to" (TAXONOMY.md). Rejected:
+per-device `localStorage` (not fleet-wide); a relay capability flag (no such mechanism exists, and the
+store's own refusal is the advertisement); pruning at the cap (above).
 
 ### The queue store (`daemon/src/queue-store.ts`) — landed 2026-10-18, M3 item 3
 

@@ -15,7 +15,7 @@ blind, so only a seal says who wrote a blob.
   (verified app-side in `shared/src/app-client.ts` — only the AAD-bound `from` says which machine an entry
   describes).
 - Every blob opened outside the replay guard (`machine-info`, `status`, `lead-proof`, and the store's
-  `task`, `pause-state` and `scheduler-settings` records) goes through `openAtRest` in
+  `task`, `pause-state`, `scheduler-settings` and `starred-repos` records) goes through `openAtRest` in
   `shared/src/crypto.ts`, which refuses one whose `op` isn't the slot's — shape alone does not say which
   blob it is.
 - An app believes a scheduler nominee only with a `lead-proof` sealed `from` the nominee for the pushed
