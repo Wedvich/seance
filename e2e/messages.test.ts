@@ -132,10 +132,15 @@ async function runTask(
   return id;
 }
 
+/**
+ * Running in the leader's own list, not only in the store: the leader resolves a message from its list, which takes
+ * a write only once the store's reply lands, so a send in between is answered `held` and delivered nowhere.
+ */
 async function running(id: string, box?: "suite" | "box"): Promise<void> {
   await pollUntil(
     async () => {
-      const task = await taskOf(id);
+      const queue = await client().queue({ tasks: [id] });
+      const task = queue !== null && "tasks" in queue ? queue.tasks.find((t) => t.id === id) : undefined;
       return task?.state === "running" && task.assignment?.window !== undefined;
     },
     `task ${id} to run`,
