@@ -2,6 +2,7 @@ import { Fragment, type JSX, type TargetedKeyboardEvent } from "preact";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import {
   AUTONOMY_LEVELS,
+  DEFAULT_AUTONOMY,
   parseDateTime,
   REPEAT_WEEKDAYS,
   TASK_SPEC_LIMITS,
@@ -25,6 +26,7 @@ import {
   type FormAgent,
   type ModelPick,
   type NotBeforeChoice,
+  type OptionSheet,
   type PersistedForm,
   type PreviewState,
   type SheetKind,
@@ -32,12 +34,12 @@ import {
 import { matchesFilter, splitMatch } from "../sheet-filter.ts";
 import { completeSkill, matchSkills, promptSegments, skillIndex, skillToken } from "../skills.ts";
 import { REPEAT_DRAFT, REPEAT_KIND_LABELS, WEEKDAY_LABELS, type RepeatDraft } from "../repeat-form.ts";
-import { seen, type AttachmentChip, type AttachmentsView, type ViewModel } from "../view.ts";
+import { seen, type AttachmentChip, type AttachmentsView, type OptionRow, type ViewModel } from "../view.ts";
 import { DecisionCard } from "./decision.tsx";
 import { AgentLogo } from "./icons.tsx";
 import { Menu, MenuItem, useMenu } from "./menu.tsx";
 import { Seg } from "./seg.tsx";
-import { Sheet, SheetItem, SheetSetting, TileButton, useSheetExit } from "./sheet.tsx";
+import { dotClass, Sheet, SheetItem, SheetSetting, TileButton, useSheetExit } from "./sheet.tsx";
 import { SkillPicker, skillOptionId } from "./skill-picker.tsx";
 
 const SKILL_LIST_ID = "skill-list";
@@ -54,6 +56,7 @@ const SHEET_TITLES: Record<SheetKind, string> = {
   ref: "What is it for?",
   notBefore: "Not before when?",
   repeat: "Repeat how often?",
+  more: "More options",
 };
 
 /** The quick choices on the Not before sheet: what is stored is the choice, resolved when the task is queued. */
@@ -460,6 +463,84 @@ function AttachButton(props: {
 }
 
 /**
+ * The composer bar's way to the options kept off the grid. The badge counts the options set, since their chips can
+ * be scrolled out of view; it is decoration, the chips themselves being what a screen reader reads.
+ */
+function MoreButton(props: { set: number; onOpen: () => void }): JSX.Element {
+  const { set, onOpen } = props;
+  return (
+    <button type="button" className="compose-more" aria-label="More options" title="More options" onClick={onOpen}>
+      <svg
+        viewBox="0 0 24 24"
+        width="20"
+        height="20"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="1.8"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+        aria-hidden="true"
+      >
+        <path d="M4 7h9M17 7h3M4 17h3M11 17h9" />
+        <circle cx="15" cy="7" r="2" />
+        <circle cx="9" cy="17" r="2" />
+      </svg>
+      {set > 0 && (
+        <span className="compose-more-count" aria-hidden="true">
+          {set}
+        </span>
+      )}
+    </button>
+  );
+}
+
+/** The single store act that puts an option back to its default; an option without one (After, Requires) has no clear. */
+function optionClear(actions: PromptActions, sheet: OptionSheet): (() => void) | null {
+  switch (sheet) {
+    case "autonomy":
+      return () => actions.setAutonomy(DEFAULT_AUTONOMY);
+    case "notBefore":
+      return () => actions.setNotBefore(null);
+    case "repeat":
+      return () => actions.setRepeat(null);
+    case "ref":
+      return () => actions.setRef("", "");
+    case "after":
+    case "requires":
+      return null;
+  }
+}
+
+/** Every option set away from its default, under the prompt card: a tap opens its sheet, ✕ clears it where it can. */
+function OptionChips(props: { chips: readonly OptionRow[]; actions: PromptActions }): JSX.Element | null {
+  const { chips, actions } = props;
+  if (chips.length === 0) return null;
+  return (
+    <ul className="option-chips" aria-label="Options set">
+      {chips.map((chip) => {
+        const clear = optionClear(actions, chip.sheet);
+        return (
+          <li key={chip.sheet} className="option-chip">
+            <button type="button" className="option-chip-open" onClick={() => actions.openSheet(chip.sheet)}>
+              {chip.dot !== null && <span className={dotClass(chip.dot)} />}
+              <span className="option-chip-name">{chip.name}:</span>{" "}
+              <span className={chip.mono ? "option-chip-value option-chip-mono" : "option-chip-value"}>
+                {chip.value}
+              </span>
+            </button>
+            {clear !== null && (
+              <button type="button" className="option-chip-clear" aria-label={`Clear ${chip.name}`} onClick={clear}>
+                ×
+              </button>
+            )}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+/**
  * CLEAR and UNDO share one slot in the prompt header, and it stays empty rather
  * than showing a greyed CLEAR: an action you cannot take is noise, and clearing
  * nothing is not an action.
@@ -530,6 +611,23 @@ function ActiveSheet(props: {
         closing={closing}
         onExited={onExited}
       />
+    );
+  }
+
+  if (kind === "more") {
+    // A row's sheet replaces this one (the store opens it over the same layer), so closing it returns to the form.
+    return (
+      <Sheet title={SHEET_TITLES.more} closing={closing} onExited={onExited} onClose={close}>
+        {view.moreRows.map((row) => (
+          <SheetItem
+            key={row.sheet}
+            label={row.name}
+            sub={row.value}
+            dot={row.dot}
+            onClick={() => actions.openSheet(row.sheet)}
+          />
+        ))}
+      </Sheet>
     );
   }
 
@@ -1597,6 +1695,7 @@ export function PromptScreen(props: {
           )}
           <div className="compose-bar">
             <AttachButton offered={attachOffered} locked={view.attachments.addLocked} onAdd={actions.addFiles} />
+            <MoreButton set={view.optionChips.length} onOpen={() => actions.openSheet("more")} />
             <QueueButton
               view={view}
               preview={view.previewShown ? preview : null}
@@ -1605,6 +1704,8 @@ export function PromptScreen(props: {
             />
           </div>
         </div>
+
+        <OptionChips chips={view.optionChips} actions={actions} />
 
         {view.formStatus !== null && <p className="compose-status">{view.formStatus}</p>}
 
@@ -1644,22 +1745,12 @@ export function PromptScreen(props: {
           />
         )}
 
-        <div className="grid">
+        <div className="grid prompt-grid">
           <TileButton tile={view.machineTile} offline={offline} onClick={() => actions.openSheet("machine")} />
           <TileButton tile={view.accountTile} onClick={() => actions.openSheet("account")} />
           <TileButton tile={view.repoTile} onClick={() => actions.openSheet("repo")} />
           <TileButton tile={view.modelTile} onClick={() => actions.openSheet("model")} />
           <TileButton tile={view.effortTile} onClick={() => actions.openSheet("effort")} />
-          <TileButton tile={view.autonomyTile} onClick={() => actions.openSheet("autonomy")} />
-          <TileButton tile={view.afterTile} onClick={() => actions.openSheet("after")} />
-          <TileButton tile={view.notBeforeTile} onClick={() => actions.openSheet("notBefore")} />
-          {view.repeatTile !== null && (
-            <TileButton tile={view.repeatTile} onClick={() => actions.openSheet("repeat")} />
-          )}
-          {view.requiresTile !== null && (
-            <TileButton tile={view.requiresTile} onClick={() => actions.openSheet("requires")} />
-          )}
-          {view.refTile !== null && <TileButton tile={view.refTile} onClick={() => actions.openSheet("ref")} />}
         </div>
 
         {view.ignoredNote !== null && <p className="ignored-note">{view.ignoredNote}</p>}
@@ -1669,7 +1760,8 @@ export function PromptScreen(props: {
 
       {renderedSheet !== null && (
         <ActiveSheet
-          key={opens.current.count}
+          // The kind too: a More options row swaps sheets in place, and the next one must mount afresh (focus, scroll).
+          key={`${opens.current.count}:${renderedSheet}`}
           actions={actions}
           view={view}
           kind={renderedSheet}

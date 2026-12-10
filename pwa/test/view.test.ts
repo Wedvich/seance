@@ -1029,3 +1029,85 @@ describe("the Repeat control", () => {
     expect(deriveView(state({ relay: repeating([]), repeat: daily }), NOW).repeatTile).toMatchObject({ dot: "off" });
   });
 });
+
+describe("More options and the chips under the prompt card", () => {
+  const leading = { kind: "ready", deviceId: "dev-1", term: 1 } as const;
+  const full = relay({
+    machines: [
+      machine({
+        capabilities: [CAPABILITIES.repeat, CAPABILITIES.taskTags, CAPABILITIES.traits],
+        exclaves: [{ ...exclave("default"), traits: ["atlas"] }],
+      }),
+    ],
+    scheduler: leading,
+  });
+  const rows = (s: AppState): readonly string[] =>
+    deriveView(s, NOW).moreRows.map((row) => `${row.name}: ${row.value}`);
+  const chips = (s: AppState): readonly string[] =>
+    deriveView(s, NOW).optionChips.map((chip) => `${chip.name}: ${chip.value}`);
+
+  test("lists each option kept off the grid with its tile's value, only where its tile is offered", () => {
+    expect(rows(state())).toEqual(["Autonomy: Checkpoint", "After: None", "Not before: Now"]);
+    expect(rows(state({ relay: full }))).toEqual([
+      "Autonomy: Checkpoint",
+      "After: None",
+      "Not before: Now",
+      "Repeat: Off",
+      "Requires: Any",
+      "Ref: None",
+    ]);
+    expect(rows(state({}, { until: "reported" }))).toContain("After: None · on report");
+    expect(deriveView(state({ relay: full }), NOW).moreRows.map((row) => row.sheet)).toEqual([
+      "autonomy",
+      "after",
+      "notBefore",
+      "repeat",
+      "requires",
+      "ref",
+    ]);
+  });
+
+  test("a fresh form sets nothing, so there are no chips", () => {
+    expect(chips(state({ relay: full }))).toEqual([]);
+  });
+
+  test("every option off its default is a chip naming the option, in the sheet's order", () => {
+    const set = state(
+      {
+        relay: full,
+        autonomy: "auto",
+        notBefore: { kind: "in", ms: 3_600_000 },
+        repeat: { ...REPEAT_DRAFT, kind: "daily", at: "09:00" },
+        ref: { ref: " linear:ENG-1 ", url: "" },
+      },
+      { after: [{ task: "t-1", after: "merged" }], until: "reported", requires: ["atlas"] },
+    );
+    const view = deriveView(set, NOW);
+    expect(chips(set)).toEqual([
+      "Autonomy: Auto",
+      "After: 1 task · merged · on report",
+      `Not before: ${view.notBeforeTile.value}`,
+      "Repeat: Daily at 09:00",
+      "Requires: atlas",
+      "Ref: linear:ENG-1",
+    ]);
+    expect(view.optionChips.find((chip) => chip.sheet === "ref")).toMatchObject({ mono: true, dot: null });
+  });
+
+  test("the report switch alone, and a ref URL alone, are still shown as set", () => {
+    expect(chips(state({}, { until: "reported" }))).toEqual(["After: on report"]);
+    // No leader takes tags here, so the Ref tile is gone, but the typed URL must not be out of sight.
+    const urlOnly = deriveView(state({ ref: { ref: "", url: "https://linear.app/x" } }), NOW);
+    expect(urlOnly.refTile).toBeNull();
+    expect(urlOnly.optionChips).toEqual([
+      { sheet: "ref", name: "Ref", value: "https://linear.app/x", mono: true, dot: "off" },
+    ]);
+  });
+
+  test("a chip carries its tile's warning dot", () => {
+    const unrouted = state({}, { requires: ["atlas"] });
+    expect(deriveView(unrouted, NOW).optionChips).toEqual([
+      { sheet: "requires", name: "Requires", value: "atlas", mono: false, dot: "off" },
+    ]);
+  });
+});
