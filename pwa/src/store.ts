@@ -13,6 +13,8 @@ import type {
   DespawnRequest,
   DespawnResponse,
   Machine,
+  OwnerReplyRequest,
+  OwnerReplyResponse,
   RescanResponse,
   SessionsResponse,
   SessionTagErrorCode,
@@ -29,6 +31,7 @@ import type {
 import {
   ATTACHMENT_LIMITS,
   REPEAT_LIMITS,
+  TASK_PHASES,
   utf8Length,
   closedAt,
   DEFAULT_AUTONOMY,
@@ -36,6 +39,7 @@ import {
   METRICS_STEPS,
   parseAvailabilityResponse,
   parseCustodianResponse,
+  parseOwnerReplyResponse,
   parseSessionTagResponse,
   parseSessionDigestResponse,
   CAPABILITIES,
@@ -117,6 +121,7 @@ import { taskTitle } from "./task-title.ts";
 import type { AppState, CloseKind } from "./view.ts";
 import type { RepeatDraft } from "./repeat-form.ts";
 import type { SessionDigestTarget } from "./work-view.ts";
+import { carryingTask, replyOutcome, replyUnanswered, type ReplyOutcome, type ReplyTarget } from "./reply-view.ts";
 import {
   attachmentsRefusal,
   canDrainNow,
@@ -1680,6 +1685,60 @@ export class Store {
     // The row is stale: its session ended, moved on or now runs a task. Read again so the card stops offering the rename.
     if (parsed !== null && SESSION_GONE_CODES.has(parsed.code)) await this.#fetchSessions([deviceId]);
     return sessionTagRefusalText(parsed, machine.name);
+  }
+
+  /**
+   * The owner's reply (`owner-reply`, docs/pwa-reply.md) from a Reply sheet, sent straight to the session's machine,
+   * never through the leader. Sent only while the relay is open and the machine is connected and advertises
+   * `ownerReply`, checked again here. `id` is the sheet's, minted per press and kept for a resend after no answer, so
+   * the daemon de-duplicates a replay. A session that has ended has its machine's sessions and the queue read again, and
+   * the task now carrying its work is named for the sheet to offer; nothing is forwarded on its own.
+   */
+  async ownerReply(target: ReplyTarget, id: string, text: string): Promise<ReplyOutcome> {
+    const machine = this.#state.relay.machines.find((m) => m.deviceId === target.deviceId);
+    if (
+      this.#state.relay.status !== "open" ||
+      machine === undefined ||
+      !machine.connected ||
+      machine.capabilities?.includes(CAPABILITIES.ownerReply) !== true
+    ) {
+      return replyUnanswered(false, target.machine);
+    }
+    let reply: OwnerReplyResponse | null;
+    try {
+      const request: OwnerReplyRequest = { id, target: target.target, text };
+      reply = parseOwnerReplyResponse(
+        await this.#client.request<OwnerReplyResponse>(target.deviceId, "owner-reply", request),
+      );
+    } catch (err) {
+      // An error that is no `RequestFailure` says nothing about whether it went out, so it may have.
+      const landed = !(err instanceof RequestFailure) || err.reason === "timeout" || err.reason === "dropped";
+      return replyUnanswered(landed, machine.name);
+    }
+    // An answer this build cannot read came from the machine, which may have acted on the request.
+    if (reply === null) return replyUnanswered(true, machine.name);
+    if (!reply.ok && reply.code === "starting" && "task" in target.target) {
+      // The daemon reads a task with no pane inside its launch grace as starting; the leader's record knows a session
+      // that ended in it (a cancel, a pass), and that is no moment to wait for.
+      await this.refreshQueue();
+      const taskId = target.target.task;
+      const queue = this.#state.queueView;
+      const record = queue?.kind === "ok" ? queue.tasks.find((t) => t.id === taskId) : undefined;
+      const phase = record === undefined ? null : TASK_PHASES[record.state];
+      if (phase === "ended" || phase === "finished") reply = { ok: false, code: "ended", message: reply.message };
+    }
+    const outcome = replyOutcome(reply, target);
+    if (reply.ok || (!outcome.ended && reply.code !== "moved" && reply.code !== "tasked")) return outcome;
+    // The row is stale: read again so the card stops offering it.
+    await this.#fetchSessions([target.deviceId]);
+    if (!outcome.ended || !("task" in target.target)) return outcome;
+    await this.refreshQueue();
+    const queue = this.#state.queueView;
+    const carrying = queue?.kind === "ok" ? carryingTask(queue.tasks, target.target.task) : null;
+    if (carrying === null) return outcome;
+    const at = carrying.assignment?.deviceId;
+    if (at !== undefined && at !== target.deviceId) await this.#fetchSessions([at]);
+    return { ...outcome, carrying: { taskId: carrying.id, name: taskTitle(carrying) } };
   }
 
   /**

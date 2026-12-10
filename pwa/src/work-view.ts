@@ -33,6 +33,8 @@ import {
   type BackgroundWork,
   type IdleTaskRef,
   type NeedsInputReason,
+  type OwnerReplyTarget,
+  type OwnerReplyWaiting,
   type SessionEntry,
   type SessionLive,
 } from "@seance/shared";
@@ -61,6 +63,7 @@ import {
   type SessionTagGroup,
 } from "./fleet-view.ts";
 import { repeatLabel } from "./repeat-form.ts";
+import { replyKey, type ReplyTarget } from "./reply-view.ts";
 import { AUTONOMY_LABELS } from "./state.ts";
 import { taskTagLines } from "./task-tags.ts";
 import { taskTitle } from "./task-title.ts";
@@ -270,6 +273,8 @@ export interface WorkRow {
   readonly plan: PlanCount | null;
   /** Where its Progress block reads the session digest; null where it is not offered. */
   readonly progress: SessionDigestTarget | null;
+  /** Its Reply (docs/pwa-reply.md): a running or waiting task's live session on a machine that takes `owner-reply`. */
+  readonly reply: ReplyTarget | null;
 }
 
 /**
@@ -333,6 +338,8 @@ export interface SessionWorkRow {
   readonly plan: PlanCount | null;
   /** As `WorkRow.progress`. */
   readonly progress: SessionDigestTarget | null;
+  /** As `WorkRow.reply`: by its task where it carries one, else only while its conversation is verified. */
+  readonly reply: ReplyTarget | null;
 }
 
 /** What each flag reason says on the card: fixed per reason, the note beside it is the custodian's own words. */
@@ -685,6 +692,47 @@ function progressOf(read: ReadSession, relayOpen: boolean): SessionDigestTarget 
   return offersSessionDigest(read) ? closeOf(read, relayOpen) : null;
 }
 
+/**
+ * A reply's target on a session a machine's read lists, on a machine advertising `ownerReply`: by its task where it
+ * carries one, else by its pane and verified conversation. Offered while the relay or the machine is away too, so a
+ * draft can be written; `sendable` says whether Send is.
+ */
+function replyOf(
+  read: ReadSession,
+  name: string,
+  account: AccountPart | null,
+  waiting: OwnerReplyWaiting | null,
+  relayOpen: boolean,
+): ReplyTarget | null {
+  const { machine, entry } = read;
+  if (machine.capabilities?.includes(CAPABILITIES.ownerReply) !== true || entry.id === undefined) return null;
+  const conversation = parseTags(entry.tags, { scope: "session" })?.["agent.session"];
+  const target: OwnerReplyTarget | null =
+    entry.taskId !== undefined
+      ? { task: entry.taskId }
+      : conversation?.verified === true
+        ? { pane: entry.id, session: conversation.value }
+        : null;
+  if (target === null) return null;
+  return {
+    deviceId: machine.deviceId,
+    target,
+    key: replyKey(machine.deviceId, target),
+    name,
+    machine: machine.name,
+    account,
+    waiting,
+    sendable: relayOpen && machine.connected,
+  };
+}
+
+/** The dialog its session reports open, from `live` where read, else the leader's `needs-input`; never a prose ask. */
+function waitingOf(live: SessionLive | null | undefined, task?: Task): OwnerReplyWaiting | null {
+  if (live?.state === "needs-input") return live.reason ?? "input";
+  if (live === null || live === undefined) return task?.state === "needs-input" ? (task.inputReason ?? "input") : null;
+  return null;
+}
+
 /** The card's `n/m`, from a machine advertising `sessionDigest` only: an older daemon's field is not this one. */
 function planOf(read: ReadSession): PlanCount | null {
   if (!offersSessionDigest(read)) return null;
@@ -948,7 +996,33 @@ function rowOf(
     sessionTags: read === undefined ? [] : (sessionRows([read.entry], tasks, false, now)[0]?.tags ?? []),
     plan: read === undefined ? null : planOf(read),
     progress: read === undefined ? null : progressOf(read, state.relay.status === "open"),
+    reply:
+      // Only at its assignment's machine: the daemon delivers by its own launch ledger, which no other machine shares.
+      read === undefined ||
+      (task.state !== "running" && task.state !== "needs-input") ||
+      read.machine.deviceId !== task.assignment?.deviceId
+        ? null
+        : replyOf(
+            read,
+            tags.label ?? taskTitle(task),
+            taskAccountPart(task, state.relay.machines, known, state.accounts.aliases),
+            waitingOf(read.live, task),
+            state.relay.status === "open",
+          ),
   };
+}
+
+/** The task's agent and the account it bills, for the Reply sheet's head; null while unplaced or unknown. */
+function taskAccountPart(
+  task: Task,
+  machines: readonly Machine[],
+  known: readonly KnownAccount[],
+  aliases: Readonly<Record<string, string>>,
+): AccountPart | null {
+  const id = taskAccountId(task, machines);
+  return id === null
+    ? null
+    : { text: accountDisplayName(known, id, aliases), agent: agentMark(task.spec.agent ?? null) };
 }
 
 /** A settling task is shown as running, whole: every reader downstream (section, headline, dot, Answer) sees one. */
@@ -1104,6 +1178,11 @@ function sessionRowOf(
     tags: row?.tags ?? [],
     plan: planOf(read),
     progress: progressOf(read, relayOpen),
+    // None on a second pane of a listed task: `{ task }` reaches the pane its machine's ledger launched, not this one,
+    // and would share the task row's key, so the open sheet could resolve to either.
+    reply: listed
+      ? null
+      : replyOf(read, row?.name ?? entry.window, account?.part ?? null, waitingOf(read.live), relayOpen),
   };
 }
 

@@ -36,7 +36,8 @@ a view is open, and stored nowhere central. Its first step is a progress digest
 (docs/session-view.md). Replying from the PWA is reopened alongside it (Autonomy
 level, "Every real choice goes through AskUserQuestion"; docs/pwa-reply.md), and is
 no longer out of scope either: its daemon side is built (2026-12-08, "Session
-messages", "The owner's reply"), its PWA side is not. The opening decision stands: sessions run in tmux
+messages", "The owner's reply"), and the PWA's Reply sheet on Work rows (2026-12-10, PWA, "Reply on a row"); the
+session view's composer waits for that view. The opening decision stands: sessions run in tmux
 with Remote Control, and the official apps stay the session UI wherever they reach.
 
 ## Topology: blind relay, daemons dial out
@@ -7592,8 +7593,8 @@ of this section built.
     the service worker holds no PSK and its text is fixed per kind (PWA, "Web
     Push").
     **Replying from the PWA: reopened by the owner (2026-12-02).** The daemon side
-    is built (2026-12-08; "Session messages", "The owner's reply"), the PWA's is
-    not (docs/pwa-reply.md). It was rejected here because
+    is built (2026-12-08; "Session messages", "The owner's reply"), and the PWA's
+    Reply sheet on Work rows (2026-12-10; PWA, "Reply on a row"; docs/pwa-reply.md). It was rejected here because
     "answering from the PWA through the daemon into the pane would type wire text
     into a session, which Remote Control already does without séance". Both halves
     are wrong. Remote Control reaches only the account the Claude app is signed
@@ -12704,6 +12705,26 @@ as the default.
   only from a machine advertising `sessionDigest`, so a future field of that name on an older daemon's entry is not
   read as this one. No block while the relay is down, the machine is away, or the entry names no pane. The read is
   the one D1 records (Threat model, "A session's digest is display for the owner's app only"): the PWA adds no act.
+- **Reply on a row** (2026-12-10, docs/pwa-reply.md step 3; Daemon, "Session messages", "The owner's reply"). A Work
+  row whose session a machine advertising `CAPABILITIES.ownerReply` lists carries a quiet **Reply** that opens a sheet
+  (`ReplySheet`, `pwa/src/components/reply.tsx`; the target is `replyOf` in `work-view.ts`): a running or
+  `needs-input` task's row only on its assignment's machine (the daemon delivers by its own ledger) and addressed
+  `{ task }`; an untasked row only while its `agent.session` tag is verified, addressed `{ pane, session }`; an
+  Older card never. The sheet heads with the name, machine and account; a session waiting on a dialog shows the
+  dialog sentence before the press (`waitingSentence`: the reply is queued, never answers it); the hint says the reply
+  is read with the owner's full authority. `ownerReply` in the store sends the sealed op straight to the target's
+  machine, refusing unsent unless the relay is open and the machine connected and advertising the flag, a fresh
+  UUID per press except a resend of the same text inside `REPLAY_RETAIN_MS` after "May have landed" (a timeout or
+  drop), which reuses it so the daemon de-duplicates. Every answer is a fixed sentence (`replyOutcome`,
+  `pwa/src/reply-view.ts`), never the daemon's text. A task's `starting` is read as `ended` when the leader's record
+  says its session ended (a cancel inside the daemon's launch grace is no moment to wait for). On `ended` the store
+  re-reads the queue and, where a `successor` or the newest task `continues` it names a carrier (`carryingTask`, at
+  most 16 hops), the sheet offers "Send to the task carrying it now", moving the draft there: offered, never
+  followed (the owner's text was written for one context). **Drafts, no outbox:** the text is kept per target in
+  `localStorage` (`seance:reply-draft:<key>`, at most 8 KiB each and 10 targets, the oldest evicted, dropped after
+  24 h and on a send that lands; `pwa/src/reply-draft.ts`), the same plaintext-at-rest standing as the form draft
+  (Threat model item 1). With the relay or machine away the sheet keeps the draft and Send is off; nothing is ever
+  sent without a press. Text reaches no log; the PWA adds no act beyond the daemon's.
 - **The Work screen is `work` in code too** (2026-12-02, TAXONOMY.md). "Queue" means the leader's list of tasks, so a
   screen that also lists sessions under that name read as two things. `Screen` key and `AppState.work`, `WorkScreen`,
   `work.tsx`, `work-view.ts`, `deriveWork`, `openWork`, `WorkRow`, `WorkCard` and the `work-*` classes follow the

@@ -1,7 +1,9 @@
 # Replying from the PWA — spec
 
-**Status: daemon side built (build plan steps 0–2, one PR, advertising `ownerReply`); the PWA (steps 3–4) not
-built.** Written 2026-12-02 from the owner's decision of that day that reopens DESIGN.md's rejection (Autonomy level,
+**Status: daemon side built (build plan steps 0–2, one PR, advertising `ownerReply`); the PWA's Reply sheet on Work
+rows built (step 3, 2026-12-10; DESIGN.md, PWA, "Reply on a row"); the session view composer (step 4) waits for the
+session view.** Step 3 words the timeout "May have landed; check the session before sending again.", since there is
+no view yet to check. Written 2026-12-02 from the owner's decision of that day that reopens DESIGN.md's rejection (Autonomy level,
 "Every real choice goes through AskUserQuestion"). Every open question was decided by the owner on 2026-12-08 (the
 end of this doc); Q1 gave a reply full authority, approvals included. The on-demand session view this composer sits
 in belongs to docs/session-view.md, on the event model in docs/session-events.md. This spec owns the send path only.
@@ -370,7 +372,7 @@ A new act: **the owner's reply is a new path into a running session, from the ap
    checks `session-tag`'s label makes, shared with it); D3 and "Tags and session identity" amended. **Built**, in the
    same PR as step 1, which advertises `ownerReply` (Q3).
 3. **PWA:** the Reply sheet on task cards and session rows, outcome texts, the successor offer, drafts; e2e through
-   `e2e/harness.ts` (`cancelTask` per task). Reads `ownerReply`.
+   `e2e/harness.ts` (`cancelTask` per task). Reads `ownerReply`. **Built** (2026-12-10).
 4. **Session view composer**, after the session view lands: the `canReply` slot.
 
 Deploy order: daemons (`seance update`), then the PWA. No relay deploy and no mod change.

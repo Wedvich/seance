@@ -46,7 +46,7 @@ third-party telemetry, a Full-access default (Séance's stays `checkpoint`), and
 | Work lifecycle, Undo, Cmd+K palette   | docs/work-lifecycle.md       | draft                    | 12      | `sessionShelf`, `taskIfState`, `ownerKeepOpen`                      |
 | Session events: the model             | docs/session-events.md       | draft                    | 5       | `sessionDigest`, `sessionView` (levels 1 and 2)                     |
 | Session view: v1 digest, v2 live view | docs/session-view.md         | draft; V1b built         | 7       | `sessionDigest`, `sessionAccount`, `sessionView`, `sessionBackfill` |
-| Reply from the PWA                    | docs/pwa-reply.md            | daemon built; PWA draft  | 0       | `ownerReply`                                                        |
+| Reply from the PWA                    | docs/pwa-reply.md            | built but the composer   | 0       | `ownerReply`                                                        |
 | Durable orchestrator                  | docs/durable-orchestrator.md | input to Q12–Q18 only    | 9       | `gates` (a proposal)                                                |
 | Repeat and hooks                      | docs/triggers.md             | repeat: built; hooks: no | 0 block | `repeat` (built); `hooks` (not to be built)                         |
 | Fan-out across models                 | docs/variants.md             | draft                    | 11      | `variants`, `continueVariant` (if its Q3 is taken)                  |
