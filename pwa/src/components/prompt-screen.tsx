@@ -728,8 +728,8 @@ function ActiveSheet(props: {
 /**
  * One list of the Machine · Account sheet: a single-choice group under its own heading, one tab stop, arrow keys moving
  * focus. Arrows only focus, Space/Enter pick: a machine pick is not neutral (it resets an account the machine lacks and
- * drops a repo outside its scope, neither restored by moving back), so passing over a row must never pick it. The Forget
- * buttons sit beside the radios, not in the group; `aria-owns` gathers the radios into it for assistive tech.
+ * drops a repo outside its scope, neither restored by moving back), so passing over a row must never pick it. Forget
+ * buttons stay inside the group rather than behind `aria-owns`, which WebKit's VoiceOver honours unreliably.
  */
 function PickList(props: {
   heading: string;
@@ -762,18 +762,12 @@ function PickList(props: {
       <h3 className="label pick-heading" id={headingId}>
         {heading}
       </h3>
-      <div
-        role="radiogroup"
-        aria-labelledby={headingId}
-        aria-owns={rows.map((row) => `${headingId}-${row.id ?? ""}`).join(" ")}
-      />
-      <div ref={group} onKeyDown={onKeyDown}>
+      <div role="radiogroup" aria-labelledby={headingId} ref={group} onKeyDown={onKeyDown}>
         {rows.map((row) => (
           <div className="pick-row" key={row.id ?? ""}>
             <button
               type="button"
               role="radio"
-              id={`${headingId}-${row.id ?? ""}`}
               aria-checked={row.selected}
               tabIndex={row === tabStop ? 0 : -1}
               disabled={row.disabled}
