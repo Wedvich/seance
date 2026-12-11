@@ -466,8 +466,8 @@ function AttachButton(props: {
 }
 
 /**
- * The composer bar's way to the options kept off the grid. The badge counts the options set, since their chips can
- * be scrolled out of view; it is drawn only, so the name carries the count for a screen reader.
+ * The form's way to the options kept off the grid, full width under it. The count is drawn only, since the chips can be
+ * scrolled out of view; the name carries it for a screen reader.
  */
 function MoreButton(props: {
   set: number;
@@ -479,9 +479,8 @@ function MoreButton(props: {
     <button
       ref={buttonRef}
       type="button"
-      className="compose-more"
+      className="more-options card"
       aria-label={set > 0 ? `More options, ${set} set` : "More options"}
-      title="More options"
       onClick={onOpen}
     >
       <svg
@@ -499,11 +498,15 @@ function MoreButton(props: {
         <circle cx="15" cy="7" r="2" />
         <circle cx="9" cy="17" r="2" />
       </svg>
+      <span className="more-options-label">More options</span>
       {set > 0 && (
-        <span className="compose-more-count" aria-hidden="true">
+        <span className="more-options-count" aria-hidden="true">
           {set}
         </span>
       )}
+      <span className="more-options-chevron" aria-hidden="true">
+        ›
+      </span>
     </button>
   );
 }
@@ -1912,7 +1915,6 @@ export function PromptScreen(props: {
           )}
           <div className="compose-bar">
             <AttachButton offered={attachOffered} locked={view.attachments.addLocked} onAdd={actions.addFiles} />
-            <MoreButton set={view.optionChips.length} onOpen={() => actions.openSheet("more")} buttonRef={moreButton} />
             <QueueButton
               view={view}
               preview={view.previewShown ? preview : null}
@@ -1973,6 +1975,8 @@ export function PromptScreen(props: {
           <TileButton tile={view.modelEffortTile} onClick={() => actions.openSheet("modelEffort")} />
           <TileButton tile={view.repoTile} onClick={() => actions.openSheet("repo")} />
         </div>
+
+        <MoreButton set={view.optionChips.length} onOpen={() => actions.openSheet("more")} buttonRef={moreButton} />
 
         {view.ignoredNote !== null && <p className="ignored-note">{view.ignoredNote}</p>}
 
