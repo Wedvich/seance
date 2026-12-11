@@ -17,14 +17,24 @@ import {
   taskPrs,
   wantsPrReading,
   runUrlOf,
+  WATCH_COMMENT_READ_MAX,
   WATCH_CONCLUSIONS,
   WATCH_FAILING_MAX,
+  WATCH_REVIEW_STATES,
   type WatchConclusion,
   type WatchFailing,
   type WatchSuspendReason,
 } from "@seance/shared";
 import { askGithub, type GhAnswer, type GhFailure } from "./gh.ts";
-import type { PollerWatches, PrReading, RunReading, WatchedPr, WatchedRun } from "./watch-registry.ts";
+import type {
+  CommentItem,
+  CommentReading,
+  PollerWatches,
+  PrReading,
+  RunReading,
+  WatchedPr,
+  WatchedRun,
+} from "./watch-registry.ts";
 
 /**
  * Live PR status from the scheduler leader (DESIGN.md, "PR status"): one
@@ -271,6 +281,87 @@ function runQueryText(count: number): string {
     )
     .join(" ");
   return `query(${vars}){ ${reads} ${RATE_LIMIT_SELECTION} }`;
+}
+
+/**
+ * A watched PR's review activity (docs/watch-comments.md P1): `m<i>` is alias `i`, values as variables, the query text
+ * alias indices and constants alone. No body, path or `databaseId` is selected: the author's login is read only to
+ * compare with `viewer`, and a time is all the registry keys on (spike S5). S5: 10 and 50 aliases each cost 1 point.
+ */
+function commentsQueryText(count: number): string {
+  const indices = Array.from({ length: count }, (_, i) => i);
+  const vars = indices.map((i) => `$o${i}:String!,$r${i}:String!,$n${i}:Int!`).join(",");
+  const reads = indices
+    .map(
+      (i) =>
+        `m${i}: repository(owner:$o${i},name:$r${i}){ pullRequest(number:$n${i}){ comments(last:${WATCH_COMMENT_READ_MAX}){ nodes{ createdAt author{ login } } } reviews(last:${WATCH_COMMENT_READ_MAX}){ nodes{ submittedAt state author{ login } } } } }`,
+    )
+    .join(" ");
+  return `query(${vars}){ ${reads} viewer{ login } ${RATE_LIMIT_SELECTION} }`;
+}
+
+/** A GitHub login, a GitHub App's `[bot]` suffix allowed: anything else is no viewer, and the run gives no reading. */
+const LOGIN = /^[A-Za-z0-9-]{1,39}(?:\[bot\])?$/u;
+
+function loginOf(actor: unknown): string | null {
+  const login = isRecord(actor) ? actor["login"] : undefined;
+  return typeof login === "string" ? login.toLowerCase() : null;
+}
+
+/** Items of `connection`'s nodes not by `viewer`, each with the time at `timeKey`; a review only in a known state. */
+function activityOf(connection: unknown, timeKey: "createdAt" | "submittedAt", viewer: string): CommentItem[] {
+  const nodes = isRecord(connection) ? connection["nodes"] : undefined;
+  if (!Array.isArray(nodes)) return [];
+  const items: CommentItem[] = [];
+  for (const node of nodes.slice(-WATCH_COMMENT_READ_MAX)) {
+    if (!isRecord(node)) continue;
+    // A deleted account's author is null: someone other than the viewer.
+    if (loginOf(node["author"]) === viewer) continue;
+    const raw = node[timeKey];
+    const at = typeof raw === "string" ? Date.parse(raw) : Number.NaN;
+    if (!Number.isSafeInteger(at) || at < 1) continue;
+    if (timeKey === "createdAt") {
+      items.push({ at });
+      continue;
+    }
+    // `PENDING` (a review not yet submitted) has no `submittedAt` and is never counted.
+    const review = WATCH_REVIEW_STATES.find((state) => state === node["state"]);
+    if (review !== undefined) items.push({ at, review });
+  }
+  return items;
+}
+
+/**
+ * The review activity of `prs`, `BLOCKED_CHUNK` to a query, after every other PR read of the poll. A `limited` answer
+ * stops the rest. Any other failed run, an answer with no usable `viewer` (its own items could not be told apart) and
+ * a null alias give no reading this poll and are no poll failure: comments never suspend a watch or change a class.
+ * The viewer's login stays in this function: never logged, stored or sent. Logs nothing.
+ */
+async function readComments(
+  deps: PollDeps,
+  prs: readonly WatchedPr[],
+  readings: Map<string, CommentReading>,
+): Promise<"ok" | "limited"> {
+  for (let from = 0; from < prs.length; from += BLOCKED_CHUNK) {
+    const run = prs.slice(from, from + BLOCKED_CHUNK);
+    // oxlint-disable-next-line no-await-in-loop -- runs go one after another, never overlapping
+    const answer = await ask(deps, commentsQueryText(run.length), prVariables(run.map(({ pr }) => pr)));
+    if (answer.kind === "limited") return "limited";
+    if (answer.kind !== "ok") continue;
+    const raw = isRecord(answer.data["viewer"]) ? answer.data["viewer"]["login"] : undefined;
+    if (typeof raw !== "string" || !LOGIN.test(raw)) continue;
+    const viewer = raw.toLowerCase();
+    run.forEach(({ key }, i) => {
+      const repository = answer.data[`m${i}`];
+      const pullRequest = isRecord(repository) ? repository["pullRequest"] : null;
+      if (!isRecord(pullRequest)) return;
+      readings.set(key, [
+        ...activityOf(pullRequest["comments"], "createdAt", viewer),
+        ...activityOf(pullRequest["reviews"], "submittedAt", viewer),
+      ]);
+    });
+  }
+  return "ok";
 }
 
 /** `-f` always: `-F` reads `@file`. The URL is rebuilt from the parsed id, never the session's string. */
@@ -1222,6 +1313,7 @@ export function startPrPoller(deps: PrPollerDeps): { readonly stop: () => void }
     const owing: Owing[] = [];
     const prReadings = new Map<string, PrReading>();
     const runReadings = new Map<string, RunReading>();
+    const commentReadings = new Map<string, CommentReading>();
     try {
       const outcome = await readAll(wanted, owing, prReadings);
       if (outcome !== "ok") return outcome;
@@ -1229,6 +1321,15 @@ export function startPrPoller(deps: PrPollerDeps): { readonly stop: () => void }
         const read = await readWatchOnly(watchOnly, prReadings);
         if (read === null) return null;
         if (read === "limited") return "limited";
+      }
+      // Only an open or draft PR this poll read (the reading its watch is judged on), and never under the reserve.
+      const discussed = reserve
+        ? []
+        : watched.prs.filter((w) => w.comments === true && prReadings.get(w.key)?.kind === "open");
+      if (discussed.length > 0) {
+        const read = await readComments(pollDeps, discussed, commentReadings);
+        if (stopped) return null;
+        if (read === "limited" || limited) return "limited";
       }
       if (watched.runs.length > 0) {
         const read = await readRuns(pollDeps, watched.runs, runReadings);
@@ -1241,7 +1342,9 @@ export function startPrPoller(deps: PrPollerDeps): { readonly stop: () => void }
       // out as the base reading, as before blocked state existed, and the blocked fields wait for the next poll.
       if (!stopped) await Promise.allSettled(owing.flatMap((entry) => owed(entry, undefined)));
       // Whatever was read, a partial poll's included: a watch is judged on its own readings.
-      if (!stopped) deps.watches?.read({ prs: prReadings, runs: runReadings }, deps.now());
+      if (!stopped) {
+        deps.watches?.read({ prs: prReadings, runs: runReadings, comments: commentReadings }, deps.now());
+      }
     }
   }
 

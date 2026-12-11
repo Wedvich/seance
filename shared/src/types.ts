@@ -1365,6 +1365,12 @@ export interface MachineInfo {
  * `watch-set` only to a verified leader advertising it. An older leader drops the unknown event op. A step-2 daemon
  * (which advertised this before the table existed) answers every event `delivered: []`, so nothing is ever marked
  * delivered for it, and closes a `watch` frame as malformed.
+ * `watchComments`: as a leader, takes a `watch-set` entry's `comments` and `since`, reads that PR's review activity
+ * (the `m<i>` run) and sends a `comments` event (docs/watch-comments.md; DESIGN.md, "PR status", "Review activity").
+ * A daemon sends either field only to a verified leader advertising it: an older leader's `parseWatchSet` refuses the
+ * entry `invalid`, and the daemon ends the watch. Advertised by every daemon, as `watches`, since any may lead. A
+ * daemon of build step 2 advertises it with no daemon half (its `watch` frame refuses a `comments` field), as `watches`
+ * was before its frame existed. A leader sends `comments` only for a watch whose set asked for it: no second flag.
  * `sessionTag`: as a daemon, answers `session-tag` (the owner's label on an untasked conversation, DESIGN.md, "Session identity", "The owner's label"),
  * keeps it in `conversations.json` and joins it into `SessionEntry.tags` as `owner.label`. Advertised unconditionally: the
  * conversation table it needs starts with the session-events capability, which every daemon runs. The PWA offers a session's
@@ -1474,6 +1480,7 @@ export const CAPABILITIES = {
   sessionDigest: "sessionDigest",
   sessionAccount: "sessionAccount",
   ownerReply: "ownerReply",
+  watchComments: "watchComments",
 } as const;
 
 export type Capability = (typeof CAPABILITIES)[keyof typeof CAPABILITIES];
@@ -2760,6 +2767,13 @@ export interface WatchSetEntry {
   readonly url: string;
   readonly head?: string;
   readonly seen: readonly string[];
+  /**
+   * Opt-in review activity (docs/watch-comments.md P1), a PR's only: both or neither. `since` is the watch's made time
+   * (unix ms); activity older than it never counts. Sent only to a verified leader advertising
+   * `CAPABILITIES.watchComments`: an older leader's `parseWatchSet` refuses the entry `invalid`.
+   */
+  readonly comments?: true;
+  readonly since?: number;
 }
 
 /**
@@ -2774,6 +2788,10 @@ export interface WatchSet {
   readonly gen: WatchGeneration;
   readonly watches: readonly WatchSetEntry[];
 }
+
+/** `PullRequestReviewState` of a submitted review, as GitHub spells it; `PENDING` is never counted. */
+export const WATCH_REVIEW_STATES = ["APPROVED", "CHANGES_REQUESTED", "COMMENTED", "DISMISSED"] as const;
+export type WatchReviewState = (typeof WATCH_REVIEW_STATES)[number];
 
 export interface WatchFailing {
   readonly name: string;
@@ -2799,6 +2817,19 @@ export type WatchEventBody =
       readonly failing?: readonly WatchFailing[];
     }
   | { readonly kind: "unreadable" }
+  | {
+      /**
+       * New review activity from others (docs/watch-comments.md P1): counts, review states and a time, never a body,
+       * login or path. `at` (unix ms) is the newest counted item's `createdAt` or `submittedAt`, and the key's value.
+       * `comments` and `reviews` count what is newer than the last told, 0 to 20 each, at least one in all.
+       */
+      readonly kind: "comments";
+      readonly at: number;
+      readonly comments: number;
+      readonly reviews: number;
+      /** The counted reviews' distinct states, in `WATCH_REVIEW_STATES` order; empty exactly when `reviews` is 0. */
+      readonly states: readonly WatchReviewState[];
+    }
   | {
       readonly kind: "suspended";
       readonly reason: WatchSuspendReason;

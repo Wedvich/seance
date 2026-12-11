@@ -899,6 +899,7 @@ describe("daemon ↔ relay integration", () => {
         "softClose",
         "messageRoute",
         "watches",
+        "watchComments",
         "taskTags",
         "messages",
         "messageReply",

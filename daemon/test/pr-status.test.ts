@@ -1386,6 +1386,8 @@ describe("watched targets", () => {
     readonly url: string;
     readonly kind?: "pr" | "run";
     readonly head?: string;
+    /** Opts into review activity from this time (unix ms). */
+    readonly since?: number;
   }
 
   /** A real registry with a recording send; its set is accepted at `at`, and its watches are unread-suspended after `2 * intervalMs`. */
@@ -1408,6 +1410,7 @@ describe("watched targets", () => {
         url: e.url,
         seen: [],
         ...(e.head === undefined ? {} : { head: e.head }),
+        ...(e.since === undefined ? {} : { comments: true, since: e.since }),
       })),
     });
     if (set === null) throw new Error("test set did not parse");
@@ -1777,6 +1780,113 @@ describe("watched targets", () => {
     expect(events()[0]?.event).toMatchObject({ kind: "suspended", reason: "limited", resetAt: reset });
     // The chain is parked until the reset: one run of gh, however long the clock ran.
     expect(await gh.calls()).toBe(1);
+  });
+
+  describe("review activity (docs/watch-comments.md P1)", () => {
+    const T = Date.parse("2026-12-10T10:00:00Z");
+    const iso = (offset: number): string => new Date(T + offset).toISOString();
+    const VIEWER: unknown = { login: "Fleet-User" };
+    const isComments = (argv: readonly string[]): boolean =>
+      argv.find((a) => a.startsWith("query="))?.includes("m0:") === true;
+
+    /** `body` with alias `m0`'s activity and the viewer, as one answer serves every run of a poll. */
+    function discussed(
+      body: string,
+      m0: { readonly comments?: readonly unknown[]; readonly reviews?: readonly unknown[] } | null,
+      viewer: unknown = VIEWER,
+    ): string {
+      const parsed = JSON.parse(body);
+      parsed.data.m0 =
+        m0 === null
+          ? null
+          : { pullRequest: { comments: { nodes: m0.comments ?? [] }, reviews: { nodes: m0.reviews ?? [] } } };
+      parsed.data.viewer = viewer;
+      return JSON.stringify(parsed);
+    }
+
+    const ACTIVITY = {
+      comments: [
+        { createdAt: iso(-60_000), author: { login: "reviewer" } },
+        { createdAt: iso(1000), author: { login: "fleet-user" } },
+        { createdAt: iso(2000), author: { login: "reviewer" } },
+        { createdAt: iso(3000), author: null },
+      ],
+      reviews: [
+        { submittedAt: null, state: "PENDING", author: { login: "reviewer" } },
+        { submittedAt: iso(4000), state: "CHANGES_REQUESTED", author: { login: "claude" } },
+        { submittedAt: iso(9000), state: "APPROVED", author: { login: "FLEET-USER" } },
+      ],
+    };
+
+    test("a watch that asked hears others' activity since it was made, never the viewer's own or a pending review", async () => {
+      await gh.setReply(discussed(reply({ state: "OPEN", oid: HEAD, headRefOid: HEAD }), ACTIVITY), 0);
+      const { registry, events } = watching([{ id: 1, url: prUrl(5), since: T }]);
+      const { logs } = start([], { watches: registry });
+      await pollUntil(() => events().length > 0, "the comments event");
+      expect(events()[0]).toEqual({
+        id: wid(1),
+        key: `comments:${T + 4000}`,
+        event: { kind: "comments", at: T + 4000, comments: 2, reviews: 1, states: ["CHANGES_REQUESTED"] },
+      });
+      const argv = (await gh.argvs()).find(isComments) ?? [];
+      const query = argv.find((a) => a.startsWith("query=")) ?? "";
+      expect(query).toContain("viewer{ login }");
+      // Values only as variables; no body, path or id is selected.
+      expect(argv).toContain("n0=5");
+      for (const word of ["widgets", "body", "path", "databaseId"]) expect(query).not.toContain(word);
+      expect(logs.warn).toEqual([]);
+      expect(JSON.stringify(logs)).not.toContain("reviewer");
+    });
+
+    test("a watch that did not ask makes no activity read", async () => {
+      await gh.setReply(discussed(reply(checksOn([run("build", "SUCCESS", true, "COMPLETED", 1, 10)])), ACTIVITY), 0);
+      const { registry, events } = watching([{ id: 1, url: prUrl(5) }]);
+      start([], { watches: registry });
+      await pollUntil(async () => events().length > 0 && (await gh.calls()) >= 4, "the checks event and a second poll");
+      expect((await gh.argvs()).some(isComments)).toBe(false);
+      expect(events().map((e) => e.event.kind)).toEqual(["checks"]);
+    });
+
+    test("a failed read or one with no usable viewer is no event, no warning and no lost check; a later read tells it", async () => {
+      const good = discussed(reply(checksOn([run("build", "SUCCESS", true, "COMPLETED", 1, 10)])), ACTIVITY);
+      await gh.setReply(good, 0);
+      // Each poll is the merge read, the blocked read and the activity read (calls 3, 6 and 9 the first three).
+      await gh.setCallReply(3, "{}", 1);
+      await gh.setCallReply(6, discussed(good, ACTIVITY, null), 0);
+      await gh.setCallReply(9, discussed(good, ACTIVITY, { login: "not a login" }), 0);
+      const { registry, events } = watching([{ id: 1, url: prUrl(5), since: T }]);
+      const { logs } = start([], { watches: registry });
+      await pollUntil(() => events().some((e) => e.event.kind === "comments"), "the comments event");
+      expect(await gh.calls()).toBeGreaterThanOrEqual(12);
+      expect(events().map((e) => e.event.kind)).toEqual(["checks", "comments"]);
+      expect(logs.warn).toEqual([]);
+    });
+
+    test("a null alias is no reading for its PR", async () => {
+      await gh.setReply(discussed(reply({ state: "OPEN", oid: HEAD, headRefOid: HEAD }), null), 0);
+      const { registry, events } = watching([{ id: 1, url: prUrl(5), since: T }]);
+      const { logs } = start([], { watches: registry });
+      await pollUntil(async () => (await gh.calls()) >= 6, "two polls");
+      expect(events()).toEqual([]);
+      expect(logs.warn).toEqual([]);
+    });
+
+    test("under the reserve no activity is read", async () => {
+      const reset = Date.now() + 600_000;
+      const low = JSON.parse(discussed(reply({ state: "OPEN", oid: HEAD, headRefOid: HEAD }), ACTIVITY));
+      low.data.rateLimit = { cost: 1, remaining: 100, resetAt: new Date(reset).toISOString() };
+      await gh.setReply(JSON.stringify(low), 0);
+      const { registry } = watching([{ id: 1, url: prUrl(5), since: T }], 3_600_000, Date.now());
+      const { logs } = start([pr(5)], { watches: registry, now: () => Date.now() });
+      await pollUntil(() => logs.warn.length === 1, "the reserve warning");
+      // The budget is unknown until the first answer, so the first poll read activity too.
+      const reads = (await gh.argvs()).filter(isComments).length;
+      const calls = await gh.calls();
+      await pollUntil(async () => (await gh.calls()) > calls + 1, "two later task reads under the reserve");
+      // A negative: the sleep gives a (wrong) activity read of that poll time to land.
+      await Bun.sleep(150);
+      expect((await gh.argvs()).filter(isComments)).toHaveLength(reads);
+    });
   });
 
   test("with no registry a poll reads exactly what it did before: no watch query, no clock", async () => {

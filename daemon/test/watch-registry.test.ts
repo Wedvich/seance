@@ -12,6 +12,7 @@ import {
   createWatchRegistry,
   HEAD_GRACE_POLLS,
   WATCH_SET_TTL_MS,
+  type CommentItem,
   type PrReading,
   type RunReading,
   type WatchRegistry,
@@ -32,6 +33,8 @@ interface Spec {
   readonly head?: string;
   readonly seen?: readonly string[];
   readonly bad?: true;
+  /** The set's `since` for opted-in review activity. */
+  readonly since?: number;
 }
 
 function entryOf(spec: Spec): Record<string, unknown> {
@@ -47,6 +50,7 @@ function entryOf(spec: Spec): Record<string, unknown> {
     url,
     seen: spec.seen ?? [],
     ...(spec.head === undefined ? {} : { head: spec.head }),
+    ...(spec.since === undefined ? {} : { comments: true, since: spec.since }),
   };
 }
 
@@ -793,5 +797,177 @@ describe("logging", () => {
     for (const secret of ["github.com", "o/r", HEAD_A, uuid(500), uuid(501), uuid(1)]) {
       expect(text).not.toContain(secret);
     }
+  });
+});
+
+describe("review activity (docs/watch-comments.md P1)", () => {
+  const T = 1_796_900_000_000;
+  const withComments = (
+    n: number,
+    reading: PrReading,
+    items: readonly CommentItem[],
+  ): Parameters<WatchRegistry["read"]>[0] => ({
+    prs: new Map([[prKey(n), reading]]),
+    runs: new Map(),
+    comments: new Map([[prKey(n), items]]),
+  });
+  const commentEvents = (f: Fixture): WatchEventRequest["events"][number][] =>
+    eventsOf(f).filter((e) => e.event.kind === "comments");
+
+  test("activity since the watch was made is one event of counts and states, told once", async () => {
+    const f = fixture();
+    f.registry.accept("a", setOf(1, [{ id: 1, pr: 1, since: T }]), 0);
+    await settle();
+    const items: CommentItem[] = [
+      { at: T - 1000 },
+      { at: T - 500, review: "APPROVED" },
+      { at: T },
+      { at: T + 1000, review: "CHANGES_REQUESTED" },
+      { at: T + 2000, review: "COMMENTED" },
+      { at: T + 3000, review: "CHANGES_REQUESTED" },
+    ];
+    f.registry.read(withComments(1, open(), items), 10);
+    await settle();
+    expect(commentEvents(f)).toEqual([
+      {
+        id: uuid(1),
+        key: `comments:${T + 3000}`,
+        event: {
+          kind: "comments",
+          at: T + 3000,
+          comments: 1,
+          reviews: 3,
+          states: ["CHANGES_REQUESTED", "COMMENTED"],
+        },
+      },
+    ]);
+    f.registry.read(withComments(1, open(), items), 20);
+    await settle();
+    expect(commentEvents(f)).toHaveLength(1);
+
+    // Only what is newer than the last told counts.
+    f.registry.read(withComments(1, open(), [...items, { at: T + 9000 }]), 30);
+    await settle();
+    expect(commentEvents(f).map((e) => e.event)).toEqual([
+      expect.objectContaining({ at: T + 3000 }),
+      { kind: "comments", at: T + 9000, comments: 1, reviews: 0, states: [] },
+    ]);
+  });
+
+  test("a pending review submitted after a newer one is still new: the key is a time, not an id", async () => {
+    const f = fixture();
+    f.registry.accept("a", setOf(1, [{ id: 1, pr: 1, since: T }]), 0);
+    await settle();
+    f.registry.read(withComments(1, open(), [{ at: T + 1000, review: "COMMENTED" }]), 10);
+    await settle();
+    // The human's review was started (and numbered) first, and submitted after the bot's.
+    f.registry.read(
+      withComments(1, open(), [
+        { at: T + 1000, review: "COMMENTED" },
+        { at: T + 5000, review: "CHANGES_REQUESTED" },
+      ]),
+      20,
+    );
+    await settle();
+    expect(commentEvents(f).map((e) => e.key)).toEqual([`comments:${T + 1000}`, `comments:${T + 5000}`]);
+  });
+
+  test("a new leader judges from the set's seen: nothing told is told again", async () => {
+    const f = fixture();
+    f.registry.accept("a", setOf(1, [{ id: 1, pr: 1, since: T, seen: [`comments:${T + 3000}`] }]), 0);
+    await settle();
+    const items: CommentItem[] = [{ at: T + 1000 }, { at: T + 3000, review: "APPROVED" }];
+    f.registry.read(withComments(1, open(), items), 10);
+    await settle();
+    expect(commentEvents(f)).toEqual([]);
+    f.registry.read(withComments(1, open(), [...items, { at: T + 4000, review: "DISMISSED" }]), 20);
+    await settle();
+    expect(commentEvents(f).map((e) => e.event)).toEqual([
+      { kind: "comments", at: T + 4000, comments: 0, reviews: 1, states: ["DISMISSED"] },
+    ]);
+  });
+
+  test("an event the daemon did not take is sent again, and stops once acknowledged", async () => {
+    const f = fixture();
+    f.answer = deliverNone;
+    f.registry.accept("a", setOf(1, [{ id: 1, pr: 1, since: T }]), 0);
+    await settle();
+    const items: CommentItem[] = [{ at: T + 1000 }];
+    f.registry.read(withComments(1, open(), items), 10);
+    await settle();
+    f.registry.read(withComments(1, open(), items), 20);
+    await settle();
+    expect(commentEvents(f)).toHaveLength(2);
+    f.answer = deliverAll;
+    f.registry.read(withComments(1, open(), items), 30);
+    await settle();
+    f.registry.read(withComments(1, open(), items), 40);
+    await settle();
+    expect(commentEvents(f)).toHaveLength(3);
+  });
+
+  test("only a watch that asked hears activity, and the PR is marked for the read only while one asks", async () => {
+    const f = fixture();
+    f.registry.accept(
+      "a",
+      setOf(1, [
+        { id: 1, pr: 1 },
+        { id: 2, pr: 1, since: T },
+        { id: 3, pr: 2 },
+      ]),
+      0,
+    );
+    await settle();
+    expect(f.registry.wanted(0).prs).toEqual([
+      { key: prKey(1), pr: { owner: "o", repo: "r", number: 1 }, comments: true },
+      { key: prKey(2), pr: { owner: "o", repo: "r", number: 2 } },
+    ]);
+    f.registry.read(withComments(1, open(), [{ at: T + 1000 }]), 10);
+    await settle();
+    expect(commentEvents(f).map((e) => e.id)).toEqual([uuid(2)]);
+
+    // The daemon's mute restates the same watch without the field: no event, and no read is asked for.
+    f.registry.accept(
+      "a",
+      setOf(2, [
+        { id: 1, pr: 1 },
+        { id: 2, pr: 1 },
+        { id: 3, pr: 2 },
+      ]),
+      20,
+    );
+    await settle();
+    expect(f.registry.wanted(20).prs.some((p) => p.comments === true)).toBe(false);
+    f.registry.read(withComments(1, open(), [{ at: T + 1000 }, { at: T + 2000 }]), 30);
+    await settle();
+    expect(commentEvents(f)).toHaveLength(1);
+  });
+
+  test("activity counts only beside a reading of the PR from the same poll", async () => {
+    const f = fixture();
+    f.registry.accept("a", setOf(1, [{ id: 1, pr: 1, since: T }]), 0);
+    await settle();
+    f.registry.read({ prs: new Map(), runs: new Map(), comments: new Map([[prKey(1), [{ at: T + 1000 }]]]) }, 10);
+    await settle();
+    expect(commentEvents(f)).toEqual([]);
+    // A poll that read the PR but no activity (a failed `m<i>` run) leaves the last activity reading stale.
+    f.registry.read(prs([1, open()]), 20);
+    await settle();
+    expect(commentEvents(f)).toEqual([]);
+  });
+
+  test("activity comes after the PR's own events in one frame, and a merge ends the watch's activity too", async () => {
+    const f = fixture();
+    f.registry.accept("a", setOf(1, [{ id: 1, pr: 1, head: HEAD_A, since: T }]), 0);
+    await settle();
+    f.registry.read(withComments(1, open(HEAD_A, { conflict: true }), [{ at: T + 1000 }]), 10);
+    await settle();
+    expect(eventsOf(f).map((e) => e.event.kind)).toEqual(["conflict", "comments"]);
+    // The poller reads activity only for an open PR.
+    f.registry.read(prs([1, { kind: "merged", stacked: false }]), 20);
+    await settle();
+    f.registry.read(withComments(1, open(HEAD_A), [{ at: T + 3000 }]), 30);
+    await settle();
+    expect(eventsOf(f).map((e) => e.event.kind)).toEqual(["conflict", "comments", "merged"]);
   });
 });
