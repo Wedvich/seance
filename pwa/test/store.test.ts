@@ -5519,6 +5519,34 @@ describe("the Work screen's session reads", () => {
     detach();
   });
 
+  test("a machine's failed close and custodian notes clear when it reconnects, and only its own", async () => {
+    fake = fakeHistory();
+    const client = new ScriptedClient({
+      machines: [autoMachine("dev-a"), autoMachine("dev-c", { connected: false })],
+    });
+    const store = new Store(client, { ...DEFAULT_FORM });
+    const detach = store.attach();
+    await drain();
+    for (const deviceId of ["dev-a", "dev-c"]) {
+      await store.setMachineOpen(deviceId, false);
+      await store.custodianControl(deviceId, { act: "round" });
+    }
+    expect(store.getState().availability["dev-c"]?.kind).toBe("failed");
+    expect(store.getState().custodian["dev-c"]?.kind).toBe("failed");
+
+    // Still offline: an unrelated registry push leaves the notes.
+    client.emit({ machines: [autoMachine("dev-a", { lastSeen: 2 }), autoMachine("dev-c", { connected: false })] });
+    expect(store.getState().availability["dev-c"]?.kind).toBe("failed");
+
+    client.emit({ machines: [autoMachine("dev-a", { lastSeen: 2 }), autoMachine("dev-c", { lastSeen: 3 })] });
+    expect(store.getState().availability["dev-c"]).toBeUndefined();
+    expect(store.getState().custodian["dev-c"]).toBeUndefined();
+    // dev-a never left: its notes are about an attempt the reconnect says nothing of.
+    expect(store.getState().availability["dev-a"]?.kind).toBe("failed");
+    expect(store.getState().custodian["dev-a"]?.kind).toBe("failed");
+    detach();
+  });
+
   test("a trailing read is dropped when the screen closed meanwhile", async () => {
     fake = fakeHistory();
     const client = new ScriptedClient({ machines: [live("dev-b", 7)] });
