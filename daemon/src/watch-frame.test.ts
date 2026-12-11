@@ -20,6 +20,17 @@ describe("parseWatchFrame", () => {
     });
   });
 
+  test("takes a PR's opt-in review activity, with or without a head", () => {
+    const pr = { kind: "pr", pr: { owner: "octo", repo: "widgets", number: 42 } } as const;
+    expect(parseWatchFrame({ ...add, comments: true })).toEqual({ op: "add", target: pr, comments: true });
+    expect(parseWatchFrame({ ...add, head: HEAD, comments: true })).toEqual({
+      op: "add",
+      target: pr,
+      head: HEAD,
+      comments: true,
+    });
+  });
+
   test("takes a run with and without an attempt", () => {
     const target = { kind: "run", run: { owner: "octo", repo: "widgets", id: "123" } } as const;
     expect(parseWatchFrame({ ...add, url: RUN })).toEqual({ op: "add", target });
@@ -40,6 +51,11 @@ describe("parseWatchFrame", () => {
       { ...add, url: RUN, head: HEAD },
       { ...add, head: "abc" },
       { ...add, head: 7 },
+      { ...add, comments: false },
+      { ...add, comments: "true" },
+      { ...add, comments: 1 },
+      { ...add, url: RUN, comments: true },
+      { v: 1, kind: "watch", op: "remove", id: ID, comments: true },
       { ...add, url: "https://gitlab.com/octo/widgets/pull/42" },
       { ...add, url: `${PR}/files` },
       { ...add, url: 7 },

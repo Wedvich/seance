@@ -4,6 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   isRecord,
+  WATCH_COMMENT_RUN_MAX,
+  WATCH_SEEN_MAX,
   WATCH_SET_MAX,
   type WatchEvent,
   type WatchEventBody,
@@ -24,7 +26,14 @@ import { shq } from "../src/shq.ts";
 import { listPanePids, type BoundPane } from "../src/session-events.ts";
 import { tmuxOk } from "../src/tmux.ts";
 import type { LeaderVerdict, WatchLeader } from "../src/watch-leader.ts";
-import { createWatches, WATCH_MACHINE_MAX, WATCH_SESSION_MAX, type Watches, type WatchesDeps } from "../src/watches.ts";
+import {
+  createWatches,
+  trimSeen,
+  WATCH_MACHINE_MAX,
+  WATCH_SESSION_MAX,
+  type Watches,
+  type WatchesDeps,
+} from "../src/watches.ts";
 import { bunNamed, pollUntil, usePrivateTmux, type PrivateTmux } from "./fixtures.ts";
 
 /**
@@ -47,12 +56,13 @@ const clock = { now: 1_000_000 };
 
 const pr = (n: number): string => `https://github.com/octo/widgets/pull/${n}`;
 const run = (n: number): string => `https://github.com/octo/widgets/actions/runs/${n}`;
-const addFrame = (url: string, head?: string): object => ({
+const addFrame = (url: string, head?: string, comments?: true): object => ({
   v: 1,
   kind: "watch",
   op: "add",
   url,
   ...(head === undefined ? {} : { head }),
+  ...(comments === undefined ? {} : { comments }),
 });
 const removeFrame = (id: string): object => ({ v: 1, kind: "watch", op: "remove", id });
 
@@ -129,6 +139,8 @@ function notes(listener: { readonly lines: readonly string[] }): readonly Line[]
 interface FakeLeader extends WatchLeader {
   readonly sets: WatchSet[];
   verdict: LeaderVerdict;
+  /** What `takesComments` answers: whether the leader advertises `watchComments`. */
+  comments: boolean;
   /** What `send` returns: false stands for no leader term in process or a leg that is down. */
   accept: boolean;
   /** Answers every accepted set at once, as the leader does. */
@@ -154,6 +166,7 @@ function fakeLeader(): FakeLeader {
   const leader: FakeLeader = {
     sets: [],
     verdict: "ready",
+    comments: true,
     accept: true,
     answer: true,
     refuse: null,
@@ -169,6 +182,7 @@ function fakeLeader(): FakeLeader {
       await leader.gate;
       return leader.verdict;
     },
+    takesComments: () => leader.comments,
     hold: () => {
       leader.holds += 1;
     },
@@ -278,8 +292,8 @@ async function listening(
   return { ...made, listener };
 }
 
-async function added(r: Rig, target: Pane, url: string, head?: string): Promise<string> {
-  const reply = await r.watches.handle(addFrame(url, head), target.pid);
+async function added(r: Rig, target: Pane, url: string, head?: string, comments?: true): Promise<string> {
+  const reply = await r.watches.handle(addFrame(url, head, comments), target.pid);
   if (!reply.ok || !("id" in reply)) throw new Error(`add refused: ${JSON.stringify(reply)}`);
   return reply.id;
 }
@@ -293,6 +307,21 @@ const checksFail = (id: string): WatchEvent =>
     failing: [{ name: "build", required: true }],
   });
 const merged = (id: string): WatchEvent => event(id, "merged", { kind: "merged" });
+/** Review activity told at `at` (unix ms): one comment. */
+const activity = (id: string, at: number): WatchEvent =>
+  event(id, `comments:${at}`, { kind: "comments", at, comments: 1, reviews: 0, states: [] });
+const checksPass = (id: string, head: string): WatchEvent =>
+  event(id, `checks:${head}:pass`, { kind: "checks", outcome: "pass", head });
+
+/** The first watch in the saved file, or null while a write is in flight. */
+async function savedEntry(path: string): Promise<Record<string, unknown> | null> {
+  const saved: unknown = await readFile(path, "utf8").then(
+    (text): unknown => JSON.parse(text),
+    () => null,
+  );
+  const entry: unknown = isRecord(saved) && Array.isArray(saved["watches"]) ? saved["watches"][0] : null;
+  return isRecord(entry) ? entry : null;
+}
 
 /** The `seen` of the first watch in the saved file. */
 async function savedSeen(path: string): Promise<readonly unknown[]> {
@@ -753,6 +782,154 @@ describe("a leader's events", () => {
     await added(r, target, pr(2));
     await r.leader.reply(first, [{ id, code: "fleet_full" }]);
     expect(notes(target.listener)).toHaveLength(0);
+  });
+});
+
+describe("review activity (docs/watch-comments.md)", () => {
+  test("an opted-in PR watch states `comments` and its made time as `since`, and a plain one neither", async () => {
+    const r = rig();
+    const target = await listening(r, "rv-set");
+    const madeAt = clock.now;
+    const opted = await added(r, target, pr(1), undefined, true);
+    const plain = await added(r, target, pr(2));
+    expect(r.latest().watches).toEqual([
+      { id: opted, kind: "pr", url: pr(1), seen: [], comments: true, since: madeAt },
+      { id: plain, kind: "pr", url: pr(2), seen: [] },
+    ]);
+  });
+
+  test("an add with `comments` is refused unsupported by a leader that does not take it, and nothing is sent", async () => {
+    const r = rig();
+    const target = await listening(r, "rv-old");
+    r.leader.comments = false;
+    expect(await r.watches.handle(addFrame(pr(1), undefined, true), target.pid)).toEqual({
+      ok: false,
+      code: "unsupported",
+    });
+    expect(r.leader.sets).toHaveLength(0);
+    // A plain add to the same leader is made, and a run never takes `comments`.
+    await added(r, target, pr(1));
+    expect(await r.watches.handle(addFrame(run(1), undefined, true), target.pid)).toEqual({
+      ok: false,
+      code: "invalid",
+    });
+  });
+
+  test("a set to a leader that stopped taking `comments` leaves both fields out, and states them again once it does", async () => {
+    const r = rig();
+    const target = await listening(r, "rv-leader");
+    const id = await added(r, target, pr(1), undefined, true);
+    r.leader.comments = false;
+    r.watches.resend();
+    await pollUntil(() => r.latest().watches[0]?.comments === undefined, "a set without comments");
+    expect(r.latest().watches).toEqual([{ id, kind: "pr", url: pr(1), seen: [] }]);
+    r.leader.comments = true;
+    r.watches.resend();
+    await pollUntil(() => r.latest().watches[0]?.comments === true, "a set with comments again");
+  });
+
+  test(`${WATCH_COMMENT_RUN_MAX} comment-only notes in a row mute it: the last carries the mute, wakes, and the next set drops \`comments\``, async () => {
+    const r = rig();
+    const target = await listening(r, "rv-mute");
+    const id = await added(r, target, pr(1), undefined, true);
+    for (let i = 1; i <= WATCH_COMMENT_RUN_MAX; i++) {
+      // oxlint-disable-next-line no-await-in-loop -- one frame per note, in order
+      expect(await r.watches.onEvent({ events: [activity(id, 1_000 * i)] })).toEqual({ ok: true, delivered: [id] });
+    }
+    const told = notes(target.listener);
+    expect(told).toHaveLength(WATCH_COMMENT_RUN_MAX);
+    expect(told.every((line) => line.wake === true)).toBe(true);
+    expect(told.slice(0, -1).some((line) => line.push.includes("no longer reads it"))).toBe(false);
+    expect(told.at(-1)?.push).toContain("New review activity from others: 1 comment.");
+    expect(told.at(-1)?.push).toContain(`woken this session ${WATCH_COMMENT_RUN_MAX} times in a row`);
+    expect(lineCount(r, "op=event kind=pr event=comments_muted reason=- outcome=delivered")).toBe(1);
+    await pollUntil(() => r.latest().watches[0]?.comments === undefined, "the set to drop comments");
+    // The newest key stays in `seen` though more than `WATCH_SEEN_MAX` followed it.
+    expect(r.latest().watches[0]?.seen).toContain(`comments:${1_000 * WATCH_COMMENT_RUN_MAX}`);
+
+    // Activity the leader read before the new set landed is acknowledged and kept, but wakes no one.
+    const late = activity(id, 1_000 * (WATCH_COMMENT_RUN_MAX + 1));
+    expect(await r.watches.onEvent({ events: [late] })).toEqual({ ok: true, delivered: [id] });
+    expect(notes(target.listener)).toHaveLength(WATCH_COMMENT_RUN_MAX);
+    expect(lineCount(r, "event=comments_muted")).toBe(1);
+    // The watch keeps its other events.
+    expect(await r.watches.onEvent({ events: [checksFail(id)] })).toEqual({ ok: true, delivered: [id] });
+    expect(notes(target.listener).at(-1)?.push).toContain("A check failed");
+    expect(r.watches.holds(target.id)).toBe(true);
+  });
+
+  test("any other waking event resets the run, a quiet suspension neither counts nor resets, and the file keeps the count", async () => {
+    const r = rig();
+    const target = await listening(r, "rv-reset");
+    const id = await added(r, target, pr(1), undefined, true);
+    const nine = WATCH_COMMENT_RUN_MAX - 1;
+    let at = 0;
+    const comment = (): Promise<WatchEventResponse> => {
+      at += 1_000;
+      return r.watches.onEvent({ events: [activity(id, at)] });
+    };
+    for (let i = 0; i < nine; i++) {
+      // oxlint-disable-next-line no-await-in-loop -- in order
+      await comment();
+    }
+    // A push after review: the new head's checks reset the run.
+    await r.watches.onEvent({ events: [checksPass(id, "b".repeat(40))] });
+    for (let i = 0; i < nine; i++) {
+      // oxlint-disable-next-line no-await-in-loop -- in order
+      await comment();
+    }
+    const limited = event(id, "suspended:limited", { kind: "suspended", reason: "limited", since: 1 });
+    await r.watches.onEvent({ events: [limited] });
+    expect(notes(target.listener).some((line) => line.push.includes("no longer reads it"))).toBe(false);
+    await pollUntil(async () => (await savedEntry(r.path))?.["commentRun"] === nine, "the run to be saved");
+    expect((await savedEntry(r.path))?.["comments"]).toBe(true);
+    // A note of activity beside a quiet suspension is still review activity alone: it is the tenth.
+    at += 1_000;
+    const reserve = event(id, "suspended:reserve", { kind: "suspended", reason: "reserve", since: 2 });
+    await r.watches.onEvent({ events: [activity(id, at), reserve] });
+    expect(notes(target.listener).at(-1)?.push).toContain("no longer reads it");
+    await pollUntil(async () => (await savedEntry(r.path))?.["comments"] === undefined, "the mute to be saved");
+  });
+
+  test("a replacing add starts a new count, and a reload keeps `comments` and the run", async () => {
+    const first = rig();
+    const target = await listening(first, "rv-reload");
+    const old = await added(first, target, pr(1), undefined, true);
+    for (let i = 1; i < WATCH_COMMENT_RUN_MAX; i++) {
+      // oxlint-disable-next-line no-await-in-loop -- in order
+      await first.watches.onEvent({ events: [activity(old, i)] });
+    }
+    const id = await added(first, target, pr(1), undefined, true);
+    expect(id).not.toBe(old);
+    await first.watches.onEvent({ events: [activity(id, 50)] });
+    await pollUntil(async () => (await savedEntry(first.path))?.["commentRun"] === 1, "the new watch's run");
+    await first.watches.stop();
+
+    const second = rig({ path: first.path, boot: "22222222-2222-4222-8222-222222222222" });
+    await second.watches.start();
+    expect(second.leader.sets[0]?.watches).toEqual([
+      { id, kind: "pr", url: pr(1), seen: ["comments:50"], comments: true, since: expect.any(Number) },
+    ]);
+    // Nine more in the reloaded table: the tenth of the run, counted across the restart, mutes it.
+    const listener = sinkDouble();
+    await second.messages.listen(INBOX, target.pid, listener.sink);
+    for (let i = 1; i < WATCH_COMMENT_RUN_MAX; i++) {
+      // oxlint-disable-next-line no-await-in-loop -- in order
+      await second.watches.onEvent({ events: [activity(id, 50 + i)] });
+    }
+    expect(notes(listener).at(-1)?.push).toContain("no longer reads it");
+  });
+});
+
+describe("trimSeen", () => {
+  test("keeps the last keys, and the newest `comments:` key however many follow it", () => {
+    const heads = ["1", "2", "3", "4", "5", "6", "7", "8", "9"].map((d) => `conflict:${d.repeat(40)}`);
+    expect(trimSeen(heads)).toEqual(heads.slice(-WATCH_SEEN_MAX));
+    const keys = ["comments:5", "comments:9", ...heads];
+    expect(trimSeen(keys)).toEqual(["comments:9", ...heads.slice(-(WATCH_SEEN_MAX - 1))]);
+    expect(trimSeen(["merged"])).toEqual(["merged"]);
+    const inTail = [...heads.slice(0, 3), "comments:9", ...heads.slice(3, 7)];
+    expect(trimSeen(inTail)).toEqual(inTail);
   });
 });
 

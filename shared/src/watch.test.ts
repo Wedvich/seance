@@ -405,6 +405,9 @@ describe("watchNote", () => {
     expect(note([{ kind: "expired" }]).text).toContain("expired 24 h");
     expect(note([{ kind: "invalid" }]).text).toContain("refused this watch as invalid");
     expect(note([{ kind: "fleet_full" }]).text).toContain("capacity for GitHub watches is full");
+    expect(note([{ kind: "comments_muted" }]).text).toContain(
+      "Review activity alone has woken this session 10 times in a row, so this watch no longer reads it",
+    );
   });
 
   test("a spent budget and the reserve name the reset as HH:MM UTC, or say it is unknown", () => {
@@ -428,7 +431,7 @@ describe("watchNote", () => {
     expect(note([limited, { kind: "merged" }]).wake).toBe(true);
     expect(note([{ kind: "suspended", reason: "failed", since: 1 }]).wake).toBe(true);
     expect(note([{ kind: "suspended", reason: "unauthenticated", since: 1 }]).wake).toBe(true);
-    for (const kind of ["no_leader", "expired", "invalid", "fleet_full"] as const) {
+    for (const kind of ["no_leader", "expired", "invalid", "fleet_full", "comments_muted"] as const) {
       expect(note([{ kind }]).wake).toBe(true);
     }
   });

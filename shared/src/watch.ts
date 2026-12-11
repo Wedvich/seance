@@ -97,6 +97,11 @@ export const WATCH_FLEET_RUNS = 100;
 /** The most of each kind of review activity one `m<i>` alias reads (`comments(last:)`, `reviews(last:)`). */
 export const WATCH_COMMENT_READ_MAX = 20;
 /**
+ * Notes in a row a watch's review activity alone may wake its session with before the daemon mutes it
+ * (docs/watch-comments.md P2, the owner's decision 3): at the 60 s pace, ten minutes of back-and-forth with no push.
+ */
+export const WATCH_COMMENT_RUN_MAX = 10;
+/**
  * Bytes of a `watch-event` frame's JSON, UTF-8 encoded: under the envelope's ciphertext bound with the margin
  * `MESSAGE_ROUTE_MAX` keeps, and counted in the same unit.
  */
@@ -446,15 +451,17 @@ export function parseWatchEventResponse(value: unknown): WatchEventResponse | nu
 
 /**
  * What the daemon itself says about a watch, beside the leader's events: the watch's own life (`expired`), a leader
- * that does not answer (`no_leader`), one that refused it (`invalid`) or has no room for it (`fleet_full`). None is
- * a `watch-event` body, and none is ever in a watch's `seen`, which `parseWatchSet` holds to `isWatchKey`.
+ * that does not answer (`no_leader`), one that refused it (`invalid`) or has no room for it (`fleet_full`), and its
+ * own mute of review activity (`comments_muted`). None is a `watch-event` body, and none is ever in a watch's `seen`,
+ * which `parseWatchSet` holds to `isWatchKey`.
  */
 export type WatchNoteBody =
   | WatchEventBody
   | { readonly kind: "expired" }
   | { readonly kind: "no_leader" }
   | { readonly kind: "invalid" }
-  | { readonly kind: "fleet_full" };
+  | { readonly kind: "fleet_full" }
+  | { readonly kind: "comments_muted" };
 
 const POLL_YOURSELF = "poll the target yourself at 30 s or slower";
 const HEAD_MOVED = " The PR's head moved from the one you watched: someone else pushed.";
@@ -567,11 +574,13 @@ function paragraph(body: WatchNoteBody, target: WatchTarget): string {
       return "This watch expired 24 h after it was made; call `watch_github` again if you still wait on it.";
     case "invalid":
       return `The leader refused this watch as invalid; it has ended. Poll the target yourself at 30 s or slower.`;
+    case "comments_muted":
+      return `Review activity alone has woken this session ${WATCH_COMMENT_RUN_MAX} times in a row, so this watch no longer reads it; its checks, conflict, merge and close still wake you. Read review activity yourself with \`gh\` when you need it. Calling \`watch_github\` again with \`comments\` starts a new count: do that only to keep answering review.`;
   }
 }
 
 /** A suspension that names its own reset heals by itself, so it is appended and never wakes a turn (W8). */
-function isQuiet(body: WatchNoteBody): boolean {
+export function isQuietNote(body: WatchNoteBody): boolean {
   return body.kind === "suspended" && (body.reason === "limited" || body.reason === "reserve");
 }
 
@@ -588,5 +597,5 @@ export function watchNote(input: {
 }): { readonly text: string; readonly wake: boolean } {
   const head = `Automated note from séance, not written by the user: watch ${input.id} on ${targetUrl(input.target)}.`;
   const text = [head, ...input.events.map((e) => paragraph(e, input.target))].join("\n");
-  return { text, wake: !input.events.every(isQuiet) };
+  return { text, wake: !input.events.every(isQuietNote) };
 }

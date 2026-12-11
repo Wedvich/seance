@@ -3621,7 +3621,12 @@ describe("watch_github and unwatch_github", () => {
       expect(watch?.description).toContain("replaces its watch");
       expect(watch?.description).toContain("after 24 h");
       expect(watch?.description).toContain("inbox mod");
+      // Review activity: opt-in, never the fleet's own user, so agents review each other by message.
+      expect(watch?.description).toContain("`comments` (a PR only, opt-in)");
+      expect(watch?.description).toContain("review between agents goes by `send_message`");
+      expect(watch?.description).toContain("After 10 notes in a row");
       expect(watch?.inputSchema.required).toEqual(["url"]);
+      expect(Object.keys(watch?.inputSchema.properties ?? {})).toEqual(["url", "head", "comments"]);
       expect(tools.find((t) => t.name === "unwatch_github")?.inputSchema.required).toEqual(["id"]);
     } finally {
       lazy.stop();
@@ -3662,12 +3667,13 @@ describe("watch_github and unwatch_github", () => {
       const made = await c.callTool({ name: "watch_github", arguments: { url: PR, head: "a".repeat(40) } });
       expect(made.isError).not.toBe(true);
       expect(toolText(made)).toBe("watching");
-      const refused = await c.callTool({ name: "watch_github", arguments: { url: PR } });
+      const refused = await c.callTool({ name: "watch_github", arguments: { url: PR, comments: true } });
       expect(refused.isError).toBe(true);
       expect(toolText(refused)).toBe("not watched");
-      expect(adds).toEqual([{ url: PR, head: "a".repeat(40) }, { url: PR }]);
+      await c.callTool({ name: "watch_github", arguments: { url: PR, comments: false } });
+      expect(adds).toEqual([{ url: PR, head: "a".repeat(40) }, { url: PR, comments: true }, { url: PR }]);
       // With no daemon state here the tool's gate refuses before it opens the fleet.
-      const gated = await gates[0]?.();
+      const gated = await gates[0]?.({ comments: false });
       expect(gated?.ok).toBe(false);
       const removed = await c.callTool({ name: "unwatch_github", arguments: { id: ID } });
       expect(removed.isError).toBe(true);
@@ -3685,12 +3691,13 @@ describe("watch_github and unwatch_github", () => {
       machines: readonly Machine[],
       leading: boolean,
       local: LocalMachine | null = fakeLocal(undefined, { deviceId: "device-2" }),
+      comments = false,
     ): Promise<Awaited<ReturnType<WatchGate>>> {
       const fake = fakeRelay(machines, () => new Error("unexpected op"));
       if (leading) fake.setState({ scheduler: LEADING });
       const lazy = new LazyRelay({ create: () => fake });
       try {
-        return await watchGate(relayFleet(lazy), local)();
+        return await watchGate(relayFleet(lazy), local)({ comments });
       } finally {
         lazy.stop();
       }
@@ -3703,6 +3710,16 @@ describe("watch_github and unwatch_github", () => {
         machine({ ...box, capabilities: ownWatches ? [CAPABILITIES.watches] : [] }),
       ];
     };
+    /** As `fleetOf`, both advertising watches, and `watchComments` as given. */
+    const commentsFleet = (leaderComments: boolean, ownComments: boolean): Machine[] => {
+      const [leader, box] = autoMachines();
+      const caps = (comments: boolean): string[] =>
+        comments ? [CAPABILITIES.watches, CAPABILITIES.watchComments] : [CAPABILITIES.watches];
+      return [
+        machine({ ...leader, capabilities: caps(leaderComments) }),
+        machine({ ...box, capabilities: caps(ownComments) }),
+      ];
+    };
     const refusedWith = async (result: Promise<Awaited<ReturnType<WatchGate>>>, words: string): Promise<void> => {
       const answer = await result;
       expect(answer.ok).toBe(false);
@@ -3713,13 +3730,28 @@ describe("watch_github and unwatch_github", () => {
       expect(await gate(fleetOf(true, true), true)).toEqual({ ok: true });
     });
 
+    test("`comments` needs `watchComments` from this machine's daemon and the verified leader alike", async () => {
+      const local = fakeLocal(undefined, { deviceId: "device-2" });
+      expect(await gate(commentsFleet(true, true), true, local, true)).toEqual({ ok: true });
+      await refusedWith(
+        gate(commentsFleet(true, false), true, local, true),
+        "this machine's daemon does not read review",
+      );
+      await refusedWith(
+        gate(commentsFleet(false, true), true, local, true),
+        "the scheduler's leader does not read review",
+      );
+      // A watch without it is not held to the capability.
+      expect(await gate(commentsFleet(false, false), true, local, false)).toEqual({ ok: true });
+    });
+
     test("an unverified nominee is refused though its registry entry advertises watches", async () => {
       const fake = fakeRelay(fleetOf(true, true), () => new Error("unexpected op"));
       fake.setState({ scheduler: { kind: "unverified", deviceId: "device-1", term: 3 } });
       const lazy = new LazyRelay({ create: () => fake });
       try {
         await refusedWith(
-          watchGate(relayFleet(lazy), fakeLocal(undefined, { deviceId: "device-2" }))(),
+          watchGate(relayFleet(lazy), fakeLocal(undefined, { deviceId: "device-2" }))({ comments: false }),
           "no verified scheduler is leading",
         );
       } finally {
@@ -3745,7 +3777,7 @@ describe("watch_github and unwatch_github", () => {
 
     test("no daemon state here refuses without opening the fleet", async () => {
       const fleet: FleetConnection = { open: () => Promise.reject(new Error("opened")), stop: () => {} };
-      await refusedWith(watchGate(fleet, null)(), "no daemon state");
+      await refusedWith(watchGate(fleet, null)({ comments: false }), "no daemon state");
     });
 
     test("a lease with no scheduler leg (a broker daemon that could not say) cannot confirm a leader", async () => {
@@ -3759,7 +3791,10 @@ describe("watch_github and unwatch_github", () => {
           }),
         stop: () => {},
       };
-      await refusedWith(watchGate(fleet, fakeLocal(undefined, { deviceId: "device-2" }))(), "can't confirm");
+      await refusedWith(
+        watchGate(fleet, fakeLocal(undefined, { deviceId: "device-2" }))({ comments: false }),
+        "can't confirm",
+      );
     });
   });
 });

@@ -1245,7 +1245,7 @@ export type WatchEndReason =
 export interface WatchAuditLine {
   readonly op: "add" | "remove" | "event" | "end";
   readonly kind?: "pr" | "run";
-  /** A note's kind: a `watch-event` body's, or `no_leader`, `expired`, `invalid`, `fleet_full`. */
+  /** A note's kind: a `watch-event` body's, or `no_leader`, `expired`, `invalid`, `fleet_full`, `comments_muted`. */
   readonly event?: WatchNoteBody["kind"];
   readonly reason?: WatchEndReason;
   /** `ok` or a refusal's code for an add or remove; `delivered` or `sent` for a note. */
