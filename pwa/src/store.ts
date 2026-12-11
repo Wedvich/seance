@@ -617,7 +617,11 @@ export class Store {
     // still names it.
     // Only an authoritative registry may prune — while it is unsettled an empty
     // `machines` means "no push yet", not "every machine vanished".
-    this.#patch({ relay, ...(relay.registrySettled ? this.#pruneGone(relay.machines) : {}) });
+    this.#patch({
+      relay,
+      ...(relay.registrySettled ? this.#pruneGone(relay.machines) : {}),
+      ...this.#dropStaleFailures(this.#state.relay.machines, relay.machines),
+    });
     this.#fallBackHistory();
     // Older is gone with the archivist (A36g): a filter sheet over it goes the way every layer does, through history.
     if (relay.archivist?.connected !== true) this.closeOlderSheet();
@@ -693,6 +697,32 @@ export class Store {
     return {
       form: form.machine !== null && !live.has(form.machine) ? { ...form, machine: null } : form,
       sessions: Object.keys(kept).length === Object.keys(sessions).length ? sessions : kept,
+    };
+  }
+
+  /**
+   * A machine's failed close or custodian act is a note about one attempt; most fail because it was offline, and once
+   * it is back the note only misleads (a reload was the only way to clear it). Dropped when the machine reconnects.
+   */
+  #dropStaleFailures(
+    before: readonly Machine[],
+    after: readonly Machine[],
+  ): Partial<Pick<AppState, "availability" | "custodian">> {
+    const wasConnected = new Set(before.filter((m) => m.connected).map((m) => m.deviceId));
+    const back = new Set(after.filter((m) => m.connected && !wasConnected.has(m.deviceId)).map((m) => m.deviceId));
+    if (back.size === 0) return {};
+    const { availability, custodian } = this.#state;
+    const keep = ([id, entry]: [string, { readonly kind: string }]): boolean =>
+      !back.has(id) || entry.kind !== "failed";
+    const keptAvailability = Object.entries(availability).filter(keep);
+    const keptCustodian = Object.entries(custodian).filter(keep);
+    // Same objects back when nothing was dropped: #patch bails on identity.
+    return {
+      availability:
+        keptAvailability.length === Object.keys(availability).length
+          ? availability
+          : Object.fromEntries(keptAvailability),
+      custodian: keptCustodian.length === Object.keys(custodian).length ? custodian : Object.fromEntries(keptCustodian),
     };
   }
 
