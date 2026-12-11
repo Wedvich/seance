@@ -1066,18 +1066,10 @@
   gap: 10px;
 }
 
-/* An odd tile count would leave a hole beside the last one. */
+/* An odd tile count would leave a hole beside the last one: the form's Repository, its names running long, spans across
+   the Machine · Account and Model · Effort pair. */
 .grid > :last-child:nth-child(odd) {
   grid-column: 1 / -1;
-}
-
-/* The form's five: Machine | Account, Repository across (its names run long), Model | Effort. */
-.prompt-grid > :nth-child(3) {
-  grid-column: 1 / -1;
-}
-
-.prompt-grid > :last-child:nth-child(odd) {
-  grid-column: auto;
 }
 
 .tile {
@@ -1130,6 +1122,26 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* "MACHINE · ACCOUNT" is 17 glyphs: at the .label spacing it wraps in a 360px half tile and sets the two tiles' values at
+   different heights, so tile labels tighten it and never wrap. */
+.tile > .label {
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* A pair tile's other half, under its value; the tile's aria-label carries it whole. */
+.tile-sub {
+  margin-top: -4px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.8125rem;
+  color: var(--fg2);
 }
 
 .ignored-note {
@@ -1679,9 +1691,51 @@
   margin-left: 8px;
 }
 
+/* An unstarred row's mark is the star button's slot on hover devices, held so a long label ends
+   before the star rather than under it. Touch has no button to make room for. */
+.sheet-item-star-mark-empty {
+  display: none;
+}
+
+/* Hidden, it is still the check's sibling: give the check back its trailing-edge margin. */
+.sheet-item-star-mark-empty + .sheet-check {
+  margin-left: auto;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .sheet-item-star-mark-empty {
+    display: flex;
+    width: 14px;
+    height: 14px;
+  }
+
+  .sheet-item-star-mark-empty + .sheet-check {
+    margin-left: 8px;
+  }
+}
+
+/* The star button cannot nest in the row's button, so it sits in an overlay laid out like the row's
+   trailing edge: the row's padding and gap, and on the selected row a hidden copy of the check at its
+   margin. Its box is the mark's 14px, so showing it moves nothing and lands it on the mark. */
+.sheet-item-star-slot {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 11px;
+  padding: 0 13px;
+  pointer-events: none;
+}
+
+.sheet-check.sheet-item-star-ghost {
+  margin-left: 8px;
+  visibility: hidden;
+}
+
 /* On touch the star button is clipped (as .sr-only) and takes no taps, but stays focusable: the
-   menu is the touch way in. On hover devices it is a button like .sheet-item-remove, shown on the
-   hovered or focused row, and then stands in for the row's mark. */
+   menu is the touch way in. On hover devices it shows on the hovered or focused row, standing in
+   for the row's mark. */
 .sheet-item-star {
   position: absolute;
   width: 1px;
@@ -1700,18 +1754,20 @@
   color: var(--acc);
 }
 
-/* A keyboard user on any device needs to see where focus is. */
+/* A 28px target around the 14px star; the negative margin keeps its layout box at 14px. A keyboard
+   user on any device needs to see where focus is. */
 .sheet-item-star:focus-visible {
   position: static;
-  width: 40px;
-  height: 40px;
+  width: 28px;
+  height: 28px;
+  margin: -7px;
   overflow: visible;
   clip-path: none;
   display: flex;
   align-items: center;
   justify-content: center;
   flex: none;
-  border-radius: 10px;
+  border-radius: 8px;
   outline: 2px solid var(--acc);
   outline-offset: -2px;
 }
@@ -1719,15 +1775,16 @@
 @media (hover: hover) and (pointer: fine) {
   .sheet-item-star {
     position: static;
-    width: 40px;
-    height: 40px;
+    width: 28px;
+    height: 28px;
+    margin: -7px;
     overflow: visible;
     clip-path: none;
     display: flex;
     align-items: center;
     justify-content: center;
     flex: none;
-    border-radius: 10px;
+    border-radius: 8px;
     pointer-events: auto;
     opacity: 0;
   }
@@ -1741,7 +1798,22 @@
   }
 
   .sheet-item-star:hover {
+    color: var(--acc);
+  }
+
+  /* The pointer on the star leaves the row's button, but the star is inside the row: keep its hover
+     tint. :where() holds this at (0,2,0), under the pressed rules' (0,3,0). */
+  .sheet-item-starrable:where(:hover) > .sheet-item:where(:enabled:not(.sheet-item-selected)) {
     background: color-mix(in oklab, var(--sur) 50%, var(--sur2));
+  }
+
+  /* The overlay shares the row's box, so the same press-down keeps the star on its slot. */
+  .sheet-item-star-slot {
+    transition: transform 0.12s ease;
+  }
+
+  .sheet-item-starrable:has(> .sheet-item:enabled:active) .sheet-item-star-slot {
+    transform: scale(0.98);
   }
 }
 
@@ -1805,23 +1877,182 @@
   flex: none;
 }
 
-/* A heading over a run of items, such as the model sheet's agents; worn with .label, the tiles' voice. */
-.sheet-group {
+/* A list's heading in a paired sheet: worn with .label, the tiles' voice, over a hairline that sets it apart from the
+   rows, with clear space above so it never reads as one of them. */
+.pick-heading,
+.model-heading {
   display: flex;
   align-items: center;
   gap: 6px;
-  margin: 10px 0 2px;
-  padding: 0 13px;
+  margin: 0 0 4px;
+  padding: 0 4px 6px;
+  border-bottom: 1px solid var(--line);
 }
 
-/* The agent's logo before the group's name, faded as on the account card (`.fleet-agent-logo`). */
-.sheet-group-logo {
-  flex: none;
-  opacity: 0.6;
+.model-heading {
+  margin-top: 18px;
 }
 
-.sheet-group:first-child {
+.model-group:first-child .model-heading {
   margin-top: 0;
+}
+
+/* The agent's mark at the heading's own colour and about its cap height; decorative beside the name. */
+.model-heading-logo {
+  flex: none;
+}
+
+/* Machine · Account: two lists side by side, each half a phone's width. */
+.pick-lists {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 10px;
+  align-items: start;
+}
+
+.pick-list {
+  min-width: 0;
+}
+
+.pick-row {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.pick {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+  padding: 10px 8px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  text-align: left;
+  transition: transform 0.12s ease;
+}
+
+.pick-selected {
+  background: var(--sur2);
+  box-shadow: inset 0 0 0 1px var(--acc);
+}
+
+.pick:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.pick:enabled:active {
+  background: color-mix(in oklab, var(--sur2) 88%, var(--fg));
+  transform: scale(0.98);
+}
+
+@media (hover: hover) {
+  .pick:enabled:hover:where(:not(.pick-selected)) {
+    background: color-mix(in oklab, var(--sur) 50%, var(--sur2));
+  }
+}
+
+.pick-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.pick-label,
+.pick-sub {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pick-label {
+  font-size: 0.9375rem;
+  font-weight: 500;
+}
+
+.pick-sub {
+  margin-top: 1px;
+  font-size: 0.75rem;
+  color: var(--fg2);
+}
+
+/* Narrower than the full-width rows' bin: half a phone's width leaves the name little room. */
+.pick-forget {
+  width: 32px;
+  height: 40px;
+}
+
+.pick-empty {
+  padding: 0 4px;
+}
+
+.sheet-done {
+  padding: 13px;
+  font-size: 1rem;
+}
+
+/* Model · Effort: the model's name, then a cell per effort; columns set inline, the same in every row of a group. */
+.model-row {
+  display: grid;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 0;
+}
+
+.model-name,
+.effort-cell {
+  min-width: 0;
+  min-height: 40px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  transition: transform 0.12s ease;
+}
+
+.model-name {
+  padding: 0 4px;
+  overflow: hidden;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.96875rem;
+  font-weight: 500;
+}
+
+.model-name-selected {
+  font-weight: 650;
+}
+
+.effort-cell {
+  padding: 0 2px;
+  background: var(--sur2);
+  font-size: 0.8125rem;
+  color: var(--fg2);
+}
+
+.effort-cell-selected {
+  background: var(--acc);
+  color: var(--acc-fg);
+  font-weight: 600;
+}
+
+.model-name:active,
+.effort-cell:active {
+  transform: scale(0.97);
+}
+
+@media (hover: hover) {
+  .model-name:hover {
+    background: color-mix(in oklab, var(--sur) 50%, var(--sur2));
+  }
+
+  .effort-cell:hover:where(:not(.effort-cell-selected)) {
+    background: color-mix(in oklab, var(--sur2) 94%, var(--fg));
+  }
 }
 
 .sheet-note {
@@ -4332,6 +4563,36 @@
   margin: 0;
   font-size: 0.8125rem;
   color: var(--err);
+}
+
+/* The Reply sheet (docs/pwa-reply.md): the rename form's parts, a multi-line field, and its notes. */
+.reply-input {
+  min-height: 7.5rem;
+  resize: vertical;
+  font-family: inherit;
+  line-height: 1.4;
+}
+
+/* Said before the press: the reply waits behind the dialog, it does not answer it. */
+.reply-waiting {
+  margin: 0;
+  padding: 10px 12px;
+  border-left: 3px solid var(--warn);
+  border-radius: 8px;
+  background: var(--sur2);
+  font-size: 0.8125rem;
+  color: var(--fg);
+}
+
+.reply-outcome {
+  margin: 0;
+  font-size: 0.8125rem;
+  color: var(--fg);
+}
+
+.reply-carrying {
+  text-align: left;
+  overflow-wrap: anywhere;
 }
 
 /* Save leads on a phone, as the form's own button does; Cancel sits quiet under it. */

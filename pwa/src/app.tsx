@@ -115,6 +115,7 @@ export function App(props: { store: Store; push: PushClient }): JSX.Element {
           onCloseSession={(target) => store.closeSession(target.deviceId, target.pane)}
           onRenameSession={(deviceId, pane, session, text) => store.renameSession(deviceId, pane, session, text)}
           onReadSessionDigest={(target) => store.readSessionDigest(target)}
+          onReply={(target, id, text) => store.ownerReply(target, id, text)}
           labelling={state.labelling}
           onOpenLabel={(id) => store.openLabel(id)}
           onStopRepeating={(id) => void store.stopRepeating(id)}
@@ -360,8 +361,7 @@ function usePromptActions(store: Store): PromptActions {
       selectRepo: (repo) => store.selectRepo(repo),
       toggleStar: (origin) => store.toggleStar(origin),
       rescan: () => void store.rescan(),
-      setModel: (model) => store.setModel(model),
-      setEffort: (effort) => store.setEffort(effort),
+      setModel: (model, effort) => store.setModel(model, effort),
       setAutonomy: (autonomy) => store.setAutonomy(autonomy),
       addAfter: (taskId, after) => store.addAfter(taskId, after),
       removeAfter: (taskId) => store.removeAfter(taskId),

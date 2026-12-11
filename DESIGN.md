@@ -36,7 +36,8 @@ a view is open, and stored nowhere central. Its first step is a progress digest
 (docs/session-view.md). Replying from the PWA is reopened alongside it (Autonomy
 level, "Every real choice goes through AskUserQuestion"; docs/pwa-reply.md), and is
 no longer out of scope either: its daemon side is built (2026-12-08, "Session
-messages", "The owner's reply"), its PWA side is not. The opening decision stands: sessions run in tmux
+messages", "The owner's reply"), and the PWA's Reply sheet on Work rows (2026-12-10, PWA, "Reply on a row"); the
+session view's composer waits for that view. The opening decision stands: sessions run in tmux
 with Remote Control, and the official apps stay the session UI wherever they reach.
 
 ## Topology: blind relay, daemons dial out
@@ -4194,7 +4195,7 @@ it through the store: an app's `store-put` create, read by the leader on `store-
       (`CODEX_CHECKPOINT_UNAVAILABLE`, which names Auto), or attached files to one that takes files but does not
       advertise `codexAttachments` (`CODEX_ATTACHMENTS_UNAVAILABLE`; a leader taking no files keeps the attachments'
       own words, and `retryEnqueue` re-checks it). A held Codex task is checked against both when sent and
-      fails there, never sent without `agent`. The model tile tags the agent; the queued verdict shows an agent badge
+      fails there, never sent without `agent`. The Model · Effort tile tags the agent; the queued verdict shows an agent badge
       for a non-Claude task (`AGENT_NAMES`); absent reads as Claude, as autonomy omits checkpoint. A Work row has no
       badge: it names the account the task bills (`accountOf`'s reading: the machine's Codex login for a Codex task,
       never the exclave that only supplies the clone) after that agent's logo, Claude's included, and an Older row its
@@ -7631,8 +7632,8 @@ of this section built.
     the service worker holds no PSK and its text is fixed per kind (PWA, "Web
     Push").
     **Replying from the PWA: reopened by the owner (2026-12-02).** The daemon side
-    is built (2026-12-08; "Session messages", "The owner's reply"), the PWA's is
-    not (docs/pwa-reply.md). It was rejected here because
+    is built (2026-12-08; "Session messages", "The owner's reply"), and the PWA's
+    Reply sheet on Work rows (2026-12-10; PWA, "Reply on a row"; docs/pwa-reply.md). It was rejected here because
     "answering from the PWA through the daemon into the pane would type wire text
     into a session, which Remote Control already does without séance". Both halves
     are wrong. Remote Control reaches only the account the Claude app is signed
@@ -10479,7 +10480,7 @@ outside pass of an uncommitted tree is refused (`dirty_worktree`).
   reopen needs only `close`.
 - **Surfaces.** The PWA's Fleet screen has an "Open for work" switch in the machine's menu, a Closed
   badge and a confirm sheet; a pin on a closed machine says "<name> is closed: this waits until it
-  reopens" and the picker prefixes "closed to scheduled work". `seance close|open [<machine>]` act on
+  reopens" and the machine picker's sub line reads "closed · N repos". `seance close|open [<machine>]` act on
   this machine when none is named, `seance close --now` sending `now`; MCP `set_machine_open { machine,
   open, drain?, now? }` and a `closed` ISO time or
   null on `list_machines`.
@@ -12251,7 +12252,7 @@ as the default.
   that the dot reports and the cog acts. The three states differ by shape as well
   as hue — solid green with a glow, steady amber behind a sonar ring, hollow red
   ring — so the failed state is not carried by colour alone. While it is the hollow ring, every
-  presence dot on the prompt form (the Machine and Account tiles, every row of their sheets, Auto
+  presence dot on the prompt form (the Machine · Account tile, every row of its sheet, Auto
   included) wears the same ring (`Dot`'s `unreachable`): the registry is then the last one heard,
   and a green dot beside a red relay would claim a presence nobody can see. A settling re-dial
   leaves them as they were, so a brief reconnect doesn't flash the form red. The sonar swells
@@ -12510,15 +12511,15 @@ as the default.
   <machine>**, and writes a `queued` task through `createTask` whether or not a leader is up. The
   MACHINE and ACCOUNT tiles each open a sheet whose first row is Auto; a pick is a `pin` on the
   spec, `{deviceId?, account?}`, ids only (an alias or email is display text and goes in no
-  record). The pickers are independent and neither resets the other: a pair the registry no
+  record). The pickers were independent and neither reset the other (since 2026-12-10 the machine leads: "Paired
+  pickers", below): a pair the registry no
   longer satisfies is refused at the button and again in `Store.spawn` (`derivePinProblem`,
   mirroring `resolvePlacement` in `daemon/src/auto.ts`: an account signed in nowhere, an account
   the picked machine lacks, a machine reporting no exclaves). `pin.account` is written only to a
   verified leader advertising `pinAccount`, since an older one would drop it from the spec; with
   no verified leader it can't be confirmed, so it is refused ("try again once one leads") rather
   than queued, unlike a plain task. A machine pin has no gate. An offline pinned machine is not a
-  block: the task waits for it, and the status line under the prompt and the verdict say so. Rows the other pick rules out
-  are disabled with their reason ("work@acme.dev isn't signed in here"). The repo list is
+  block: the task waits for it, and the status line under the prompt and the verdict say so. The repo list is
   `scopedRepos`: origins across the fleet, narrowed to the picked machine and to the exclaves of
   the picked account, strictly (a clone from a daemon predating exclaves is in no account, as
   `inAccount` has it), and one resolver (`resolveRepo`) serves the tile, the button, the preview
@@ -12743,6 +12744,26 @@ as the default.
   only from a machine advertising `sessionDigest`, so a future field of that name on an older daemon's entry is not
   read as this one. No block while the relay is down, the machine is away, or the entry names no pane. The read is
   the one D1 records (Threat model, "A session's digest is display for the owner's app only"): the PWA adds no act.
+- **Reply on a row** (2026-12-10, docs/pwa-reply.md step 3; Daemon, "Session messages", "The owner's reply"). A Work
+  row whose session a machine advertising `CAPABILITIES.ownerReply` lists carries a quiet **Reply** that opens a sheet
+  (`ReplySheet`, `pwa/src/components/reply.tsx`; the target is `replyOf` in `work-view.ts`): a running or
+  `needs-input` task's row only on its assignment's machine (the daemon delivers by its own ledger) and addressed
+  `{ task }`; an untasked row only while its `agent.session` tag is verified, addressed `{ pane, session }`; an
+  Older card never. The sheet heads with the name, machine and account; a session waiting on a dialog shows the
+  dialog sentence before the press (`waitingSentence`: the reply is queued, never answers it); the hint says the reply
+  is read with the owner's full authority. `ownerReply` in the store sends the sealed op straight to the target's
+  machine, refusing unsent unless the relay is open and the machine connected and advertising the flag, a fresh
+  UUID per press except a resend of the same text inside `REPLAY_RETAIN_MS` after "May have landed" (a timeout or
+  drop), which reuses it so the daemon de-duplicates. Every answer is a fixed sentence (`replyOutcome`,
+  `pwa/src/reply-view.ts`), never the daemon's text. A task's `starting` is read as `ended` when the leader's record
+  says its session ended (a cancel inside the daemon's launch grace is no moment to wait for). On `ended` the store
+  re-reads the queue and, where a `successor` or the newest task `continues` it names a carrier (`carryingTask`, at
+  most 16 hops), the sheet offers "Send to the task carrying it now", moving the draft there: offered, never
+  followed (the owner's text was written for one context). **Drafts, no outbox:** the text is kept per target in
+  `localStorage` (`seance:reply-draft:<key>`, at most 8 KiB each and 10 targets, the oldest evicted, dropped after
+  24 h and on a send that lands; `pwa/src/reply-draft.ts`), the same plaintext-at-rest standing as the form draft
+  (Threat model item 1). With the relay or machine away the sheet keeps the draft and Send is off; nothing is ever
+  sent without a press. Text reaches no log; the PWA adds no act beyond the daemon's.
 - **The Work screen is `work` in code too** (2026-12-02, TAXONOMY.md). "Queue" means the leader's list of tasks, so a
   screen that also lists sessions under that name read as two things. `Screen` key and `AppState.work`, `WorkScreen`,
   `work.tsx`, `work-view.ts`, `deriveWork`, `openWork`, `WorkRow`, `WorkCard` and the `work-*` classes follow the
@@ -12861,7 +12882,7 @@ as the default.
   so the screen agrees with itself, at the cost of the clause flickering off through a dark wake
   exactly as that card does. The age is `lastHeardAt(machine)` (`shared/src/status-reader.ts`),
   the later of `lastSeen` and the kept `status.at`, which the machine card's "asleep · last
-  seen", the machine picker's "offline · last seen", Raycast's cached-list age and every
+  seen", the machine picker's "offline · <age> ago", Raycast's cached-list age and every
   `seance mcp` "last seen" (`list_machines`' `lastSeen` included) now read too: while the relay still lists
   a slept socket, `lastSeen` is the register's time, days old, where the last beat is within one
   of the sleep. Every such task sits in its own **Asleep** section, below Waiting, collapsed to
@@ -12994,13 +13015,37 @@ as the default.
   opening its sheet unchanged, Repeat, Requires and Ref listed only where their tile was offered. Nothing set may be
   out of sight, so each option away from its default (autonomy not `DEFAULT_AUTONOMY`, an After edge or `until:
   "reported"`, a Not before time, a Repeat, a Requires trait, a typed ref or URL) is a chip under the prompt card,
-  named ("Autonomy: Auto", never a bare "Auto", which reads as the Machine picker's), opening its sheet, with a ×
+  named ("Autonomy: Auto", never a bare "Auto", which reads as the Machine · Account picker's), opening its sheet, with a ×
   where one store act resets it (Autonomy, Not before, Repeat, Ref; After and Requires have per-item acts only); the
   button carries their count, since the chips can scroll away. `view.ts` derives the rows and chips (`moreRows`,
   `optionChips`). A row's sheet **replaces** More options in its one history layer (`openSheet` replaces a sheet
   already open), so back or a pick lands on the form, where the chip shows the result; stacking would cost a second
   back to reach the form for an option set once. `setAutonomy` dismisses only when the Autonomy sheet is open, since
   the chip's ✕ calls it with none up and a dismiss would pop another layer (a desk's Fleet back stop).
+- **Paired pickers: Machine · Account and Model · Effort** (2026-12-10). The five tiles were set together, never alone
+  (a machine and the account on it, a model and how hard it works), so each pair is now one tile and one sheet. The
+  grid is **MACHINE · ACCOUNT** | **MODEL · EFFORT**, then Repository across. A pair tile's value is its first half
+  and a sub line under it the second (`PairTile`, `deriveMachineAccountTile`, `deriveModelEffortTile`): the machine,
+  or the account when only it is pinned ("any machine" under it), or Auto with "any account" under it; with both on
+  Auto and a fresh preview (`ok`, same repo origin, a chosen target) the sub line is "now on <machine> · <account>",
+  read from the same `PreviewState` the Queue menu shows, no new request. The **Machine · Account sheet**
+  (`SheetKind` `"machineAccount"`, `deriveMachineAccountSheet`) is two lists side by side, Auto first in each, each
+  its own radio group (arrows move and pick) under a heading with a hairline; rows keep the dot and a sub line short
+  enough for half a phone ("online · 2 repos", "offline · 2d ago", "needs an update", "not on Mac"), no quota and no
+  last-scan time. A pick applies at once and the sheet **stays open** until Done, the scrim, Escape or back, so the
+  pair is set in one visit; a pick over a verdict clears it and gives back the verdict's one history entry
+  (`history.go(-1)`) so back still closes the sheet. **The machine leads**: a machine pick resets an account it is
+  not signed in on to Auto (`pinsAfterMachinePick`), so the account list disables what the machine lacks ("not on
+  <machine>") and the machine list disables nothing for the account. This replaces "neither resets the other"
+  (M4 PR 2, above): disabling machines for the account and accounts for the machine at once left a pin that could
+  only be undone by going back to Auto first. `derivePinProblem` still refuses a persisted pair the registry no
+  longer satisfies, since no pick ran. The **Model · Effort sheet** (`"modelEffort"`, `deriveModelEffortSheet`)
+  groups by agent under a heading with the agent's logo (decorative, `AgentLogo` with no name, so the name is not
+  read twice), a row per model with a cell per effort `OFFERED_EFFORTS_BY_AGENT` gives it; a cell picks both and
+  closes, the name picks the model and keeps the effort where offered, else the default (`effortForPick`), and
+  closes (`setModel(pick, effort?)`; `setEffort` is gone). Rejected: keeping four sheets behind two tiles (two taps
+  where one does), a stepper for effort on each row (the cells show every choice at once), closing the Machine ·
+  Account sheet on a pick (setting both halves would cost two opens).
 
 ## MCP server (`seance mcp`) — designed 2026-08-03
 

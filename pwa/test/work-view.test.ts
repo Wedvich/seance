@@ -2261,6 +2261,110 @@ describe("sessions on the Work screen", () => {
     expect([asleep?.rename, asleep?.close]).toEqual([null, null]);
   });
 
+  describe("the owner's Reply on a row (docs/pwa-reply.md)", () => {
+    const replying = machine({
+      capabilities: [CAPABILITIES.ownerReply],
+      exclaves: [{ id: "main", accountId: "org:one", extraUsageEnabled: null, authOk: true, skills: [] }],
+    });
+    const verified: SessionEntry["tags"] = {
+      "agent.session": { value: conversation, at: NOW, scope: "conversation", verified: true },
+    };
+    const rows = (
+      tasks: readonly Task[],
+      entries: readonly SessionEntry[],
+      m: Machine = replying,
+      relay: Partial<RelayState> = {},
+    ) => {
+      const view = deriveWork(
+        state(
+          ok(tasks),
+          {
+            sessions: read(entries),
+            accounts: { ...state(null).accounts, aliases: { "org:one": "Claude One" } },
+          },
+          { machines: [m], ...relay },
+        ),
+        NOW,
+      );
+      return {
+        tasks: view.sections.flatMap((s) => s.rows),
+        sessions: view.sections.flatMap((s) => s.sessions),
+      };
+    };
+
+    test("a running task's live session is addressed by its task, headed by its name, machine and account", () => {
+      const { tasks } = rows([task("t", { state: "running", assignment: at })], [entry("%1", { taskId: "t" })]);
+      expect(tasks[0]?.reply).toEqual({
+        deviceId: "dev-a",
+        target: { task: "t" },
+        key: "task:t",
+        name: tasks[0]?.name ?? "",
+        machine: "Mac",
+        account: { text: "Claude One", agent: { kind: "claude", name: "Claude" } },
+        waiting: null,
+        sendable: true,
+      });
+    });
+
+    test("an untasked session only while its conversation is verified, by pane and conversation; one whose task is unlisted by its task", () => {
+      const { sessions } = rows(
+        [],
+        [entry("%2", { tags: verified }), entry("%3"), entry("%4", { taskId: "elsewhere" })],
+      );
+      expect(sessions.map((r) => [r.id, r.reply?.target ?? null, r.reply?.key ?? null])).toEqual([
+        ["session:dev-a:%2", { pane: "%2", session: conversation }, `session:dev-a:%2:${conversation}`],
+        ["session:dev-a:%3", null, null],
+        ["session:dev-a:%4", { task: "elsewhere" }, "task:elsewhere"],
+      ]);
+    });
+
+    test("a second pane of a listed task offers none: its task's Reply reaches the pane the ledger launched", () => {
+      const view = rows(
+        [task("t", { state: "running", assignment: at })],
+        [entry("%1", { taskId: "t" }), entry("%5", { taskId: "t" })],
+      );
+      expect(view.tasks[0]?.reply?.key).toBe("task:t");
+      expect(view.sessions.map((r) => [r.kind, r.reply])).toEqual([["Another session of a task", null]]);
+    });
+
+    test("none from a machine not advertising ownerReply, for a task not running or waiting, or without a session read listing it", () => {
+      const running = task("t", { state: "running", assignment: at });
+      const listed = [entry("%1", { taskId: "t" }), entry("%2", { tags: verified })];
+      const plainMachine = rows([running], listed, machine());
+      expect([plainMachine.tasks[0]?.reply, plainMachine.sessions[0]?.reply]).toEqual([null, null]);
+      const queued = rows([task("t", { state: "queued" })], [entry("%1", { taskId: "t" })]);
+      expect(queued.tasks[0]?.reply).toBeNull();
+      expect(rows([running], []).tasks[0]?.reply).toBeNull();
+      // Listed by another machine than its assignment's: that daemon's ledger never held it.
+      const elsewhere = task("t", { state: "running", assignment: { ...at, deviceId: "dev-b" } });
+      expect(rows([elsewhere], [entry("%1", { taskId: "t" })]).tasks[0]?.reply).toBeNull();
+      // A daemon too old to send the pane id names nothing the act could check.
+      expect(rows([], [{ window: "w", repo: null, path: "/x", tags: verified }]).sessions[0]?.reply).toBeNull();
+    });
+
+    test("offered while the relay or the machine is away, so a draft can be written, but not sendable", () => {
+      const listed = [entry("%2", { tags: verified })];
+      expect(rows([], listed).sessions[0]?.reply?.sendable).toBe(true);
+      expect(rows([], listed, replying, { status: "connecting" }).sessions[0]?.reply?.sendable).toBe(false);
+      expect(rows([], listed, { ...replying, connected: false }).sessions[0]?.reply?.sendable).toBe(false);
+    });
+
+    test("a dialog the session reports open is said before the press; a turn that ended asking in prose is not", () => {
+      const waitingOn = (fields: Partial<Task>, e: Partial<SessionEntry>) =>
+        rows([task("t", { assignment: at, ...fields })], [entry("%1", { taskId: "t", ...e })]).tasks[0]?.reply?.waiting;
+      expect(waitingOn({ state: "running" }, { live: live("needs-input", 1000, { reason: "permission" }) })).toBe(
+        "permission",
+      );
+      expect(waitingOn({ state: "running" }, { live: live("needs-input", 1000) })).toBe("input");
+      // No live read: the leader's needs-input, with its reason.
+      expect(waitingOn({ state: "needs-input", needsInputSince: NOW - 60_000, inputReason: "question" }, {})).toBe(
+        "question",
+      );
+      expect(waitingOn({ state: "running" }, { live: live("idle", 1000, { asks: true }) })).toBeNull();
+      expect(waitingOn({ state: "running" }, { live: live("busy", 1000) })).toBeNull();
+    });
+  });
+
   test("Close always asks twice, and the row's menu closing disarms it", () => {
     const first = armTap({ id: "session:dev-a:%1" }, "close", null);
     expect(first.fire).toBe(false);

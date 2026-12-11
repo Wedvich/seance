@@ -650,7 +650,7 @@ of M4 has landed.
   - _Decided, "since":_ when the machine was last heard from — `lastHeardAt(machine)`, the later
     of `lastSeen` and the kept `status.at` (`shared/src/status-reader.ts`, beside `liveStatus`),
     shared by the Work card, the machine card's "asleep · last seen" and the machine picker's
-    "offline · last seen". The sweep stamps `lastSeen` with the last heartbeat, so once the
+    "offline · <age> ago". The sweep stamps `lastSeen` with the last heartbeat, so once the
     socket is closed it is within one beat of the sleep; but while the relay still lists a slept
     socket — the window a proven-offline mark exists for — `lastSeen` is the register's time,
     hours or days old on a machine that was simply up, and today's card says "last seen 3d ago"

@@ -13,6 +13,8 @@ import type {
   DespawnRequest,
   DespawnResponse,
   Machine,
+  OwnerReplyRequest,
+  OwnerReplyResponse,
   RescanResponse,
   SessionsResponse,
   SessionTagErrorCode,
@@ -29,6 +31,7 @@ import type {
 import {
   ATTACHMENT_LIMITS,
   REPEAT_LIMITS,
+  TASK_PHASES,
   utf8Length,
   closedAt,
   DEFAULT_AUTONOMY,
@@ -36,6 +39,7 @@ import {
   METRICS_STEPS,
   parseAvailabilityResponse,
   parseCustodianResponse,
+  parseOwnerReplyResponse,
   parseSessionTagResponse,
   parseSessionDigestResponse,
   CAPABILITIES,
@@ -87,7 +91,6 @@ import {
   type DeviceAvailability,
   type DeviceCustodian,
   type ModelPick,
-  OFFERED_EFFORTS_BY_AGENT,
   NO_STARS,
   type PersistedForm,
   type OlderPick,
@@ -117,6 +120,7 @@ import { taskTitle } from "./task-title.ts";
 import type { AppState, CloseKind } from "./view.ts";
 import type { RepeatDraft } from "./repeat-form.ts";
 import type { SessionDigestTarget } from "./work-view.ts";
+import { carryingTask, replyOutcome, replyUnanswered, type ReplyOutcome, type ReplyTarget } from "./reply-view.ts";
 import {
   attachmentsRefusal,
   canDrainNow,
@@ -128,6 +132,8 @@ import {
   deriveDrainAvailability,
   derivePinAccountAvailability,
   derivePinProblem,
+  effortForPick,
+  pinsAfterMachinePick,
   deriveReportedAvailability,
   deriveTaskTagsAvailability,
   deriveCodexAttachmentsAvailability,
@@ -944,9 +950,12 @@ export class Store {
     if (next.length === 0) void this.refreshPreview();
   }
 
-  /** Pins the machine (null is auto) and clears any verdict. The account pick stays: neither picker resets the other. */
+  /**
+   * Pins the machine (null is auto) and clears any verdict. The machine leads: an account pin it lacks goes back to
+   * auto (`pinsAfterMachinePick`). The Machine · Account sheet stays open, so both halves can be picked in one visit.
+   */
   pickMachine(machine: string | null): void {
-    this.#pick({ machine });
+    this.#pick(pinsAfterMachinePick(this.#state.relay.machines, this.#state.form, machine));
   }
 
   /** Pins the account (null is auto); see `pickMachine`. */
@@ -955,24 +964,15 @@ export class Store {
   }
 
   #pick(pins: Partial<Pick<PersistedForm, "machine" | "account">>): void {
-    // Counted before the patch: clearing the verdict here would otherwise leave
-    // its entry behind once the sheet's back had been spent. Settings is not the
-    // sheet's to close.
-    const open = this.#sheetAndVerdictOpen();
-    const { form, relay } = this.#state;
+    const { form, relay, verdict } = this.#state;
     const next = { ...form, ...pins };
     // The repo stays unless the new pins leave it no clone: then the first in scope takes over.
     const inScope = next.repo === null || scopedRepos(relay.machines, next).some((repo) => repo.origin === next.repo);
     this.#patch({ form: inScope ? next : { ...next, repo: null }, verdict: null });
-    if (open > 0) history.go(-open);
+    // The cleared verdict's entry goes back; layers close by count, so the sheet open over it keeps the one left.
+    if (verdict !== null) history.go(-1);
     // Clears the preview when either is pinned: route-preview drops a pin.
     void this.refreshPreview();
-  }
-
-  /** The history entries a picker's pick closes. */
-  #sheetAndVerdictOpen(): number {
-    const { sheet, verdict } = this.#state;
-    return (sheet === null ? 0 : 1) + (verdict === null ? 0 : 1);
   }
 
   /**
@@ -1002,20 +1002,17 @@ export class Store {
     this.#stars.toggle(origin);
   }
 
-  /** The agent comes with the model, never from its name; a change of agent routes differently, so it asks again. */
-  setModel(pick: ModelPick): void {
+  /**
+   * The agent comes with the model, never from its name; a change of agent routes differently, so it asks again.
+   * `effort` picks both at once (a Model · Effort cell); without it the form's effort stays where the model's agent
+   * offers it (`effortForPick`). One patch, one dismiss: the sheet is one layer.
+   */
+  setModel(pick: ModelPick, effort?: Effort): void {
     const { form } = this.#state;
-    const effort = OFFERED_EFFORTS_BY_AGENT[pick.agent].some((e) => e === form.effort)
-      ? form.effort
-      : DEFAULT_FORM.effort;
-    this.#patch({ form: { ...form, agent: pick.agent, model: pick.model, effort } });
+    const next = effortForPick(pick, effort ?? form.effort);
+    this.#patch({ form: { ...form, agent: pick.agent, model: pick.model, effort: next } });
     this.dismissLayer();
     if (pick.agent !== form.agent) void this.refreshPreview();
-  }
-
-  setEffort(effort: Effort): void {
-    this.#patch({ form: { ...this.#state.form, effort } });
-    this.dismissLayer();
   }
 
   /**
@@ -1680,6 +1677,60 @@ export class Store {
     // The row is stale: its session ended, moved on or now runs a task. Read again so the card stops offering the rename.
     if (parsed !== null && SESSION_GONE_CODES.has(parsed.code)) await this.#fetchSessions([deviceId]);
     return sessionTagRefusalText(parsed, machine.name);
+  }
+
+  /**
+   * The owner's reply (`owner-reply`, docs/pwa-reply.md) from a Reply sheet, sent straight to the session's machine,
+   * never through the leader. Sent only while the relay is open and the machine is connected and advertises
+   * `ownerReply`, checked again here. `id` is the sheet's, minted per press and kept for a resend after no answer, so
+   * the daemon de-duplicates a replay. A session that has ended has its machine's sessions and the queue read again, and
+   * the task now carrying its work is named for the sheet to offer; nothing is forwarded on its own.
+   */
+  async ownerReply(target: ReplyTarget, id: string, text: string): Promise<ReplyOutcome> {
+    const machine = this.#state.relay.machines.find((m) => m.deviceId === target.deviceId);
+    if (
+      this.#state.relay.status !== "open" ||
+      machine === undefined ||
+      !machine.connected ||
+      machine.capabilities?.includes(CAPABILITIES.ownerReply) !== true
+    ) {
+      return replyUnanswered(false, target.machine);
+    }
+    let reply: OwnerReplyResponse | null;
+    try {
+      const request: OwnerReplyRequest = { id, target: target.target, text };
+      reply = parseOwnerReplyResponse(
+        await this.#client.request<OwnerReplyResponse>(target.deviceId, "owner-reply", request),
+      );
+    } catch (err) {
+      // An error that is no `RequestFailure` says nothing about whether it went out, so it may have.
+      const landed = !(err instanceof RequestFailure) || err.reason === "timeout" || err.reason === "dropped";
+      return replyUnanswered(landed, machine.name);
+    }
+    // An answer this build cannot read came from the machine, which may have acted on the request.
+    if (reply === null) return replyUnanswered(true, machine.name);
+    if (!reply.ok && reply.code === "starting" && "task" in target.target) {
+      // The daemon reads a task with no pane inside its launch grace as starting; the leader's record knows a session
+      // that ended in it (a cancel, a pass), and that is no moment to wait for.
+      await this.refreshQueue();
+      const taskId = target.target.task;
+      const queue = this.#state.queueView;
+      const record = queue?.kind === "ok" ? queue.tasks.find((t) => t.id === taskId) : undefined;
+      const phase = record === undefined ? null : TASK_PHASES[record.state];
+      if (phase === "ended" || phase === "finished") reply = { ok: false, code: "ended", message: reply.message };
+    }
+    const outcome = replyOutcome(reply, target);
+    if (reply.ok || (!outcome.ended && reply.code !== "moved" && reply.code !== "tasked")) return outcome;
+    // The row is stale: read again so the card stops offering it.
+    await this.#fetchSessions([target.deviceId]);
+    if (!outcome.ended || !("task" in target.target)) return outcome;
+    await this.refreshQueue();
+    const queue = this.#state.queueView;
+    const carrying = queue?.kind === "ok" ? carryingTask(queue.tasks, target.target.task) : null;
+    if (carrying === null) return outcome;
+    const at = carrying.assignment?.deviceId;
+    if (at !== undefined && at !== target.deviceId) await this.#fetchSessions([at]);
+    return { ...outcome, carrying: { taskId: carrying.id, name: taskTitle(carrying) } };
   }
 
   /**
