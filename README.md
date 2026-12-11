@@ -738,7 +738,7 @@ machine the picked account isn't signed in on resets the account to Auto); **Don
 lists each model (Claude: Fable / Opus / Sonnet / Haiku; Codex) with a cell per effort (Low through Extra): tap a
 cell for both, or the name to keep the effort. The rest —
 **Autonomy**, **After**, **Not before**, **Repeat**, **Requires** and **Ref** — sit behind **More options**, the
-sliders button beside the paperclip; each one set away from its default shows as a chip under the prompt card
+full-width button under the tiles; each one set away from its default shows as a chip under the prompt card
 ("Autonomy: Auto"), which opens its picker and, where one act resets it, carries a ×, and the button counts them.
 **Fresh worktree** is the switch under the repository list (on by default, and the
 tile shows a `worktree` tag while it is; off runs the session in the repo as it stands). The form remembers

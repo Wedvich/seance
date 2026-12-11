@@ -13011,7 +13011,8 @@ as the default.
   changes Machine, Account, Repository, Model and Effort often, Autonomy and After rarely, and had never touched Not
   before, Repeat, Requires or Ref. The grid keeps those five (Machine | Account, Repository across, Model | Effort);
   the other six (the AUTONOMY, AFTER, NOT BEFORE, REPEAT, REQUIRES and REF tiles above) left it for a **More options**
-  sheet opened by a sliders button beside the paperclip, a row per option showing its tile's value (and tag) and
+  sheet opened by a full-width button under the grid (first a sliders icon beside the paperclip, moved down the same
+  day: the owner wanted it to read as part of the options, not the composer's tools), a row per option showing its tile's value (and tag) and
   opening its sheet unchanged, Repeat, Requires and Ref listed only where their tile was offered. Nothing set may be
   out of sight, so each option away from its default (autonomy not `DEFAULT_AUTONOMY`, an After edge or `until:
   "reported"`, a Not before time, a Repeat, a Requires trait, a typed ref or URL) is a chip under the prompt card,
