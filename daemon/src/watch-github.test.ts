@@ -76,6 +76,35 @@ describe("watchGithub", () => {
     });
   });
 
+  test("`comments` asks the gate for review activity, goes in the frame, and is named in the answer", async () => {
+    const needs: { readonly comments: boolean }[] = [];
+    const gate: WatchGate = (need) => {
+      needs.push(need);
+      return Promise.resolve({ ok: true });
+    };
+    await withDaemon("comments.sock", JSON.stringify({ ok: true, id: ID, kind: "pr" }), async (fake) => {
+      const made = await watchGithub({ url: PR, head: HEAD, comments: true }, gate, { path: fake.path });
+      expect(made.ok).toBe(true);
+      expect(made.text).toContain("with review activity from others");
+      const plain = await watchGithub({ url: PR, comments: false }, gate, { path: fake.path });
+      expect(plain.text).not.toContain("review activity");
+      expect(needs).toEqual([{ comments: true }, { comments: false }]);
+      expect(fake.frames).toEqual([
+        { v: 1, kind: "watch", op: "add", url: PR, head: HEAD, comments: true },
+        { v: 1, kind: "watch", op: "add", url: PR },
+      ]);
+    });
+  });
+
+  test("a daemon that refuses `comments` as invalid is told apart, with the way to watch without it", async () => {
+    const result = await withDaemon("comments-invalid.sock", refusal("invalid"), (fake) =>
+      watchGithub({ url: PR, comments: true }, open, { path: fake.path }),
+    );
+    expect(result.ok).toBe(false);
+    expect(result.text).toContain("does not take `comments` yet");
+    expect(result.text).toContain("without `comments`");
+  });
+
   test("a URL, a head on a run or a short head is refused before the gate or the daemon is asked", async () => {
     let gated = 0;
     const gate: WatchGate = () => {
@@ -91,6 +120,8 @@ describe("watchGithub", () => {
       expect(runHead.text).toContain("pull request only");
       const shortHead = await watchGithub({ url: PR, head: "abc123" }, gate, opts);
       expect(shortHead.text).toContain("full commit sha");
+      const runComments = await watchGithub({ url: RUN, comments: true }, gate, opts);
+      expect(runComments.text).toContain("`comments` is for a pull request only");
       expect(gated).toBe(0);
       expect(fake.frames).toEqual([]);
     });

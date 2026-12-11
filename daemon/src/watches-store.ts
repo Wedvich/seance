@@ -7,6 +7,7 @@ import {
   isWatchKey,
   parseGithubPr,
   parseGithubRun,
+  WATCH_COMMENT_RUN_MAX,
   WATCH_SEEN_MAX,
 } from "@seance/shared";
 import { writeAtomic } from "./state.ts";
@@ -37,6 +38,10 @@ export interface SavedWatch {
   readonly noLeaderTold: boolean;
   /** The late `fleet_full` note was sent: once for the watch's life. */
   readonly fleetFullTold: boolean;
+  /** Opt-in review activity, a PR's only; absent once muted (docs/watch-comments.md P2). */
+  readonly comments?: true;
+  /** Placed notes in a row that review activity alone woke; absent is 0, as an older daemon's file reads. */
+  readonly commentRun?: number;
 }
 
 const VERSION = 1;
@@ -67,8 +72,18 @@ function savedEntry(raw: unknown): SavedWatch | null {
   if (typeof session !== "string" || !SESSION_KEY.test(session)) return null;
   if (task !== null && typeof task !== "string") return null;
   if (!isTime(madeAt) || !isTime(expiresAt)) return null;
-  const { noLeaderTold, fleetFullTold } = raw;
+  const { noLeaderTold, fleetFullTold, comments, commentRun } = raw;
   if (typeof noLeaderTold !== "boolean" || typeof fleetFullTold !== "boolean") return null;
+  if (comments !== undefined && (comments !== true || kind !== "pr")) return null;
+  if (
+    commentRun !== undefined &&
+    (typeof commentRun !== "number" ||
+      !Number.isSafeInteger(commentRun) ||
+      commentRun < 0 ||
+      commentRun > WATCH_COMMENT_RUN_MAX)
+  ) {
+    return null;
+  }
   return {
     id,
     kind,
@@ -84,6 +99,8 @@ function savedEntry(raw: unknown): SavedWatch | null {
     expiresAt,
     noLeaderTold,
     fleetFullTold,
+    ...(comments === true ? { comments } : {}),
+    ...(commentRun === undefined || commentRun === 0 ? {} : { commentRun }),
   };
 }
 

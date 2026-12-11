@@ -118,6 +118,38 @@ describe("check", () => {
   });
 });
 
+describe("takesComments", () => {
+  const COMMENTS = machine({ deviceId: "leader-1", capabilities: [CAPABILITIES.watches, CAPABILITIES.watchComments] });
+
+  test("is read from the last check before a leg is held, then from the held leg's leader", async () => {
+    const fake = fakeRelay([COMMENTS]);
+    fake.setState({ scheduler: ready });
+    const h = harness({ fake: () => fake });
+    expect(h.leader.takesComments()).toBe(false);
+    expect(await h.leader.check()).toBe("ready");
+    expect(h.leader.takesComments()).toBe(true);
+    h.leader.hold();
+    await pollUntil(() => fake.started === 1, "the held leg to dial");
+    // A new leader that predates review activity: the held leg's view decides, not the earlier check.
+    fake.setState({ machines: [LEADER], scheduler: ready });
+    await pollUntil(() => !h.leader.takesComments(), "the held leg's leader to be read");
+    fake.setState({ scheduler: { kind: "none" } });
+    expect(h.leader.takesComments()).toBe(false);
+    h.leader.stop();
+  });
+
+  test("a leader without the capability does not take them; a daemon that leads does", async () => {
+    const fake = fakeRelay([LEADER]);
+    fake.setState({ scheduler: ready });
+    const h = harness({ fake: () => fake });
+    expect(await h.leader.check()).toBe("ready");
+    expect(h.leader.takesComments()).toBe(false);
+    h.lead.self = true;
+    expect(h.leader.takesComments()).toBe(true);
+    h.leader.stop();
+  });
+});
+
 describe("hold", () => {
   test("calls onNominee once per new verified nominee, not for the baseline or a repeated state push", async () => {
     const fake = fakeRelay([LEADER]);

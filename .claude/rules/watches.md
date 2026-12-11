@@ -18,8 +18,14 @@ W1–W11. CLAUDE.md's recurring rules hold throughout; the leader's side (the po
   peer's chain (`bindPeer`): refused `unbound` where the host names no peer (`peerPidSupported`) or the
   pid came back null, `nosession` with no `claude` on the chain and `nolistener` for a pane no inbox
   listener serves (a Codex pane's is the daemon's own, `attachCodex`, while its server's connection is
-  held), never by a field. It carries a URL, a head and an id and nothing that names a pane,
-  task or session; it is on neither `LOCAL_OPS` nor the broker.
+  held), never by a field. It carries a URL, a head, an id and the `comments` flag and nothing
+  that names a pane, task or session; it is on neither `LOCAL_OPS` nor the broker.
+- Review activity (`comments`, a PR's only) is stated to the leader, with `since`, only while a
+  verified leader advertising `CAPABILITIES.watchComments` is seen (`takesComments`); an add with it
+  is refused `unsupported` otherwise. `commentRun` counts placed notes review activity alone woke, any
+  other waking event resets it, and at `WATCH_COMMENT_RUN_MAX` the daemon tells `comments_muted` once
+  and states the watch without `comments`; a muted watch's activity is acknowledged, never told. `seen`
+  never drops the newest `comments:` key (`trimSeen`).
 - A `remove` is honoured only from the session that made the watch (a wrong, foreign or unknown id all
   answer `unknown`).
 - The caps (8 a session, 64 a machine, `WATCH_MACHINE_MAX` equal to the leader's per-device
@@ -49,8 +55,8 @@ W1–W11. CLAUDE.md's recurring rules hold throughout; the leader's side (the po
 - `gen` is `{boot: instance, n}`, `n` rising on every send, and a set no answer named is resent at the
   next tick.
 - `watches.json` is 0600, written by atomic rename through one write chain per path per process (the
-  table's `stop()` returns it and shutdown awaits it), holds ids, targets, heads, keys and process
-  identity only, and an entry is reloaded only while its `claude` process still runs with the saved start
+  table's `stop()` returns it and shutdown awaits it), holds ids, targets, heads, keys, process
+  identity and the review-activity flag and count only, and an entry is reloaded only while its `claude` process still runs with the saved start
   time and its pane carries the same task.
 - A live watch holds its pane from the custodian's `close` (`awaitsWake`) and nothing else: no hand-off,
   pass, drain or reap waits on it.

@@ -96,6 +96,12 @@ describe("watches.json", () => {
       { expiresAt: 1.5 },
       { noLeaderTold: "no" },
       { fleetFullTold: undefined },
+      { comments: false },
+      { comments: "true" },
+      { commentRun: -1 },
+      { commentRun: 11 },
+      { commentRun: 1.5 },
+      { commentRun: "2" },
     ];
     const path = join(dir, "watches.json");
     for (const patch of bad) {
@@ -115,6 +121,26 @@ describe("watches.json", () => {
       { ...run, head: HEAD },
     ];
     await writeFile(path, JSON.stringify({ v: 1, watches: [...mismatched, pr] }));
+    expect(await readSavedWatches(path, warn)).toEqual([pr]);
+  });
+
+  test("a PR's review activity and its run of comment-only notes round-trip; a run's `comments` drops it", async () => {
+    const path = join(dir, "watches.json");
+    const opted: SavedWatch = { ...pr, comments: true, commentRun: 4, seen: ["comments:1765000000000"] };
+    const muted: SavedWatch = { ...pr, id: ID2, commentRun: 10 };
+    await writeSavedWatches(path, [opted, muted]);
+    expect(await readSavedWatches(path, warn)).toEqual([opted, muted]);
+    // An older daemon's file has neither field, and a zero run is written as none.
+    await writeFile(
+      path,
+      JSON.stringify({
+        v: 1,
+        watches: [
+          { ...pr, commentRun: 0 },
+          { ...runNoHead, comments: true },
+        ],
+      }),
+    );
     expect(await readSavedWatches(path, warn)).toEqual([pr]);
   });
 });

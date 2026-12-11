@@ -22,8 +22,10 @@ this repo.
   through the leader's poller…" and "A daemon's watch table binds a watch to its session's `claude`
   process…"; `.claude/rules/watches.md` carries the daemon's side, `.claude/rules/github.md` the leader's.
 - Opt-in review activity (docs/watch-comments.md, 2026-12-10): the leader's read, key and event in "PR status",
-  "Review activity" (S5 beside S1 in "The run query"); the daemon's half in "Watches", "Review activity, the daemon's
-  half"; the threat-model addition under "A watch's target reaches GitHub only through the leader's poller…".
+  "Review activity" (S5 beside S1 in "The run query"); the daemon's half (the frame's `comments`, `commentRun` and the
+  mute, built 2026-12-11) in "Watches", "Review activity, the daemon's half"; `watch_github`'s `comments` and its gate
+  in "MCP server"; `CAPABILITIES.watchComments` in the capability list; the threat-model addition under "A watch's
+  target reaches GitHub only through the leader's poller…".
 - The budget gauge (open question 3): #547, `MachineStatus.gh` and the leader's `github` alert, "GitHub rate limits".
   A live-watch count on the machine card is not built, by decision.
 

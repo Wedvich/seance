@@ -20,6 +20,13 @@ export type LeaderVerdict = "ready" | "unsupported" | "none";
 export interface WatchLeader {
   /** Whether a verified leader that advertises `watches` is there now. `ready` for this daemon when it leads. */
   readonly check: () => Promise<LeaderVerdict>;
+  /**
+   * Whether the leader takes a set entry's `comments` and `since` (`CAPABILITIES.watchComments`): an older one refuses
+   * the whole entry `invalid`, which ends the watch. Read from the held leg, else (before its first dial lands) from the
+   * last `check` that found a ready leader; true when this daemon leads, since this build takes them. False when unknown: a set without them
+   * costs only the review reads until the next set, and `seen` keeps anything already told from repeating.
+   */
+  readonly takesComments: () => boolean;
   /** Keeps the app-role leg open and watches for a new nominee; idempotent, and retried at each call after a failure. */
   readonly hold: () => void;
   /** Lets the leg close: the table is empty. */
@@ -51,6 +58,8 @@ export function createWatchLeader(deps: WatchLeaderDeps): WatchLeader {
   let acquiring = false;
   /** `<device id>:<term>` of the last verified nominee seen on the held leg. */
   let lastNominee: string | null = null;
+  /** What the last `check` that found a ready leader read of its `watchComments`. */
+  let checkedComments = false;
 
   const nomineeOf = (client: AppRelay): string | null => {
     const { scheduler } = client.getState();
@@ -94,6 +103,7 @@ export function createWatchLeader(deps: WatchLeaderDeps): WatchLeader {
       await settle(client);
       const state = client.getState();
       if (state.scheduler.kind !== "ready") return "none";
+      checkedComments = advertises(state.machines, state.scheduler, CAPABILITIES.watchComments);
       return advertises(state.machines, state.scheduler, CAPABILITIES.watches) ? "ready" : "unsupported";
     } finally {
       // Balanced with the acquire above: a held leg has its own.
@@ -138,8 +148,17 @@ export function createWatchLeader(deps: WatchLeaderDeps): WatchLeader {
       });
   };
 
+  const takesComments: WatchLeader["takesComments"] = () => {
+    if (deps.selfLeads()) return true;
+    if (held === null) return checkedComments;
+    const state = held.getState();
+    if (state.scheduler.kind !== "ready") return false;
+    return advertises(state.machines, state.scheduler, CAPABILITIES.watchComments);
+  };
+
   return {
     check,
+    takesComments,
     hold,
     release: () => {
       wanted = false;

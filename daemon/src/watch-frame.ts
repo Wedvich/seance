@@ -45,7 +45,13 @@ export type WatchReply =
   | { readonly ok: false; readonly code: WatchReplyCode };
 
 export type WatchFrame =
-  | { readonly op: "add"; readonly target: WatchTarget; readonly head?: string }
+  | {
+      readonly op: "add";
+      readonly target: WatchTarget;
+      readonly head?: string;
+      /** Opt-in review activity (docs/watch-comments.md P1), a PR's only. */
+      readonly comments?: true;
+    }
   | { readonly op: "remove"; readonly id: string };
 
 /** Routed on `kind` ahead of the `Plain` check, as messages are. */
@@ -53,7 +59,7 @@ export function isWatchFrameKind(raw: unknown): boolean {
   return isRecord(raw) && raw["kind"] === WATCH_FRAME_KIND;
 }
 
-const ADD_FIELDS: ReadonlySet<string> = new Set(["v", "kind", "op", "url", "head"]);
+const ADD_FIELDS: ReadonlySet<string> = new Set(["v", "kind", "op", "url", "head", "comments"]);
 const REMOVE_FIELDS: ReadonlySet<string> = new Set(["v", "kind", "op", "id"]);
 
 /**
@@ -71,14 +77,22 @@ export function parseWatchFrame(raw: unknown): WatchFrame | null {
   }
   if (op !== "add") return null;
   if (Object.keys(raw).some((key) => !ADD_FIELDS.has(key))) return null;
-  const { url, head } = raw;
+  const { url, head, comments } = raw;
   if (typeof url !== "string") return null;
+  // `true` or absent: a `false` is a sender this build does not understand, not a default.
+  if (comments !== undefined && comments !== true) return null;
   const pr = parseGithubPr(url);
   if (pr !== null) {
-    if (head === undefined) return { op, target: { kind: "pr", pr } };
-    return isWatchHead(head) ? { op, target: { kind: "pr", pr }, head } : null;
+    if (head !== undefined && !isWatchHead(head)) return null;
+    return {
+      op,
+      target: { kind: "pr", pr },
+      ...(head === undefined ? {} : { head }),
+      ...(comments === true ? { comments } : {}),
+    };
   }
   const run = parseGithubRun(url);
-  if (run === null || head !== undefined) return null;
+  // A run has no review activity.
+  if (run === null || head !== undefined || comments !== undefined) return null;
   return { op, target: { kind: "run", run } };
 }

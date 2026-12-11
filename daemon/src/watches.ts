@@ -1,9 +1,12 @@
 import {
+  commentsToldAt,
+  isQuietNote,
   isTerminalKey,
   parseGithubPr,
   parseGithubRun,
   prUrlOf,
   runUrlOf,
+  WATCH_COMMENT_RUN_MAX,
   WATCH_SEEN_MAX,
   watchNote,
   watchTargetKey,
@@ -104,6 +107,35 @@ interface Entry {
   readonly expiresAt: number;
   noLeaderTold: boolean;
   fleetFullTold: boolean;
+  /** Opt-in review activity (a PR's only), cleared by the mute so the next set leaves it out. */
+  comments: boolean;
+  /** Placed notes in a row that review activity alone woke (docs/watch-comments.md P2). */
+  commentRun: number;
+}
+
+/**
+ * The last `WATCH_SEEN_MAX` keys, but never without the newest `comments:` key: a new leader judges review activity
+ * from `seen` alone, and with it gone would count from `since` again and repeat what was told (docs/watch-comments.md,
+ * "The key").
+ */
+export function trimSeen(keys: readonly string[]): readonly string[] {
+  if (keys.length <= WATCH_SEEN_MAX) return keys;
+  const tail = keys.slice(-WATCH_SEEN_MAX);
+  const at = commentsToldAt(keys);
+  if (at === null) return tail;
+  const newest = `comments:${at}`;
+  if (tail.includes(newest)) return tail;
+  return [newest, ...keys.filter((key) => key !== newest).slice(-(WATCH_SEEN_MAX - 1))];
+}
+
+/**
+ * What a placed note does to a watch's run of comment-only wakes: `count` when review activity was its only waking
+ * event, `reset` when any other event woke (checks, conflict, a `suspended` that wakes), else nothing (a quiet
+ * suspension alone).
+ */
+function runEffect(bodies: readonly WatchNoteBody[]): "count" | "reset" | "none" {
+  if (bodies.some((body) => body.kind !== "comments" && !isQuietNote(body))) return "reset";
+  return bodies.some((body) => body.kind === "comments") ? "count" : "none";
 }
 
 /**
@@ -197,6 +229,8 @@ export function createWatches(deps: WatchesDeps): Watches {
     expiresAt: entry.expiresAt,
     noLeaderTold: entry.noLeaderTold,
     fleetFullTold: entry.fleetFullTold,
+    ...(entry.comments ? { comments: true as const } : {}),
+    ...(entry.commentRun === 0 ? {} : { commentRun: entry.commentRun }),
   });
 
   /** Nothing is written once stopped: a restart's table may already have read the file, and a late write would undo it. */
@@ -214,19 +248,25 @@ export function createWatches(deps: WatchesDeps): Watches {
     );
   };
 
-  const watchOf = (entry: Entry): WatchSet["watches"][number] =>
-    entry.head === undefined
-      ? { id: entry.id, kind: entry.kind, url: entry.url, seen: [...entry.seen] }
-      : { id: entry.id, kind: entry.kind, url: entry.url, head: entry.head, seen: [...entry.seen] };
+  /** `comments` and `since` only to a leader that takes them: an older one refuses the whole entry `invalid`. */
+  const watchOf = (entry: Entry, comments: boolean): WatchSet["watches"][number] => ({
+    id: entry.id,
+    kind: entry.kind,
+    url: entry.url,
+    ...(entry.head === undefined ? {} : { head: entry.head }),
+    seen: [...entry.seen],
+    ...(comments && entry.comments ? { comments: true as const, since: entry.madeAt } : {}),
+  });
 
   /** Sends the whole table. Resolves false when the set was not handed on (no leader, a leg that is down). */
   const sendSet = async (): Promise<boolean> => {
     if (stopped) return false;
     n += 1;
     const sent = n;
+    const comments = leader.takesComments();
     const set: WatchSet = {
       gen: { boot: deps.boot, n: sent },
-      watches: [...entries.values()].map(watchOf),
+      watches: [...entries.values()].map((entry) => watchOf(entry, comments)),
     };
     lastSentAt = now();
     // The leader's hold follows the table: an empty set is sent once and the leg is let go.
@@ -343,7 +383,7 @@ export function createWatches(deps: WatchesDeps): Watches {
   const placed = (outcome: NoteOutcome): outcome is "delivered" | "sent" =>
     outcome === "delivered" || outcome === "sent";
 
-  /** One of the daemon's own notes (`no_leader`, `fleet_full`, `invalid`, `expired`): true when it was placed. */
+  /** One of the daemon's own notes (`no_leader`, `fleet_full`, `invalid`, `expired`): its outcome. */
   const tell = async (entry: Entry, body: WatchNoteBody): Promise<NoteOutcome> => {
     const outcome = await note(entry, [body]);
     if (placed(outcome)) await say({ op: "event", kind: entry.kind, event: body.kind, outcome });
@@ -419,6 +459,8 @@ export function createWatches(deps: WatchesDeps): Watches {
     const verdict = await leader.check();
     if (verdict === "none") return refuse("add", "no_leader");
     if (verdict === "unsupported") return refuse("add", "unsupported");
+    // Never sent to a leader that would refuse the entry `invalid` and so end the watch.
+    if (frame.comments === true && !leader.takesComments()) return refuse("add", "unsupported");
     // Adds of other sessions can race through the check: the table is read again where it is written.
     if (stopped) return refuse("add", "stopping");
     const replaced = replacing();
@@ -441,6 +483,8 @@ export function createWatches(deps: WatchesDeps): Watches {
       expiresAt: now() + ttlMs,
       noLeaderTold: false,
       fleetFullTold: false,
+      comments: frame.comments === true,
+      commentRun: 0,
     };
     // The old watch leaves the table for the new one's set, and comes back if the add fails: a refused add costs the
     // session nothing. Its end is audited once the add has succeeded.
@@ -562,7 +606,12 @@ export function createWatches(deps: WatchesDeps): Watches {
     }
   };
 
-  /** One note for every fresh event of a watch in a frame. True when it was placed (or had been before). */
+  /**
+   * One note for every fresh event of a watch in a frame. True when it was placed (or had been before). Review activity
+   * on a muted watch (a leader that had not yet read the set without it) is acknowledged and its key kept, but told to
+   * no one. The note that brings a watch's run of comment-only wakes to `WATCH_COMMENT_RUN_MAX` carries the
+   * `comments_muted` paragraph too, so the mute costs no second wake.
+   */
   const place = async (entry: Entry, events: readonly WatchEvent[]): Promise<boolean> => {
     const known = new Set(entry.seen);
     const fresh: WatchEvent[] = [];
@@ -573,20 +622,31 @@ export function createWatches(deps: WatchesDeps): Watches {
     }
     // The leader re-sent after a lost answer: it is told the events landed, and the session is not told twice.
     if (fresh.length === 0) return true;
-    const outcome = await note(
-      entry,
-      fresh.map((each) => each.event),
-    );
-    if (!placed(outcome)) {
-      await failed(entry, outcome);
-      return false;
+    const told = fresh.filter((each) => entry.comments || each.event.kind !== "comments");
+    const bodies: WatchNoteBody[] = told.map((each) => each.event);
+    const effect = runEffect(bodies);
+    const mutes = entry.comments && effect === "count" && entry.commentRun + 1 >= WATCH_COMMENT_RUN_MAX;
+    if (mutes) bodies.push({ kind: "comments_muted" });
+    if (bodies.length > 0) {
+      const outcome = await note(entry, bodies);
+      if (!placed(outcome)) {
+        await failed(entry, outcome);
+        return false;
+      }
+      await Promise.all(bodies.map((body) => say({ op: "event", kind: entry.kind, event: body.kind, outcome })));
     }
-    await Promise.all(fresh.map((each) => say({ op: "event", kind: entry.kind, event: each.event.kind, outcome })));
     // A stopped table saves and ends nothing, so these keys and a terminal end would be lost with the note told: the
     // leader is told it did not land and sends it to the next instance, which costs one repeated note, not a zombie watch.
     if (stopped) return false;
     if (entries.get(entry.id) !== entry) return true;
-    entry.seen = [...entry.seen, ...fresh.map((each) => each.key)].slice(-WATCH_SEEN_MAX);
+    entry.seen = trimSeen([...entry.seen, ...fresh.map((each) => each.key)]);
+    if (effect === "reset") entry.commentRun = 0;
+    else if (effect === "count" && entry.comments) entry.commentRun += 1;
+    if (mutes) {
+      // The next set leaves `comments` out, so the leader stops reading the PR's activity for it.
+      entry.comments = false;
+      scheduleSend();
+    }
     persist();
     if (fresh.some((each) => isTerminalKey(each.key))) {
       await end(entry, fresh.some((each) => each.key === "unreadable") ? "unreadable" : "terminal");
@@ -740,6 +800,8 @@ export function createWatches(deps: WatchesDeps): Watches {
         expiresAt: each.expiresAt,
         noLeaderTold: each.noLeaderTold,
         fleetFullTold: each.fleetFullTold,
+        comments: each.comments === true,
+        commentRun: each.commentRun ?? 0,
       });
     }
     if (dropped > 0) persist();

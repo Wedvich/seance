@@ -1,8 +1,9 @@
 # Watch stop rules and review activity for `watch_github`
 
-**Status: decided; leader built, daemon not built.** Drafted 2026-12-02, one of the specs indexed in docs/roadmap.md.
-The owner took all six recommendations on 2026-12-10 (below). Build steps 1 (spike S5) and 2 (shared and leader) are
-built (2026-12-10), recorded in DESIGN.md ("PR status", "Review activity"); step 3 (daemon and MCP) is ahead. S5
+**Status: built (steps 1 to 3); step 4, outside this repo, proposed only.** Drafted 2026-12-02, one of the specs
+indexed in docs/roadmap.md. The owner took all six recommendations on 2026-12-10 (below). Build steps 1 (spike S5) and
+2 (shared and leader) were built 2026-12-10, recorded in DESIGN.md ("PR status", "Review activity"); step 3 (daemon and
+MCP) 2026-12-11, recorded in "Watches", "Review activity, the daemon's half", and "MCP server". S5
 changed the key from a `databaseId` to a time (P1, "The key"). Most of the stop
 rules a PR watch needs already hold in Séance. The one real gap is that a watch never wakes a session on review
 activity, so there is nothing for a "comment-only wakes" rule to count yet. This spec adds an opt-in `comments` event
@@ -192,7 +193,8 @@ index.
    - `watch-registry.ts`: due rule, `since`.
    - `pr-status.ts`: the `m<i>` run, `viewer`, reserve.
    - The leader advertises the capability. Daemons still send nothing new, so behaviour is unchanged.
-3. **Daemon and MCP.**
+3. **Daemon and MCP. Built 2026-12-11** (DESIGN.md, "Watches", "Review activity, the daemon's half"). The note that
+   reaches the cap carries the `comments_muted` paragraph itself, so the mute costs no second wake.
    - The frame field, the entry fields and the store.
    - `commentRun` and the mute, the `comments` and `comments_muted` notes in `watchNote`, and the audit's event enum.
    - `watch_github`'s `comments`, gated on the leader's `CAPABILITIES.watchComments` and this daemon's.

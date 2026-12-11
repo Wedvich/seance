@@ -32,8 +32,13 @@ export interface WatchGithubResult {
   readonly kind?: "pr" | "run";
 }
 
-/** Whether this machine's daemon and the verified leader both keep watches; asked before an add is sent. */
-export type WatchGate = () => Promise<{ readonly ok: true } | { readonly ok: false; readonly text: string }>;
+/**
+ * Whether this machine's daemon and the verified leader both keep watches, and with `comments` both take review
+ * activity (`CAPABILITIES.watchComments`); asked before an add is sent.
+ */
+export type WatchGate = (need: {
+  readonly comments: boolean;
+}) => Promise<{ readonly ok: true } | { readonly ok: false; readonly text: string }>;
 
 export interface WatchGithubOpts {
   /** The local op socket; this machine's by default. */
@@ -139,12 +144,20 @@ async function send(
   return parseReply(raw) ?? { ok: false, code: "unsupported" };
 }
 
+/**
+ * A daemon of step 2 of docs/watch-comments.md advertises `watchComments` (its leader half) but its frame parser has no
+ * `comments`, so it refuses such an add `invalid`: worded for what it is, with the way to wait without it.
+ */
+const COMMENTS_INVALID =
+  "this machine's daemon does not take `comments` yet (`seance update`), or the scheduler refused the watch; call watch_github again without `comments` to wait on checks, conflicts and the merge alone";
+
 export async function watchGithub(
-  request: { readonly url: string; readonly head?: string },
+  request: { readonly url: string; readonly head?: string; readonly comments?: boolean },
   gate: WatchGate,
   opts: WatchGithubOpts = {},
 ): Promise<WatchGithubResult> {
   const { url, head } = request;
+  const comments = request.comments === true;
   const pr = parseGithubPr(url);
   const run = pr === null ? parseGithubRun(url) : null;
   const target: Target | null = pr !== null ? { kind: "pr", ...pr } : run === null ? null : { kind: "run", ...run };
@@ -157,6 +170,9 @@ export async function watchGithub(
   if (head !== undefined && target.kind === "run") {
     return { ok: false, text: "`head` is for a pull request only; leave it out for a run" };
   }
+  if (comments && target.kind === "run") {
+    return { ok: false, text: "`comments` is for a pull request only; a run has no review activity" };
+  }
   if (head !== undefined && !isWatchHead(head)) {
     return { ok: false, text: "`head` is not a full commit sha (40 or 64 lowercase hex characters)" };
   }
@@ -164,7 +180,7 @@ export async function watchGithub(
 
   let gated: Awaited<ReturnType<WatchGate>>;
   try {
-    gated = await gate();
+    gated = await gate({ comments });
   } catch (err) {
     gated = { ok: false, text: err instanceof Error ? err.message : String(err) };
   }
@@ -177,6 +193,7 @@ export async function watchGithub(
       op: "add",
       url,
       ...(head === undefined ? {} : { head }),
+      ...(comments ? { comments: true } : {}),
     },
     opts,
   );
@@ -191,6 +208,7 @@ export async function watchGithub(
   if (!reply.ok) {
     if (reply.code === "stopping")
       return { ok: false, text: `not watched: ${STOPPING}; call again in a minute, or ${fallback}` };
+    if (reply.code === "invalid" && comments) return { ok: false, text: `not watched: ${COMMENTS_INVALID}` };
     return { ok: false, text: `not watched: ${ADD_REFUSED[reply.code]}; ${fallback}` };
   }
   if (reply.id === undefined || reply.kind === undefined) {
@@ -200,7 +218,7 @@ export async function watchGithub(
     ok: true,
     id: reply.id,
     kind: reply.kind,
-    text: `watching (${reply.kind === "pr" ? "pull request" : "Actions run"}), watch id ${reply.id}. End your turn now: a note in this session's inbox wakes it when something happens. Do not poll it yourself meanwhile.`,
+    text: `watching (${reply.kind === "pr" ? "pull request" : "Actions run"}${comments ? ", with review activity from others" : ""}), watch id ${reply.id}. End your turn now: a note in this session's inbox wakes it when something happens. Do not poll it yourself meanwhile.`,
   };
 }
 

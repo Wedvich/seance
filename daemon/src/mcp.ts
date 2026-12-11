@@ -80,6 +80,7 @@ import {
   exclaveTraitUnchecked,
   lastHeardAt,
   sleepingMachine,
+  WATCH_COMMENT_RUN_MAX,
 } from "@seance/shared";
 import { appRelayClient, importAppKeys, LazyRelay, type AppKeys } from "./app-relay.ts";
 import { cliSink, traitRefusalAudit, type AuditSink } from "./audit.ts";
@@ -613,11 +614,11 @@ export function messageRouteGate(fleet: FleetConnection): RouteGate {
 
 /**
  * `watch_github`'s gate, run before the add is sent: this machine's daemon and the verified leader must both advertise
- * `watches` (docs/gh-watch.md W10), never the daemon's word alone. Its own lease, as `messageRouteGate`'s. Exported
- * for its tests.
+ * `watches` (docs/gh-watch.md W10), and for `comments` both `watchComments` too (docs/watch-comments.md), never the
+ * daemon's word alone. Its own lease, as `messageRouteGate`'s. Exported for its tests.
  */
 export function watchGate(fleet: FleetConnection, local: LocalMachine | null): WatchGate {
-  return async () => {
+  return async ({ comments }) => {
     if (local === null) return { ok: false, text: "this machine has no daemon state, so no daemon can watch for it" };
     let lease: FleetLease;
     try {
@@ -634,15 +635,29 @@ export function watchGate(fleet: FleetConnection, local: LocalMachine | null): W
       if (own.capabilities?.includes(CAPABILITIES.watches) !== true) {
         return { ok: false, text: "this machine's daemon keeps no watches yet — it needs `seance update`" };
       }
+      if (comments && own.capabilities?.includes(CAPABILITIES.watchComments) !== true) {
+        return {
+          ok: false,
+          text: "this machine's daemon does not read review activity yet — it needs `seance update`; call again without `comments`",
+        };
+      }
       const availability = lease.scheduler.availability();
-      if (advertises(lease.machines, availability, CAPABILITIES.watches)) return { ok: true };
-      return {
-        ok: false,
-        text:
-          availability.kind === "ready"
-            ? "the scheduler's leader keeps no watches yet — its daemon needs `seance update`"
-            : "no verified scheduler is leading, so nothing would read GitHub for the watch",
-      };
+      if (!advertises(lease.machines, availability, CAPABILITIES.watches)) {
+        return {
+          ok: false,
+          text:
+            availability.kind === "ready"
+              ? "the scheduler's leader keeps no watches yet — its daemon needs `seance update`"
+              : "no verified scheduler is leading, so nothing would read GitHub for the watch",
+        };
+      }
+      if (comments && !advertises(lease.machines, availability, CAPABILITIES.watchComments)) {
+        return {
+          ok: false,
+          text: "the scheduler's leader does not read review activity yet — its daemon needs `seance update`; call again without `comments`",
+        };
+      }
+      return { ok: true };
     } finally {
       lease.release();
     }
@@ -2150,15 +2165,22 @@ export function buildMcpServer(
     WATCH_TOOL,
     {
       title: "Wait on a GitHub PR or Actions run",
-      description: `Instead of polling GitHub, have the fleet watch a pull request or Actions run (its github.com URL) and wake this session with a note in its inbox when something happens: a PR's checks pass or fail, a conflict, its merge or close; a run's completion. After a successful call, end your turn: the note wakes you. Do not poll the same target meanwhile. \`head\` (a PR only) is the commit you pushed, so a result for an older head is not taken for yours. Calling again with the same URL replaces its watch (a new \`head\` after a fix push). A watch ends with this session, when its PR is merged or closed or its run completes, or after ${WATCH_TTL_MS / 3_600_000} h. A refusal says how to wait yourself instead. Needs the inbox mod in this session's Claude account.`,
+      description: `Instead of polling GitHub, have the fleet watch a pull request or Actions run (its github.com URL) and wake this session with a note in its inbox when something happens: a PR's checks pass or fail, a conflict, its merge or close; a run's completion. After a successful call, end your turn: the note wakes you. Do not poll the same target meanwhile. \`head\` (a PR only) is the commit you pushed, so a result for an older head is not taken for yours. \`comments\` (a PR only, opt-in) also wakes you on new comments and reviews: set it only when this session is meant to answer review. The note gives counts and review states, never the text; read it yourself with \`gh\`. Activity by the fleet's own GitHub user never counts, since every session posts as it (and so may your user): review between agents goes by \`send_message\`, not PR comments. After ${WATCH_COMMENT_RUN_MAX} notes in a row of review activity alone, with no other event between, the watch stops reading it and says so. Calling again with the same URL replaces its watch (a new \`head\` after a fix push). A watch ends with this session, when its PR is merged or closed or its run completes, or after ${WATCH_TTL_MS / 3_600_000} h. A refusal says how to wait yourself instead. Needs the inbox mod in this session's Claude account.`,
       inputSchema: z.strictObject({
         url: z.string().describe("https://github.com/<owner>/<repo>/pull/<n> or …/actions/runs/<id>"),
         head: z.string().optional().describe("PR only: the full sha of the commit you pushed"),
+        comments: z
+          .boolean()
+          .optional()
+          .describe("PR only: also wake on new comments and reviews by others; only when you will answer review"),
       }),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
     },
-    async ({ url, head }) => {
-      const result = await watchClient.add({ url, ...(head === undefined ? {} : { head }) }, watchGate(fleet, local));
+    async ({ url, head, comments }) => {
+      const result = await watchClient.add(
+        { url, ...(head === undefined ? {} : { head }), ...(comments === true ? { comments } : {}) },
+        watchGate(fleet, local),
+      );
       return result.ok ? textResult(result.text) : errorResult(result.text);
     },
   );

@@ -1307,29 +1307,35 @@ nothing checked it. The last is the gap they leave.
   are the leader's, never a frame's, and no URL, head, check name or watch id is logged. The residual: any registered
   machine can spend up to the caps of the fleet's GraphQL budget (about 840 points an hour) and learn the states and
   check names of any repo the operator's token sees, which that session's own `gh` could read anyway (G1).
-  **Review activity** (2026-12-10, docs/watch-comments.md, build step 2; "PR status", "Review activity"): the `m<i>`
+  **Review activity** (2026-12-10 and 2026-12-11, docs/watch-comments.md, build steps 2 and 3; "PR status", "Review
+  activity"; "Watches", "Review activity, the daemon's half"): the `m<i>`
   read of a watch whose set asked for it is read-only, bound to the watched PR's parsed parts as above, and selects no
   body, path or id. Its authors' logins and the leader's own `viewer{ login }` are read only to compare in memory
   within the run, never logged, stored, put in a frame or sent (`MachineStatus.gh`'s user id stays the fleet's only
   carried identity); what leaves the poller is times and the review-state enum, and a `comments` event carries counts,
   that enum and a time. This widens who can wake a session: with `comments` set, anyone who can comment on the
-  watched PR (on a public repo, anyone with an account), only through a fixed note of counts and enums, and the
-  daemon's `WATCH_COMMENT_RUN_MAX` (10) comment-only notes then mutes it (step 3). Activity by the fleet's own GitHub
-  user never counts, so agent-to-agent review goes by `send_message`.
+  watched PR (on a public repo, anyone with an account), only through a fixed note of counts and enums, and only for
+  a session that opted in (the `watch` frame's `comments`, a PR's only). The daemon bounds it: after
+  `WATCH_COMMENT_RUN_MAX` (10) placed notes in a row that review activity alone woke, it places one fixed
+  `comments_muted` note and states the watch without `comments`, so the leader stops reading it; activity the leader
+  still sends for a muted watch is acknowledged and told to no one. The daemon sends `comments` and `since` only to a
+  verified leader advertising `CAPABILITIES.watchComments` (an older one's `parseWatchSet` would refuse the entry
+  `invalid` and end the watch). Activity by the fleet's own GitHub user never counts, so agent-to-agent review goes by
+  `send_message` (`watch_github`'s description says so).
 - **A daemon's watch table binds a watch to its session's `claude` process and notes it only through messaging's local
   delivery** (2026-11-18, "Watches"). A watch is made only by the local socket's
   `watch` frame, bound by the kernel-reported peer pid to the pane, its pane process and the innermost `claude` process
   on the peer's chain (`bindPeer`: `<pid>:<start time>`), refused `unbound` where the host names no peer or the pid
   came back null, `nosession` for a peer with no `claude` on its chain and `nolistener` for a pane no inbox listener
   serves (a Codex pane's listener is the daemon's own inbox while its server's connection is held, "Session
-  messages", "A Codex session"); the frame carries a URL, a head and an id, and nothing that names a pane, task or session. A `remove` is
+  messages", "A Codex session"); the frame carries a URL, a head, an id and the `comments` flag, and nothing that names a pane, task or session. A `remove` is
   honoured only from the bound session that made the watch, and a wrong id, another session's id and an unknown id all
   answer `unknown`. The caps (8 a session, 64 a machine, equal to the leader's per-device cap) are the table's, refused
   at the add and never an eviction. A `watch-event` is looked up in the table by watch id and delivered only to the
   pane, pane pid, task and `claude` process that entry names, as a `wake` line or a plain note, rendered by the one
   `watchNote` formatter from enums, hex, rebuilt URLs and `cleanName`-bounded check names; never `asUser`,
   `$.prompt.fill` or tmux keys. `watches.json` (0600, atomic rename, one write chain per path per process) holds ids,
-  targets, heads, keys and process identity only, and an entry is reloaded only while its `claude` process still runs
+  targets, heads, keys, process identity and the review-activity flag and count only, and an entry is reloaded only while its `claude` process still runs
   with the saved start time and its pane carries the same task. The set goes to the leader only sealed from this
   daemon's own device id, in process when it leads, never `from: "app"`: the app-role leg that reads who leads is held
   lazily and sends nothing. A live watch holds its pane from the custodian's `close` (`awaitsWake`) and nothing else:
@@ -2817,6 +2823,12 @@ an old peer's frames parse as before. Mixed versions:
     client gates a surface on the string and on the frame's own answer, never on the string alone: `seance mcp`'s
     `watch_github` (step 4) reads a closed or unparseable reply to a `watch` frame as `unsupported`. No second capability string
     was added for the frame.
+  - `CAPABILITIES.watchComments` (2026-12-10, docs/watch-comments.md): as a leader it takes a `watch-set` entry's
+    `comments` and `since` and reads that PR's review activity; as a daemon (step 3, 2026-12-11) its `watch` frame
+    takes `comments`. Advertised unconditionally, and from step 2 on, before the frame had the field: a step 2 daemon
+    refuses an add with `comments` `invalid`, which `watch_github` words as an update to make and a call without it. A
+    daemon states `comments` only to a verified leader advertising it, and `watch_github` offers it only where this
+    machine's daemon and the verified leader both do.
   - Reason `predecessor_account`: dropped by an older reader like any unknown reason, which keeps the
     candidate. Failure code `pass_abandoned` parses as any bounded name; an older PWA words it as a
     spawn refusal with the leader's message, the same residual as `continue_expired`.
@@ -13227,7 +13239,8 @@ and receives registry pushes. Zero relay/DO changes; every channel property
   mod, not here: the mod holds what was pushed, and a second reader in another process would need its own
   binding and cursor. Needs `mcp__seance__send_message` allowed where an agent calls it, as `report_task_done`
   does, or the call stops at a permission prompt.
-- **`watch_github { url, head? }` and `unwatch_github { id }`** (built 2026-11-18; "Watches", docs/gh-watch.md W10).
+- **`watch_github { url, head?, comments? }` and `unwatch_github { id }`** (built 2026-11-18; "Watches", docs/gh-watch.md W10;
+  `comments` 2026-12-11, docs/watch-comments.md step 3).
   One tool for both targets, since the URL says which. `watch_github` checks the URL against the PR and run patterns
   (`parseGithubPr`, `parseGithubRun`) and `head` (`isWatchHead`, a PR only) before anything is asked, then the gate
   (`watchGate`, `mcp.ts`): refused unless this machine has daemon state, the lease has a scheduler leg, this machine's own
@@ -13243,8 +13256,14 @@ and receives registry pushes. Zero relay/DO changes; every channel property
   end its turn. `unwatch_github` checks the id (`isMessageId`) and is not gated: removing is the daemon's own table's
   act and must work with no leader. The description says to end the turn, not to poll the target meanwhile, that the
   same URL replaces the watch (a new `head` after a fix push), what `head` is for, the 24 h expiry (`WATCH_TTL_MS`, in
-  `watch-frame.ts` with the caps so the words name the table's numbers) and that the inbox mod is needed. Both need
-  `mcp__seance__watch_github` and `mcp__seance__unwatch_github` allowed in the exclave.
+  `watch-frame.ts` with the caps so the words name the table's numbers) and that the inbox mod is needed. **`comments`**
+  (a PR only; refused on a run before anything is asked) opts the watch into review activity: the gate then also needs
+  `CAPABILITIES.watchComments` from this machine's own registry entry and the verified leader, each refusal worded
+  with "call again without `comments`". A step 2 daemon advertises the string but refuses the field `invalid`, which
+  is worded the same way. The description says to set it only where the session will answer review, that the note
+  carries counts and review states and never the text, that the fleet's own GitHub user's activity never counts so
+  review between agents goes by `send_message`, and that `WATCH_COMMENT_RUN_MAX` comment-only notes in a row mute it.
+  Both need `mcp__seance__watch_github` and `mcp__seance__unwatch_github` allowed in the exclave.
 - **`continue_task { taskId, prompt?, not_before? }`** (2026-10-26, Daemon, "Continuing a session"). Enqueues
   a continuation of a `session_failed` or cancelled (after placement) task, the newest in a chain: the session's conversation is resumed in its worktree, on
   the same machine and clone, as a new task (the old one stays as it was). It reads the leader's queue for
@@ -14334,8 +14353,8 @@ The daemon's side of fleet GitHub watches (docs/gh-watch.md; the leader's side i
 session asks its own daemon, over the local socket, to watch a PR or an Actions run; the daemon owns the watch, states
 the whole table to the leader, and turns each `watch-event` into one note in that session's inbox.
 
-- **The `watch` frame** (`watch-frame.ts`): `{ v: 1, kind: "watch", op: "add" | "remove", url?, head?, id? }`, exactly
-  those fields, a frame kind of the socket's own, routed on `kind` ahead of the `Plain` check and answered by
+- **The `watch` frame** (`watch-frame.ts`): `{ v: 1, kind: "watch", op: "add" | "remove", url?, head?, comments?, id? }`,
+  exactly those fields (`comments` only `true`, on a PR add only), a frame kind of the socket's own, routed on `kind` ahead of the `Plain` check and answered by
   `startLocalSocket`'s `watches` seam (`unsupported` without one, `internal` on a throw, nothing of the frame logged).
   Bound by the kernel-reported peer pid only (`bindPeer`, `messages.ts`: pane, pane process, innermost `claude`). The
   reply is `{ ok: true, id, kind }` or one of `invalid`, `unbound`, `nosession`, `nolistener`, `too_many`, `fleet_full`,
@@ -14400,7 +14419,8 @@ the whole table to the leader, and turns each `watch-event` into one note in tha
   itself: reason `limited`, or `reserve`), and on `delivered` or `sent` the keys go into `seen` (the last
   `WATCH_SEEN_MAX`, saved) and the id is listed. A terminal key (`merged`, `closed`, `completed:*`, `unreadable`) ends the
   watch (`reason=terminal` or `unreadable`) once the note is placed. `delivered` is all or nothing per watch per frame.
-  The local kinds (`no_leader`, `expired`, `invalid`, `fleet_full`) are never in `seen`: the leader never sees them.
+  The local kinds (`no_leader`, `expired`, `invalid`, `fleet_full`, `comments_muted`) are never in `seen`: the leader
+  never sees them.
 - **A held note** (the listener is reconnecting): `deliverWatchNote` answers `sent` and calls back with the fate. The
   watch is listed delivered and its keys go into `seen` like a delivered note's (saved, and in the set). If the note is
   never written the fate is `ended`, `nolistener` or `dropped` and the watch ends under that reason; the note is lost,
@@ -14433,7 +14453,8 @@ the whole table to the leader, and turns each `watch-event` into one note in tha
   end) ends the pane's watches (`reason=ended`).
 - **Persistence** (`watches-store.ts`, `stateDir()/watches.json`). Per watch: id, kind, URL, `head`, `seen`, the pane id,
   its pane process's pid and start time, the `claude` process's pid and start time, the task id or none, the made and
-  expiry times, `noLeaderTold`, `fleetFullTold`. Written 0600 by atomic rename. A restart (`start`) reloads an entry only
+  expiry times, `noLeaderTold`, `fleetFullTold`, and for review activity `comments` (absent once muted) and
+  `commentRun` (absent at 0, so an older file loads as no activity). Written 0600 by atomic rename. A restart (`start`) reloads an entry only
   while it is unexpired, its `claude` process still runs with that start time, its pane process has the saved start
   time and the table is under its cap; the others end `reason=restart` and are audited. The first set carries the
   survivors. **One write chain per path per process** (plan review finding 3): `persist()` snapshots at call time and
@@ -14460,15 +14481,31 @@ the whole table to the leader, and turns each `watch-event` into one note in tha
   `unsupported`, and the session waits on its own (a restart closes it too, rarely; an add it had persisted may still
   note the session, which only ends that wait early), in addition to the gate (`watchGate`: this machine's daemon and the verified leader). No second
   capability string.
-- **Review activity, the daemon's half** (docs/watch-comments.md; the leader's half is "PR status", "Review
-  activity", built 2026-12-10 as step 2). Not built yet: no daemon sends `comments` or `since`, so no `comments` event
-  is sent. What step 2 already changed here: `isWatchKey` takes `comments:<at>`, so a `watches.json` holding one loads,
-  and `watchNote` has the `comments` paragraph (counts and review states in words, and the two `gh` reads that show
-  the activity, never a body, login or path). Step 3 adds the frame field, the entry fields, `commentRun` and the
-  `comments_muted` note at `WATCH_COMMENT_RUN_MAX` (10), and `watch_github`'s `comments`, and must keep the newest
-  `comments:` key in `seen` however many keys follow it, or a new leader would count from `since` again. **Accepted**
-  (the owner, 2026-12-10): an older daemon's loader drops an entry whose `seen` holds a `comments:` key, so a
-  rollback ends opted-in watches at restart without a note.
+- **Review activity, the daemon's half** (docs/watch-comments.md, build step 3, built 2026-12-11; the leader's half
+  is "PR status", "Review activity", step 2). An add with `comments` (a PR's only) is refused `unsupported` unless the
+  leader advertises `CAPABILITIES.watchComments` (`WatchLeader.takesComments`: the held app-role leg's verified
+  leader, the last `check`'s reading before that leg's first dial lands, and true when this daemon leads). The entry
+  keeps `comments` and `commentRun`, both saved. Every set states `comments: true` with `since` (the watch's made time)
+  for such an entry only while the leader takes them, so a leader change to an older build drops them from the next
+  set instead of having the entry refused `invalid`; a new nominee's restate puts them back, and `seen` keeps anything
+  already told from repeating.
+  - **The run.** A placed (or held) note counts when review activity was its only waking event (a quiet `limited` or
+    `reserve` suspension beside it changes nothing), and resets the run when any other event woke: `checks`,
+    `conflict`, or a `suspended` that wakes. A quiet suspension alone neither counts nor resets, and the daemon's own
+    notes (`no_leader`, `fleet_full`, `expired`) touch nothing. A replacing add is a new entry at 0. The count is of
+    placed notes, not of time, so it races no clock.
+  - **The mute.** The note that brings the run to `WATCH_COMMENT_RUN_MAX` (10) carries the fixed `comments_muted`
+    paragraph too (one wake, not two), audited `event=comments_muted`; the entry's `comments` is cleared and the set
+    restated without it, so the leader stops the `m<i>` read. The watch keeps every other event. A `comments` event
+    for a muted entry (the leader had not yet read the new set) is acknowledged and its key kept in `seen`, but told to
+    no one.
+  - **`seen` keeps the newest `comments:` key** however many keys follow it (`trimSeen`): the last
+    `WATCH_SEEN_MAX` keys, with that key put back first if it fell out, since a new leader judges activity from `seen`
+    alone and would otherwise count from `since` again.
+  - **Accepted** (the owner, 2026-12-10): an older daemon's loader drops an entry whose `seen` holds a `comments:` key,
+    so a rollback ends opted-in watches at restart without a note.
+  - **Rejected: a separate `comments_muted` note after the tenth.** Two wakes for one event, and the second could be
+    held or lost apart from the first.
 - **Rejected: ending a watch on a failed pane read.** A `tmux` failure is transient and the session still waits;
   ending the watch would drop it for good.
 - **Rejected: a `watch:` store prefix, daemon memory only.** W9, below.
