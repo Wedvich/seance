@@ -712,7 +712,8 @@ export class Store {
     const back = new Set(after.filter((m) => m.connected && !wasConnected.has(m.deviceId)).map((m) => m.deviceId));
     if (back.size === 0) return {};
     const { availability, custodian } = this.#state;
-    const keep = ([id, entry]: [string, { readonly kind: string }]): boolean => !back.has(id) || entry.kind !== "failed";
+    const keep = ([id, entry]: [string, { readonly kind: string }]): boolean =>
+      !back.has(id) || entry.kind !== "failed";
     const keptAvailability = Object.entries(availability).filter(keep);
     const keptCustodian = Object.entries(custodian).filter(keep);
     // Same objects back when nothing was dropped: #patch bails on identity.
@@ -721,8 +722,7 @@ export class Store {
         keptAvailability.length === Object.keys(availability).length
           ? availability
           : Object.fromEntries(keptAvailability),
-      custodian:
-        keptCustodian.length === Object.keys(custodian).length ? custodian : Object.fromEntries(keptCustodian),
+      custodian: keptCustodian.length === Object.keys(custodian).length ? custodian : Object.fromEntries(keptCustodian),
     };
   }
 
