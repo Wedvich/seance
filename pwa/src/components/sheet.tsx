@@ -5,6 +5,29 @@ import type { MatchSplit } from "../sheet-filter.ts";
 import type { Dot, Tile } from "../view.ts";
 import { lockedSheetHeight, viewportInsets } from "../viewport.ts";
 
+/**
+ * A selected row's check, drawn rather than a glyph so its size and weight don't hang on the font, and matched to
+ * the repo rows' 20px star. `ghost` holds its width without showing it.
+ */
+export function SheetCheck(props: { ghost?: boolean }): JSX.Element {
+  return (
+    <span className={props.ghost === true ? "sheet-check sheet-item-star-ghost" : "sheet-check"} aria-hidden="true">
+      <svg
+        viewBox="0 0 24 24"
+        width="22"
+        height="22"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="2.4"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+      >
+        <path d="M4.5 12.5l5 5L19.5 7" />
+      </svg>
+    </span>
+  );
+}
+
 const FOCUSABLE = 'button:not([disabled]), [href], input, textarea, [tabindex]:not([tabindex="-1"])';
 
 /**
@@ -416,11 +439,7 @@ export function SheetItem(props: {
         </span>
         {sub !== null && <span className={subMono ? "sheet-item-sub sheet-item-mono" : "sheet-item-sub"}>{sub}</span>}
       </span>
-      {selected && (
-        <span className="sheet-check" aria-hidden="true">
-          ✓
-        </span>
-      )}
+      {selected && <SheetCheck />}
     </button>
   );
 

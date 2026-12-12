@@ -3,6 +3,7 @@ import { useEffect, useRef } from "preact/hooks";
 import { LongPress } from "../long-press.ts";
 import type { MatchSplit } from "../sheet-filter.ts";
 import type { RepoRow as RepoRowModel } from "../view.ts";
+import { SheetCheck } from "./sheet.tsx";
 
 export function StarIcon(props: { filled: boolean; size: number }): JSX.Element {
   return (
@@ -127,14 +128,10 @@ export function RepoRow(props: {
           className={row.starred ? "sheet-item-star-mark" : "sheet-item-star-mark sheet-item-star-mark-empty"}
           aria-hidden="true"
         >
-          {row.starred && <StarIcon filled size={14} />}
+          {row.starred && <StarIcon filled size={20} />}
         </span>
       )}
-      {row.selected && (
-        <span className="sheet-check" aria-hidden="true">
-          ✓
-        </span>
-      )}
+      {row.selected && <SheetCheck />}
     </button>
   );
 
@@ -152,13 +149,9 @@ export function RepoRow(props: {
           title={row.starred ? "Unstar" : "Star"}
           onClick={onToggle}
         >
-          <StarIcon filled={row.starred} size={14} />
+          <StarIcon filled={row.starred} size={20} />
         </button>
-        {row.selected && (
-          <span className="sheet-check sheet-item-star-ghost" aria-hidden="true">
-            ✓
-          </span>
-        )}
+        {row.selected && <SheetCheck ghost />}
       </span>
     </div>
   );
