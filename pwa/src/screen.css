@@ -1702,7 +1702,7 @@
 }
 
 .sheet-item-star-mark + .sheet-check {
-  margin-left: 8px;
+  margin-left: 5px;
 }
 
 /* An unstarred row's mark is the star button's slot on hover devices, held so a long label ends
@@ -1719,18 +1719,18 @@
 @media (hover: hover) and (pointer: fine) {
   .sheet-item-star-mark-empty {
     display: flex;
-    width: 14px;
-    height: 14px;
+    width: 20px;
+    height: 20px;
   }
 
   .sheet-item-star-mark-empty + .sheet-check {
-    margin-left: 8px;
+    margin-left: 5px;
   }
 }
 
 /* The star button cannot nest in the row's button, so it sits in an overlay laid out like the row's
    trailing edge: the row's padding and gap, and on the selected row a hidden copy of the check at its
-   margin. Its box is the mark's 14px, so showing it moves nothing and lands it on the mark. */
+   margin. Its box is the mark's 20px, so showing it moves nothing and lands it on the mark. */
 .sheet-item-star-slot {
   position: absolute;
   inset: 0;
@@ -1743,7 +1743,7 @@
 }
 
 .sheet-check.sheet-item-star-ghost {
-  margin-left: 8px;
+  margin-left: 5px;
   visibility: hidden;
 }
 
@@ -1768,13 +1768,13 @@
   color: var(--acc);
 }
 
-/* A 28px target around the 14px star; the negative margin keeps its layout box at 14px. A keyboard
+/* A 32px target around the 20px star; the negative margin keeps its layout box at 20px. A keyboard
    user on any device needs to see where focus is. */
 .sheet-item-star:focus-visible {
   position: static;
-  width: 28px;
-  height: 28px;
-  margin: -7px;
+  width: 32px;
+  height: 32px;
+  margin: -6px;
   overflow: visible;
   clip-path: none;
   display: flex;
@@ -1789,9 +1789,9 @@
 @media (hover: hover) and (pointer: fine) {
   .sheet-item-star {
     position: static;
-    width: 28px;
-    height: 28px;
-    margin: -7px;
+    width: 32px;
+    height: 32px;
+    margin: -6px;
     overflow: visible;
     clip-path: none;
     display: flex;
@@ -1886,6 +1886,7 @@
 }
 
 .sheet-check {
+  display: flex;
   margin-left: auto;
   color: var(--acc);
   flex: none;
