@@ -113,6 +113,7 @@ import {
   type PlacementInput,
   type PlacementNames,
 } from "./auto.ts";
+import { findAnswerText, findSession } from "./find-session.ts";
 import { BrokerError } from "./broker-client.ts";
 import type { Check } from "./check.ts";
 import { loadConfig, loadPsk, type Config } from "./config.ts";
@@ -1328,6 +1329,24 @@ export function buildMcpServer(
         );
         const holds = (reply.holds ?? []).map((hold) => describeHold(hold, names));
         return textResult(JSON.stringify({ at: new Date(reply.at).toISOString(), holds, tasks }, null, 2));
+      }),
+  );
+
+  server.registerTool(
+    "find_session",
+    {
+      title: "Find the task or session a claude.ai link names",
+      description:
+        "Given a claude.ai/code link to a session (https://claude.ai/code/session_… or a share link, https://claude.ai/code/cshk_…), or the bare id, say which Séance task it belongs to (its id, state, title and machine), or which live session on a connected machine (its machine, window and pane id) when no task holds it, such as one started by hand. Use it when the user names a session by its link: then pass_task, continue_task, send_message, cancel_task or despawn_session it by what this answers. It matches only the link you give and never lists other sessions' links. A session started by hand is found only while its machine is connected (the answer names the machines that are not), and nothing on an offline machine's disk is reachable. Several answers mean several sessions claim the link: check the title and machine. A cshk_ link is read by its shape; if Claude Code changes it, the lookup can miss.",
+      inputSchema: z.strictObject({
+        link: z.string().describe("The claude.ai/code link, or the session_… or cshk_… id from it"),
+      }),
+      annotations: { readOnlyHint: true },
+    },
+    async ({ link }) =>
+      withFleet(async (lease) => {
+        const outcome = await findSession(lease, link, "mcp");
+        return outcome.ok ? textResult(findAnswerText(outcome.answer, "mcp")) : errorResult(outcome.text);
       }),
   );
 

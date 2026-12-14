@@ -576,6 +576,35 @@ describe("leader requests", () => {
     }
   });
 
+  test("queue answers only the tasks a remote session id names, finished ones included", async () => {
+    const relay = startTestRelay(TOKEN);
+    const store = new MemoryQueueStore();
+    const remote = "session_01Abc";
+    const seeded: readonly [string, Partial<Task>][] = [
+      ["a", { createdAt: 1, state: "failed", remoteSession: remote }],
+      ["b", { createdAt: 2, remoteSession: "session_01Other" }],
+      ["c", { createdAt: 3 }],
+    ];
+    for (const [id, fields] of seeded) {
+      // oxlint-disable-next-line no-await-in-loop -- seeded before the term, in order
+      await store.put(id, 0, task(id, fields));
+    }
+    const { leader, replies } = leaderOver(relay, store);
+    try {
+      leader.lead(1);
+      await leader.settled();
+      leader.deliver(await appRequest("queue", { remote }));
+      expect(queueReply((await replies.next()).response.payload).tasks.map((t) => t.id)).toEqual(["a"]);
+      leader.deliver(await appRequest("queue", { tasks: ["b", "c"], remote }));
+      expect(queueReply((await replies.next()).response.payload).tasks).toEqual([]);
+      leader.deliver(await appRequest("queue", { remote: "session_../x" }));
+      expect((await replies.next()).response.payload).toMatchObject({ ok: false, code: "invalid_request" });
+    } finally {
+      leader.stop();
+      relay.stop();
+    }
+  });
+
   test("queue answers only the tasks named, and a malformed filter is invalid_request, never the whole queue", async () => {
     const relay = startTestRelay(TOKEN);
     const store = new MemoryQueueStore();

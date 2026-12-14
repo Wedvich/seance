@@ -407,6 +407,30 @@ describe("parseBrokerRequest on scheduler frames", () => {
       });
     }
   });
+
+  test("queue carries a remote filter only as the leader's parser holds it", () => {
+    expect(parsedRequest(frame({ schedulerOp: "queue", remote: "session_01Abc" }))).toMatchObject({
+      schedulerOp: "queue",
+      remote: "session_01Abc",
+    });
+    expect(parseBrokerRequest(frame({ schedulerOp: "queue", remote: "cshk_01Abc" }), SELF)).toMatchObject({
+      code: "invalid_request",
+    });
+  });
+
+  test("a remote filter reaches only a leader advertising queueRemote", async () => {
+    const queue = { at: 1, tasks: [] };
+    for (const [capabilities, sent] of [
+      [[CAPABILITIES.queueRemote], { remote: "session_01Abc" }],
+      [[], {}],
+    ] as const) {
+      const { broker, fakes } = rig(() => queue, { scheduler: LEADING, capabilities });
+      // oxlint-disable-next-line no-await-in-loop -- one rig at a time
+      await broker.handle(frame({ schedulerOp: "queue", remote: "session_01Abc" }));
+      expect(fakes[0]?.requests.map((r) => [r.op, r.payload])).toEqual([["queue", sent]]);
+      broker.stop();
+    }
+  });
 });
 
 describe("the broker's scheduler actions", () => {

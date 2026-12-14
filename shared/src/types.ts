@@ -1434,6 +1434,9 @@ export interface MachineInfo {
  * id or an untasked one by its pane and verified conversation, Claude and Codex alike. Advertised beside `messages`
  * (delivery needs a bound listener). Daemon half only: the leader takes no part. An older daemon ignores the unknown op,
  * which an app sees only as a timeout, so the PWA offers a reply only on a machine advertising it.
+ * `queueRemote`: as a leader, takes `QueueRequest.remote` (the tasks whose `remoteSession` is that id, past the
+ * reply's cap). Leader half only, advertised unconditionally. A client sends it only to a verified leader advertising
+ * it; an older one ignores the key and answers the capped list, which a lookup reads as the leader's whole answer.
  */
 export const CAPABILITIES = {
   metrics: "metrics",
@@ -1481,6 +1484,7 @@ export const CAPABILITIES = {
   sessionAccount: "sessionAccount",
   ownerReply: "ownerReply",
   watchComments: "watchComments",
+  queueRemote: "queueRemote",
 } as const;
 
 export type Capability = (typeof CAPABILITIES)[keyof typeof CAPABILITIES];
@@ -4919,6 +4923,13 @@ export const QUEUE_PROMPT_PREVIEW = 120;
  */
 export interface QueueRequest {
   readonly tasks?: readonly string[];
+  /**
+   * Narrows the reply to the tasks whose `remoteSession` is this id (`isRemoteSessionId`), finished ones included: a
+   * lookup by claude.ai link (`find_session`, DESIGN.md, "Finding a session by its link"). With `tasks`, a task must
+   * match both. Sent only to a verified leader advertising `CAPABILITIES.queueRemote`; an older leader ignores the key
+   * and answers its capped list, which the client filters itself.
+   */
+  readonly remote?: string;
 }
 
 export interface QueueResponse {

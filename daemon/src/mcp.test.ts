@@ -4020,6 +4020,48 @@ describe("start_task", () => {
   });
 });
 
+describe("find_session", () => {
+  const REMOTE = "session_01MU7dw9PQHZ96pN87JEQ3Yf";
+
+  test("answers the task a link names in MCP's own verbs, and refuses a link that names none", async () => {
+    const [leader, box] = autoMachines();
+    const fake = fakeRelay(
+      [machine({ ...leader, capabilities: [CAPABILITIES.queueRemote] }), machine({ ...box })],
+      (op) => {
+        if (op === "queue") {
+          return {
+            tasks: [
+              task({ id: "t-1", state: "failed", spec: { repo: ORIGIN, mode: "worktree" }, remoteSession: REMOTE }),
+            ],
+            at: 6_000,
+          };
+        }
+        if (op === "sessions") return { sessions: [] };
+        return new Error(`unexpected ${op}`);
+      },
+    );
+    fake.setState({ scheduler: LEADING });
+    const lazy = new LazyRelay({ create: () => fake });
+    const client = await connectedClient(lazy);
+    try {
+      const found = await client.callTool({
+        name: "find_session",
+        arguments: { link: `https://claude.ai/code/${REMOTE}` },
+      });
+      expect(found.isError).not.toBe(true);
+      expect(toolText(found)).toStartWith("task t-1: failed\n");
+      expect(toolText(found)).toContain("continue_task once failed");
+      const refused = await client.callTool({ name: "find_session", arguments: { link: "https://claude.ai/chat/x" } });
+      expect(refused.isError).toBe(true);
+      expect(toolText(refused)).toStartWith("find_session refused: ");
+      const { tools } = await client.listTools();
+      expect(tools.find((t) => t.name === "find_session")?.annotations?.readOnlyHint).toBe(true);
+    } finally {
+      lazy.stop();
+    }
+  });
+});
+
 describe("pass_task", () => {
   const AT = { deviceId: "device-2", exclave: "work", clone: "seance" };
   const passing = task({

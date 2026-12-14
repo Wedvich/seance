@@ -43,6 +43,7 @@ import {
   type PushSubscriptionEntry,
   type PushSubscribeResponse,
   type PushUnsubscribeResponse,
+  type QueueRequest,
   type QueueResponse,
   type RoutePreviewResponse,
   type SchedulerError,
@@ -70,9 +71,12 @@ function schedulerError(code: SchedulerErrorCode, message: string): SchedulerErr
 }
 
 /** `only` narrows to those ids (an unknown one simply is not in the reply); absent, the whole queue. */
-function queueView(scheduler: Scheduler, now: number, only?: readonly string[]): QueueResponse {
-  const wanted = only === undefined ? null : new Set(only);
-  const tasks = wanted === null ? scheduler.tasks() : scheduler.tasks().filter((t) => wanted.has(t.id));
+function queueView(scheduler: Scheduler, now: number, request: QueueRequest): QueueResponse {
+  const wanted = request.tasks === undefined ? null : new Set(request.tasks);
+  const { remote } = request;
+  const tasks = scheduler
+    .tasks()
+    .filter((t) => (wanted === null || wanted.has(t.id)) && (remote === undefined || t.remoteSession === remote));
   const unreadable = scheduler
     .unreadable()
     .map(({ id, version, reason }): UnreadableTaskRef => ({ taskId: id, version, reason }));
@@ -412,7 +416,7 @@ async function answer(asked: Asked, op: SchedulerOp, payload: unknown): Promise<
       // An unreadable filter is a malformed request, never "everything".
       const request = parseQueueRequest(payload);
       if (request === null) return schedulerError("invalid_request", "malformed queue request");
-      return queueView(scheduler, asked.now, request.tasks);
+      return queueView(scheduler, asked.now, request);
     }
     case "route-preview": {
       const request = parseRoutePreviewRequest(payload);

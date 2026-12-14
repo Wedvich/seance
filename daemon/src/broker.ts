@@ -182,6 +182,12 @@ const REPEAT_NOT_BROKERED: Parsed = {
   message: "repeat is not brokered: start a repeating task from the app, or from a shell that holds the key",
 };
 
+/** Whether the verified leader takes `QueueRequest.remote`: an older one would ignore it and answer its capped list. */
+function queueRemoteAdvertised(client: Pick<AppRelay, "getState">): boolean {
+  const { machines, scheduler } = client.getState();
+  return advertises(machines, scheduler, CAPABILITIES.queueRemote);
+}
+
 function parseSchedulerRequest(raw: Record<string, unknown>, id: string): Parsed {
   const schedulerOp = raw["schedulerOp"];
   if (!isBrokerSchedulerOp(schedulerOp)) {
@@ -192,8 +198,13 @@ function parseSchedulerRequest(raw: Record<string, unknown>, id: string): Parsed
   if (schedulerOp === "queue") {
     // The leader's own parser, so the filter is bounded as the leader bounds it: an unreadable one is refused,
     // never read as "everything".
-    const filter = parseQueueRequest({ tasks: raw["tasks"] });
-    if (filter === null) return { code: "invalid_request", message: "tasks is not a list of task ids" };
+    const filter = parseQueueRequest({ tasks: raw["tasks"], remote: raw["remote"] });
+    if (filter === null) {
+      return {
+        code: "invalid_request",
+        message: "tasks is not a list of task ids, or remote is not a remote session id",
+      };
+    }
     return { request: { ...head, schedulerOp, ...filter } };
   }
   const { taskId } = raw;
@@ -463,7 +474,11 @@ export function createBroker(opts: BrokerOpts): Broker {
       }
       const data =
         request.schedulerOp === "queue"
-          ? await client.queue(request.tasks === undefined ? {} : { tasks: request.tasks })
+          ? await client.queue({
+              ...(request.tasks === undefined ? {} : { tasks: request.tasks }),
+              // Offer only what the leader advertises: a lookup filters the capped list itself.
+              ...(request.remote === undefined || !queueRemoteAdvertised(client) ? {} : { remote: request.remote }),
+            })
           : request.schedulerOp === "cancel"
             ? await client.cancel(request.taskId)
             : request.schedulerOp === "run-now"

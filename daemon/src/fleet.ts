@@ -244,8 +244,13 @@ export function brokerScheduler(
       });
     },
     queue: (request) =>
+      // An older broker reads `tasks` alone and answers the capped list, which a lookup filters itself.
       send(
-        request?.tasks === undefined ? { schedulerOp: "queue" } : { schedulerOp: "queue", tasks: request.tasks },
+        {
+          schedulerOp: "queue",
+          ...(request?.tasks === undefined ? {} : { tasks: request.tasks }),
+          ...(request?.remote === undefined ? {} : { remote: request.remote }),
+        },
         (data) => (data === null ? null : (parseQueueReply(data) ?? undefined)),
       ),
     cancel: (taskId) =>

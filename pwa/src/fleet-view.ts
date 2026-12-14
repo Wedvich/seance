@@ -27,6 +27,7 @@ import {
   loginHealth,
   exclaveTraitHealth,
   isRemoteSessionId,
+  CLAUDE_CODE_URL,
   lastHeardAt,
   liveStatus,
   METRIC_NAMES,
@@ -299,9 +300,6 @@ export interface CustodianRow {
   readonly warn: boolean;
 }
 
-/** An origin constant, never from a status: the id spliced after it passed `isRemoteSessionId` (`session_` and base62 only). */
-const CLAUDE_CODE_URL = "https://claude.ai/code/";
-
 export function custodianRow(machine: Machine, status: MachineStatus | undefined, now: number): CustodianRow | null {
   if (machine.capabilities?.includes(CAPABILITIES.custodian) !== true) return null;
   const cu = custodianOf(status);
@@ -316,6 +314,7 @@ export function custodianRow(machine: Machine, status: MachineStatus | undefined
     paused: cu.s === "paused" || cu.p === true,
     ended: cu.e === undefined ? timed`no round yet` : timed`last round ended ${seen(cu.e * 1000, now)}`,
     counts: parts.length === 0 ? null : parts.join(" · ") === "closed 0" ? "nothing closed" : parts.join(" · "),
+    // An origin constant, never from a status: the id spliced after it passed `isRemoteSessionId` (`session_` and base62 only).
     link: cu.s === "running" && isRemoteSessionId(cu.rc) ? `${CLAUDE_CODE_URL}${cu.rc}` : null,
     warn: cu.s === "failing",
   };

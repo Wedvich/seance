@@ -35,6 +35,7 @@ import {
   cmdAccountAvailabilityAuto,
   cmdAvailabilityAuto,
   cmdContinueAuto,
+  cmdFindAuto,
   cmdPassAuto,
   cmdSpawnAuto,
   cmdStartAuto,
@@ -535,6 +536,20 @@ export function parsePassArgs(argv: readonly string[]): PassCliArgs {
 /** Passes a running task to a successor: pushes its branch, closes its session, queues the task that carries on (`cli-auto.ts`). */
 export async function cmdPass(argv: readonly string[]): Promise<void> {
   return cmdPassAuto(parsePassArgs(argv));
+}
+
+const FIND_USAGE = usageLine("find");
+
+/** Exported for tests. The link is the one argument: a claude.ai/code link or the id from it. */
+export function parseFindArgs(argv: readonly string[]): string {
+  const [link] = argv;
+  if (link === undefined || argv.length !== 1 || link.startsWith("-")) throw new Error(FIND_USAGE);
+  return link;
+}
+
+/** Says which task or live session a claude.ai/code link names (`find-session.ts`). */
+export async function cmdFind(argv: readonly string[]): Promise<void> {
+  return cmdFindAuto(parseFindArgs(argv));
 }
 
 /**

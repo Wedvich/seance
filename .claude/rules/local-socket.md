@@ -103,7 +103,8 @@ adapter's `task.ref`, never logged and never used to bind, route or move anythin
 - `agent` (`kind`, `session`, `remote`; `remoteSession` read as `remote`'s fallback): each kept only as
   its parser (`parseTagValue`, `shared/src/tags.ts`; `agent.remote` through `isRemoteSessionId`) passes
   it, display-only (`agent.remote` is the PWA's claude.ai link), never used to bind, route or move
-  anything. `agent.session` is verified only against the launch ledger or the `claude` process's own
+  anything. `find_session` matches it (and `Task.remoteSession`) against a link the caller gives and prints neither
+  (DESIGN.md, "Finding a session by its link"); a `cshk_` key's secret is never kept, sent or echoed. `agent.session` is verified only against the launch ledger or the `claude` process's own
   `sessions/<pid>.json`, opened as `custodian-remote.ts` opens it (`readSessionFile`), re-read at each
   act (`atAct`), a refuted claim dropped, and is used only to address the owner's `session-tag` (below),
   adapter delivery through a subscription (`toSession`, DESIGN.md "Adapters", "The subscription") and

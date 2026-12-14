@@ -103,6 +103,7 @@ const RUN: Record<
   close: (cli, rest) => cli.cmdClose(rest),
   open: (cli, rest) => cli.cmdOpen(rest),
   pass: (cli, rest) => cli.cmdPass(rest),
+  find: (cli, rest) => cli.cmdFind(rest),
   amend: (cli, rest) => cli.cmdAmend(rest),
   despawn: (cli, rest) => cli.cmdDespawn(rest),
   reap: (cli, rest) => cli.cmdReap(rest),

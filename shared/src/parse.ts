@@ -3236,9 +3236,11 @@ function parseTaskIds(value: unknown): readonly string[] | null {
 /** `queue`, at the leader. An unreadable filter is a malformed request, never "everything". */
 export function parseQueueRequest(value: unknown): QueueRequest | null {
   if (!isRecord(value)) return null;
-  if (value["tasks"] === undefined) return {};
-  const tasks = parseTaskIds(value["tasks"]);
-  return tasks === null ? null : { tasks };
+  const { tasks: rawTasks, remote } = value;
+  const tasks = rawTasks === undefined ? undefined : parseTaskIds(rawTasks);
+  if (tasks === null) return null;
+  if (remote !== undefined && !isRemoteSessionId(remote)) return null;
+  return { ...(tasks === undefined ? {} : { tasks }), ...(remote === undefined ? {} : { remote }) };
 }
 
 /**

@@ -37,6 +37,7 @@ import {
   type OwnerReplyWaiting,
   type SessionEntry,
   type SessionLive,
+  CLAUDE_CODE_URL,
 } from "@seance/shared";
 import { machineAsleep, needsAttention } from "./asleep.ts";
 import {
@@ -638,7 +639,7 @@ export function answerLabel(account: string | null): string {
 
 function remoteLink(...remotes: readonly (string | undefined)[]): string | null {
   const remote = remotes.find((id) => id !== undefined);
-  return remote === undefined ? null : `https://claude.ai/code/${remote}`;
+  return remote === undefined ? null : `${CLAUDE_CODE_URL}${remote}`;
 }
 
 function liveRemote(entry: SessionEntry): string | undefined {

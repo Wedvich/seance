@@ -1642,6 +1642,17 @@ describe("scheduler ops", () => {
     expect(parseQueueRequest([])).toBeNull();
   });
 
+  test("queue may ask for one remote session id's tasks, held to isRemoteSessionId", () => {
+    expect(parseQueueRequest({ remote: "session_01Abc" })).toEqual({ remote: "session_01Abc" });
+    expect(parseQueueRequest({ tasks: ["t-1"], remote: "session_01Abc" })).toEqual({
+      tasks: ["t-1"],
+      remote: "session_01Abc",
+    });
+    for (const remote of ["session_../x", "cshk_01Abc", "", 7, null]) {
+      expect(parseQueueRequest({ remote })).toBeNull();
+    }
+  });
+
   test("queue lists idle-released tasks, each one alone: a bad entry shows its task running, too many cost the reply", () => {
     const idle = { taskId: "t-1", since: 4 };
     expect(parseQueueReply({ tasks: [], at: 5, idle: [idle, { taskId: "t:2", since: 4 }, { taskId: "t-3" }] })).toEqual(

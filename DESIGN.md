@@ -10104,6 +10104,50 @@ one `isRemoteSessionId`); `SessionEvent.remoteSession` keeps its name on the sea
 `Task.remoteSession` keeps its name and rule, a task field and not a tag, which the PWA falls back to outside the tag
 map; the custodian round's link is unchanged. Codex will supply its own `agent.remote` through the same key.
 
+**Finding a session by its link** (built 2026-12-14; `shared/src/claude-link.ts`, `daemon/src/find-session.ts`, MCP
+`find_session`, `seance find`). The owner asked a session to move `https://claude.ai/code/cshk_…` off an offline
+machine, and nothing in Séance could say which task that was: no tool took a link, `get_queue` shows no
+`remoteSession`, and the link was not even the `session_…` form Séance records.
+
+- **What `cshk_` is.** Not in anything Séance sees: no env var (`$CLAUDE_CODE_BRIDGE_SESSION_ID` is the `session_…`
+  id), not in `sessions/<pid>.json` (it holds `bridgeSessionId`, the same), not in the mod's reads. Claude Code 2.1.346
+  parses it by `^cshk_((?:[a-z0-9]{1,16}_)*01[base58]{22})[base58]{22}$`: a remote session id's body (`01` and 22
+  base58 characters, the shape every `session_…` id in the fleet's records has) followed by a 22-character secret, and
+  its redaction list masks `cshk_` as a credential. So a `cshk_` key is a share key: `session_<body>` plus a bearer
+  secret. Séance maps it to `session_<body>`. **Inferred, not documented by Anthropic**: checked against the shape and
+  time-ordered prefixes of the fleet's live ids (2026-12-14: the incident's `01MU7dw…` body shares its prefix with two
+  running tasks' ids on other machines), not against the incident's own session, whose machine was offline. A wrong
+  mapping costs a miss (no id holds the body), never another session's match; a tagged body (`<tag>_01…`, which
+  Claude Code's pattern allows) is refused `unknown_form`, since no `session_` id passing `isRemoteSessionId` holds it.
+- **The secret is never kept.** `parseClaudeLink` captures the body alone; the secret reaches no field, request, reply,
+  log or audit line, and every refusal is a fixed text (`CLAUDE_LINK_REFUSALS`), so a refused link is never echoed.
+- **Nothing new is recorded.** The body is the bridge id's own, which `Task.remoteSession` and `agent.remote` already
+  hold under `isRemoteSessionId`.
+- **One read, not a link in every acting tool.** `pass_task`, `continue_task`, `send_message`, `cancel_task` and `seance
+  pass` keep taking an exact task id. A pass closes a session, and a link resolves through a session's claim (below):
+  resolving it inside the act would act on that claim unseen. The lookup answers the task's id, state, title and
+  machine first, and the caller acts by id through the act's own checks. It also keeps one parser site.
+- **It hands out no bridge id.** "Another agent's context" keeps `agent.remote` and `remoteSession` out of MCP; the
+  owner kept it so (2026-12-14: `get_queue` does not show `remoteSession`). The lookup matches only the id the caller
+  gives, echoes only that, and reads live sessions' `agent.remote` in the MCP process without printing any.
+- **T1 holds: a claim is looked up, never trusted.** `remoteSession` and `agent.remote` are a session's claim, so a
+  same-uid process can make its task answer another session's link. What that buys is a task id the caller could
+  already read in `get_queue` and act on with the same tools and checks: the lookup binds, routes and authorizes
+  nothing. Every claimant is answered, with a warning when there are several, and each with its title and machine.
+- **Past the queue's cap.** `QueueRequest.remote` asks the leader for the tasks holding that id, finished ones
+  included, sent only to a verified leader advertising `CAPABILITIES.queueRemote` (and carried by the broker only to
+  one). An older leader answers its capped list; the client filters any reply itself and says only that list was
+  searched.
+- **Live sessions.** Every connected machine's `sessions` (an app's, so it carries tags) is matched on `agent.remote`;
+  a match names its machine, window, pane and any task. A task on a machine that is not connected is answered with a
+  note that passing or continuing it waits for that machine (a pass needs it to push, a continue its ledger).
+- **Rejected: telling the leader a hand-started session's remote id**, so it could be found while its machine is
+  offline. Nothing can be done with it then: it has no task to pass or continue, a pass would need its machine to push,
+  a message needs its pane, a close needs its daemon, and nothing on that disk is reachable. The one gain is naming
+  which offline machine holds it, and the answer already names the machines that are not connected. The cost is a new
+  sealed report and leader-side retention of untasked sessions, whose events today go nowhere: a threat-model change
+  for a convenience. Revisit if a session could ever be resumed on another machine.
+
 **The adapter subscription** (amends docs/messaging.md D3; built: "Adapters", "The subscription"). A tool's asks live
 for days, and a session that joined it by messaging `adapter:<name>` was answerable only by reply, for the `sent`
 table's hour, and only while the same `claude` ran: a restart, a `--resume`, a `continue_task` or an hour's silence cut
