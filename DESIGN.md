@@ -10713,7 +10713,7 @@ keeps item 1's behaviour. `CAPABILITIES.drainAsk` is item 3's (below).
   by, and the drain's soft view counts what the leader counts.
 - **Surfaces.** The PWA's close sheet counts the tasks that will be passed and lists what cannot move
   (runs in the clone, not a task); a closed machine's row shows "Draining: moving N · M stuck" (soft-closed:
-  "Closed: running N · …", above) and
+  "Closed: running N · …", above), and none once nothing is left there (the Closed badge says it), and
   re-reads its sessions on `queue-changed` (at most once per ten seconds, a nudge inside the spacing read when it ends: a machine parked closed for days
   must not cost a read per nudge), when the Fleet screen opens and when its status's session
   counts change; a sessions read not yet answered reads "reading", an unanswered one "unknown". The
