@@ -35,3 +35,4 @@ export * from "./repeat.ts";
 export * from "./repeat-convert.ts";
 export * from "./tool-summary.ts";
 export * from "./session-events.ts";
+export * from "./claude-link.ts";

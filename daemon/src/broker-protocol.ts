@@ -96,6 +96,8 @@ export type BrokerRequest =
       readonly schedulerOp: "queue";
       /** Narrows the reply to those ids, as the leader's own `queue` request does (`QueueRequest.tasks`). */
       readonly tasks?: readonly string[];
+      /** Narrows it to one remote session id's tasks (`QueueRequest.remote`), forwarded only to a leader advertising it. */
+      readonly remote?: string;
     })
   | (BrokerFrame & { readonly action: "scheduler"; readonly schedulerOp: "accounts" })
   | {

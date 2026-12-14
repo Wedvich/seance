@@ -44,6 +44,7 @@ import {
 } from "./auto.ts";
 import type { ContinueCliArgs, PassCliArgs, SpawnCliArgs, StartCliArgs } from "./cli.ts";
 import { BrokerError, type BrokerCallOpts } from "./broker-client.ts";
+import { findAnswerText, findSession } from "./find-session.ts";
 import { loadConfig, loadPsk, type Config } from "./config.ts";
 import {
   brokerFailureText,
@@ -503,6 +504,43 @@ export async function cmdAvailabilityAuto(
 export function drainStuckLabel(stuck: DrainStuck): string {
   if (stuck.session === undefined) return stuck.taskId ?? "-";
   return `window ${JSON.stringify(displayLine(stuck.session.window))}`;
+}
+
+/** `seance find`: the lookup over the same fleet `seance pass` opens. */
+export async function findAuto(
+  link: string,
+  fleet: FleetConnection,
+  opts: { readonly keyless?: boolean } = {},
+): Promise<AutoEnqueued> {
+  let lease: FleetLease;
+  try {
+    lease = await fleet.open();
+  } catch (err) {
+    const why = err instanceof BrokerError ? brokerFailureText(err) : err instanceof Error ? err.message : String(err);
+    return failed(
+      opts.keyless === true
+        ? `find: could not search — this shell could not read the PSK, so the daemon's broker was the only way to the fleet, and it failed: ${why}`
+        : `find: could not search — ${why}`,
+    );
+  }
+  try {
+    const outcome = await findSession(lease, link, "cli");
+    return outcome.ok ? { ok: true, text: findAnswerText(outcome.answer, "cli") } : failed(outcome.text);
+  } finally {
+    lease.release();
+  }
+}
+
+export async function cmdFindAuto(link: string): Promise<void> {
+  const config = await loadConfig();
+  const built = await autoFleet(config);
+  const outcome = await findAuto(link, built.fleet, { keyless: built.keyless }).finally(() => built.fleet.stop());
+  if (!outcome.ok) {
+    console.error(outcome.text);
+    process.exit(1);
+  }
+  console.log(outcome.text);
+  process.exit(0);
 }
 
 export async function cmdPassAuto(args: PassCliArgs): Promise<void> {

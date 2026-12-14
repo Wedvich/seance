@@ -32,6 +32,7 @@ export const COMMANDS = [
   "close",
   "open",
   "pass",
+  "find",
   "amend",
   "despawn",
   "reap",
@@ -283,6 +284,11 @@ export const COMMAND_SPECS: Readonly<Record<CommandName, CommandSpec>> = {
     summary: "pass a running task to a successor (the app's Pass to successor)",
     usage: "<task-id>",
     details: ["pushes its branch, closes its session, queues the task that carries on", RELAY_NOTE],
+  },
+  find: {
+    summary: "which task, or which live session, a claude.ai/code link names",
+    usage: "<claude.ai/code link | session_… | cshk_…>",
+    details: ["acts on nothing: pass, continue or cancel the task id it answers", RELAY_NOTE],
   },
   amend: {
     summary: "change a task still waiting in the queue, or any unfinished task's repeat",
