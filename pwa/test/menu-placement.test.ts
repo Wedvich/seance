@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { menuDirection, menuPlacement, menuRoom } from "../src/menu-placement.ts";
+import { anchoredLeft, menuDirection, menuPlacement, menuRoom } from "../src/menu-placement.ts";
 
 const viewport = { width: 400, height: 800 };
 
@@ -61,5 +61,20 @@ describe("menuRoom", () => {
     expect(menuRoom("up", { top: 320, bottom: 361 }, short)).toBe(314);
     expect(menuRoom("up", { top: 2, bottom: 40 }, short)).toBe(0);
     expect(menuRoom("down", { top: 600, bottom: 640 }, short)).toBe(0);
+  });
+});
+
+describe("anchoredLeft", () => {
+  test("a panel that fits keeps the anchor's left edge", () => {
+    expect(anchoredLeft(100, 200, 400)).toBe(100);
+  });
+
+  test("a panel that would run off the right slides left to the margin", () => {
+    expect(anchoredLeft(300, 200, 400)).toBe(192);
+  });
+
+  test("a panel wider than the viewport stays at the left margin", () => {
+    expect(anchoredLeft(100, 500, 400)).toBe(8);
+    expect(anchoredLeft(0, 100, 400)).toBe(8);
   });
 });

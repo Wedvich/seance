@@ -17,6 +17,7 @@ import "./screen.css";
 import type { Store } from "./store.ts";
 import { screenKey, TransitionRunner, visibleFocus } from "./transition.ts";
 import { deriveDrainAvailability, deriveView, type AppState } from "./view.ts";
+import { WIDE_QUERY } from "./wide.ts";
 
 export function App(props: { store: Store; push: PushClient }): JSX.Element {
   const { store, push } = props;
@@ -281,9 +282,6 @@ interface Pane {
   readonly heading: JSX.Element | null;
   readonly body: JSX.Element;
 }
-
-/** Room for three phone-width columns side by side. */
-const WIDE_QUERY = "(min-width: 1200px)";
 
 /** Tracks the desktop breakpoint and tells the store, which then reads the queue for a column nobody opened. */
 function useWide(store: Store): boolean {

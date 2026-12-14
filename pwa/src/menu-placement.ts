@@ -60,3 +60,14 @@ export function menuDirection(
   if (panelHeight <= above) return "up";
   return above > below ? "up" : "down";
 }
+
+/** Gap kept between an anchored panel and the viewport's edge, px. */
+export const VIEWPORT_MARGIN = 8;
+
+/**
+ * px from the viewport's left for a panel that opens under (or over) its anchor, left edges aligned: a dropdown under
+ * its field. A panel wider than the room right of the anchor slides left to stay on screen, never past the left margin.
+ */
+export function anchoredLeft(anchorLeft: number, panelWidth: number, viewportWidth: number): number {
+  return Math.max(VIEWPORT_MARGIN, Math.min(anchorLeft, viewportWidth - panelWidth - VIEWPORT_MARGIN));
+}
