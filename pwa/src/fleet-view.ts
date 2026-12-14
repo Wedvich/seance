@@ -346,7 +346,7 @@ export type DrainAction = "drain" | "now";
 export interface DrainRow {
   /** The drain has started; false on a soft close, whose summary is what still runs there. */
   readonly draining: boolean;
-  /** `drainSummary`: "moving 2 · 1 stuck", "empty", or soft "running 2 · 1 idle at its prompt". */
+  /** `drainSummary`: "moving 2 · 1 stuck", or soft "running 2 · 1 idle at its prompt". Never "empty": no row then. */
   readonly summary: string;
   /** One line per session the drain cannot move. */
   readonly stuck: readonly DrainStuckLine[];
@@ -403,6 +403,8 @@ function drainRow(machine: Machine, inputs: DrainInputs): DrainRow | null {
   const view = drainView(machine, inputs.tasks, sessionsOf(inputs, machine.deviceId), {
     ...(inputs.idle === undefined ? {} : { idle: inputs.idle }),
   });
+  // Nothing left there: the Closed badge says all there is, so the row would only repeat it.
+  if (view.empty === true && view.moving.length === 0 && view.stuck.length === 0) return null;
   // Not yet read is not unreadable: say so until the first answer.
   const reading =
     inputs.sessions[machine.deviceId] === undefined &&

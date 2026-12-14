@@ -184,9 +184,9 @@ describe("the drain row and the close sheet", () => {
     expect(deriveFleet([open], NOW, ready, {}, [], undefined, true, inputs()).cards[0]?.drain).toBeNull();
   });
 
-  test("an unanswered sessions read reads as unknown, and an empty one as empty", () => {
+  test("an unanswered sessions read reads as unknown, and an empty machine draws no row", () => {
     expect(draw(inputs({ tasks: [], sessions: { "dev-1": "unknown" } }))?.drain?.summary).toBe("sessions unknown");
-    expect(draw(inputs({ tasks: [], sessions: { "dev-1": { sessions: [] } } }))?.drain?.summary).toBe("empty");
+    expect(draw(inputs({ tasks: [], sessions: { "dev-1": { sessions: [] } } }))?.drain).toBeNull();
   });
 
   test("a sessions read not yet answered reads as reading, not as unreadable", () => {
