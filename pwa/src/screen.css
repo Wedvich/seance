@@ -4692,6 +4692,62 @@
   }
 }
 
+/* A list sheet is a dropdown here (sheet.tsx pins it to its opener): no dimmed page, the scrim only takes the outside
+   click. No wider than its opener unless that is narrower than the lists need (a half-width tile, a chip). */
+.scrim-pop,
+.scrim-pop.scrim-closing {
+  display: block;
+  background: transparent;
+  animation: none;
+}
+
+.sheet-pop {
+  position: fixed;
+  width: max(var(--anchor-width, 0px), 26rem);
+  max-width: calc(100vw - 16px);
+  max-height: none;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.3);
+  animation: sheet-pop-in 0.12s ease-out;
+}
+
+.scrim-closing .sheet-pop {
+  animation: sheet-pop-out 0.1s ease-in both;
+}
+
+@keyframes sheet-pop-in {
+  from {
+    opacity: 0;
+    transform: scale(0.98);
+  }
+}
+
+@keyframes sheet-pop-out {
+  to {
+    opacity: 0;
+  }
+}
+
+.sheet-pop .sheet-head {
+  padding-bottom: 8px;
+}
+
+.sheet-pop .sheet-title {
+  font-size: 0.9375rem;
+}
+
+.sheet-pop .sheet-foot {
+  margin: 0 -12px;
+  padding: 10px 12px 0;
+}
+
+/* An outside click or Escape closes a dropdown; a full-width Done under two short lists would be most of it. */
+.sheet-pop .sheet-foot:has(> .sheet-done) {
+  display: none;
+}
+
 .desk .rename-actions {
   flex-direction: row;
   justify-content: flex-end;

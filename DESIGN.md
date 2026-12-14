@@ -12276,6 +12276,15 @@ as the default.
   transitions (next bullet): the phone's panel `main` is the layer; on a desk the
   `<dialog>` itself is, so its border and shadow scale with the panel.
   The dialog unmounts the moment it closes — the old snapshot plays its exit.
+- **A list sheet is a dropdown on a desk.** At the desktop breakpoint `Sheet` (every one that is not
+  a `dialog` form: the prompt form's pickers, More options and its rows, the Older filters) keeps its
+  panel, focus trap, Escape and history entry but pins the panel to whatever had focus when it opened
+  (the tile or chip), left edges aligned, under it or over it by the room, at least 26rem wide and at
+  most 480px tall, with a clear scrim that only takes the outside click. A full-width drawer across
+  three columns put the choice a screen away from its tile and stretched each row over the whole
+  window. Machine · Account's Done button is hidden there: an outside click closes it. An opener that
+  is gone (a chip cleared under its sheet) centres the panel. Rejected: the native `popover` the
+  menus use, since a sheet holds a text field and a list that scrolls, and a menu closes on scroll.
 - **Screen and layer motion is the View Transition API, started at the store boundary.**
   Phone push/pop (Settings), the phone's switch between Prompt, Queue and Fleet, form ↔
   verdict, and the desk's Settings modal run through

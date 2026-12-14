@@ -1,9 +1,14 @@
 import type { ComponentChildren, JSX } from "preact";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "preact/hooks";
+import { anchoredLeft, menuDirection, menuPlacement, menuRoom, VIEWPORT_MARGIN } from "../menu-placement.ts";
 import { centeredScrollTop } from "../scroll.ts";
 import type { MatchSplit } from "../sheet-filter.ts";
 import type { Dot, Tile } from "../view.ts";
 import { lockedSheetHeight, viewportInsets } from "../viewport.ts";
+import { WIDE_QUERY } from "../wide.ts";
+
+/** Tallest a desk dropdown grows, px: a long list (repos) scrolls inside it rather than filling the column. */
+const POP_MAX_HEIGHT = 480;
 
 const FOCUSABLE = 'button:not([disabled]), [href], input, textarea, [tabindex]:not([tabindex="-1"])';
 
@@ -11,6 +16,9 @@ const FOCUSABLE = 'button:not([disabled]), [href], input, textarea, [tabindex]:n
  * Bottom sheet with dialog semantics. Escape and focus return are here for
  * keyboard use in a desktop browser as much as for assistive tech — the sheet
  * replaces the screen's focus context, so leaving focus behind it strands you.
+ * On a desk a list sheet is a dropdown instead: the same panel, pinned under (or
+ * over) whatever opened it, with no dimmed page behind; a full-width drawer there
+ * puts the choice a screen away from the tile it belongs to.
  * `search` and `footer` pin a filter field and a setting row around the list;
  * a sheet with a field is the one the on-screen keyboard can cover, so only it
  * locks its height and follows the visual viewport.
@@ -48,6 +56,52 @@ export function Sheet(props: {
   const pressedScrim = useRef(false);
   const listId = useId();
   const filtering = search !== null && search.query !== "";
+  // Fixed for the sheet's life: crossing the breakpoint remounts the screen, and the sheet with it.
+  const [pop] = useState(() => !dialog && window.matchMedia(WIDE_QUERY).matches);
+  const anchor = useRef<HTMLElement | null>(null);
+
+  // What opened the sheet, before the focus effect below moves focus off it. A sheet that replaces another (More
+  // options -> a row) reads it after the first one's cleanup handed focus back, so both hang off the same button.
+  useLayoutEffect(() => {
+    const active = document.activeElement;
+    if (pop && active instanceof HTMLElement && active !== document.body) anchor.current = active;
+  }, [pop]);
+
+  // Never lifts the max-height to measure: the list would stop overflowing for that layout and lose its scroll offset.
+  const place = (): void => {
+    const node = panel.current;
+    const items = list.current;
+    if (node === null || items === null) return;
+    const viewport = { width: document.documentElement.clientWidth, height: document.documentElement.clientHeight };
+    const frozen = tracked && filtering && node.style.height !== "";
+    if (!frozen) node.style.removeProperty("height");
+    const target = anchor.current;
+    const rect = target !== null && target.isConnected ? target.getBoundingClientRect() : null;
+    if (rect !== null) node.style.setProperty("--anchor-width", `${rect.width}px`);
+    const content = Math.min(
+      POP_MAX_HEIGHT,
+      frozen ? node.offsetHeight : node.offsetHeight - items.offsetHeight + items.scrollHeight,
+    );
+    // Its opener is gone (a chip cleared under it): centred, as a dialog.
+    if (rect === null) {
+      const room = Math.min(POP_MAX_HEIGHT, viewport.height - 2 * VIEWPORT_MARGIN);
+      node.style.top = `${VIEWPORT_MARGIN + Math.max(0, (room - content) / 2)}px`;
+      node.style.bottom = "auto";
+      node.style.left = `${Math.max(VIEWPORT_MARGIN, (viewport.width - node.offsetWidth) / 2)}px`;
+      node.style.maxHeight = `${room}px`;
+      if (tracked && !frozen) node.style.height = `${Math.min(content, room)}px`;
+      return;
+    }
+    const direction = menuDirection("down", rect, viewport, content + VIEWPORT_MARGIN);
+    const room = Math.min(POP_MAX_HEIGHT, menuRoom(direction, rect, viewport) - VIEWPORT_MARGIN);
+    const at = menuPlacement(direction, rect, viewport);
+    node.style.top = at.top === null ? "auto" : `${at.top}px`;
+    node.style.bottom = at.bottom === null ? "auto" : `${at.bottom}px`;
+    node.style.left = `${anchoredLeft(rect.left, node.offsetWidth, viewport.width)}px`;
+    node.style.maxHeight = `${room}px`;
+    // Locked as the phone's: a narrowed list must not shrink the panel and move the field, least of all one opened upward.
+    if (tracked && !frozen) node.style.height = `${Math.min(content, room)}px`;
+  };
 
   // Padding, not a resized scrim: visual-viewport events trail the keyboard (on iOS by its whole animation), and the
   // scrim must keep dimming and swallowing taps over the whole screen meanwhile. Written to the node, not state, so it
@@ -86,6 +140,10 @@ export function Sheet(props: {
   relock.current = (): void => {
     const node = panel.current;
     const items = list.current;
+    if (pop) {
+      place();
+      return;
+    }
     if (!tracked || node === null || items === null) return;
     if (filtering && node.style.height !== "") return;
     const scrimNode = scrim.current;
@@ -101,11 +159,21 @@ export function Sheet(props: {
     relock.current();
   });
   useEffect(() => {
-    if (!tracked) return;
+    if (!tracked && !pop) return;
     const onResize = (): void => relock.current();
     window.addEventListener("resize", onResize);
-    return () => window.removeEventListener("resize", onResize);
-  }, [tracked]);
+    if (!pop) return () => window.removeEventListener("resize", onResize);
+    // The page under the scrim still scrolls (a wheel over it chains to the column), carrying the anchor away.
+    const onScroll = (event: Event): void => {
+      if (event.target instanceof Node && panel.current?.contains(event.target) === true) return;
+      relock.current();
+    };
+    window.addEventListener("scroll", onScroll, true);
+    return () => {
+      window.removeEventListener("resize", onResize);
+      window.removeEventListener("scroll", onScroll, true);
+    };
+  }, [tracked, pop]);
 
   // Before first paint, so a long list opens on its selection rather than
   // visibly jumping to it. Rects, not offsetTop: the panel is mid slide-in.
@@ -157,7 +225,10 @@ export function Sheet(props: {
         return;
       }
       if (event.key !== "Tab" || panel.current === null) return;
-      const targets = [...panel.current.querySelectorAll<HTMLElement>(FOCUSABLE)];
+      // Laid out only: a desk dropdown hides its Done button.
+      const targets = [...panel.current.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(
+        (target) => target.offsetParent !== null,
+      );
       const first = targets[0];
       const last = targets.at(-1);
       if (first === undefined || last === undefined) return;
@@ -176,7 +247,9 @@ export function Sheet(props: {
   return (
     <div
       ref={scrim}
-      className={["scrim", closing && "scrim-closing", dialog && "scrim-dialog"].filter(Boolean).join(" ")}
+      className={["scrim", closing && "scrim-closing", dialog && "scrim-dialog", pop && "scrim-pop"]
+        .filter(Boolean)
+        .join(" ")}
       onPointerDown={(event) => {
         pressedScrim.current = event.target === event.currentTarget;
       }}
@@ -186,7 +259,7 @@ export function Sheet(props: {
       }}
     >
       <div
-        className={[dialog ? "sheet card sheet-dialog" : "sheet card", tracked && "sheet-locked"]
+        className={[dialog ? "sheet card sheet-dialog" : "sheet card", tracked && "sheet-locked", pop && "sheet-pop"]
           .filter(Boolean)
           .join(" ")}
         role="dialog"
@@ -195,7 +268,7 @@ export function Sheet(props: {
         ref={panel}
         tabIndex={-1}
         onAnimationEnd={(event) => {
-          if (event.animationName === "sheet-out") onExited?.();
+          if (event.animationName === "sheet-out" || event.animationName === "sheet-pop-out") onExited?.();
         }}
       >
         <div className="sheet-head">
