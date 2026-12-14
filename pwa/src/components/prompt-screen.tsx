@@ -136,7 +136,8 @@ function fitPrompt(field: HTMLTextAreaElement, mirror: HTMLElement | null, compa
   if (mirror !== null) mirror.style.height = "";
   if (!compact) {
     field.style.height = `${field.scrollHeight}px`;
-    if (mirror !== null) mirror.style.height = `${field.offsetHeight}px`;
+    // The same height, under the same CSS cap: the cap moves with the keyboard, and a measured copy would go stale.
+    if (mirror !== null) mirror.style.height = field.style.height;
   }
   field.scrollTop = fieldTop;
   if (column !== null) column.scrollTop = columnTop;

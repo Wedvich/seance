@@ -20,3 +20,19 @@ export function viewportInsets(
 export function lockedSheetHeight(contentHeight: number, layoutHeight: number): number {
   return Math.min(contentHeight, layoutHeight * 0.74);
 }
+
+/** Least shrink that counts as a keyboard, px: above a browser's URL bar sliding away (~56), below any keyboard. */
+const KEYBOARD_MIN_PX = 120;
+
+export interface KeyboardInputs {
+  /** Tallest layout-viewport height seen at the current width. */
+  readonly tallest: number;
+  readonly height: number;
+  readonly coarse: boolean;
+  readonly editing: boolean;
+}
+
+/** Whether a layout-viewport shrink is the on-screen keyboard (keyboard.ts). */
+export function isKeyboardUp(inputs: KeyboardInputs): boolean {
+  return inputs.coarse && inputs.editing && inputs.tallest - inputs.height >= KEYBOARD_MIN_PX;
+}

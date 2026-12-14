@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { lockedSheetHeight, viewportInsets } from "../src/viewport.ts";
+import { isKeyboardUp, lockedSheetHeight, viewportInsets } from "../src/viewport.ts";
 
 describe("viewportInsets", () => {
   test("is null when the visual viewport covers the layout one", () => {
@@ -34,5 +34,34 @@ describe("lockedSheetHeight", () => {
 
   test("caps taller content at 74% of the layout viewport", () => {
     expect(lockedSheetHeight(900, 1000)).toBe(740);
+  });
+});
+
+const typing = { tallest: 844, height: 460, coarse: true, editing: true };
+
+describe("isKeyboardUp", () => {
+  test("a field focused on a touch screen and a layout shrunk by a keyboard's height", () => {
+    expect(isKeyboardUp(typing)).toBe(true);
+  });
+
+  test("not a URL bar sliding back in", () => {
+    expect(isKeyboardUp({ ...typing, height: 844 - 56 })).toBe(false);
+  });
+
+  test("counts a shrink right at the threshold", () => {
+    expect(isKeyboardUp({ ...typing, height: 844 - 120 })).toBe(true);
+    expect(isKeyboardUp({ ...typing, height: 844 - 119 })).toBe(false);
+  });
+
+  test("not a desk window dragged shorter", () => {
+    expect(isKeyboardUp({ ...typing, coarse: false })).toBe(false);
+  });
+
+  test("not a split screen resized with nothing being typed", () => {
+    expect(isKeyboardUp({ ...typing, editing: false })).toBe(false);
+  });
+
+  test("not an unshrunk layout, as on iOS, where the keyboard covers the page instead", () => {
+    expect(isKeyboardUp({ ...typing, height: 844 })).toBe(false);
   });
 });

@@ -1,6 +1,7 @@
 import type { ComponentChildren, JSX } from "preact";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { anchoredLeft, menuDirection, menuPlacement, menuRoom, VIEWPORT_MARGIN } from "../menu-placement.ts";
+import { keyboardUp, unsqueezedHeight } from "../keyboard.ts";
 import { centeredScrollTop } from "../scroll.ts";
 import type { MatchSplit } from "../sheet-filter.ts";
 import type { Dot, Tile } from "../view.ts";
@@ -138,7 +139,9 @@ export function Sheet(props: {
       if (insets === null) {
         node.style.removeProperty("padding-top");
         node.style.removeProperty("padding-bottom");
-        delete node.dataset.viewport;
+        // A layout viewport the keyboard already shrank needs no padding, only the keyboard-up styles.
+        if (keyboardUp()) node.dataset.viewport = "visual";
+        else delete node.dataset.viewport;
         return;
       }
       node.style.paddingTop = `${insets.top}px`;
@@ -157,8 +160,9 @@ export function Sheet(props: {
   // Locked so narrowing the list can't shrink the sheet and drop the field down the screen, hence skipped while a
   // filter is typed. Otherwise re-measured on every render: the list arrives late (After reads the queue on open) and
   // the footer hint changes length. Measured with the keyboard-only styles off (hidden hint, trimmed padding), or a
-  // sheet opened under the keyboard would lock short of its footer; and against the layout viewport, so a sheet opened
-  // while the keyboard is closing doesn't lock to the squeezed height. One synchronous block: nothing paints between.
+  // sheet opened under the keyboard would lock short of its footer; and against the layout viewport with the keyboard
+  // down, so a sheet opened while the keyboard is closing, or one whose keyboard shrinks the layout (keyboard.ts),
+  // doesn't lock to the squeezed height. One synchronous block: nothing paints between.
   const relock = useRef<() => void>(() => {});
   relock.current = (): void => {
     const node = panel.current;
@@ -176,7 +180,7 @@ export function Sheet(props: {
     // Everything but the list (head, field, footer, padding, border) is what the panel adds to it.
     const content = node.offsetHeight - items.offsetHeight + items.scrollHeight;
     if (scrimNode !== null && viewportMode !== undefined) scrimNode.dataset.viewport = viewportMode;
-    node.style.height = `${lockedSheetHeight(content, document.documentElement.clientHeight)}px`;
+    node.style.height = `${lockedSheetHeight(content, unsqueezedHeight())}px`;
   };
   useLayoutEffect(() => {
     relock.current();
