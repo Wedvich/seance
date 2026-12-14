@@ -374,9 +374,27 @@
 }
 
 /* Bounds the fitted height (`fitPrompt`): a long prompt scrolls rather than pushing
-   Queue, which sits under it, off a phone screen with the keyboard up. */
-.prompt-field:not(.prompt-field-compact) .prompt-text {
+   Queue, which sits under it, off the screen. On the mirror too, which takes the same
+   inline height and must clip where the textarea does. */
+.prompt-field:not(.prompt-field-compact) .prompt-input {
   max-height: 45dvh;
+}
+
+/* Keyboard up (keyboard.ts): the card takes the whole column above it, Queue at its
+   foot, and the option chips wait below, a scroll away. Size containment keeps a long
+   prompt out of the card's basis, so the field gets what the card has left and the
+   text scrolls inside it; the floor keeps a few lines when chips crowd the card. */
+:root[data-keyboard] .prompt-card {
+  min-height: 100%;
+}
+
+:root[data-keyboard] .prompt-field:not(.prompt-field-compact) {
+  contain: size;
+  min-height: 5rem;
+}
+
+:root[data-keyboard] .prompt-field:not(.prompt-field-compact) .prompt-input {
+  max-height: 100%;
 }
 
 /* Colour only: a weight or padding change would reflow the mirror off the caret. */

@@ -26,6 +26,7 @@ import "./screen.css";
 import { watchPushResync } from "./push-browser.ts";
 import type { PersistedForm } from "./state.ts";
 import { deliverShare, shareMarker } from "./share-inbox.ts";
+import { trackKeyboard } from "./keyboard.ts";
 import { Store } from "./store.ts";
 import { registerServiceWorker } from "./sw.ts";
 import { watchSystemTheme } from "./theme.ts";
@@ -34,6 +35,7 @@ const PERSIST_DEBOUNCE_MS = 300;
 
 markScript();
 watchSystemTheme();
+trackKeyboard();
 registerServiceWorker();
 
 // Prompts are the one thing here the user authored, so make eviction unlikely.

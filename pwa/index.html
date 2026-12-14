@@ -3,8 +3,13 @@
   <head>
     <meta charset="utf-8" />
     <!-- viewport-fit=cover is load-bearing: without it env(safe-area-inset-*) resolves to 0
-         and the pinned footer sits under the home indicator. -->
-    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+         and the pinned footer sits under the home indicator. So is interactive-widget: without
+         it Chrome on Android lays the page out under its keyboard rather than above it, and the
+         prompt runs off the visible screen (keyboard.ts). -->
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content"
+    />
     <!-- Chrome Android ignores the OS font size unless opted in (Firefox applies it regardless).
          It scales 1rem: text, and px boxes sized to fit text, are in rem (test/text-scale.test.ts),
          and no absolute root font-size may override it. -->
