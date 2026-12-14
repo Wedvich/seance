@@ -1203,6 +1203,11 @@ export class Store {
     return this.#queue.refreshPreview(attempt);
   }
 
+  /** See `SchedulerStore.previewLooked`. */
+  previewLooked(): void {
+    this.#queue.previewLooked();
+  }
+
   /** See `SchedulerStore.refreshQueue`. */
   refreshQueue(tasks?: readonly string[], nudged = false): Promise<void> {
     return this.#queue.refreshQueue(tasks, nudged);
