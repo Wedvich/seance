@@ -87,6 +87,8 @@ export interface PromptActions {
   readonly spawn: () => void;
   /** Queues as `spawn` does, then asks the leader to skip the queue for it. */
   readonly startNow: () => void;
+  /** The placement preview came into view (the Queue menu opened, the card scrolled in): asks it again. */
+  readonly previewLooked: () => void;
   readonly dismissLayer: () => void;
   readonly pickMachine: (deviceId: string | null) => void;
   readonly pickAccount: (accountId: string | null) => void;
@@ -1381,15 +1383,31 @@ function PreviewCard(props: {
   preview: PreviewState | null;
   machines: readonly Machine[];
   now: number;
+  onLooked: () => void;
 }): JSX.Element | null {
-  const { preview, machines, now } = props;
+  const { preview, machines, now, onLooked } = props;
+  const card = useRef<HTMLDivElement>(null);
+  const shown = preview !== null;
+  // Below the tiles it is often under the fold: scrolled into view, it asks again, as the menu does on opening.
+  useEffect(() => {
+    const el = card.current;
+    if (!shown || el === null || typeof IntersectionObserver === "undefined") return;
+    let wasInView = false;
+    const watch = new IntersectionObserver(([entry]) => {
+      const inView = entry?.isIntersecting === true;
+      if (inView && !wasInView) onLooked();
+      wasInView = inView;
+    });
+    watch.observe(el);
+    return () => watch.disconnect();
+  }, [shown, onLooked]);
   if (preview === null) return null;
   const pending = preview.kind === "loading";
   const decision = preview.kind === "ok" ? preview.decision : pending ? preview.previous : undefined;
   if (decision !== undefined) {
     // Same tree for a re-ask as for its answer, so the card neither collapses nor closes its candidates.
     return (
-      <div className={pending ? "preview preview-pending" : "preview"} aria-busy={pending}>
+      <div ref={card} className={pending ? "preview preview-pending" : "preview"} aria-busy={pending}>
         <DecisionCard
           summary={describeDecision(decision, machines, now, "would")}
           title="PLACEMENT PREVIEW"
@@ -1400,7 +1418,7 @@ function PreviewCard(props: {
     );
   }
   return (
-    <div className="preview">
+    <div ref={card} className="preview">
       <section className="decision card" aria-label="PLACEMENT PREVIEW">
         <span className="label">PLACEMENT PREVIEW</span>
         <p className={preview.kind === "failed" ? "decision-headline decision-failed" : "decision-headline"}>
@@ -1479,6 +1497,7 @@ function QueueButton(props: {
   now: number;
   onQueue: () => void;
   onStartNow: () => void;
+  onPreviewLooked: () => void;
 }): JSX.Element {
   const { button, startNow } = props.view;
   const face = (
@@ -1502,6 +1521,7 @@ function QueueButton(props: {
       now={props.now}
       pastPause={props.view.startNowPastPause}
       onStartNow={props.onStartNow}
+      onPreviewLooked={props.onPreviewLooked}
     />
   );
 }
@@ -1517,9 +1537,15 @@ function SplitQueueButton(props: {
   now: number;
   pastPause: boolean;
   onStartNow: () => void;
+  onPreviewLooked: () => void;
 }): JSX.Element {
-  const { face, blocked, busy, preview } = props;
+  const { face, blocked, busy, preview, onPreviewLooked } = props;
   const menu = useMenu<HTMLDivElement>();
+  // The menu is where the preview is read, so opening it asks again; the answer lands in the same block, which the
+  // menu re-pins for on a height change rather than closing.
+  useEffect(() => {
+    if (menu.open) onPreviewLooked();
+  }, [menu.open, onPreviewLooked]);
   const previewId = `${menu.id}-preview`;
   const item = blocked === null ? startNowItem(preview, props.pastPause) : { sub: blocked, enabled: false };
   return (
@@ -1922,6 +1948,7 @@ export function PromptScreen(props: {
               now={now}
               onQueue={actions.spawn}
               onStartNow={actions.startNow}
+              onPreviewLooked={actions.previewLooked}
             />
           </div>
         </div>
@@ -1980,7 +2007,9 @@ export function PromptScreen(props: {
 
         {view.ignoredNote !== null && <p className="ignored-note">{view.ignoredNote}</p>}
 
-        {view.previewCard && <PreviewCard preview={preview} machines={machines} now={now} />}
+        {view.previewCard && (
+          <PreviewCard preview={preview} machines={machines} now={now} onLooked={actions.previewLooked} />
+        )}
       </div>
 
       {renderedSheet !== null && (

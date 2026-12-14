@@ -1142,6 +1142,12 @@ async function until(ready: () => boolean, what: string): Promise<void> {
   throw new Error(`never: ${what}`);
 }
 
+/** The Work screen's list as read, or none. */
+function queueTasks(store: Store): readonly Task[] {
+  const view = store.getState().queueView;
+  return view?.kind === "ok" ? view.tasks : [];
+}
+
 /** Lets pending microtasks run, before an assertion that nothing more happened. */
 async function drain(): Promise<void> {
   for (let turn = 0; turn < 100; turn += 1) {
@@ -1651,6 +1657,34 @@ describe("auto's error paths", () => {
 
     late.resolve({ ok: false, code: "not_leader", message: "moved" });
     await until(() => store.getState().preview?.kind === "failed", "the answer replaces it");
+  });
+
+  test("the preview coming into view asks again under the last decision; one already out answers it", async () => {
+    const client = new ScriptedClient();
+    client.onPreview = async () => ({ decision: DECISION });
+    const store = new Store(client);
+    store.pickMachine(null);
+    await until(() => store.getState().preview?.kind === "ok", "the first preview");
+    expect(client.previews).toHaveLength(1);
+
+    const late = Promise.withResolvers<RoutePreviewReply | null>();
+    client.onPreview = () => late.promise;
+    store.previewLooked();
+    expect(client.previews).toHaveLength(2);
+    // The menu shows the last answer dimmed, so it neither collapses nor says nothing while asking.
+    expect(store.getState().preview).toMatchObject({ kind: "loading", previous: DECISION });
+    store.previewLooked();
+    expect(client.previews).toHaveLength(2);
+
+    const fresh = { ...DECISION, at: DECISION.at + 60_000 };
+    late.resolve({ decision: fresh });
+    await until(() => store.getState().preview?.kind === "ok", "the fresh answer");
+    expect(store.getState().preview).toMatchObject({ kind: "ok", decision: fresh });
+
+    // With a machine picked there is no preview to refresh.
+    store.pickMachine("dev-b");
+    store.previewLooked();
+    expect(client.previews).toHaveLength(2);
   });
 
   test("a presence or repo change asks the preview again once its burst settles; a status beat does not", async () => {
@@ -3504,6 +3538,50 @@ describe("the Work screen", () => {
     client.onPause = async () => ({ ok: false, code: "not_ready", message: "taking over" });
     await store.pauseQueue();
     expect(client.previews).toHaveLength(3);
+  });
+
+  test("a nudge whose read places a task or ends one asks the preview again once the burst settles; a beat does not", async () => {
+    const client = new ScriptedClient();
+    client.onPreview = async () => ({ decision: DECISION });
+    const store = await loaded(client);
+    const detach = store.attach();
+    store.pickMachine(null);
+    await until(() => store.getState().preview?.kind === "ok", "the first preview");
+    client.previews.length = 0;
+
+    // The running task's own beat (asking a question) holds the same machine: nothing to ask.
+    const asking: Task = { ...running, state: "needs-input" };
+    client.onQueue = async () => ({ tasks: [asking], holds: [], at: 2 });
+    client.nudge({ at: 2, tasks: [running.id] });
+    await until(
+      () => store.getState().queueView?.kind === "ok" && queueTasks(store)[1]?.state === "needs-input",
+      "the beat read",
+    );
+    expect(timers.armed(PREVIEW_DEBOUNCE_MS)).toBe(0);
+
+    // Queued from another device, then placed, then a second one placed: one ask for the settled burst.
+    const placed: Task = { ...waiting, state: "running" };
+    client.onQueue = async () => ({ tasks: [placed], holds: [], at: 3 });
+    client.nudge({ at: 3, tasks: [waiting.id] });
+    await until(() => queueTasks(store)[0]?.state === "running", "the placement read");
+    expect(timers.armed(PREVIEW_DEBOUNCE_MS)).toBe(1);
+    const other: Task = { ...QUEUED, id: "o-1", state: "reserved" };
+    client.onQueue = async () => ({ tasks: [other], holds: [], at: 4 });
+    client.nudge({ at: 4, tasks: [other.id] });
+    await until(() => queueTasks(store).some((t) => t.id === other.id), "the second placement read");
+    expect(timers.armed(PREVIEW_DEBOUNCE_MS)).toBe(1);
+    timers.fire(PREVIEW_DEBOUNCE_MS);
+    await until(() => client.previews.length === 1, "one preview for the burst");
+
+    // A task leaving frees its machine too.
+    const finished: Task = { ...asking, state: "done" };
+    client.onQueue = async () => ({ tasks: [finished], holds: [], at: 5 });
+    client.nudge({ at: 5, tasks: [running.id] });
+    await until(() => queueTasks(store).some((t) => t.state === "done"), "the end read");
+    expect(timers.armed(PREVIEW_DEBOUNCE_MS)).toBe(1);
+    timers.fire(PREVIEW_DEBOUNCE_MS);
+    await until(() => client.previews.length === 2, "the preview after the end");
+    detach();
   });
 
   test("a re-dialed socket reads the whole queue again, and a followed task once", async () => {

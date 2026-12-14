@@ -211,6 +211,30 @@ function chosenName(decision: Decision): string | null {
 }
 
 /**
+ * Scores this close are a coin toss by the time the task is queued. On `DEFAULT_CONFIG.weights` one task in flight on a
+ * machine is 1, and 0.25 is about a 6% swing in its load (weight 4) or the gap between two accounts on one machine as
+ * their quota readings move (0.02–0.12 measured 2026-12-14), so the next status beat or placement can reverse it.
+ */
+export const PREVIEW_NEAR_TIE = 0.25;
+
+/** The best scored loser when it is within `PREVIEW_NEAR_TIE` of the winner: the one a moment's change would pick. */
+function nearTie(decision: Decision, winner: Candidate | undefined): Candidate | undefined {
+  const best = winner?.score;
+  if (best === undefined) return undefined;
+  const runnerUp = decision.candidates.find((c) => c !== winner && c.score !== undefined);
+  if (runnerUp?.score === undefined) return undefined;
+  return runnerUp.score.total - best.total <= PREVIEW_NEAR_TIE ? runnerUp : undefined;
+}
+
+/** A preview's headline; a near tie is worded as a lean, not a promise. */
+function wouldHeadline(name: string, decision: Decision, winner: Candidate | undefined): string {
+  const close = nearTie(decision, winner);
+  return close === undefined
+    ? `Would start on ${name}.`
+    : `Would likely start on ${name} (${where(close)} about even).`;
+}
+
+/**
  * `tense`: a preview says what would happen, a placed task what did. A record
  * whose winner is not among its candidates (a leader a version ahead) still
  * names the target it chose.
@@ -243,7 +267,7 @@ export function describeDecision(
   }
   const name = winner === undefined ? chosen.deviceId : where(winner);
   return {
-    headline: tense === "would" ? `Would start on ${name}.` : `Placed on ${name}.`,
+    headline: tense === "would" ? wouldHeadline(name, decision, winner) : `Placed on ${name}.`,
     chosen:
       winner === undefined
         ? { id: lineId(chosen.deviceId, chosen.exclave), where: name, outcome: "chosen", why: "chosen", quota: null }

@@ -354,6 +354,7 @@ function usePromptActions(store: Store): PromptActions {
       toggleWorktree: () => store.toggleWorktree(),
       spawn: () => void store.spawn(),
       startNow: () => void store.startNow(),
+      previewLooked: () => store.previewLooked(),
       dismissLayer: () => store.dismissLayer(),
       pickMachine: (deviceId) => store.pickMachine(deviceId),
       pickAccount: (accountId) => store.pickAccount(accountId),

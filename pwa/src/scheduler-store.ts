@@ -191,6 +191,20 @@ function holdsKey(holds: readonly PauseHold[]): string {
   return holds.map((h) => `${h.account ?? ""}:${h.until}:${h.resumeAt ?? ""}`).join(";");
 }
 
+/**
+ * Which tasks hold a machine, and how far along: a task reserved, placed or leaving moves the scores a preview read
+ * (queue pressure, account pressure). A running task's own beats (needs-input and back, a flag, `doing`) move neither.
+ */
+function placementKey(tasks: readonly Task[]): string {
+  return tasks
+    .flatMap((t) => {
+      const phase = TASK_PHASES[t.state];
+      return phase === "dispatching" || phase === "placed" ? [`${t.id}:${phase}`] : [];
+    })
+    .toSorted()
+    .join(";");
+}
+
 /** A presence or repo change asks the preview again after this quiet, so a registry burst asks once. */
 export const PREVIEW_DEBOUNCE_MS = 500;
 
@@ -723,6 +737,16 @@ export class SchedulerStore {
     this.#patch({ preview: result });
   }
 
+  /**
+   * The preview came into view (the Queue menu opened, the card scrolled in): load and quota have moved since it was
+   * asked, so it asks again, the last answer dimmed under it. One already out answers this look too.
+   */
+  previewLooked(): void {
+    if (!previewAsked(this.#state.form, this.#state.notBefore)) return;
+    if (this.#state.preview?.kind === "loading") return;
+    void this.refreshPreview();
+  }
+
   stopPreviewRetry(): void {
     if (this.#previewRetry !== null) clearTimeout(this.#previewRetry);
     this.#previewRetry = null;
@@ -844,12 +868,13 @@ export class SchedulerStore {
       this.#patch({ queueView: next, ...(keep ? {} : { workNotice: null }) });
       // A Start now's note has been seen once a read asked with the screen open lands under it.
       if (kept && watched) this.#noticeKept = false;
-      // Another device's pause or resume, or a reset lifting a hold. A first read has nothing to
-      // compare: the preview was asked under whatever holds stood.
+      // Another device's pause or resume, a reset lifting a hold, or a task placed or gone (2026-12-14: a burst
+      // of queuing left the preview a decision behind). A first read has nothing to compare: the preview was asked
+      // under whatever stood.
       if (
         previewAsked(this.#state.form, this.#state.notBefore) &&
         before?.kind === "ok" &&
-        holdsKey(before.holds) !== holdsKey(next.holds)
+        (holdsKey(before.holds) !== holdsKey(next.holds) || placementKey(before.tasks) !== placementKey(next.tasks))
       ) {
         this.#askPreviewSoon();
       }

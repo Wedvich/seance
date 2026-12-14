@@ -16,6 +16,7 @@ import {
   pinLine,
   PREVIEW_BLOCK_ROWS,
   previewBlock,
+  PREVIEW_NEAR_TIE,
   queuedBody,
   requiresLine,
   sameSummary,
@@ -137,6 +138,39 @@ describe("describeDecision", () => {
     };
     expect(describeDecision(sameMachine, [], NOW, "would").others[0]?.why).toBe(
       "tied, score 1.50 (account 0.25 · load 40% · queue 1) — a tie goes to the exclave sorted first",
+    );
+  });
+
+  test("a near tie is a lean in a preview, naming the runner-up; a wider gap and a placed task stay plain", () => {
+    // Two accounts on one machine 0.02 apart, as Martin's Thad was on 2026-12-14.
+    const close: Decision = {
+      ...decision,
+      candidates: [
+        scored("mac", "Mac", 3.35),
+        { ...scored("mac", "Mac", 3.37), exclave: "work" },
+        scored("wsl", "WSL", 5.4),
+      ],
+    };
+    expect(describeDecision(close, [], NOW, "would").headline).toBe(
+      "Would likely start on Mac · default (Mac · work about even).",
+    );
+    expect(describeDecision(close, [], NOW, "did").headline).toBe("Placed on Mac · default.");
+    // At the margin it still leans; past it the answer is plain.
+    const atMargin: Decision = {
+      ...decision,
+      candidates: [scored("mac", "Mac", 1.5), scored("wsl", "WSL", 1.5 + PREVIEW_NEAR_TIE)],
+    };
+    expect(describeDecision(atMargin, [], NOW, "would").headline).toBe(
+      "Would likely start on Mac · default (WSL · default about even).",
+    );
+    const apart: Decision = {
+      ...decision,
+      candidates: [scored("mac", "Mac", 1.5), scored("wsl", "WSL", 1.5 + PREVIEW_NEAR_TIE + 0.01)],
+    };
+    expect(describeDecision(apart, [], NOW, "would").headline).toBe("Would start on Mac · default.");
+    // A lone candidate has no one to be even with.
+    expect(describeDecision({ ...decision, candidates: [scored("mac", "Mac", 1.5)] }, [], NOW, "would").headline).toBe(
+      "Would start on Mac · default.",
     );
   });
 

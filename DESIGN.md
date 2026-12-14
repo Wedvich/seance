@@ -12648,14 +12648,34 @@ as the default.
   region, so an answer landing while open is spoken, and the ticking age is not. The menu re-pins, re-picking
   its side, when its height changes while open (an answer landing). Without `runNow` there is
   no menu, so the preview stays a card under the tiles. Either way it asks `route-preview`
-  whenever it is (re)asked for — the menu opening asks nothing — its repo changes, the leader changes or is verified, or the socket
+  whenever it is (re)asked for, its repo changes, the leader changes or is verified, or the socket
   comes back from a drop (which can fail a preview in flight while leaving the leader as it was);
+  whenever it comes into view: the Queue menu opening, or the card scrolling into the viewport
+  (`previewLooked`; one ask already out answers the look, and the last decision stays on screen
+  dimmed under "Asking the scheduler…", so the block holds its height and an answer landing while
+  the menu is open re-pins it as any height change does, never closing it);
   and, 500ms after a burst settles, whenever a machine connects or drops or its repo set changes
   (2026-10-17) — a status beat moves neither, so it asks nothing. A pause or resume asks it
   again at once on the leader's answer, and a queue read whose holds differ from the list's
   last ones (another device's pause, a reset lifting one) asks after the same 500ms
-  (2026-10-23): a hold decides the preview as much as the fleet does. Its label says how old
-  the decision is ("decided 2m ago"): load and quota move under it between asks.
+  (2026-10-23): a hold decides the preview as much as the fleet does. So does a queue read in
+  which a task became reserved or placed, or left those (`placementKey`: ids and phase, so a
+  running task's own beats, needs-input and back, a flag, `doing`, ask nothing), after the same
+  500ms, one ask per settled burst and only while the preview is asked; it covers tasks queued
+  from another device or an agent, since every `queue-changed` nudge is read. 2026-12-14, both
+  triggers: Martin found the preview stale after bursts of queuing. It said "Would start on Thad ·
+  default" (Thad/default 3.35, Thad/pengefix2 3.37, the decision for the task placed at 13:18:25Z);
+  two more tasks were placed on Thad in the next 30 s, each raising its score about 1 (3.35 → 4.41
+  → 5.46), and his task, queued at 13:19:54, went to Mac/pengefix2 (6.52 against Thad/pengefix2
+  6.64), while the menu, which used to ask nothing on opening and was not re-asked on a placement,
+  still showed the first answer. Its label says how old the decision is ("decided 2m ago"): load
+  and quota move under it between asks. A **near tie** is worded as a lean: when the best scored
+  runner-up is within `PREVIEW_NEAR_TIE` (0.25, `decision-view.ts`) of the winner, the headline
+  reads "Would likely start on Thad · default (Thad · pengefix2 about even)." On the default
+  weights one task in flight is 1 and 0.25 is about a 6% load swing, while two accounts on one
+  machine measured 0.02–0.12 apart that day, so a fresh answer's account can still flip before
+  Queue is pressed. Only the preview's tense leans; a placed task's headline says where it went,
+  and `seance mcp` has no preview, so it words no headline to keep in step.
   Since M4 PR 2 both pickers default to Auto, so the preview runs for every PWA user, not
   only those who had opted into auto: the cost is bounded by the debounce above and the
   leader-change trigger.
