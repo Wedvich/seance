@@ -160,6 +160,18 @@ PATH, and the key as delivered. `sudo --preserve-env=PATH "$(command -v seance)"
 leaving the sealed blob (a TPM blob can't be recreated from a backup) and the `seanced`
 name on PATH, which belongs to a user whose PATH root can't see.
 
+The scope is **detected, never persisted**: a recorded scope goes stale against a hand-edited
+unit, which is the machine being served. The daemon reads it from `/proc/self/cgroup`, where
+`selfRestart` needs it and no flag reaches (the unit files would answer "system" for a
+user-manager daemon on a machine carrying both, and that exit under `on-failure` stays down);
+the CLI reads it from the unit files and asks `is-active` which of the two is live rather than
+trusting file order. Rejected: shelling out to `sudo` from the CLI (a password prompt through
+`Bun.spawn`, whose tty `exec.ts` withholds, and a half-root command with no coherent recovery
+point), which is why `--system` refuses unless euid 0 and resolves the target from `SUDO_USER`,
+never root's own environment; dropping PATH entries under root's home by prefix (it misses every
+other dir only root reaches and every group grant the user holds); and keeping the runbook as
+printed instructions, which is what the docs already were.
+
 ### Pushing a task's branch (passing to a successor)
 
 `seance pass` and the app's **Pass to successor** make the task's machine run `git push` of its
