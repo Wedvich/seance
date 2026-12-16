@@ -76,6 +76,7 @@ import {
   deriveCodexContinueAvailability,
   deriveLimitsAvailability,
   derivePassAvailability,
+  deriveCarriedPassAvailability,
   deriveCodexPassAvailability,
   deriveRepeatAvailability,
   deriveReportedOffered,
@@ -945,6 +946,7 @@ function rowOf(
     derivePassAvailability(state.relay),
     deriveCodexPassAvailability(state.relay),
     deriveCodexCheckpointAvailability(state.relay),
+    deriveCarriedPassAvailability(state.relay),
   ).ok;
   const waiting = task.state === "queued" || task.state === "blocked" || task.state === "ready";
   const item = startNowFor(task, deriveRunNowPastPause(state.relay), now + skew);

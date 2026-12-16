@@ -880,6 +880,7 @@ export async function passAuto(lease: SchedulerLease, taskId: string, surface: E
     true,
     leaderAdvertises(lease, CAPABILITIES.codexPass),
     leaderAdvertises(lease, CAPABILITIES.codexCheckpoint),
+    leaderAdvertises(lease, CAPABILITIES.successorCarried),
   );
   if (!offer.ok) return failed(`${label} refused: ${offer.reason}`);
   const mayHave = `the pass may have landed anyway — ${PASS_CHECK[surface]}, or pass it again: a task already passed answers with its successor`;
