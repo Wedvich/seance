@@ -5994,7 +5994,7 @@ pass itself, by its daemon ("The drain's session ask" below), since an outside p
   persisted; `soft?` closes without starting the drain (`drainAt: null`; the status carries `cl` and no `dr`; nothing
   is typed, Escaped or passed however long it waits). On an already-closed machine a plain close of a soft-closed one
   starts its drain (`drain_started`), so a client's **Drain** is a plain close and its **Drain now** a `now` close;
-  `soft` on any closed machine changes nothing. Value rules and capability gating: `.claude/rules/drain.md`, "Closing a
+  a close of a draining one changes nothing (`unchanged`), though `now` still moves the ask's deadline; `soft` on any closed machine changes nothing. `{ open: true, soft: true }` reopens, audited `reopened soft=true`. Value rules and capability gating: `.claude/rules/drain.md`, "Closing a
   machine is the owner's sealed act". A client predating the soft surfaces reads every `cl` as a drain, so it shows a
   machine another client soft-closed as draining while nothing moves.
 - **`MachineStatus.cl`** is the close time in unix ms. It rides the sealed status, so the relay learns nothing, and
@@ -6145,13 +6145,12 @@ A closed machine's work is passed off by the leader (docs/drain.md is the spec; 
   places sessions by it (docs/work.md WS2, WS4). The drain keeps reading `QueueResponse.idle` for tasks: it is what the
   leader frees a slot by, so the soft view counts what the leader counts.
 - **Surfaces.** The close sheet counts the tasks that will be passed and lists what cannot move; a draining machine's
-  row shows "Draining: moving N · M stuck", none once empty. A soft-closed one's row is only its stuck task lines, with
-  no count ("Closing a machine", Surfaces). _Decided by the owner (2026-12-16):_ a soft-closed machine's row leaves out
+  row shows "Draining: moving N · M stuck", none once empty. A soft-closed one's row is only its stuck task lines, with no count ("Closing a machine", Surfaces). The row re-reads its sessions on `queue-changed` at most once per ten seconds, since a machine parked closed for days must not cost a read per nudge. _Decided by the owner (2026-12-16):_ a soft-closed machine's row leaves out
   every session that is not a task and draws no row when only those are left: a soft close waits on its tasks alone and
   asks nothing of them, so "Not a task: close it yourself" read as a drain nobody chose. They are listed as stuck once
   the drain starts; `drainView` still returns them, since `--wait` and `list_machines` need them to tell a machine that
   will never empty. An untasked line names the session (`DrainStuck.session`, display-only; on a closed machine's row a
-  link to its Work-screen row, docs/work.md WS7). `seance close --wait` names it by window alone: the CLI is not an
+  link to its Work-screen row, docs/work.md WS7). `seance close --wait` names it by window alone (`drainStuckLabel`, injected into `waitForDrain` so the naming stays out of `seance mcp`'s closure): the CLI is not an
   owner-only surface (any process holding the app keys, a session included, can run it), so it never prints
   `owner.label` or `self.name`, and MCP `list_machines` gives only `window` and `pane`. No name reaches a log. `seance
   close [--wait]` exits 0 when empty (an `unplaced` successor does not block it), 2 when only stuck work is left, 1 on a
@@ -6165,7 +6164,7 @@ A closed machine's work is passed off by the leader (docs/drain.md is the spec; 
   once per `cl` per process, the first time the status loop's own sessions read (no read of its own) shows no pane at an
   unchanged `cl` (`daemon/src/drain-empty.ts`); on a soft close it measures the sessions' own finish, read beside the
   `soft=true` line. Moved and stuck counts stay in the `trigger=drain` pass lines and `audit drain` lines, since a closed
-  daemon holds no queue and a read per beat would be new traffic for a log line. No task id, no text.
+  daemon holds no queue and a read per beat would be new traffic for a log line. No task id, no text. Daemon-side, not in the clients that call `drainView`: none runs for most drains, and `seance mcp` never calls `log.ts`.
 - **Threat model.** No new frame. The pass is the manual pass's, so its invariants (`.claude/rules/scheduler.md`) hold;
   the stamp is written only by the leader through the one task sealer, never from a frame.
 
@@ -6208,10 +6207,9 @@ rules it must hold: `.claude/rules/drain.md`, "The drain's session ask".
 - **The typing.** Re-read the panes; `C-c`; `send-keys -l DRAIN_PROMPT`; poll the screen briefly until **the input box
   holds exactly the prompt** (`inputBoxShows`, read in memory, never returned or logged; a dialog, a question, Rewind or
   the prompt only in the transcript fail it), giving up without a key the moment the machine reopens, `cl` changes or
-  the pane sends a frame. From the last read to Enter nothing is awaited: the re-checks there are synchronous. Only then
-  Enter. Every failure inside the sequence drops the entry and is **never retried**, since a retry starts with a `C-c`
+  the pane sends a frame. From the last read to Enter nothing is awaited: the re-checks there are synchronous. Only then Enter. There is no abort between `C-c` and the text: it would leave "Ctrl-C again to exit" armed for the next attempt's `C-c`. Every failure inside the sequence drops the entry and is **never retried**, since a retry starts with a `C-c`
   that may land on an armed exit; each is `skipped`, audited, with a log line naming pane and task only, never the
-  screen. A screen that never matches is skipped too, or the entry would wait for good. The graceful despawn's
+  screen. A screen that never matches is skipped too, or the entry would wait for good. A turn-ended idle arriving mid-sequence is tried again once it settles; a sequence that ends without Enter after the deadline, over a pane no longer at a turn end, interrupts it then, since the deadline timer fires once. The graceful despawn's
   `Escape`/`C-c` pair is not reused for the clear; its `KEY_GAP_MS` and pane-id check are.
 - **Residual race.** The screen check is a snapshot: between it and Enter a dialog could still open (a background
   subagent finishing, a tool call that had not reported needs-input yet). The re-checks narrow the window to two tmux
@@ -6386,8 +6384,7 @@ previewing — a dry run writes nothing, a fetch's refs included, so it judges b
   daemon would both rewrite). It must not hang on credentials: stdin ignored, `GIT_TERMINAL_PROMPT=0`, a 30s timeout; a
   failure is reported and the run judges by stale refs, which only ever makes fewer things look merged. ssh ignores
   `GIT_TERMINAL_PROMPT`, so a foreground run with a terminal adds BatchMode (`sshBatchEnv` in `git-hardened.ts`, for
-  every network fetch) only where the user chose no ssh command or variant of their own, since setting it would
-  silently replace theirs; never under a service, which cannot prompt anyway and where macOS's keychain passphrase
+  every network fetch) only where the user chose no ssh command or variant of their own, since setting it would silently replace theirs (and a putty or plink variant would read `-o` as something else); the probe runs for an HTTPS remote too, since `url.<base>.insteadOf` can rewrite one to ssh (Rejected: skipping by URL, unsound for that reason); never under a service, which cannot prompt anyway and where macOS's keychain passphrase
   lookup may need the prompt loop BatchMode disables. A repo with no `origin/HEAD` gets `git remote set-head origin
   --auto`, bounded the same way, since "merged" needs something to measure against; still none, and it is skipped and
   named. The branch-state emitter (Scheduler, "Branch state") is the other fetcher, through the same guarded
@@ -6493,8 +6490,7 @@ direct children, so anything reparented through nohup, setsid or `&`, or a grand
     outliving a session that ended on its own outside a worktree, is not found there (as a closing pane's descendant or
     in a removed worktree it still is). A process that scrubbed its environment and was reparented before its pane's
     close is found only by the worktree rule. `ps -E` prints argv and environment with no separator, so a process
-    quoting an ended lineage in its argv is taken as carrying it (the daemon's own spawn client does, which is why it
-    never picks its descendants). A daemon started by hand inside a session is that session's process and ends with
+    quoting an ended lineage in its argv is taken as carrying it (the daemon's own spawn client does, which is why it never picks its descendants); otherwise only a process deliberately quoting a random lineage of a closed session, with none in its environment, can hit this. A daemon started by hand inside a session is that session's process and ends with
     it; a service-managed one never carries a lineage. A process that moved to its own tmux server or service manager
     is not the session's and is not found.
 - Rejected: a cgroup or systemd scope per session (Linux only, and the panes are the tmux server's children, so moving
@@ -6581,8 +6577,7 @@ details and an index of where each decision is recorded here. The requirements: 
   tmp dir, bun's transpiler cache the round wrote into its tmpfs home, allow entries' parents under that home) and the
   accepted reads below. Found and fixed: with a version manager's bun, PATH's bun sits under a symlinked dir, and
   bwrap binds an allow entry at its realpath, so the round's `seance` wrapper exited 127 and the round could run no
-  verb; the wrapper now execs the realpath (`toolchain.bunReal`, per round). And `AF_VSOCK` connected out on WSL2
-  and LXC, closed by the filter above. **Not drilled:** strict-mode Linux on bare metal (the filter covers a VM's
+  verb; the wrapper now execs the realpath (`toolchain.bunReal`, per round). And `AF_VSOCK` connected out on WSL2 and LXC, closed by the filter above. Accepted on WSL2: a PE file the round writes and runs reaches the interop `binfmt_misc` handler (`/init`, flag `F`) and fails there, never running. **Not drilled:** strict-mode Linux on bare metal (the filter covers a VM's
   vsock alike). **Any change to a mask, the fence, the built environment or the round socket needs a re-drill before
   "contained" is claimed again.** The drills' rounds did not interrupt or nudge, so those verbs' live behavior is
   among docs/custodian.md's open details. A mask that breaks a round is narrowed, never dropped
@@ -6627,8 +6622,7 @@ details and an index of where each decision is recorded here. The requirements: 
   counts as a round that ended, so it retries after `everyMinutes`, never every tick.
 - **Retention and the sampler run only with the seat.** `pane-activity.ts`'s retention and its once-a-minute sampler
   start with the seat once its checks pass and stop with it, shared by count across a reload's two instances
-  (`createPaneRetention`), so the incoming instance retains from its first frame. Without a seat nothing reads the
-  facts, and only a sampler pass prunes them, so a machine with no seat pays no `list-panes` or `capture-pane` a
+  (`createPaneRetention`), so the incoming instance retains from its first frame. Without a seat nothing reads the facts, and only a sampler pass prunes them, so retention without the sampler would grow without bound; frames are dropped while nothing retains, and a machine with no seat pays no `list-panes` or `capture-pane` a
   minute (the cost docs/custodian.md left open for C15). When the first seat takes the tracker (`forgetStates`) every
   retained state is forgotten, screen facts kept: a state held across the gap may be hours old and would read as a
   pane idle since then.
@@ -6645,10 +6639,9 @@ details and an index of where each decision is recorded here. The requirements: 
   hook, "Exclaves"), and the round's built environment also says it (`CLAUDE_CONFIG_DIR` for a named exclave), so
   each exclave has its own round dir (`roundDirFor`): `<root>/.seance-custodian`, or `stateDir()/custodian/cwd` for
   `default`. Claude Code stops at its trust dialog in an untrusted dir, which nobody in a round answers, so the daemon
-  reads the trust (`isDirTrusted`, `trust.ts`) and skips an exclave that lacks it; `seance doctor` names it with the
+  reads the trust (`isDirTrusted`, `trust.ts`: the dir's own `hasTrustDialogAccepted` or an ancestor's) and skips an exclave that lacks it; `seance doctor` names it with the
   one-time fix (`mkdir -p -m 700 <dir> && cd <dir> && claude`). **The daemon never writes a `.claude.json` for the
-  custodian**: it races every running session's own rewrite of the file. The check is read-only and reads only the
-  dir's real path (Claude Code keys `projects` by the real cwd), so the pick touches no disk until an exclave is
+  custodian**: it races every running session's own rewrite of the file. The check is read-only and walks only the dir's real path (the deepest existing ancestor realpath'd) and its ancestors (Claude Code keys `projects` by the real cwd), so the pick touches no disk until an exclave is
   chosen; only then is the round dir made or tightened to 0700 (`ensureRoundDir`) and its real path compared again
   with `exclaveOf`. `roundDirPlanted` refuses a dir holding `.claude/settings.json` or `.claude/agents`
   (`--setting-sources project` still loads a project `settings.json`, and a project agent of the same name may outrank
@@ -6686,10 +6679,8 @@ details and an index of where each decision is recorded here. The requirements: 
   - **The fence is a file**, not a `--settings` string (about 6 KB; a file in the 0700 tmp dir keeps it off argv and
     out of `ps`), as is the seed, on stdin. Neither is writable from the sandbox, which writes only
     `<tmp>/claude-<uid>`.
-  - **The fence** (`custodianFence`, `custodian-fence.ts`: pure, its shape constant, the paths the daemon's; the keys
-    are there and in `.claude/rules/custodian.md`): `dontAsk` with one allow, `Bash(seance custodian *)`; the deny
-    list below, whose `Read(//…)` rules hold the Read tool, which runs outside the sandbox, in case it comes back or
-    Claude Code auto-allows a read; a sandbox that fails if unavailable, allows no unsandboxed command and
+  - **The fence** (`custodianFence`, `custodian-fence.ts`: pure, its shape constant, the paths the daemon's; the keys are there): `dontAsk` with one allow, `Bash(seance custodian *)`; the deny
+    list below, whose `Read(//…)` rules hold the Read tool, which runs outside the sandbox, in case it comes back or Claude Code auto-allows a read (the double slash is Claude Code's absolute-path form; a single one silently matches nothing); a sandbox that fails if unavailable, allows no unsandboxed command and
     auto-allows a sandboxed one (C18's near-full shell); the round dir in `denyWrite`; the masks; and no network
     (`enableWeakerNetworkIsolation` is gone with it: it existed only for `gh`'s TLS on macOS). `allow` beats `deny`
     for reads, so a `Read` deny of each secret under an allowed directory (`roundReadDenies`) guards the narrowed
@@ -6745,7 +6736,7 @@ details and an index of where each decision is recorded here. The requirements: 
     two cannot work without a tmux socket or network, and a cheap model would spend its turns on the refusal); the
     `git` subcommands of C20 in four forms each (a global option before the subcommand is not unwrapped, so
     `git -C <path> push` would otherwise pass); and every `COMMANDS` name but `custodian`, under `seance` and
-    `seanced` alike, generated from the one table `main.ts` dispatches on, so a new command is denied by default,
+    `seanced` alike, generated from the one table `main.ts` dispatches on, so a new command is denied by default (deny beats allow, so a plain `Bash(seance *)` would refuse `seance custodian` too),
     plus each owner verb (`CUSTODIAN_OWNER_VERBS`) and `notes --clear`. Each entry was refused in plain form and
     through every wrapper Claude Code unwraps (compound commands, `env`, `command`, bare `xargs`, an absolute path).
   - **What gets through, and what that now costs (C21: noted, not chased).** `bash -c '…'` and `sh -c '…'` around a
@@ -6824,7 +6815,7 @@ details and an index of where each decision is recorded here. The requirements: 
   `resume`) are a separate module loaded by `import()` that works from files and dials no socket.
 - **The round's socket (`custodian-socket.ts`).** The one socket the round's sandbox can reach that acts; it serves
   the `custodian` frame kind and nothing else. Path `<dir>/c.sock`, `<dir>` a `mkdtemp` of `/tmp/seance-cu-s-` (a
-  literal `/tmp` because a unix socket path is 104 bytes on macOS; it cannot match `ROUND_TMP`). The name is random
+  literal `/tmp` because a unix socket path is 104 bytes on macOS; it cannot match `ROUND_TMP`, so the tmp sweep never touches it). The name is random
   so no other user can derive it and create it first (a hash-derived name let one hold every round off). The seat
   record keeps it (`socketDir`), since an adopted round's environment and allow list name it: a starting seat reuses
   it when `lstat` shows a real directory of the daemon's own (remade at that name if gone, put back to 0700), and
@@ -6954,8 +6945,7 @@ unnecessary).
   before `daemon.stop()`, so a finishing spawn's reply still reaches its leader; a second signal exits at once. That
   drain is **final**: an update's release cannot reopen the gate during a shutdown. `exit` waits for `stop()` to
   drain in-flight state.json writes, and a throwing `stopPower` or `stop` still exits (`shutdown.ts`). The plist sets
-  `ExitTimeOut` to 30 s (`LAUNCHD_EXIT_TIMEOUT_S`, the drain plus 15 s for `stop()` and exit) because launchd's
-  default is 5 s, which SIGKILLed the daemon a third of the way into its drain; `seance install` waits that plus 5 s
+  `ExitTimeOut` to 30 s (`LAUNCHD_EXIT_TIMEOUT_S`, the drain plus 15 s for `stop()` and exit) because launchd's default is not the 20 s older man pages give (`launchd.plist(5)` says "system-defined"; macOS 26 shows 5 s), which SIGKILLed the daemon a third of the way into its drain; a system shutdown or logout may still cut it short; `seance install` waits that plus 5 s
   for `bootout`, and systemd's 30 s relaunch wait in `signalRestart` covers 15 s plus `RestartSec=5`. A plist without
   it lands only on `seance install` (docs/platform-notes.md, "Service definitions lag the code"), and `doctor` warns.
   Rejected: sizing the drain to launchd's 5 s, which is shorter than a launch's tail. Spawns with no `taskId` are not
@@ -7180,16 +7170,14 @@ form holding it reads as the default.
   and the whole pill is one `<button>` with a 44px tap target. The three states differ by shape as well as hue, so the
   failed state is not carried by colour alone. While the relay is unreachable every presence dot on the prompt form
   wears the same hollow ring: the registry is then the last one heard, and a green dot beside a red relay would claim
-  a presence nobody can see; a settling re-dial leaves them as they were. An animated ring swells a few times and then
-  rests: a ring that never stops keeps the compositor producing frames for as long as its state lasts, and a task can
-  wait for hours behind the caps. The settings header's status line renders the same dots from the same component: one
+  a presence nobody can see; a settling re-dial leaves them as they were. An animated ring swells a few times and then rests: a ring that never stops keeps the compositor producing frames for as long as its state lasts, and a task can wait for hours behind the caps. Under `prefers-reduced-motion` the ring is dropped outright, since the global clamp would freeze it at full size over the dot. The settings header's status line renders the same dots from the same component: one
   state must never read two ways.
 - **On a phone the pill's face is a menu, in one header every screen shares.** (Work left the menu and the peers: "The Work toggle", below.) Below the desktop breakpoint Prompt,
   Work and Fleet are peers under one fixed header rendered outside the keyed screen body, so the pill never re-mounts
   and any screen is two taps from any other; they have no back button. The menu opens Prompt, Work, Fleet and Settings;
   an escalated task puts the queue's attention dot on the closed face and on the Work row. Settings stays a modal over
   everything; the verdict, part of the prompt's flow, keeps no header. The menu is a native `popover="auto"`, not a
-  layer: outside taps, Escape and Android back all close it, so it pushes no history entry. Rejected: a bottom tab bar,
+  layer: outside taps, Escape and Android back all close it, so it pushes no history entry. It is pinned under the pill from the pill's rect on open, since CSS anchor positioning is not in every browser the app runs in. Rejected: a bottom tab bar,
   which would spend a phone's height on three destinations visited far less than the form; and (after a clickable
   prototype of both) a bottom tab bar with the cog kept in the header, one tap fewer between screens, for the vertical
   space it takes and for stacking a second bar under the screens' own footers. A per-screen refresh button went
@@ -7240,9 +7228,7 @@ form holding it reads as the default.
   a keystroke never starts one. A started transition holds the state back until its update callback, which runs after
   the browser captures the old screen, and resolves once Preact has committed the DOM, with a backstop so a dropped
   render never freezes the screen. Transition types are the CSS vocabulary; `view-transition-name`s are set only under
-  `:root:active-view-transition`, so no idle element is a stacking context because of one and a duplicate name, which
-  aborts a transition, cannot arise. Reduced motion, a hidden page, or a browser without typed transitions gets an
-  instant swap. Rejected: keeping the hand-rolled mounted pair (timers, `animationend` filtering on name
+  `:root:active-view-transition`, so no idle element is a stacking context because of one and a duplicate name, which aborts a transition, can come only from the two host classes and the phone header's parts, each of which exists once. Reduced motion, a hidden page, or a browser without typed transitions gets an instant swap; `base.css`'s `*` reduced-motion clamp does not reach the `::view-transition-*` pseudos, so they carry their own clamp beside it. Rejected: keeping the hand-rolled mounted pair (timers, `animationend` filtering on name
   prefixes, lingering mounts); starting transitions in click handlers (closes arrive by
   `popstate`, verdicts by the network); applying state before the callback (it lands in
   the old snapshot); view transitions for the bottom sheets (only one runs at a time, so
@@ -7331,7 +7317,7 @@ form holding it reads as the default.
   flagged registry entry whose `info` blob is sealed `from` its own id and parses as `ArchivistInfo`
   (`RelayState.archivist`; an impostor's blob leaves it null). Online it shows the platform, last ingest, the build
   line and the counts from the last `archive-status` reply held for that same device, with warnings when task reads
-  have gone stale or task rows were refused (A36k); offline, `offline · last seen` and nothing else. No menu, no
+  have gone stale or task rows were refused (A36k); offline, `offline · last seen`, no rows or warnings, and a line on what is hidden until it is back. No menu, no
   spawn, no gauges. The counts are read only while the Fleet screen is visible and the archivist connected, every 60 s
   (`pwa/src/archivist-store.ts`); a timeout or error leaves the card without rows and does not mark it offline — the
   card follows the registry.
@@ -7372,15 +7358,14 @@ form holding it reads as the default.
   **Start now**: while the verified leader advertises `runNow`, the button is a split button — two sibling buttons in
   one pill, never nested — whose chevron opens the shared menu (`components/menu.tsx`) with the placement preview
   (below) and one item, Start now; without `runNow` there is no chevron. The chevron stays openable while Queue is
-  blocked, since the menu holds the preview a form that cannot queue yet still has, with Start now disabled
-  (`aria-disabled`, so roving focus still reaches it). Its sub-line says what the preview does not
+  blocked, since the menu holds the preview a form that cannot queue yet still has, with Start now disabled (`aria-disabled`, so roving focus still reaches it); falling back to the card would pop the preview in and out under the tiles. Its sub-line says what the preview does not
   (`startNowItem`, `decision-view.ts`): nothing where the preview chose a target, since the headline names it; "Spawn
-  on <machine · account>" for a lone candidate held by what `run-now` lifts, since the preview calls that one rejected.
+  on <machine · account>" for a lone candidate held by what `run-now` lifts, since the preview calls that one rejected. No sub-line repeats what the label says: a plain "Skip the queue" was dropped (2026-12-16, owner's call).
   It reads the decision the block shows, so a re-ask does not flip it. A waiting task's Start now on the Work screen
   (`decisionStartNowItem`) has no preview beside it and names the chosen target too, except beside a cap-held
   candidate: `run-now` weighs both and the held one has no score. Both count the whole-queue pause as lifted while the
   verified leader advertises `runNowPaused`, and otherwise grey a task the pause alone holds; each is disabled when the
-  preview turns every candidate down for more than `run-now` lifts.
+  preview turns every candidate down for more than `run-now` lifts; a candidate held by `cap_reached` alone (or, under `runNowPaused`, beside the whole-queue pause) keeps it on, and no preview (asking, failed, a pinned form) leaves it on with no sub-line.
   A tap enqueues exactly as Queue, then `SchedulerStore` holds one Start now intent: only a new successful enqueue
   replaces it and only the store's `dispose` ends it from outside — the verdict being dismissed does not, since the
   intent owns its own read chain (every `QUEUE_POLL_MS`, under the follow's read sequence so it never walks the verdict
@@ -7392,7 +7377,7 @@ form holding it reads as the default.
   for want of a leader get one more ask, then a note; anything else ends it with a note. A note goes on the queued
   verdict when that shows the task, otherwise on the Work screen's notice, naming the task and kept until a read with
   the screen open lands. That notice is a docked toast with no timer — it can be an instruction, and a phone has no
-  hover to hold one. The intent is in memory: a reload leaves the task queued, as a takeover between the route and the
+  hover to hold one. The screen's holds and unreadable line stay in the notice list, since each is a standing state with its own button. The intent is in memory: a reload leaves the task queued, as a takeover between the route and the
   write would. Rejected: sending `run-now` with the create
   (refused before admission) and a wire flag on the record (above, "Run now lifts the cap").
   The daemon still answers `spawn` (older apps, older MCP clients) and `seance spawn --now` is
@@ -7534,7 +7519,7 @@ form holding it reads as the default.
   (`ReplyComposer`, the Reply sheet's own form, so draft, send and outcomes are shared; session-view D7). The PWA
   adds no act: `session-view` and its lease are the Threat model's "The live view is display for the owner's open
   panel only".
-- **The Queue screen** (the task rows on the Work screen; docs/work-lifecycle.md owns the states and sections) read `queue` from the leader
+- **The Queue screen** (the task rows on the Work screen; docs/work.md) read `queue` from the leader
   and so show nothing new while none leads — it says why and keeps a list it had already read, marked possibly stale;
   there is deliberately no fallback that lists the store directly, since the leader's reply is where decisions, holds
   and the bounded, prompt-cut view come from. It re-reads on every `queue-changed` (the named tasks only, merged into
