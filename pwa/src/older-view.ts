@@ -249,6 +249,7 @@ function archivedRow(
     sessionAccount: null,
     plan: null,
     progress: null,
+    liveView: null,
     reply: null,
     answer: null,
     autonomy: autonomy === DEFAULT_AUTONOMY ? null : AUTONOMY_LABELS[autonomy],

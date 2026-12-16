@@ -5021,3 +5021,122 @@
     transform: translateY(var(--tip-slide));
   }
 }
+
+/* The live view (docs/session-view.md V2b): a session's turns as text, newest last, the reply composer under them. */
+.session-view {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+}
+
+.session-view-head {
+  margin: 0;
+  font-size: 0.8125rem;
+  color: var(--fg2);
+  overflow-wrap: anywhere;
+}
+
+/* The sheet's own list scrolls it; the composer is the sheet's footer, pinned under it. */
+.session-view-timeline {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.session-view-turn {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+
+.session-view-turn:first-child {
+  border-top: none;
+  padding-top: 0;
+}
+
+.session-view-user,
+.session-view-answer {
+  margin: 0;
+  font-size: 0.875rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.session-view-user {
+  padding: 6px 10px;
+  border-radius: 10px;
+  background: var(--sur2);
+}
+
+.session-view-user > summary,
+.session-view-answer > summary {
+  cursor: pointer;
+  white-space: pre-wrap;
+}
+
+.session-view-tools {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 0.8125rem;
+}
+
+.session-view-tool {
+  display: flex;
+  gap: 6px;
+  align-items: baseline;
+  min-width: 0;
+  padding: 1px 0;
+}
+
+.session-view-tool-mark {
+  flex: none;
+  width: 1em;
+  text-align: center;
+  color: var(--fg2);
+}
+
+.session-view-tool-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.session-view-tool-meta {
+  flex: none;
+  color: var(--fg2);
+  font-variant-numeric: tabular-nums;
+}
+
+.session-view-tool-error .session-view-tool-meta,
+.session-view-tool-denied .session-view-tool-meta {
+  color: var(--err);
+}
+
+.session-view-note,
+.session-view-gap,
+.session-view-waiting {
+  margin: 0;
+  font-size: 0.8125rem;
+  color: var(--fg2);
+}
+
+.session-view-waiting {
+  color: var(--warn);
+}
+
+.session-view-gap {
+  text-align: center;
+  font-style: italic;
+}
+
+/* Shorter than the Reply sheet's: here the turns above it are what the owner reads. */
+.session-view-footer .reply-input {
+  min-height: 3.5rem;
+  height: 3.5rem;
+}

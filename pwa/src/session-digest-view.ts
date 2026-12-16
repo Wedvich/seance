@@ -1,4 +1,4 @@
-import type { PlanStep, PlanStepStatus, SessionDigest, SessionDigestResponse, ToolStatus } from "@seance/shared";
+import type { Plan, PlanStep, PlanStepStatus, SessionDigest, SessionDigestResponse, ToolStatus } from "@seance/shared";
 import { timed, type Timed } from "./timed.ts";
 import { seen } from "./view.ts";
 import { backgroundWords } from "./work-view.ts";
@@ -22,12 +22,15 @@ export type SessionDigestView =
     }
   | { readonly kind: "failed"; readonly text: string };
 
-const TOOL_STATUS_WORDS: Record<ToolStatus, string> = {
+export const TOOL_STATUS_WORDS: Record<ToolStatus, string> = {
   running: "running",
   ok: "done",
   error: "failed",
   denied: "denied",
 };
+
+/** A plan step's mark, a glyph; `STEP_STATUS_WORDS` says it to a screen reader. */
+export const STEP_MARKS: Record<PlanStepStatus, string> = { pending: "○", active: "◐", done: "✓" };
 
 /** What a plan step's mark says to a screen reader; the mark itself is a glyph. */
 export const STEP_STATUS_WORDS: Record<PlanStepStatus, string> = {
@@ -93,4 +96,15 @@ export function sessionDigestView(reply: SessionDigestResponse | null, now: numb
     background: work.length === 0 ? null : `In the background: ${work.join(", ")}`,
     empty: plan === undefined && tool === undefined && git === undefined && work.length === 0,
   };
+}
+
+/**
+ * The live view's side facts (docs/session-view.md, "The target"): the digest its opening answered, its plan replaced by
+ * the newest the stream carried, which is fresher. Null before the opening answered.
+ */
+export function liveSideFacts(digest: SessionDigest | null, plan: Plan | null, now: number): SessionDigestView | null {
+  if (digest === null && plan === null) return null;
+  const base: SessionDigest = digest ?? { at: now, agent: "claude" };
+  const sessionDigest: SessionDigest = plan === null ? base : { ...base, plan: { ...plan, at: now } };
+  return sessionDigestView({ ok: true, sessionDigest }, now);
 }

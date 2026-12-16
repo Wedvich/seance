@@ -275,6 +275,8 @@ export interface WorkRow {
   readonly plan: PlanCount | null;
   /** Where its Progress block reads the session digest; null where it is not offered. */
   readonly progress: SessionDigestTarget | null;
+  /** Where its live view opens a lease (docs/session-view.md V2); null where it is not offered. */
+  readonly liveView: SessionDigestTarget | null;
   /** Its Reply (docs/pwa-reply.md): a running or waiting task's live session on a machine that takes `owner-reply`. */
   readonly reply: ReplyTarget | null;
 }
@@ -340,6 +342,8 @@ export interface SessionWorkRow {
   readonly plan: PlanCount | null;
   /** As `WorkRow.progress`. */
   readonly progress: SessionDigestTarget | null;
+  /** As `WorkRow.liveView`. */
+  readonly liveView: SessionDigestTarget | null;
   /** As `WorkRow.reply`: by its task where it carries one, else only while its conversation is verified. */
   readonly reply: ReplyTarget | null;
 }
@@ -693,6 +697,11 @@ function progressOf(read: ReadSession, relayOpen: boolean): SessionDigestTarget 
   return offersSessionDigest(read) ? closeOf(read, relayOpen) : null;
 }
 
+/** The live view's target: a pane `closeOf` would close, on a machine advertising `sessionView`. */
+function liveViewOf(read: ReadSession, relayOpen: boolean): SessionDigestTarget | null {
+  return read.machine.capabilities?.includes(CAPABILITIES.sessionView) === true ? closeOf(read, relayOpen) : null;
+}
+
 /**
  * A reply's target on a session a machine's read lists, on a machine advertising `ownerReply`: by its task where it
  * carries one, else by its pane and verified conversation. Offered while the relay or the machine is away too, so a
@@ -999,6 +1008,7 @@ function rowOf(
     sessionTags: read === undefined ? [] : (sessionRows([read.entry], tasks, false, now)[0]?.tags ?? []),
     plan: read === undefined ? null : planOf(read),
     progress: read === undefined ? null : progressOf(read, state.relay.status === "open"),
+    liveView: read === undefined ? null : liveViewOf(read, state.relay.status === "open"),
     reply:
       // Only at its assignment's machine: the daemon delivers by its own launch ledger, which no other machine shares.
       read === undefined ||
@@ -1181,6 +1191,7 @@ function sessionRowOf(
     tags: row?.tags ?? [],
     plan: planOf(read),
     progress: progressOf(read, relayOpen),
+    liveView: liveViewOf(read, relayOpen),
     // None on a second pane of a listed task: `{ task }` reaches the pane its machine's ledger launched, not this one,
     // and would share the task row's key, so the open sheet could resolve to either.
     reply: listed

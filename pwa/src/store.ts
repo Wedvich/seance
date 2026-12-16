@@ -21,6 +21,10 @@ import type {
   SessionTagResponse,
   SessionDigestRequest,
   SessionDigestResponse,
+  SessionViewEvent,
+  SessionViewOp,
+  SessionViewRequest,
+  SessionViewResponse,
   SpawnClient,
   StoreRefusal,
   Task,
@@ -42,6 +46,7 @@ import {
   parseOwnerReplyResponse,
   parseSessionTagResponse,
   parseSessionDigestResponse,
+  parseSessionViewResponse,
   CAPABILITIES,
   codexNeedsCheckpointLeader,
   codexRefusalText,
@@ -1707,6 +1712,45 @@ export class Store {
     } catch {
       return null;
     }
+  }
+
+  /**
+   * One act on a live view's lease (`session-view`, docs/session-view.md D4): `open` answers the pane's `seq` and digest,
+   * `renew` keeps it, `close` lets it go. Sent only to a connected machine advertising `sessionView`, checked again
+   * here; null for no reply or one the parser refused. What it answers goes back to the panel alone, never into app
+   * state.
+   */
+  async sessionView(
+    target: SessionDigestTarget,
+    op: SessionViewOp,
+    lease: string,
+  ): Promise<SessionViewResponse | null> {
+    const machine = this.#state.relay.machines.find((m) => m.deviceId === target.deviceId);
+    if (
+      machine === undefined ||
+      !machine.connected ||
+      machine.capabilities?.includes(CAPABILITIES.sessionView) !== true
+    ) {
+      return null;
+    }
+    try {
+      const request: SessionViewRequest = { pane: target.pane, op, lease };
+      return parseSessionViewResponse(
+        await this.#client.request<SessionViewResponse>(target.deviceId, "session-view", request),
+      );
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * A live view's batches for one lease, from the machine it was opened on: every app socket hears every machine's,
+   * and this keeps only the panel's own. Returns the unsubscribe.
+   */
+  onSessionView(target: SessionDigestTarget, lease: string, listener: (event: SessionViewEvent) => void): () => void {
+    return this.#client.onSessionViewEvent((event, from) => {
+      if (from === target.deviceId && event.lease === lease && event.pane === target.pane) listener(event);
+    });
   }
 
   /**

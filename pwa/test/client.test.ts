@@ -24,6 +24,7 @@ import {
   type QueueChanged,
   type RegistryView,
   type SessionsResponse,
+  type SessionViewEvent,
   type Task,
   type MetricsSeries,
   type NetworkSignal,
@@ -1665,6 +1666,60 @@ describe("scheduler leg", () => {
   });
 });
 
+describe("live view events", () => {
+  test("a machine's batches reach the listener with their sender; forged, malformed and a leg's are not heard", async () => {
+    const deviceId = await newDeviceId();
+    const { client, waitFor } = startClient();
+    const daemon = await startFakeDaemon(relay, key, deviceId, machineInfo("Viewer Box"));
+    const raw = await connectApp(relay);
+    const heard: [SessionViewEvent, string][] = [];
+    const stop = client.onSessionViewEvent((event, from) => heard.push([event, from]));
+    const batch: SessionViewEvent = {
+      lease: "lease-0123456789abcdef",
+      pane: "%1",
+      events: [{ kind: "turn-start", turn: "t1", seq: 4, at: 1 }],
+    };
+    const send = async (socket: { send: (frame: unknown) => void }, from: string, payload: unknown): Promise<void> => {
+      const plain: Plain = { id: crypto.randomUUID(), ts: Date.now(), op: "session-view-event", payload };
+      socket.send({ t: "msg", env: await seal(key, { to: APP_ID, from }, plain) });
+    };
+    try {
+      await waitFor((st) => st.machines.some((m) => m.deviceId === deviceId && m.connected), "the machine online");
+      // Sealed from the app address: anyone with the key, not the machine.
+      await send(raw, APP_ID, batch);
+      // The machine's, but a shape the parser refuses.
+      await send(daemon.client, deviceId, { ...batch, lease: "short" });
+      // Sent last, so by the time it is heard the two before it have been seen and dropped.
+      await send(daemon.client, deviceId, batch);
+      await pollUntil(() => heard.length > 0, "the machine's batch");
+      expect(heard).toEqual([[batch, deviceId]]);
+      stop();
+      await send(daemon.client, deviceId, batch);
+      const again = startClient();
+      try {
+        const twice: SessionViewEvent[] = [];
+        const stopAgain = again.client.onSessionViewEvent((event) => twice.push(event));
+        await again.waitFor((st) => st.machines.some((m) => m.deviceId === deviceId), "the second client sees it");
+        await send(daemon.client, deviceId, batch);
+        await pollUntil(() => twice.length > 0, "the second client's batch");
+        stopAgain();
+      } finally {
+        again.client.stop();
+      }
+      // Unsubscribed: the batch the second client heard did not reach the first listener.
+      expect(heard).toHaveLength(1);
+    } finally {
+      stop();
+      raw.close();
+      daemon.close();
+      await waitFor((st) => st.machines.every((m) => m.deviceId !== deviceId || !m.connected), "the machine gone");
+      client.forget(deviceId);
+      await waitFor((st) => st.machines.every((m) => m.deviceId !== deviceId), "the machine forgotten");
+      client.stop();
+    }
+  });
+});
+
 // The queue ops and the nudge, against the real DO and a leader's two legs: its daemon
 // socket (where requests arrive and replies leave) and its app-role leg under the term.
 describe("queue ops", () => {
@@ -2525,7 +2580,7 @@ describe("store", () => {
   });
 
   // One daemon for the owner's acts: the file's relay caps its registry, so a test does not get a machine of its own.
-  test("the custodian controls, a session rename, a session digest read and an owner reply send their op only to a machine advertising it, a session close despawns, and each shows a refusal as fixed text", async () => {
+  test("the custodian controls, a session rename, a session digest read, a live view's lease and an owner reply send their op only to a machine advertising it, a session close despawns, and each shows a refusal as fixed text", async () => {
     const seated = await newDeviceId();
     const plain = await newDeviceId();
     const asked: unknown[] = [];
@@ -2539,12 +2594,21 @@ describe("store", () => {
     let sessionDigestReply: unknown = null;
     const ownerReplies: unknown[] = [];
     let ownerReplyAnswer: unknown = null;
+    const viewAsks: unknown[] = [];
+    let viewReply: unknown = null;
     const daemon = await startFakeDaemon(
       relay,
       key,
       seated,
-      { ...machineInfo("Seated"), capabilities: ["custodian", "sessionTag", "sessionDigest", "ownerReply"] },
       {
+        ...machineInfo("Seated"),
+        capabilities: ["custodian", "sessionTag", "sessionDigest", "ownerReply", "sessionView"],
+      },
+      {
+        "session-view": (payload) => {
+          viewAsks.push(payload);
+          return viewReply;
+        },
         sessions: () => {
           reads += 1;
           return { sessions: [], at: Date.now() };
@@ -2654,6 +2718,55 @@ describe("store", () => {
       expect(await store.readSessionDigest({ deviceId: seated, pane: "%3" })).toBeNull();
       expect(await store.readSessionDigest({ deviceId: plain, pane: "%3" })).toBeNull();
       expect(sessionDigestAsks).toEqual([{ pane: "%3" }, { pane: "%3" }, { pane: "%3" }]);
+
+      // A live view's lease: exactly pane, op and lease, the answer parsed and handed back, never into app state; one
+      // the parser refuses and a machine not advertising it come back null, the last never sent.
+      const lease = "lease-0123456789abcdef";
+      viewReply = {
+        ok: true,
+        seq: 9,
+        sessionDigest: { at: 1, agent: "claude", plan: { steps: [{ text: "Watch", status: "active" }], at: 1 } },
+      };
+      expect(await store.sessionView({ deviceId: seated, pane: "%3" }, "open", lease)).toEqual({
+        ok: true,
+        seq: 9,
+        sessionDigest: { at: 1, agent: "claude", plan: { steps: [{ text: "Watch", status: "active" }], at: 1 } },
+      });
+      expect(JSON.stringify(store.getState())).not.toContain("Watch");
+      viewReply = { ok: false, code: "expired", message: "daemon text" };
+      expect(await store.sessionView({ deviceId: seated, pane: "%3" }, "renew", lease)).toEqual({
+        ok: false,
+        code: "expired",
+        message: "daemon text",
+      });
+      viewReply = { ok: false, code: "unheard-of", message: "x" };
+      expect(await store.sessionView({ deviceId: seated, pane: "%3" }, "renew", lease)).toBeNull();
+      expect(await store.sessionView({ deviceId: plain, pane: "%3" }, "open", lease)).toBeNull();
+      expect(viewAsks).toEqual([
+        { pane: "%3", op: "open", lease },
+        { pane: "%3", op: "renew", lease },
+        { pane: "%3", op: "renew", lease },
+      ]);
+      // A panel hears only its own lease's batches, for its pane, from its machine.
+      const viewHeard: unknown[] = [];
+      const stopView = store.onSessionView({ deviceId: seated, pane: "%3" }, lease, (event) => viewHeard.push(event));
+      const batch = (over: object) => ({
+        lease,
+        pane: "%3",
+        events: [{ kind: "turn-start", turn: "t1", seq: 1, at: 1 }],
+        ...over,
+      });
+      const fromSeated = async (payload: unknown): Promise<void> => {
+        const frame: Plain = { id: crypto.randomUUID(), ts: Date.now(), op: "session-view-event", payload };
+        daemon.client.send({ t: "msg", env: await seal(key, { to: APP_ID, from: seated }, frame) });
+      };
+      await fromSeated(batch({ lease: "lease-fedcba9876543210" }));
+      await fromSeated(batch({ pane: "%4" }));
+      // Sent last, so by the time it is heard the two before it have been seen and dropped.
+      await fromSeated(batch({}));
+      await pollUntil(() => viewHeard.length > 0, "the panel's batch");
+      stopView();
+      expect(viewHeard).toEqual([batch({})]);
 
       // An owner reply: straight to the machine, exactly id, target and text; each answer as its fixed sentence.
       const replyTo = (deviceId: string) => ({

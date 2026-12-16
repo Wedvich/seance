@@ -62,6 +62,7 @@ threat model are recorded in DESIGN.md (index below); what stays here is the own
   account", and PWA, "Account and agent on every card".
 - Progress and the plan count (WS11): DESIGN.md, PWA, "Progress on a row, and its plan count".
 - Reply on a task or session row (docs/pwa-reply.md step 3): DESIGN.md, PWA, "Reply on a row".
+- The live view from a task or session row (docs/session-view.md V2b): DESIGN.md, PWA, "The live view on a row".
 - The drain row's links (WS7), `seance close --wait`'s naming and `list_machines`' `window` and `pane`: DESIGN.md,
   "The drain's outside pass", "Surfaces".
 - Close as the graceful despawn: DESIGN.md, Daemon, "Despawn".

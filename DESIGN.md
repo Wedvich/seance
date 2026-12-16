@@ -1449,7 +1449,13 @@ nothing checked it. The last is the gap they leave.
   is session text handed to the app, as `session-digest`'s is, and never reaches a log or audit line. The stream
   rides sealed `msg` envelopes to `APP_ID`, so the relay sees one more fanout line (iv, to and from, no content) per
   batch, at most two a second per lease, and nothing it can read: it stays blind. The residual is the digest's: a
-  process holding the PSK can seal `from: "app"` and open a lease.
+  process holding the PSK can seal `from: "app"` and open a lease. A batch from the leader's machine is a routed
+  `to: APP_ID` msg on its daemon socket, so it spends a scheduler-reply credit as any other reply of that machine's does
+  (item 3 pairs by count): while the owner watches a session there, the leader's replies log as `wire fanout` lines,
+  iv and timing only, which is that rule failing toward logging, accepted rather than given a frame kind of its own.
+  The PWA (2026-12-16, V2b) hears a batch only sealed
+  `to: APP_ID` by a machine, never `from` the app address or the scheduler's, and shows it only in the panel that
+  opened that lease for that pane on that machine, as text, held in that panel's component state alone.
 - **A session's digest is display for the owner's app only** (2026-12-07, docs/session-view.md V1; Daemon, "Session
   events", "The session digest"). The `sessionDigest` claim on a `session-event` frame is kept only for a peer-pid bind and
   binds, routes, moves, settles and alerts nothing; no scheduler, custodian, drain or alert reads it, and a same-uid
@@ -12959,6 +12965,31 @@ as the default.
   24 h and on a send that lands; `pwa/src/reply-draft.ts`), the same plaintext-at-rest standing as the form draft
   (Threat model item 1). With the relay or machine away the sheet keeps the draft and Send is off; nothing is ever
   sent without a press. Text reaches no log; the PWA adds no act beyond the daemon's.
+- **The live view on a row** (2026-12-16, docs/session-view.md V2b; Daemon, "Session events", "The live view"). A
+  Work row whose session a connected machine advertising `CAPABILITIES.sessionView` lists, with the relay open,
+  carries a **Live view…** item in its ⋯ menu (`liveView` in `work-view.ts`; an Older card never) that opens a panel
+  (`SessionViewSheet`, `pwa/src/components/session-view.tsx`) headed with the card's own words. The panel mints a
+  random lease (`crypto.randomUUID()` without its dashes, inside `LEASE_ID`) and `ViewLease`
+  (`pwa/src/session-view-lease.ts`) opens it while the panel shows and the page is visible, renews it every
+  `SESSION_VIEW_RENEW_MS`, closes it on hide or close, and opens it again on `expired` (a daemon restart, a lapse);
+  a renew nobody answered is tried at the next tick, an answer to an older opening is dropped, and a refusal is a
+  fixed sentence (`leaseFailure`), never the daemon's text. `sessionView` in the store sends the sealed op only to a
+  connected machine advertising the flag, checked again at send, and parses the answer (`parseSessionViewResponse`).
+  The batches come through `RelayClient.onSessionViewEvent`, which hears only a `session-view-event` sealed `to:
+  APP_ID` from a machine (never `from` the app address or the scheduler's, never on a leader's leg) that
+  `parseSessionViewEvent` takes; `onSessionView` keeps only the panel's own: sealed by its machine, for its lease and
+  its pane. Batches before the opening's answer are held until its `seq` and applied after; the timeline
+  (`applyEvents`, `pwa/src/session-view-timeline.ts`, a pure reducer) skips a `seq` it has seen, shows one "Events
+  skipped" for a jump and carries on, groups tools, plan changes and needs-input markers under the running turn, and
+  keeps the newest 100 turns and 200 tools a turn. Text renders as text (Preact escapes it, line breaks kept, over
+  600 characters folded); a tool row shows its class's glyph, summary (else name), status and a duration only past
+  a second (the daemon stamps a batch as it takes it); a running turn without its answer says "Answer at turn end".
+  The digest the opening answered gives the side facts (`liveSideFacts`), its plan replaced by the stream's newest.
+  The timeline and digest live in the panel's component state alone, never `AppState`, `localStorage` or
+  IndexedDB, and go when it closes. Where the row has a Reply target the composer is the panel's footer
+  (`ReplyComposer`, the Reply sheet's own form, so draft, send and outcomes are shared; session-view D7). The PWA
+  adds no act: `session-view` and its lease are the Threat model's "The live view is display for the owner's open
+  panel only".
 - **The Work screen is `work` in code too** (2026-12-02, TAXONOMY.md). "Queue" means the leader's list of tasks, so a
   screen that also lists sessions under that name read as two things. `Screen` key and `AppState.work`, `WorkScreen`,
   `work.tsx`, `work-view.ts`, `deriveWork`, `openWork`, `WorkRow`, `WorkCard` and the `work-*` classes follow the
