@@ -3888,7 +3888,8 @@ it through the store: an app's `store-put` create, read by the leader on `store-
   stays in the record as one exclave-less candidate), `draining` (a fresh status carrying `drn`: the
   daemon is restarting; every routing path, `run-now` and pinned tasks included, since it is a machine
   filter), `closed` (a status carrying `cl`: the owner closed the machine; the same filter, so a pinned
-  task waits, worded "closed to new work"), `disk_low`, `pressure_unknown`, `pin_mismatch` (`field`: `deviceId` or `account`), `avoided` (the
+  task waits, worded "closed to new work"), `disk_low`, `pressure_unknown`, `mem_high` (memory at or over `MEM_HIGH_PCT`, 92%, carrying the reading: 2026-12-16;
+  an older app drops the reason and still reads the candidate rejected), `pin_mismatch` (`field`: `deviceId` or `account`), `avoided` (the
   task's `avoid` names the machine), `repo_absent` (matched on
   `RepoEntry.origin`, never the machine-local name), `auth_missing`, `quota_unknown`,
   `quota_over_line`, `model_not_included` (the task's model is a gated one its tier bills
@@ -3914,8 +3915,14 @@ it through the store: an app's `store-put` create, read by the leader on `store-
   computed at zero — the case where 0% would have won is in the suite.
 - **Score** (lower wins, weights in `SchedulerConfig`): `accountPressure` is
   `(u/(1-u))²` at projected usage, worst window (5h, 7d, and the per-model weekly of the
-  task's own model — "Tiers" below), multiplied by the share of the window still to run; `machinePressure` is
-  `max(cpu, mem)` as a fraction (disk never scores); `dependencyDistance` 0 / 0.25 /
+  task's own model — "Tiers" below), multiplied by the share of the window still to run; machine load scores CPU and memory apart (owner,
+  2026-12-16): CPU linear as a fraction, weight 2, and memory on the same convex `(m/(1-m))²` curve as
+  an account, weight 1 (1 at 50%, 5.4 at 70%, 16 at 80%, 81 at 90%), since memory, not CPU, is what has
+  killed sessions and machines and a session's memory stays where a CPU spike passes. Until then it was
+  `4 · max(cpu, mem)`, which tops out at 4 and made 90% memory cost 0.4 more than 80%. The record keeps
+  `machinePressure`, `max(cpu, mem)` as a fraction, for display: an older reader requires it, and a
+  record has ~216 bytes spare beside eight candidates, too few for the two costs per candidate, so the
+  split shows only in `total`. Disk never scores; `dependencyDistance` 0 / 0.25 /
   0.5 from `TaskSpec.base` (absent until M4's stacking fills it); `queuePressure` the
   in-flight scheduler tasks on the machine; `keepFree` (2026-11-12) is 1 when the exclave carries a
   keepFree trait the task does not `require`, else 0 and omitted from the record, weighted 8 and
@@ -4068,7 +4075,7 @@ it through the store: an app's `store-put` create, read by the leader on `store-
     leave a leader of this build holding its records unreadable. Weight 8 is what the global cap was
     (`globalMax`, a constant until 2026-11-17; the weight did not move with the limit): a kept-free idle machine loses to one carrying up to 7 in-flight scheduler tasks
     (`queuePressure` is 1 each), and at 8 that cap refused every candidate anyway; other load on the
-    competitor shifts that, and an exact tie goes to the lower deviceId. It is also two fully loaded machines' (`machinePressure` weighs 4),
+    competitor shifts that, and an exact tie goes to the lower deviceId. It is also a competitor near 74% memory (that cost is 8 there; until 2026-12-16 it read "two fully loaded machines'", when `machinePressure` weighed 4),
     and it beats a competitor's account pressure up to about 74% projected at the start of a window
     (`(u/(1-u))²` is 8 at 0.74), a little more later in it, since that cost is scaled by the share of
     the window still to run (80% at the halfway point). Weight 4 was considered and

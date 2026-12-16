@@ -1429,6 +1429,14 @@ describe("tasks and their records", () => {
     expect(parseDecision(decision({ ...kept, components: { ...components, queuePressure: "1" } }))).toBeNull();
   });
 
+  test("mem_high carries the memory reading, and one without it is dropped, not the candidate", () => {
+    const candidate = { deviceId: "d", machine: "mac", exclave: "default" };
+    const read = (rejected: unknown[]) =>
+      parseDecision({ at: 1, chosen: null, candidates: [{ ...candidate, rejected }] })?.candidates[0]?.rejected;
+    expect(read([{ code: "mem_high", memPct: 94 }])).toEqual([{ code: "mem_high", memPct: 94 }]);
+    expect(read([{ code: "mem_high" }, { code: "offline" }])).toEqual([{ code: "offline" }]);
+  });
+
   test("an over-the-line reason may say its credits are spent; any other value drops the reason", () => {
     const candidate = { deviceId: "d", machine: "mac", exclave: "default", rejected: [] };
     const decision = (r: unknown) => ({ at: 1, chosen: null, candidates: [{ ...candidate, rejected: [r] }] });

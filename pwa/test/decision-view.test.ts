@@ -319,6 +319,7 @@ test("every reason has its own words", () => {
     { code: "exclaves_unknown" },
     { code: "disk_low", freeMib: 512 },
     { code: "pressure_unknown" },
+    { code: "mem_high", memPct: 94 },
     { code: "pin_mismatch", field: "account" },
     { code: "avoided" },
     { code: "trait_absent", trait: "atlas" },

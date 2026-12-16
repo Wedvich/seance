@@ -2122,6 +2122,14 @@ export type ArchiveTasksReply = ArchiveTasksResponse | ArchiveTasksError;
  */
 export const MIN_FREE_MIB = 1024;
 
+/**
+ * Memory ceiling, whole percent used (`MachineStatus.mem`): at or over it the
+ * scheduler filters a machine out `mem_high`. Memory, not CPU, is what has
+ * killed sessions and machines, and a session's memory stays for its life
+ * where a CPU spike passes; below it the score's convex memory cost steers.
+ */
+export const MEM_HIGH_PCT = 92;
+
 export const METRIC_NAMES = {
   cpu: "cpu_pct",
   mem: "mem_pct",
@@ -3874,6 +3882,8 @@ export type Reason =
   | { readonly code: "exclaves_unknown" }
   | { readonly code: "disk_low"; readonly freeMib: number }
   | { readonly code: "pressure_unknown" }
+  /** Memory at or over `MEM_HIGH_PCT` (2026-12-16); an older reader drops the reason, never the candidate. */
+  | { readonly code: "mem_high"; readonly memPct: number }
   | { readonly code: "pin_mismatch"; readonly field: "deviceId" | "account" }
   /** The machine is in the task's `avoid` list. */
   | { readonly code: "avoided" }
@@ -3972,6 +3982,11 @@ export type ReasonCode = Reason["code"];
 
 export interface ScoreComponents {
   readonly accountPressure: number;
+  /**
+   * `max(cpu, mem)` as a fraction: what the record shows of machine load. Since 2026-12-16 the total
+   * weighs cpu and mem apart (`SchedulerConfig.weights`), but a record has ~216 bytes spare beside
+   * eight candidates, too few for two more numbers per candidate (DESIGN.md, "Score").
+   */
   readonly machinePressure: number;
   readonly dependencyDistance: number;
   readonly queuePressure: number;
