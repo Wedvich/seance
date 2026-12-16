@@ -1691,7 +1691,8 @@ name: the **M2 review** (findings labelled Q, S, P and M) and the **M3 review** 
   covers the list as sent and a role minted later must still verify; the hub keeps only the roles it knows
   (`knownRoles`). Every daemon advertises `scheduler`; a closed one that emptied adds `fallback` (nomination, below;
   "Closing a machine"). A daemon whose v2 register is refused falls back to v1 (`#signV1`), so one that self-updated
-  ahead of its relay gets in roleless rather than locked out.
+  ahead of its relay gets in roleless rather than locked out; any drop that was not a refusal resets it to v2, so the
+  role comes back once the relay catches up.
 - **Nomination is a pure function**, `nominate(candidates, current, leaders)`: the connected, registered daemons'
   `{ deviceId, roles, connectedAt }` (one per id, its newest socket's), the current leader and the allowlist in, the
   next leader (or null) out. Eligible is capable _and_ listed. Eligible daemons that also signed `fallback` count only
@@ -1734,7 +1735,8 @@ name: the **M2 review** (findings labelled Q, S, P and M) and the **M3 review** 
   without one. The app opens it at rest (`openAtRest`, op `lead-proof`) and reads the nominee as `ready` only when its
   entry opened _and_ the proof was sealed `from` the nominee for exactly the pushed term. Taking a socket mints a term
   the machine was never told, and a replayed older proof names the wrong term. Between a `lead` and its proof an app
-  reads the leader as `unverified` for one round trip; the Queue screen holds its catch-up read until the proof lands.
+  reads the leader as `unverified` for one round trip; the Queue screen holds its catch-up read until the proof lands,
+  since asking into that gap stranded a refusal notice on every takeover.
   Accepted: a daemon or relay that predates the proof leaves every nominee `unverified` (fail closed). Rejected: a
   challenge the app sends the nominee (a round trip per app per term, and a timeout where the proof is a push);
   carrying the term in the `status` beat (floored per socket, so the proof would lag a `lead` by up to 30s, and a thief
@@ -1746,7 +1748,8 @@ name: the **M2 review** (findings labelled Q, S, P and M) and the **M3 review** 
   entry is logged and ignored, never fatal) and hands the set to `nominate` as a required input, so no caller can
   nominate without stating it and the pure suite covers the gate with stickiness. Register verification makes it
   sound: a socket registered under a listed id proved it holds that id's key. A leader taken off the list loses the
-  role at the next re-nomination. A capable but unlisted register logs as such, the operator's one hint for "auto
+  role at the next re-nomination, which comes at once: putting the secret rolls the relay and every socket
+  reconnects. A capable but unlisted register logs as such, the operator's one hint for "auto
   queues but nothing runs the queue" (an enqueue needs no leader, so `auto` never reads unavailable). The lead proof
   is the tripwire for a listed seed stolen without the PSK (Threat model, item 3). Accepted: a new leader-capable
   machine is a `wrangler secret put`, which rolls the relay and drops every socket once. No relay op exposes the list.
@@ -1769,7 +1772,8 @@ name: the **M2 review** (findings labelled Q, S, P and M) and the **M3 review** 
 - **Scheduler replies log no line, paired by credit** (M2 review; the rule is Threat model, item 3). The leader's reply
   to an app is sealed `to: "app"` on its daemon socket, wire-identical to that machine's own replies, and a blind relay
   cannot read `re`. So the relay credits a daemon socket for each app request it delivers to a socket of the leader's
-  device, and that socket's next routed `to: "app"` `msg` spends one credit and logs no `wire fanout` line. A bank lasts
+  device, and that socket's next routed `to: "app"` `msg` spends one credit and logs no `wire fanout` line (a failed
+  send, or a reply that reaches no app, still logs; `status` and `lead-proof` frames spend nothing). A bank lasts
   `OP_TIMEOUT_MS` from its first credit, holds at most 16, and drops on re-register; an expired, missing or capped
   credit logs: every miss fails toward a line. Accepted: it pairs by count, not identity, so a reply to the leader
   machine's own ops can take the quiet slot, and an unanswered request leaves a credit that can quiet one later
@@ -1912,10 +1916,11 @@ the key, a version and a size. Digest of the rules: `.claude/rules/relay-store.m
   hear it; the gate does not hide write timing from daemons). After a write under an `appWrite` prefix (`account:`,
   `stars:`), on either leg, it also goes to every app socket but the writer (`#nudgeApps`), so an alias or a star set
   in one client shows in another; `task:` changes reach apps as the leader's `queue-changed`. Only send failures are
-  logged: a line per fan-out would be a timeline of edits. The app-client hands `key, version` to `onStoreChanged`
-  listeners; the PWA's `AccountStore` re-reads the `account:` key it names once its version is newer than the one held
-  (_Scheduler_, "Account records"), and `StarredReposStore` does the same for `stars:repos` (_Scheduler_, "Starred
-  repos").
+  logged: a line per fan-out would be a timeline of edits. The app-client parses it with `parseStoreChanged` (no `re`,
+  so no reply; a malformed one is dropped) and hands `key, version` to `onStoreChanged` listeners only once the key
+  passes `isStoreKey`, since the relay supplied it; the PWA's `AccountStore` re-reads the `account:` key it names once
+  its version is newer than the one held (_Scheduler_, "Account records"), and `StarredReposStore` does the same for
+  `stars:repos` (_Scheduler_, "Starred repos").
 - **Logging.** One line per refusal, `store refused t=… key=… leg=… code=…`, with no `key=` on `version_conflict` (the
   normal answer to an enqueue retry and to leader races, so a key with a time would link task ids to retries), and none
   for an accepted read or write: per-write lines would be the queue's activity timeline (Threat model, item 3). Never
@@ -1931,11 +1936,11 @@ the key, a version and a size. Digest of the rules: `.claude/rules/relay-store.m
   is expected to reset the object and close the socket instead; unverified.
 - **Send size.** No limit on a message a DO _sends_ is documented (the 32 MiB limit is for received messages), so a
   full `store-listed` (`MAX_TASKS` 128 × `STORE_MAX_CT_LENGTH` 40 KiB, about 5 MiB: the one place the arithmetic
-  lives) was sent by a deployed relay: a 5.26 MB frame arrived intact on the daemon leg, the app leg from Bun, and the
-  PWA's client in Chromium and Firefox, with no close and no `store reply not sent`. The iOS WKWebView app leg stays
-  open. If an app leg refuses it, the fix is the reserved `after`/`next` paging; a listing the adapter cannot read is
-  a failed, retried takeover, never a short queue. A refused send looks like a client timeout plus a
-  `store reply not sent` line on the relay, or a closed socket.
+  lives) was sent by a deployed relay: a 5,262,028-byte frame arrived intact on the daemon leg and the app leg from
+  Bun, and a 5,134,668-byte one (~2.5% under the full cap) in the PWA's client in Chromium and Firefox, with no close
+  and no `store reply not sent`. The iOS WKWebView app leg stays open. If an app leg refuses it, the fix is the reserved
+  `after`/`next` paging; a listing the adapter cannot read is a failed, retried takeover, never a short queue. A refused
+  send looks like a client timeout plus a `store reply not sent` line on the relay, or a closed socket.
 - **Older and newer clients.** Unknown fields are ignored (`after` on a list); an unknown `t` parses to null and is
   dropped; a store frame with no usable `id` is dropped and logged, the socket stays usable (the relay cannot answer
   what it cannot correlate); one with an `id` and a bad field, or an unknown prefix, is answered `invalid_request`. An
@@ -2071,8 +2076,8 @@ and the term's `Fleet`, and `leader-requests.ts` answers apps' requests (`reques
     grows with the fleet (about 5 KB at 3 machines × 3 exclaves, 20 KB at 10 × 5) and the reply must fit one envelope,
     so whole decisions are filled against a plaintext budget (`REPLY_JSON_BUDGET`, 44 000 bytes, about 59 000 sealed
     against 65 536): `ready` and `reserved` tasks first, then the rest newest first. A decision past the budget goes out
-    as `chosen` plus the winner's candidate alone, its cut added to `Decision.trimmed` (still "placed on X, and why"; the
-    readers say how many candidates were left out, and a record cut to no candidates never reads as an empty fleet).
+    as `chosen` plus the winner's candidate alone, its cut added to `Decision.trimmed` (still "placed on X, and why";
+    the readers say how many candidates were left out, and a record cut to no candidates never reads as an empty fleet).
     Where even winner-only records overrun it, the oldest tasks are left out, finished before live, so the reply holds
     fewer tasks rather than none. Without the budget twenty finished tasks on a 3 × 2 fleet sealed past the bound, and
     `queue` answered `too_large` for good. The holds in force (`QueueResponse.holds`) and the idle releases
@@ -2081,7 +2086,8 @@ and the term's `Fleet`, and `leader-requests.ts` answers apps' requests (`reques
     parse, and drops a bad idle entry alone.
   - `route-preview` is `Scheduler.preview`: the same `route` over the same snapshot, reserving and writing nothing.
     `cancel` and `mark-done` are `Scheduler.cancel` and `markDone`, answered with the task as it now stands, and tick
-    (a cancelled task frees its slot; what waited on a merged dependency is released). `run-now` is `Scheduler.runNow`,
+    (a cancelled task frees its slot; what waited on a merged dependency is released); `mark-done` shares `cancel`'s
+    case of a write revoked after its despawn (`internal_error`). `run-now` is `Scheduler.runNow`,
     answered with the task as reserved; it does not tick, since its own dispatch is the work. `pause` and `resume` are
     `Scheduler.pause` and `resume` (_The library_, "Pause"), answered with every hold in force after the change;
     `resume` ticks.
@@ -2092,7 +2098,9 @@ and the term's `Fleet`, and `leader-requests.ts` answers apps' requests (`reques
     its admission, the first write after the version-1 create, audited under `origin=leader` with counts and flags only
     (M3 review S5).
 - **`queue-changed` tells apps to re-read** (M3 item 6). Every write the term makes to a `task:` record, an app's
-  create it refreshes on `store-changed`, a pause or resume, and the end of takeover each note a change; one nudge goes
+  create it refreshes on `store-changed`, a pause or resume, an idle release beginning or ending (no write needed:
+  `SchedulerOptions.onIdleChange`, since the release is the leader's clock), and the end of takeover each note a
+  change; one nudge goes
   out per 500 ms (`NUDGE_COALESCE_MS`), naming the task ids that changed, or none when more than `QUEUE_MAX_TASKS` did
   or the holds did ("re-fetch the whole queue"). It is sealed `from: "scheduler"`, `to: "app"` on the term's leg, so a
   demoted leader's is fenced like any of its writes, and an app believes it only `from: "scheduler"`. It carries no
@@ -2129,8 +2137,8 @@ and the term's `Fleet`, and `leader-requests.ts` answers apps' requests (`reques
   another daemon: the role address is the one envelope with more than one possible recipient (Security model, "Routing
   fields bound as AAD"), and the residual cross-daemon duplicate is recorded there.
 - **Alerts are a log line plus a push.** The term's `Scheduler` takes `onAlert`, which `startTerm` logs as
-  `warn scheduler: <message>` and hands to the push sender (_Web Push_, below): a dispatch that may spill into credits or
-  already spends them, a wait for input (past 2 minutes, and again past 30), an `awaiting-merge` task's stuck PR ("PR
+  `warn scheduler: <message>` and hands to the push sender (_Web Push_, below): a dispatch that may spill into credits
+  or already spends them, a wait for input (past 2 minutes, and again past 30), an `awaiting-merge` task's stuck PR ("PR
   blocked"), a running task whose account ran out of usage (`quota-exhausted`, _Successor_, "The automatic trigger"), a
   session's own pass the leader refused (`pass-refused`) and, from the leader's own watch, a nearly full disk, an
   exclave whose login lapsed or is about to, a GitHub budget nearly spent, or an archivist absent 24 h (_The library_,
@@ -2163,10 +2171,13 @@ and the term's `Fleet`, and `leader-requests.ts` answers apps' requests (`reques
   - **Residual, with no repair path yet:** rotating the PSK leaves `settings:main` unopenable, and so does a junk
     record a leader-capture thief wrote (Threat model, item 3), which no leader ever replaces: push stays off until an
     operator path exists (settings deletes are `never` and the leader never overwrites a record it cannot read). A
-    relay that lost its storage leaves the record below the floor of every leader that saw it, the same way.
+    relay that lost its storage leaves the record below the floor of every leader that saw it, the same way. A leader
+    that never saw a settings record recreates it with a new VAPID pair, leaders whose floor is 1 accept that silently,
+    and every PWA subscribes again.
   - **Residual, a write carries only what this build knows.** The holder rewrites the record from its parsed form, so
     an older leader's write drops a newer field: a list of held alerts (`diskAlerts`, `authAlerts`,
-    `archivistSilence`) dropped that way costs one repeated push per still-held alert. Accepted.
+    `archivistSilence`) dropped that way makes a later leader push each still-held alert once more, once per term
+    alternation (31 terms in 6 hours is the measured worst case). Accepted.
 - **Web Push** (`daemon/src/web-push.ts`, `push-sender.ts`; requirements: `.claude/rules/push.md`). The leader pushes
   each alert to every subscription in the settings record, beside its log line.
   - **Subscribing.** The PWA subscribes the browser under the VAPID public key, checking the endpoint with
@@ -2187,8 +2198,11 @@ and the term's `Fleet`, and `leader-requests.ts` answers apps' requests (`reques
     unsubscribe worked. Only `not_ready` and `conflict` are retried, briefly, so the slot frees now rather than at the
     next 404/410. A failed op, or a leader that predates it, leaves the endpoint in the record until the push service
     answers 404/410 and the sender prunes it. The page marks the browser off (`seance:push-off`) before anything can
-    fail, so a re-sync in flight cannot undo the turn-off. Rejected: the op first and the local unsubscribe only on
-    success, which would leave a person who asked for silence still pushed whenever the leader is down or old.
+    fail, so a re-sync in flight cannot undo the turn-off. Leaving Settings does not abort the retries (freeing the
+    slot is still wanted). Accepted: an op already in flight when Enable runs can drop the new subscription if the push
+    service reissued the same endpoint; the next load's re-sync repairs it. Rejected: the op first and the local
+    unsubscribe only on success, which would leave a person who asked for silence still pushed whenever the leader is
+    down or old.
   - **Sending** (`createPushSender`). One send per subscription per alert, never awaited by the scheduler pass: push
     services can take seconds, and a hung one must not hold the queue. The endpoint is checked again at send time;
     `parseSettingsRecord` reads subscriptions leniently, skipping an entry a later build no longer allows, so the VAPID
@@ -2243,7 +2257,9 @@ and the term's `Fleet`, and `leader-requests.ts` answers apps' requests (`reques
     archivist connected again by then. The step waits for a first registry push. It does not run the scheduler pass:
     nothing in routing reads the archivist (A4). No "restored" push. Accepted: retiring the archivist on purpose reads
     as an absence, one push 24 h later and the field then stuck `alerted` (the relay's push does not say whether a seat
-    is configured, and a wire change for a once-per-retirement push is not worth it).
+    is configured, and a wire change for a once-per-retirement push is not worth it). Accepted too: after an older
+    leader's write drops `archivistSilence`, an archivist whose entry has left the registry reads as never held and is
+    not alerted for that absence.
   - **GitHub budget alerts** (`daemon/src/github-alerts.ts`). Over each fresh, connected status's `gh` (Daemon, "GitHub
     rate limits"). A budget is a GitHub user's REST (`core`) or GraphQL allowance, keyed by the status's `u`, so
     readings are grouped by user and a budget alerts once, not once per machine. Per user and budget the step takes the
@@ -2393,7 +2409,9 @@ record's shape and sealing: `.claude/rules/task-records.md`.
     checked when sent. A new `seanced` over an old broker checks its own daemon's `CAPABILITIES.traits` first, so the
     answer is not "no machine declares" for a fleet the old broker never saw.
   - **Rollout, a sentinel.** `REQUIRES_DEP_SENTINEL` (`.claude/rules/task-records.md`, "The one task sealer"): an
-    older leader holds the record unreadable, so the task is never placed on a machine without the trait. Rejected: a
+    older leader holds the record unreadable, so the task is never placed on a machine without the trait. `requires`
+    without the sentinel still parses, since `parseTaskSpec` also reads specs that never pass the sealer (a brokered
+    enqueue, the CLI's check, `queue` and `cancel` replies, the PWA's cache): the attachments rule. Rejected: a
     new record version (every reader would need a migration), and a `pin`-style field (nothing an older leader
     refuses).
   - **Record size.** `requires` at its bound moved the candidate bound from nine to eight: records sit near
@@ -2520,8 +2538,9 @@ record's shape and sealing: `.claude/rules/task-records.md`.
     predecessor's record holds it, and a copy would outlive the archivist's strip of `branch`. Display-only, so no dep
     sentinel: a malformed one is dropped, and an older leader's rewrite costs the line, never the task. Shown on the
     Queue card and MCP `get_queue`'s `stackedOn`.
-  - Ahead: a restack when the predecessor's branch moves in review (docs/scheduler.md, "Stacked rebases"). The PR is
-    the handoff (#5), so the leader adds no richer preamble.
+  - Not built: a restack when the predecessor's branch moves in review (docs/scheduler.md, "Stacked rebases"), and
+    lineage or a richer handoff preamble (predecessor title, PR URL) from the leader; today the daemon's preamble names
+    the base branch, and the PR is the handoff (#5).
 - **Session limit** (one for the fleet, none by default; TAXONOMY.md; the stored `limits.fleet` kept its name).
   `limits.fleet` is how many tasks may be in flight across the whole fleet. It counts `IN_FLIGHT` (reserved, running
   and `needs-input`, which keeps its slot), never `lost` nor a released task (asleep or idle, below). At the limit,
@@ -2565,15 +2584,17 @@ record's shape and sealing: `.claude/rules/task-records.md`.
   connected", not "asleep": a crashed daemon (`KillMode=process`, so its tmux sessions outlive it) or a machine that
   lost the relay but not Anthropic keeps running and billing while its slots are free, taken because idle machines
   being used outweighs that rarer case; (b) over-limit stacks across sleeps (three machines each given four, then
-  waking together); nothing bounds it beyond the drain. A reservation on a machine with no assigned task keeps its slot
-  until its TTL settles it. Rejected: shortening `lostAfterMs` to the same end — `lost` is a state change with other
-  consequences (a reservation settles through it, the PWA shows it, expiry ages from it) and a store write per flip,
-  so every dark wake would cost writes and a misleading label. The decision's `cap_reached` does not say how many were
-  left out: that would take a wire field on `Reason`.
+  waking together), which projected usage and the spill guard never saw; nothing bounds it beyond the drain. A
+  reservation on a machine with no assigned task keeps its slot until its TTL settles it. Rejected: shortening
+  `lostAfterMs` to the same end — `lost` is a state change with other consequences (a reservation settles through it,
+  the PWA shows it, expiry ages from it) and a store write per flip, so every dark wake would cost writes and a
+  misleading label. The decision's `cap_reached` does not say how many were left out: that would take a wire field on
+  `Reason`.
   **Run now lifts the limit for one task.** The `run-now` op (`Scheduler.runNow`) routes a `ready` task with
   `RouteInput.runNow`, which leaves out `cap_reached`, the whole-queue `paused` and a not-before time, and nothing
   else: an account's pause, the quota line and spill, disk, pins, skills and every machine filter still hold it, and
-  then it is refused `unplaceable` with nothing written. The fail-closed stand-in for an unreadable `queue:pause`
+  then it is refused `unplaceable` with nothing written. The queue stays paused: the next pass places nothing else.
+  The fail-closed stand-in for an unreadable `queue:pause`
   (`RouteInput.pauseUnread`) is not lifted: no person's pause is there to override, and a regressed or junked record
   must hold the whole queue on every path. **It lifts the whole-queue pause too**: a queue pause stops the scheduler
   starting work on its own, and a person's tap on one task is the explicit start that pause waits for; greying it as
@@ -2628,7 +2649,8 @@ record's shape and sealing: `.claude/rules/task-records.md`.
   lost reply re-read and applied again. A whole-queue hold puts `paused { scope: "queue" }` on every candidate, an
   account hold `paused { scope: "account" }` on that account's, so the decision and `route-preview` say why; running
   sessions are never touched. `until: "reset"` needs an account and stores `resumeAt`, from the account's newest
-  reading: over the line in any all-models window, the latest reset among those (an earlier one would lift the hold
+  reading: over the line in any all-models window (a full per-model weekly holds only that model's tasks, through
+  routing, never the account), the latest reset among those (an earlier one would lift the hold
   into a window still full), else the earliest ahead; with none, `reset_unknown`. A reset hold past `resumeAt` lifts
   with no write. **An unreadable `queue:pause` fails closed**: it reads as one whole-queue `until: "resume"` hold,
   reported through `onError`, until the next pause or resume overwrites it (an account pause made meanwhile writes it
@@ -2676,7 +2698,10 @@ record's shape and sealing: `.claude/rules/task-records.md`.
   discard a combined mutator), and a takeover seeds it from every held task's stamp. A stamp that cannot describe a
   window running now (reset passed, or no reset and older than the window is long) is dropped at the seed, or a stamp
   from days back would take today's window for the one already told of. Written only if the reader's own parser
-  accepts it, so a bad stamp never voids the record; a refused stamp costs one repeated alert, never a missed one.
+  accepts it, so a bad stamp never voids the record; a refused stamp costs one repeated alert, never a missed one. A
+  stamp without `spending`, an older leader's included, seeds the forecast level, so that window may alert spending
+  once more. An `onAlert` that throws goes to `onError`, never into the pass. Not built: a leader watch pushing whenever
+  an extra-usage account reads full, whatever spent it (manual sessions too); it would need its own kind and de-dupe.
   **Residual:** pruning the stamped task loses the stamp; the next leader may alert that window once more.
 - **Not before** (docs/scheduler.md, M4). `TaskSpec.notBefore` is an epoch-ms instant before which the scheduler does
   not place a task. The client resolves what was typed in its own zone with the shared resolver
@@ -2697,7 +2722,8 @@ record's shape and sealing: `.claude/rules/task-records.md`.
   task's decision stays in memory (`lastDecision`), so the store sees one write per transition and none per tick. **The
   pass never awaits a spawn** (M2 review): each is launched and tracked, so one machine slow to answer (a spawn's 210s
   timeout) holds no other placement, and one that throws cuts no pass short. A verdict applies only to the reservation
-  it answers. A spawn resolves its reservation once, never with a second spawn: started or `task_running` → `running`;
+  it answers, and a reservation whose spawn is still out skips the TTL check below, its verdict being the better
+  answer. A spawn resolves its reservation once, never with a second spawn: started or `task_running` → `running`;
   `undelivered` → `ready` at once, since nothing can have run; a daemon refusal → `failed`; `unreachable` or a
   transport error (which may come after the spawn ran) → stays reserved. Past the 120s TTL the machine's `sessions`
   decide: a session carrying the task id is the spawn that landed; an id in `ended` landed and finished, settled by its
@@ -2711,10 +2737,10 @@ record's shape and sealing: `.claude/rules/task-records.md`.
   one answering only errors held the slot for good. **Why the TTL check cannot race a late spawn:** a daemon drops a
   request envelope stamped more than 60s before its own clock (`ReplayGuard`), and the dispatch is sealed just after
   the reservation is written, so a spawn that ever runs has begun, and been recorded write-ahead, by about the 60s
-  mark, half the TTL. A session event resolves a reservation before any of that and is proof the spawn landed even
-  when the reply never came, honoured only from the machine the task was placed on; without both, a spawn whose reply
-  was lost and whose session ended inside the TTL would be routed twice. The spawn audits as `client=scheduler`. Ticks
-  coalesce.
+  mark, half the TTL, and a `sessions` reply then waits out any launch still in flight. A session event resolves a
+  reservation before any of that and is proof the spawn landed even when the reply never came, honoured only from the
+  machine the task was placed on; without both, a spawn whose reply was lost and whose session ended inside the TTL
+  would be routed twice. The spawn audits as `client=scheduler`. Ticks coalesce.
 - **One write at a time per task** (M2 review). Every change goes through one path, serialized per task id and
   computed from the copy held when its turn comes, so two writers never race one version: an `ended` landing while the
   verdict's write is out applies after it. A version conflict is then a write this process did not make (apps cannot
@@ -2774,13 +2800,13 @@ record's shape and sealing: `.claude/rules/task-records.md`.
   "reported"` task keeps while open); `after: "done"` (#21) only at `done`. A `failed` or `cancelled` predecessor fails
   its dependents, checked before the release. A dependent already released is not judged again, so an outcome can
   depend on pass timing; accepted. A `lost` predecessor is waited on until it expires. Three failure codes:
-  `dependency_failed` (computed to a fixpoint, so a chain fails in one pass); `dependency_missing`, an id the store does not hold once
-  `DEP_MISSING_GRACE_MS` has passed since the dependent's `createdAt` (a client puts a batch one record at a time; an
-  unreadable record waits, being in the store); `dependency_cycle`, every `queued` or `blocked` member of a strongly
-  connected component over every held task, a self-edge included, leaving out a finished task's edges. A `queued` task
-  older than `ADMIT_MAX_AGE_MS` — `STORE_TOMBSTONE_MS` less a day (M3 review S6) — is never admitted: its tombstone may
-  be gone, so it may be a pruned task's authentic version-1 blob put back. The day covers a `createdAt` up to
-  `REPLAY_WINDOW_MS` ahead. An app clock 29 days behind fails a fresh task: accepted, skew of that size is out of
+  `dependency_failed` (computed to a fixpoint, so a chain fails in one pass); `dependency_missing`, an id the store does
+  not hold once `DEP_MISSING_GRACE_MS` has passed since the dependent's `createdAt` (a client puts a batch one record at
+  a time; an unreadable record waits, being in the store); `dependency_cycle`, every `queued` or `blocked` member of a
+  strongly connected component over every held task, a self-edge included, leaving out a finished task's edges. A
+  `queued` task older than `ADMIT_MAX_AGE_MS` — `STORE_TOMBSTONE_MS` less a day (M3 review S6) — is never admitted: its
+  tombstone may be gone, so it may be a pruned task's authentic version-1 blob put back. The day covers a `createdAt` up
+  to `REPLAY_WINDOW_MS` ahead. An app clock 29 days behind fails a fresh task: accepted, skew of that size is out of
   scope. It fails `queue_expired`, so its dependents fail with it and pruning can take it. A release lands at the next
   pass, at least every 30s.
 - **Admission of a successor, and dependents of a passed task**. A task carrying `spec.succeeds` is judged against its
@@ -2844,7 +2870,8 @@ record's shape and sealing: `.claude/rules/task-records.md`.
   as the newest; a task marked done by hand is read once a term; the forge's "open" does not release `after:
   "opened"`; and `absorb` keeps `prUrl` across a branch switch, so PR 1 merging before a new PR settles the task on PR
   1 with the new work unpushed. Accepted: a skill that ships PRs creates its branches by hand, so a recorded branch
-  cannot be required to match the PR's head.
+  cannot be required to match the PR's head. A live session's PR URL the task does not hold yet is recorded even when
+  its state stands, since `after: "opened"` reads it.
   **`branch-state`**, from the task's machine only, records `branch` and `pushed` (`pushed` never goes back within one
   branch, so the first pushed report with a PR releases `opened` for good), and under `until: "merged"` a merge makes
   the task `done` by `merged`. A report naming a different branch starts it unpushed. A `merged` verdict is believed
@@ -2916,16 +2943,17 @@ record's shape and sealing: `.claude/rules/task-records.md`.
     bound fails before dispatch.
 
   `#expire` runs after the `sessions` checks, so a machine back in time settles its task first, and before admission,
-  so dependents fail `dependency_failed` in the same pass. A `lost` task whose machine is connected is skipped, checked
-  again inside the write. The write goes through `#update`, so a racing `cancel` that lands second answers the task as
-  it stands. A machine back after expiry keeps its session running untracked; `cancel` answers `finished`, and it is
-  ended by hand. The continuation and pin messages name the target's rejection reasons from the last decision (a
-  decision cut to `DECISION_MAX_CANDIDATES` proves no absence); a pause does not stop either clock, and no alert or
-  audit line is written (the record is the trace). An unpinned `ready` task, `avoid` alone included, never expires: a
-  bound there would also fail tasks held only by quota or the limit. Rejected: the hand cancel alone (store room and the
-  stale launch remain); ranking long-waiting pins below finished tasks (frees reply places only, and hides a pin that
-  will still fire); a shorter bound for account pins; a leader-written `readyAt` (a new field an older leader strips,
-  for a clock `createdAt` only makes earlier).
+  so dependents fail `dependency_failed` in the same pass. It leaves a task alone while its machine's check is out. A
+  `lost` task whose machine is connected is skipped, checked again inside the write. The write goes through `#update`,
+  so a racing `cancel` that lands second answers the task as it stands. A machine back after expiry keeps its session
+  running untracked; `cancel` answers `finished`, and it is ended by hand. The continuation and pin messages name the
+  target's rejection reasons from the last decision (a decision cut to `DECISION_MAX_CANDIDATES` proves no absence); a
+  pause does not stop either clock, a client clock ahead lengthens it (only a PSK holder writes `createdAt`), and no
+  alert or audit line is written (the record is the trace). An unpinned `ready` task, `avoid` alone included, never
+  expires: a bound there would also fail tasks held only by quota or the limit. Rejected: the hand cancel alone (store
+  room and the stale launch remain); ranking long-waiting pins below finished tasks (frees reply places only, and hides
+  a pin that will still fire); a shorter bound for account pins; a leader-written `readyAt` (a new field an older leader
+  strips, for a clock `createdAt` only makes earlier).
 
 ### Task records and the app's store leg
 
@@ -3216,7 +3244,9 @@ the leader a `branch-state` when a branch's name, pushed state or merged state c
   pass costs three git runs per repo however many tasks it holds (40 pushed tasks: 3 runs and about 9 ms against 82 runs
   and 130 ms, measured on Linux).
   - **A shared path.** `freeWorktreeName` frees a slug only when the directory and the branch are both gone, so a reused
-    path is a reused branch name. The newest site (`siteAt`, not ledger order; a tie to the later in the ledger) owns
+    path is a reused branch name. The newest site (`siteAt`, not ledger order, since a refused re-dispatch of an old
+    id is re-recorded at the ledger's end and would take the path from the launch that holds it; a tie to the later in
+    the ledger) owns
     the live read, merged ones counted; a non-owner is judged by its recorded tip alone, the remote ref counting only if
     it holds or descends from that tip.
   - **The owner checks the local ref too.** With a tip recorded, the local ref is used only if it equals it, descends
@@ -3257,7 +3287,8 @@ the leader a `branch-state` when a branch's name, pushed state or merged state c
 - **The fetch.** `git fetch --prune origin` runs only for a repo holding a task branch with work seen pushed (or a PR
   URL) and not yet merged, and only when this emitter's own last successful fetch of that clone, kept in memory, is over
   `BRANCH_FETCH_STALE_MS` (5 minutes) old (not `FETCH_HEAD`'s mtime, which every worktree spawn refreshes without
-  pruning). It goes through reap's guarded git (Reap, **Network**), adding `GCM_INTERACTIVE=never` (Git Credential
+  pruning). It goes through reap's guarded git (Reap, **Network**), adding `GCM_INTERACTIVE=never` unless the
+  environment sets it (Git Credential
   Manager ignores `GIT_TERMINAL_PROMPT` and can raise a GUI on WSL or Windows) and ssh `BatchMode`. A failed fetch is
   quiet: the pass judges by the refs on disk, which only makes fewer things look merged; one warning names the repo and
   the exit code or "timed out", never git's stderr, which can carry a remote URL with credentials; the repo backs off
@@ -3406,7 +3437,9 @@ one that holds no merged reading and has not been read this term, that matches
   - A PR that is a task's and watched joins that task's chunk (`p<i>`) and, when open or draft, its blocked read
     (`b<i>`). Watch-only PRs are read in their own chunks after every task chunk and task blocked read. A failure there
     other than `limited` changes no poller class, owes nothing to a task and logs nothing: a broken watch must not back
-    off the tasks' reads. `limited` is the token's budget, so it ends the poll as anywhere.
+    off the tasks' reads. So does a failed blocked read of a task chunk that held no task needing it: the tasks'
+    "blocked reasons are unavailable" warning is for a run holding a PR a task reads wide. `limited` is the token's
+    budget, so it ends the poll as anywhere.
   - A watch never changes a task's `PrStatus` (.claude/rules/github.md): a task's write carries the blocked fields only
     when the task itself is read wide (`taskWide`). A non-wide task PR that is also watched waits for the blocked read
     before its unchanged base write (a merge never waits). A draft is read wide for a watch (CI runs on one) and never
@@ -3501,7 +3534,9 @@ one that holds no merged reading and has not been read this term, that matches
 - **A finished task is read once.** One marked done by hand never had its PR read, and its chip would show no reading
   for good. If it holds a `prUrl` and no merged `pr`, it is read once per leader term, and the reading is only recorded:
   a merge on it settles nothing and releases nothing. Once it holds a merged reading it is never polled again; any other
-  is read again by the next term. The once-a-term bound is the poller's own in-memory set, not a record field. Finishing
+  is read again by the next term. The once-a-term bound is the poller's own in-memory set, not a record field. A
+  repeated identical reading still writes, refreshing `at`: once a term is cheap, and the chip then says when it was
+  last checked. Finishing
   drops any reading the task held (`advance`) unless it is merged, which cannot go stale, so the finished task is read
   once more rather than keep an open or pending reading for good. A finished task's PR the forge does not answer for is
   skipped for the rest of the term. Rejected: polling finished tasks every minute until their PR is merged or closed,
@@ -3536,7 +3571,8 @@ one that holds no merged reading and has not been read this term, that matches
 - **A waiting successor is read, and the head is read** (Scheduler, "Passing to a successor"). Once the old task is
   `superseded` the successor holds the PR, but the poller skips waiting phases, so it also reads a `waiting` task
   carrying `spec.succeeds` and a `prUrl` (`readsPrWhileWaiting`, widening `wantsPrReading`; `prChange` lets it through,
-  and `targets()` does not count it as finished). A merge into the default branch (not `stacked`) settles it `done`
+  or a merge would be recorded and never settle, and `targets()` does not count it as finished, or it would be read
+  once per term). A merge into the default branch (not `stacked`) settles it `done`
   (`doneBy: "merged"`) without spawning and without `leftRunning`, so dependents release and no session starts to fetch
   a deleted branch; under `until: "reported"` it is only recorded. A closed, unmerged PR is recorded and moves nothing,
   so the successor still places and its preamble has it read the PR. `reserved` is not read as waiting. This and
