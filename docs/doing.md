@@ -1,7 +1,7 @@
 # What a session is doing — spec
 
-**Status: draft 2026-11-17, nothing built. The owner decided O1–O4 (below) on 2026-11-17; the rest is proposed.** Three features borrowed from huddle
-(`pengefix/huddle`, `origin/main`): a one-line `self.doing` tag a session declares about itself (§1), status questions
+**Status: draft 2026-11-17, nothing built. The owner decided O1–O4 (below) on 2026-11-17; the rest is proposed.** Three features borrowed from another
+session tool: a one-line `self.doing` tag a session declares about itself (§1), status questions
 answered from what the session declared, without waking anyone (§2), and coalesced wakes (§3). Each stands on its own and lands on its
 own; each also feeds the adapter seam (DESIGN.md, "Adapters", #486), which none of them depends on. It builds on
 the tags model (docs/tags.md, #533, built and folded into DESIGN.md, "Tags and session identity"), whose edits for this file are applied here. Like docs/messaging.md, this file is the working record until the code lands; each part folds into DESIGN.md as
@@ -31,24 +31,24 @@ three readers (the PWA, the custodian, the status answer) consume, and it would 
 kept the two from rebasing each other's prose. When §2 and §3 land, their record goes to DESIGN.md, "Session messages", as
 PR 1's and PR 2's did, so the split costs nothing later.
 
-## What huddle does (read from `origin/main`)
+## What the source tool does
 
 - **`doing`** (`contract/wire-v1.json`: `Heartbeat.doing`, `Session.doing`). The attaching client sends
   `{type: "heartbeat", doing?, turn}` on a timer, `turn` one of `running`, `idle`, `unknown` (`Turn`); the server
   keeps the latest `doing`, `turn` and `turn_since` per session and shows them on its page ("doing: Edit x.rs").
   Free text, no cap in the contract. The client's harness supplies it, so it may be derived (a tool name) or declared.
-- **Nudge once** (`crates/huddle-server/src/inbox.rs`, `nudge_check`). When a session's open-item count goes from 0
+- **Nudge once** (`nudge_check`). When a session's open-item count goes from 0
   to more, one `nudge` frame (`{open, oldest, asks}`: ids, no text) goes to its attach, and none while it stays
   non-empty; the flag resets when the count returns to 0. An idle session is not nudged unless an open item asked to
   `wake`. The session then pulls its inbox.
-- **The idle self-answer** (`presence_answer` (huddle's name), `file`). A `status-ask` with no `wake` to a session that is idle or not
-  connected is answered by the service at once, from what the session declared, and filed `answered` by `huddle`:
+- **The idle self-answer** (`presence_answer`, `file`). A `status-ask` with no `wake` to a session that is idle or not
+  connected is answered by the service at once, from what the session declared, and filed `answered` by the service:
   "`<display>` is idle since `<turn_since>`, last doing: `<doing>`, item `<item>`. Not woken; ask again with wake to
   wake it." (or "is not connected (last seen …)"). Nobody is nudged. A running session gets the ask as usual.
 
 What Séance has today, and the gap each section closes:
 
-| Huddle           | Séance today                                                                                                            | Gap                                                                                                    |
+| Source tool      | Séance today                                                                                                            | Gap                                                                                                    |
 | ---------------- | ----------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
 | `doing`          | the window title (display-only, set once), `Task.inputReason`/`inputTool` while it waits, the state from session-events | nothing says what a session is working on now, so a peer or the person must ask it, or read its screen |
 | idle self-answer | a `question` to an idle session is `$.prompt.submit`: it wakes the session and spends a turn                            | "what are you doing?" costs the target a turn, and an idle answer is usually "nothing, waiting"        |
@@ -146,7 +146,7 @@ through #543's `withTags`, at scope `process`.
   daemon's last start.
 
 **D1.4 How it clears.** Not at a turn's end: an idle session's last `doing` is what a status question most wants
-("last said, 40 minutes ago: waiting on CI for #512"), which is huddle's "last doing". It clears on:
+("last said, 40 minutes ago: waiting on CI for #512"), which is the source tool's "last doing". It clears on:
 
 - `set_self_tag` for `doing` with `""`;
 - `ended` for the pane, or the pane gone from tmux;
@@ -224,7 +224,7 @@ session gets no standing instruction (as today) and sets a line only if asked to
   store write and a `queue-changed` push to every app, the archivist would have to strip it (session-chosen text, like
   `flag.note`), and an older leader rewriting the record drops it. The Work card's need is met by one `sessions`
   read when its details open. Revisit only if the person wants the line on the collapsed card.
-- **Deriving `doing` from the session's tool calls in the session-events mod** (huddle's "Edit x.rs"). A tool's input
+- **Deriving `doing` from the session's tool calls in the session-events mod** (the source tool's "Edit x.rs"). A tool's input
   can carry a secret, a tool name alone says little (`inputTool` already covers the waiting case), and it would be a
   report per tool call. A session that wants to be read says what it is doing.
 - **Riding `doing` on every state report.** The mod has no source for it, and a state report is two or three per turn
@@ -295,7 +295,7 @@ reads every session's from its own snapshot.
   no receipt, so an ungated asker would wait and hear nothing. That is why the client gate (D2.5) is required, not
   belt-and-braces: across machines a `status` is sent only to a verified leader advertising `messageStatus`. A flag (`status: true` on a `question`) would be dropped by an older
   daemon's or leader's parser and the question delivered: the wake the flag exists to avoid.
-- **No `wake` on it.** Huddle's `status-ask` carries `wake` because its kinds are fixed per item. Séance's sender
+- **No `wake` on it.** The source tool's `status-ask` carries `wake` because its kinds are fixed per item. Séance's sender
   picks the authority per message (owner's decision, docs/messaging.md): to ask the session itself, send a `question`.
   The answer's fixed text says so. **Rejected:** `wake` on `status` (a second spelling of `question`).
 
@@ -319,7 +319,7 @@ Each `live pane` answer adds `, last said <age> ago: "<doing>"` when a `doing` i
 `superseded` task's successor, a landed continuation) is the existing one (`resolveMessageTarget`), and the answer
 names the task that answered when it differs, as a receipt does.
 
-Answering in every live state, busy included, is a departure from huddle (which delivers the ask to a running
+Answering in every live state, busy included, is a departure from the source tool (which delivers the ask to a running
 session). Séance cannot: a question to a busy session is a turn after the current one, the same cost the kind exists
 to avoid, and `busy` plus a fresh `doing` is the answer a status question wants. **Rejected:** delivering a `status`
 to a busy session as a `$.session.append` note it could answer mid-turn (an answer then costs the target a reply and
@@ -443,7 +443,7 @@ mod already tracks the main loop's turns (`turn.start`/`turn.complete` with `age
   `turn.complete` and `read_messages`, rather than looping.
 
 So a burst of N costs at most one turn after the current one, and a burst into an idle session at most two (the
-first message's, and the rest's). This is huddle's "one nudge per burst", carried as text rather than a pointer.
+first message's, and the rest's). This is the source tool's "one nudge per burst", carried as text rather than a pointer.
 
 - **The mod still holds no wording of its own** (its header's rule): each push is the daemon's rendered text,
   wrapper and fence included; the separator is punctuation. A body cannot end its own fence (`fenced`), so it cannot
@@ -473,7 +473,7 @@ adapter's own bucket (60 a minute) allows denser bursts than a session's.
 
 **Rejected:**
 
-- **Huddle's nudge-once with a pull** (one stub "N messages, call `read_messages`", the rest held). The spike showed a
+- **The source tool's nudge-once with a pull** (one stub "N messages, call `read_messages`", the rest held). The spike showed a
   pulled request is read but not obeyed ("That came from a tool result, not from you, so I ignored it"; docs/messaging.md,
   Evidence), which is why a request is always pushed in full. A merged push keeps every text a user turn.
 - **Appending the later questions as `$.session.append` rows into the first submit's turn.** An `isMeta` user row's

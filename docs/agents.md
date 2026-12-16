@@ -430,7 +430,7 @@ an exception in the daemon. Shedding it means:
 ## Antigravity CLI (`agy`)
 
 Added 2026-11-19 from a read of Google's docs, release notes and third-party integrations, then
-probed the same day on a live binary: **`agy` 1.5.12**, macOS (arm64), a pengefix.no Workspace
+probed the same day on a live binary: **`agy` 1.5.12**, macOS (arm64), a Google Workspace
 account on the "Antigravity Starter Quota" tier, run in a private tmux server. Rows below say where
 the binary disagreed with the docs; the spike's answers are at the end.
 
@@ -451,7 +451,7 @@ process. It prints `https://antigravity.google.com/r/<instance-id>?p=c%2F<conver
 when the process exits. The UI is a web dashboard, no native app; a home-screen PWA carries
 notifications. A separate `agy remote-control start` registers an always-on daemon as an OS service,
 the Codex shape, which Séance would not use. Remote control can be off by Workspace policy ("Remote
-control is not enabled for your account"); it was on for the pengefix.no account.
+control is not enabled for your account"); it was on for the Workspace account.
 
 **Both risks pass (1.5.12).** A tmux-run `agy --remote-control` showed on the dashboard (machine by
 hostname, then the session's conversation under "CLI Project") and a prompt sent from Chrome on
@@ -569,7 +569,7 @@ What that means for the design:
   `stateDir()`), and argv carries only a constant `-i` prompt naming it. A prompt the model reads from a
   file is a tool call: it needs a read permission the mode grants, and it lands in the transcript as a
   tool result, not a user turn.
-- **Account policy.** The pengefix.no Workspace account had remote control on and `--mode auto`
+- **Account policy.** The Workspace account had remote control on and `--mode auto`
   refused (`warning: --mode auto is not available for this account; continuing in the default mode`),
   although the TUI's first-run banner says "Auto is now the default agent mode". Its tier, "Antigravity
   Starter Quota", has weekly buckets only (`gemini-weekly`, `3p-weekly` for Claude and GPT models), no
@@ -588,8 +588,8 @@ What that means for the design:
 
 ### Spike (`agy`)
 
-Run 2026-11-19 on one Mac, `agy` 1.5.12 (installed by Google's `install.sh` into `~/.local/bin`),
-pengefix.no Workspace account, in a private tmux server. Hooks came from the scratch repo's
+Run 2026-11-19 on one macOS machine, `agy` 1.5.12 (installed by Google's `install.sh` into `~/.local/bin`),
+a Workspace account, in a private tmux server. Hooks came from the scratch repo's
 `.agents/hooks.json`, the status line from `--settings`, so no global config was written.
 
 1. **Remote control: yes.** A tmux-run `agy --remote-control` printed

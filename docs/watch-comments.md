@@ -172,7 +172,7 @@ fleet's own GitHub user that is newer than the watch.
 - **Putting the comment text in the note.** It saves the session one read, but it carries attacker-reachable text into
   a model's context with wake. The check-name sanitising (`watchNote`) shows how much care a few bounded names already
   need, and a comment is unbounded markdown.
-- **Comments on every PR watch by default.** /ship's watches wait for CI and merge. Comment reads would cost budget for
+- **Comments on every PR watch by default.** A PR-shipping skill's watches wait for CI and merge. Comment reads would cost budget for
   every one of them, and the wakes would interrupt sessions that do not act on review.
 - **Excluding the fleet's own comments by a signature in the body.** That means reading bodies and trusting text
   anyone can type.
@@ -200,7 +200,7 @@ index.
    - `watch_github`'s `comments`, gated on the leader's `CAPABILITIES.watchComments` and this daemon's.
    - Admit the new tests (`--rerun-each=20 --randomize`, under load). The mute's count is driven by placed notes, not by
      time, so it races no clock.
-4. **Outside this repo. Applied.** In the owner's dotfiles, /ship watches its own PRs with `comments: true` and its
+4. **Outside this repo. Applied.** In the owner's own setup, the PR-shipping skill watches its own PRs with `comments: true` and its
    deploy-run watch without `comments`. A team repo whose role sessions all post as one GitHub account stays without
    `comments`: the fleet's own user never counts (decision 2), so its reviewers' verdicts could never wake a worker.
 

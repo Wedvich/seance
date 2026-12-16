@@ -215,7 +215,7 @@ leader already reads every task's PR. The panel shows `Task.pr`.
 - **Account, untasked**: new `SessionEntry.accountId`, the account itself, not the exclave. The daemon resolves it:
   `exclaveOf(path)`, the rule spawns and the clone scan use (`daemon/src/exclaves.ts`), then that exclave's
   `ExclaveInfo.accountId`. The rule is by folder, so a hand-started `claude` that overrides `CLAUDE_CONFIG_DIR` would
-  be mislabelled. The card therefore says "by folder" for untasked Claude sessions ("Thad · seance · Claude One, by
+  be mislabelled. The card therefore says "by folder" for untasked Claude sessions ("laptop · seance · Work, by
   folder"). Accepted, since the daemon cannot read another process's environment on macOS. Only for a session whose
   `agent.kind` is known: a Codex pane of ours before its first event has none yet, and by folder would read as Claude.
   The PWA reads it only from a machine advertising `sessionAccount`, and only an id that machine's own sealed blob

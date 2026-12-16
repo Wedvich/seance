@@ -4,7 +4,7 @@
 fleet to watch a pull request or an Actions run and is woken by a fixed note in its inbox, instead of polling GitHub
 itself; the leader folds watched targets into its batched GraphQL PR poll. Drafted 2026-11-17; the owner decided G1 and
 the open questions on 2026-11-18. Every decision (W1–W11), its rejected alternatives and its threat model are recorded
-in DESIGN.md (index below). What is left here is the changes to /ship and the owner's instructions, which live outside
+in DESIGN.md (index below). What is left here is the changes to the owner's PR-shipping skill and instructions, which live outside
 this repo.
 
 **Where each part is recorded:**
@@ -31,9 +31,9 @@ this repo.
 
 ## What it replaces in practice
 
-Proposed to the owner, not applied: both live outside this repo (the /ship skill and `~/.claude/CLAUDE.md`).
+Proposed to the owner, not applied: both live outside this repo (the PR-shipping skill and `~/.claude/CLAUDE.md`).
 
-- **/ship step 8, "Watch".** The hand-off branch stays as it is (W11). The watch branch becomes: after the push,
+- **The skill's wait step, "Watch".** The hand-off branch stays as it is (W11). The watch branch becomes: after the push,
   `watch_github` on each PR with `head` set to the pushed commit, end the turn. A `checks fail` note carries the
   failing jobs' ids, which step 8's log step needs (it reads them from `gh pr checks --json link` today); a `conflict`
   note replaces the 20×30 s `mergeable` loop; `merged` ends it. A re-run or a fix push is a new `head`: call the tool

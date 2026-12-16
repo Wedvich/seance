@@ -53,7 +53,7 @@ TLS cert.
 
 **Relay host: Cloudflare Worker + Durable Object** (personal account, free
 tier, zero servers to patch; Pages hosts the PWA). Rejected: personal VPS
-(patching burden), pengefix-bots VPS (company infra for a personal tool, and
+(patching burden), a company-owned VPS (company infra for a personal tool, and
 its Tailscale lockdown defeats the relay's purpose).
 
 ## Security model
@@ -100,7 +100,7 @@ its Tailscale lockdown defeats the relay's purpose).
   insert). All devices are NTP-synced; 60s is generous. Rejected: ±30s
   (confusing false rejections after sleep/resume clock drift), ±300s
   (5-minute replayability for no benefit).
-- **PSK is generated offline by the human** (1Password) and pasted into each
+- **PSK is generated offline by the human** (a password manager) and pasted into each
   config. `seanced` never generates key material — `init` writes a skeleton
   with an empty `psk` field; `doctor` validates it decodes to 32 bytes.
 - **Post-quantum safe by construction**: symmetric crypto for everything
@@ -1650,7 +1650,7 @@ that is already compromised (it holds the PSK, so it _is_ the boundary);
 zero-downtime key rotation.
 
 **Key rotation runbook.** Rotation and revocation are one operation: generate
-32 bytes in 1Password, paste into all four configs and the PWA, `seance
+32 bytes in a password manager, paste into all four configs and the PWA, `seance
 restart` on each. Spawns fail closed in between. No `keyId` in the envelope —
 considered and rejected, because a rollover window buys nothing for four
 devices owned by one person and costs a wire-format change. `seance doctor`
@@ -1697,7 +1697,7 @@ The Durable Object persists a machine registry:
   reads "last seen 3d ago" until the sweep closes its slept socket and
   rewrites it. The kept `status.at` is the fresher stamp in that window, so every
   displayed "last seen" (PWA, Raycast, `seance mcp`) reads `lastHeardAt`, the later of the two.
-- **Silent daemon sockets are swept.** An abruptly-slept Mac sends no close
+- **Silent daemon sockets are swept.** An abruptly-slept laptop sends no close
   frame, so its socket would read `connected: true` until Cloudflare noticed
   the dead TCP peer — unbounded, hours in practice. A storage alarm runs
   every 60s while daemon sockets exist and closes any socket silent past 90s
@@ -1919,7 +1919,7 @@ The Durable Object persists a machine registry:
   fields (`state.getWebSockets()` + DO storage are truth), heartbeats via
   `setWebSocketAutoResponse()` so pings don't wake the DO. Wake is
   milliseconds — no cold-start hang.
-- Human names live in daemon config (`name: "MacBook Pro"`), never visible
+- Human names live in daemon config (`name: "laptop"`), never visible
   to Cloudflare.
 
 ## Wire protocol
@@ -2183,7 +2183,7 @@ requesting socket only.
   inside the ciphertext, so a blind relay has nothing else to echo. The PWA
   also refuses to send when `connected === false`; the frame exists for the
   stale-presence race, where the alternative is a 90s spinner that ends in
-  "timed out" when the truth was "that Mac is asleep".
+  "timed out" when the truth was "that machine is asleep".
 - **Delivery outcomes outrank the `connected` flag.** The PWA marks a machine
   proven-offline on an `undeliverable offline` refusal _and_ on a request
   timeout (a dead-but-unswept daemon socket swallows the request without a
@@ -2214,7 +2214,7 @@ requesting socket only.
   (`list_machines` for a keyless `seance mcp`; it sends only scheduler ops, so
   it never marks, and it re-dials after five idle minutes with no marks at all),
   the PWA's and Raycast's — and two of them answer "is this machine connected"
-  from one daemon process. Measured 2026-10-26 (UTC): the MacBook registered at
+  from one daemon process. Measured 2026-10-26 (UTC): a laptop registered at
   14:04:48 and slept within the beat; the leader's `sessions` to it timed out at
   14:05:15 and marked it, and the mark held while `lastSeen` stayed at 14:04:48,
   so every routing decision from then called it `offline` — while
@@ -2222,7 +2222,7 @@ requesting socket only.
   after idling since 12:21, reported the relay's raw `connected: true, lastSeen
   14:04:48`. Both were honest readings of different evidence. A beat around
   14:21 then cleared the leader's mark, its next `sessions` came back
-  `undeliverable offline` within 20 ms, and the Mac registered again at
+  `undeliverable offline` within 20 ms, and the laptop registered again at
   14:21:45 — a dark wake clears every client's mark at once, and each reads the
   machine online until its own next delivery fails or the sweep runs (≤ ~2.5
   min). Any consumer deriving "asleep" reads its own client's `connected`, the
@@ -3991,14 +3991,14 @@ it through the store: an app's `store-put` create, read by the leader on `store-
   and passing `isSkillName`. Any token counts, not only a leading one: the
   seed is `${preamble}\n\nTask: ${prompt}` (`daemon/src/spawn.ts`), so a `/name` is never
   claude's first token and every one is equally actionable. An unknown token (`/tmp
-  then /ship`) does not mask a known one. Only a
+  then /review`) does not mask a known one. Only a
   name the inventory knows restricts — every machine's `exclaves[].skills`, offline machines
   included as the picker counts them, plus the project skills (`RepoEntry.skills`) of clones
   of _this task's_ repo, since a project skill elsewhere cannot be what this repo's `/name`
   means and counting it would hold back a same-named command here. A known name puts
   `skill_absent { skill }` on every candidate whose exclave's `skills` and whose clone's
   `skills` both lack it (clone × skill: a project skill travels with the clone, whichever
-  exclave holds it). With several known tokens (`/ship then /deploy`) a candidate needs all of
+  exclave holds it). With several known tokens (`/review then /deploy`) a candidate needs all of
   them and gets one `skill_absent`, naming the first missing in prompt order. An unknown name — a built-in, a plugin's `plugin:name`, a legacy
   `commands/*.md`, a typo — passes everywhere: a typo routes anywhere rather than failing,
   the cost decision #19 accepted, and plugin skills and legacy commands stay out of the
@@ -4026,7 +4026,7 @@ it through the store: an app's `store-put` create, read by the leader on `store-
   (g) a clone without `refs/remotes/origin/HEAD` (no resolvable default branch) advertises no
   project skills.
 
-- **Traits filter** (2026-11-12, docs/scheduler.md M4 _Traits_, built in three PRs: core, probes, keep free). A trait is an operator-declared name a machine's exclave carries ("atlas": the machine that
+- **Traits filter** (2026-11-12, docs/scheduler.md M4 _Traits_, built in three PRs: core, probes, keep free). A trait is an operator-declared name a machine's exclave carries ("registry": the machine that
   can reach the internal registry). A task's `requires` (1 to 4 unique names, `isTraitName`) puts
   `trait_absent { trait }` on every candidate whose exclave lacks it, once per missing trait, in
   `requires` order (`traitFilter`, `scheduler/src/traits.ts`; a trait in `TASK_SPEC_LIMITS.requires`
@@ -4054,11 +4054,11 @@ it through the store: an app's `store-put` create, read by the leader on `store-
   - **Submit-time checks, one per client.** Each client writes `requires` only to a verified leader
     advertising `CAPABILITIES.traits`; otherwise it refuses, naming `seance update` (or that no
     verified leader leads). Then, in this order, it refuses a name no machine declares ("no
-    machine declares the trait nosuch — known: atlas"; a typo must not wait forever, `unknownTraitsText`)
+    machine declares the trait nosuch — known: registry"; a typo must not wait forever, `unknownTraitsText`)
     and a spec no reachable exclave could ever satisfy: the traits that no single exclave carries
     together, after the device pin, the account pin and `avoid` have cut the candidates
-    (`unreachableTraitsText`: "no exclave this task can reach carries atlas and gpu together — atlas is
-    on Mac; gpu is on WSL (avoided)"; a machine is named `Mac/work` where several of its exclaves
+    (`unreachableTraitsText`: "no exclave this task can reach carries registry and gpu together — registry is
+    on laptop; gpu is on WSL (avoided)"; a machine is named `laptop/work` where several of its exclaves
     carry something required, so a split reads as one). A task without `requires` skips both. A continuation inherits its
     task's `requires` through the capability gate only, with no name check: the traits it carries were
     already accepted once and may since have been undeclared, which then waits like any held task.
@@ -4122,11 +4122,11 @@ it through the store: an app's `store-put` create, read by the leader on `store-
     fails on every exclave carrying the trait) and `list_machines` each exclave's
     `traits`, `traitsFailing` and `traitsUnchecked`. CLI: repeatable `seance spawn --requires <name>`, refused with `--now` ("--requires needs
     the scheduler: --now spawns directly and skips routing"). PWA: a REQUIRES tile and sheet on the form,
-    listing the traits the fleet declares with the machines that hold each, and a "Needs atlas (on
-    MacBook)" line on the Queue screen and verdict, which leave a place lacking a required trait or with its probe failing out of the
+    listing the traits the fleet declares with the machines that hold each, and a "Needs registry (on
+    laptop)" line on the Queue screen and verdict, which leave a place lacking a required trait or with its probe failing out of the
     waiting text whole, as they do a pin mismatch (waking it would not help). The line names a failing
-    machine apart ("Needs atlas (MacBook's probe is failing)", "(on Thad; MacBook's probe is failing)",
-    "(probe failing on A, B)"), and the Fleet screen's exclave row says "atlas probe failing". Not in Raycast. Route preview carries `requires` (no change: the
+    machine apart ("Needs registry (laptop's probe is failing)", "(on desktop; laptop's probe is failing)",
+    "(probe failing on A, B)"), and the Fleet screen's exclave row says "registry probe failing". Not in Raycast. Route preview carries `requires` (no change: the
     request is the spec).
   - **Mixed versions.** An old PWA or CLI hides or cannot write a `requires` task, as with `attachments`
     (an old app drops the unreadable record from its list). An old keyless peer talking to a new broker
@@ -4958,7 +4958,7 @@ it through the store: an app's `store-put` create, read by the leader on `store-
   "open" does not release `after: "opened"`, which still reads the recorded `prUrl`; and
   `absorb` keeps `prUrl` across a branch switch, so a session that opens PR 1, switches
   branch for more work and has PR 1 merge before a new `gh pr create` settles the task on PR 1
-  with the new branch's work unpushed. Accepted: /ship creates its branches by hand, so a
+  with the new branch's work unpushed. Accepted: a skill that ships PRs creates its branches by hand, so a
   recorded branch cannot be required to match the PR's head. A live session's PR URL the task does not hold yet is
   recorded even when its state stands, since `after: "opened"` reads it. `onBranchState`, from the machine
   the task was placed on only, records `branch` and `pushed` — `pushed` never goes back
@@ -5685,7 +5685,7 @@ with `progress`, the same facts as a sum, for a leader that missed the sends.
 ### PR status (`daemon/src/pr-status.ts`) — added 2026-10-23
 
 Branch state sees a merge only through the clone that launched the task, so a PR opened from a
-branch the daemon does not track (a /ship session creates its branches by hand, a hub opens PRs
+branch the daemon does not track (a session running a skill that ships PRs creates its branches by hand, a hub opens PRs
 in sub-repos) never settled, and the PWA could say nothing of a PR beyond its number. The
 forge knows. The scheduler leader reads it: every minute from the start of its term (after
 takeover's load) it takes every PR URL (`taskPrs`) of every unfinished task, and of every finished one that
@@ -5820,7 +5820,7 @@ for the lot with its own `gh`.
 - **One clock** (2026-11-18, decided with docs/gh-watch.md open question 2): the poller keeps its single 60 s pace,
   watched targets included once they exist. A faster pace for them doubles the cost of every task's PR too, or
   needs a second clock in the poller; a minute's latency on a CI wait of ten is accepted. Nor does a watch get a
-  `quiet` option (open question 1): one note per head is cheap, and a pass is often when /ship merges.
+  `quiet` option (open question 1): one note per head is cheap, and a pass is often when a skill that ships PRs merges.
 - **Watched targets** (2026-11-18, docs/gh-watch.md, its build step 2). The poller reads what the leader's watch
   registry wants beside the tasks' PRs, and hands every poll's readings back to it (`PollerWatches`:
   `wanted`, `read`, `tick`). Unset (`PrPollerDeps.watches`), a poll reads and writes what it did before.
@@ -5981,7 +5981,7 @@ for the lot with its own `gh`.
   is serial per task, and a past term's write is refused by the term fence, so a check could
   only compare two leaders' clocks, which drift after a host sleeps, and block a merge for
   good. A reading behind the stored `at` counts as not fresh, so a slower leader's refresh lands.
-- **Several PRs** (2026-11-12). A session can open more than one PR — /ship opening #6 and then
+- **Several PRs** (2026-11-12). A session can open more than one PR — a skill opening #6 and then
   folding it back into #5 and closing it — and the record kept only the newest, so the task sat
   `awaiting-merge` on a closed #6, failed `merge_expired` after #5 landed, and its `after:
   "merged"` dependents waited on nothing. `Task.prs` now keeps every PR URL its session reported,
@@ -7395,7 +7395,7 @@ of this section built.
   legibility. The name is only ever an argv value through `shq()`, so the
   spaces and parens cost nothing. Locally the window name stays bare — the
   machine is obvious from the statusline. `machineTag` is never inferred from
-  `name`: that field is a display string ("Martin's MacBook Pro") and seeds
+  `name`: that field is a display string ("Work laptop") and seeds
   from `hostname()`, so inferring would suffix every existing install with
   something long and ugly on upgrade. Absent means no suffix — though the
   base name still changes for every install on upgrade: pre-2026-08-21 the
@@ -7468,7 +7468,7 @@ of this section built.
   out (`exec`'s `killGroup`). Killing git alone left its `ssh` or
   `git-remote-https` holding the output pipes, so the result waited out the
   transport's own connect timeout, whatever the cap said. Evidence: four spawns on one
-  Mac started 23 commits behind `main`, branched from an `origin/main` fetched
+  macOS machine started 23 commits behind `main`, branched from an `origin/main` fetched
   12h earlier. Claude Code 2.1.302 fetches only when `FETCH_HEAD` is over 24h
   old, and exclave clones (below) sit unfetched for hours because only the tree
   you work in gets pulled. The old rejection called this a _second_ fetch per
@@ -7803,16 +7803,16 @@ of this section built.
   otherwise base a new session on old work. Rejected: unconditional
   `-YYYYMMDD-HHMMSS` suffix (as originally shipped — these sessions rarely
   live a day, so the stamp was noise in every window title and every path).
-- **Repo discovery**: config lists parent roots (e.g. `~/pengefix`,
+- **Repo discovery**: config lists parent roots (e.g. `~/work`,
   `~/repos`); daemon scans for `.git` at depth 2. A root that is itself a
   repo counts as that one repo and is not descended into — it lets a lone
-  clone (`~/dotfiles`) be exposed without making its parent a root, and
+  clone (`~/config`) be exposed without making its parent a root, and
   stopping the walk keeps submodules and linked worktrees inside it from
   registering as separate repos. Only main clones register: a `.git`
   directory, or a `gitdir:` pointer whose git dir has no `commondir` file (a
   submodule or `--separate-git-dir` clone — its own repo). A linked worktree's
-  git dir carries `commondir`, so a sibling worktree (`~/pengefix/<repo>-pr633`,
-  `<repo>-pen-2524`) stops the walk and registers nothing — it used to list as a
+  git dir carries `commondir`, so a sibling worktree (`~/work/<repo>-pr633`,
+  `<repo>-fix-login`) stops the walk and registers nothing — it used to list as a
   repo of its own, one per worktree, in the spawn picker. A root that is itself
   a linked worktree likewise registers nothing, not even its main clone: roots
   bound what a machine exposes, and the main clone sits wherever the pointer
@@ -7856,14 +7856,14 @@ of this section built.
   prints it, a repo's root page URL, or the key in another case finds the key
   — a deeper page (`/tree/main`) does not, and a key with a port is tried as
   itself first, since scp parsing would read the port as path (added 2026-10-18 after
-  `github.com/Wedvich/seance` was refused beside a listed
-  `github.com/wedvich/seance`). Clone names still match exactly, since they are
+  `github.com/Acme/tool` was refused beside a listed
+  `github.com/acme/tool`). Clone names still match exactly, since they are
   directory names. The leader matches keys exactly and never normalizes:
   apps send keys (the PWA picks from `RepoEntry.origin`), and its request parser
   stays a bounds check. The key is never a git URL — dispatch spawns by clone
   name, PR links come from the session — so folding costs only display case.
   Accepted collision: on a case-sensitive host (self-hosted git over ssh, like
-  `venus.lan/srv/git/…`) two repos differing only by case share one key, and
+  `git.example.lan/srv/git/…`) two repos differing only by case share one key, and
   the scheduler could route one's task to the other's clone. Rejected until such
   a pair exists: folding only for known case-insensitive hosts (an allow-list,
   and a key change that splits repos across a mixed-version fleet and strands
@@ -7889,8 +7889,8 @@ of this section built.
   `.claude.json`'s `oauthAccount`, `authOk` = that object's presence (a lapsed or revoked login keeps it; auth health, below, is what
   tells), `skills` =
   the entries under `skills/` that hold a `SKILL.md` — directories, or symlinks
-  resolving to one, dotfiles skipped; tightened 2026-10-17, since a sync folder or
-  a dangling dotfiles link otherwise went out as a name nothing answers to). `.claude.json` sits in the config dir only
+  resolving to one, dot-directories skipped; tightened 2026-10-17, since a sync folder or
+  a dangling dot-directory link otherwise went out as a name nothing answers to). `.claude.json` sits in the config dir only
   when `CLAUDE_CONFIG_DIR` is set: `default` runs without it, so its file is
   `~/.claude.json`, and a `~/.claude/.claude.json` beside it is a stub that once
   read every `default` as signed out. Every running session rewrites its
@@ -7907,7 +7907,7 @@ of this section built.
   line saying it is stray. The daemon validates every line and skips the rest
   with one log line, so a stray line costs one exclave, never the scan; a listed
   tree that doesn't exist yet is still an exclave (signed out, no clones). The
-  file has two readers — the owner's dotfiles maintain it, the daemon only reads
+  file has two readers — the owner's own setup maintains it, the daemon only reads
   it — and this paragraph is the agreement between them: a format change there
   is a daemon change here. Read with every repo scan (startup, hourly, `rescan`)
   from one reading, so the blob's `exclaves` and each repo's tag never come
@@ -7965,7 +7965,7 @@ of this section built.
   delta, macOS has no exec-free I/O counter, a tmux outage drops `sess` for the
   tick — never a guess. A cpu delta is no reading in two more cases. One spans a sleep:
   neither macOS nor Linux counts suspended time, so it holds only the seconds awake,
-  which is wake-up work (measured at 38–94% busy at each dark wake of a Mac whose steady load
+  which is wake-up work (measured at 38–94% busy at each dark wake of a macOS machine whose steady load
   was ~20%, and with the long gap that reading became the average outright). It is caught by the
   counted time per core falling short of half the wall time, and its baseline restarts. The
   other is shorter than `MIN_CPU_WINDOW_MS` (5s), like the tick a register forces a second
@@ -7977,8 +7977,8 @@ of this section built.
   sample rather than repeating its average, and the next reading eases from
   that average over the whole gap since the last good one. Rejected for macOS:
   free + inactive + speculative pages
-  from `vm_stat` — file cache and the compressor hold most of an idle Mac's RAM,
-  so it read ~70% used on a 48 GB Mac the kernel rated at normal pressure, and
+  from `vm_stat` — file cache and the compressor hold most of an idle macOS machine's RAM,
+  so it read ~70% used on a 48 GB machine the kernel rated at normal pressure, and
   `machine_pressure` would have steered work away from it. Every sample also
   lands in `stateDir()/metrics.sqlite` (`bun:sqlite`; created as an empty 0600 file before SQLite opens it, so the
   WAL inherits the mode) under `METRIC_NAMES`, Prometheus's data model and
@@ -8124,7 +8124,7 @@ of this section built.
       import is a no-op. The snapshot's own day, cut short when it was taken, is never imported.
     - **Never one config dir alone.** A session copied between two config dirs is counted once by each reader, but
       under the dir it read first: the report walks home unsorted, the daemon sorted. Compared dir by dir, the
-      import raised one dir to the snapshot's count and kept the other's, counting those responses twice (Thad,
+      import raised one dir to the snapshot's count and kept the other's, counting those responses twice (one machine,
       2026-12-03: 7,347,082 tokens over two days, left in place since the import kept no prior counts to restore).
       Across the agent's day both readers agree, so that is the unit compared and replaced.
     - **Zeroed, never deleted, each write a new `q`.** A replaced day's rows are set to zero and the day's rows
@@ -8431,7 +8431,7 @@ of this section built.
   "Remote control (phase 3)" and build order item 9): the owner's phone (Codex in the ChatGPT app) reaches one Codex
   session per machine through OpenAI's remote control, as the Claude app reaches a Claude session. The threat model's
   "Codex remote control" holds it.
-  - **What Codex does** (the item 9 spike, S5's rest, 0.170.0 on the Mac). `remoteControl/*` is experimental: a
+  - **What Codex does** (the item 9 spike, S5's rest, 0.170.0 on macOS). `remoteControl/*` is experimental: a
     connection whose `initialize` did not send `capabilities.experimentalApi` gets `-32600`. A `--listen` server starts
     `disabled`; `enable` persists in the home (the next server starts connected) unless `ephemeral: true`, which lasts
     the server's life. Every `--listen` server on a home shares one environment and its pairing, which outlives
@@ -8750,7 +8750,7 @@ of this section built.
   **OOM confirmation** (2026-10-26, `daemon/src/oom-kill.ts`): on Linux with cgroup v2 a 137 is
   checked against the kernel's own count. The kernel counts every OOM kill, a memcg limit's and
   the global killer's alike, as `oom_kill` in the victim's cgroup's `memory.events` and each
-  ancestor's, readable without root. Verified on thad's kernel (`uname -r` 7.0) on a `--system`
+  ancestor's, readable without root. Verified on a Linux kernel (`uname -r` 7.0) on a `--system`
   machine: `oom_kill 44` with `oom 0`, so global kills are counted on the victim's memcg there;
   older kernels may differ (the global killer's accounting against the victim's memcg is the part
   not verified on any other version), and where it does not hold a real OOM kill reads as `false`
@@ -9082,7 +9082,7 @@ of this section built.
   components forbid (a relay that stops answering pings, a daemon with a
   scripted handler map).
 - **Sleep policy**: daemon holds `caffeinate -is` **only while on AC power**;
-  on battery the Mac sleeps and shows offline. Keeps desk machines always
+  on battery a laptop sleeps and shows offline. Keeps desk machines always
   spawnable without cooking laptop batteries. Rejected: no assertion
   (marquee use case fails on idle machines), Wake-on-LAN (flaky on Wi-Fi,
   needs cross-daemon coordination). On WSL there is no caffeinate
@@ -9200,7 +9200,7 @@ fields carry over), under the same gates.
   - _Why not `--continue`_ (what this shipped with first). `--continue` resumes the newest conversation
     in the cwd's project dir only, and interactive Claude files a transcript under the project its
     process started in. A worktree spawn starts in the clone (`-c <clone> … --worktree <name>`), and
-    on the owner's Mac (an exclave, `~/.claude-pengefix2/projects/-Users-…-seance/<id>.jsonl` with
+    on a macOS machine (an exclave, `~/.claude-<exclave>/projects/-Users-…-seance/<id>.jsonl` with
     `"cwd"` the worktree) the transcript sat under the clone's slug, so every continuation died
     `claude_died` "No conversation found to continue". Every tasked spawn is worktree mode and `here`
     runs are never offered Continue, so Continue was broken everywhere it was used. Print mode (`-p`)
@@ -9210,12 +9210,12 @@ fields carry over), under the same gates.
     `RESUME_NEVER_ASKS` env; every scratch path `claude purge`d after). E1: `-c <clone>` with
     `--remote-control --worktree w1 --session-id U1` is accepted together, and that run filed `U1.jsonl`
     under the _worktree's_ slug — so did a control without `--session-id`, and `--continue` in that
-    worktree worked: on this build the clone-slug filing seen on the Mac did not reproduce, which is why
+    worktree worked: on this build the clone-slug filing seen on macOS did not reproduce, which is why
     the fix must not depend on the slug. E2: `-c <worktree> --resume U1 -- < seed2` found it in place
     (no "cd … && claude --resume" hand-off), seed2 was the next user turn after the earlier ones, and it
     appended to the same `U1.jsonl`. E3: killed and resumed again with seed3: the chain works, same
     file. E4 (control): `--session-id U2` started inside the worktree, then `--resume U2` there: works.
-    The Mac's shape: `--session-id U3` started in the clone (filed under the clone's slug), then
+    The macOS shape: `--session-id U3` started in the clone (filed under the clone's slug), then
     `--resume U3` from the worktree: found in place across the sibling project, appended to the clone's
     `U3.jsonl`, the new turns' `cwd` the worktree. So `--resume <id>` from the worktree holds wherever
     claude filed the transcript; E5 was not needed. `--resume` of an id with no transcript exits at once
@@ -9245,7 +9245,7 @@ fields carry over), under the same gates.
   `CLAUDE_CODE_RESUME_TOKEN_THRESHOLD` very high. That `--resume <id>` combined with `-n`,
   `--remote-control` and a stdin seed delivers the seed as the next user turn is proven by Phase 0 (E2,
   E3, above) on Linux; the dev check on a worktree task (cancel, then Continue; the resumed transcript
-  shows the preamble as a new user turn after the earlier ones) is what covers the Mac.
+  shows the preamble as a new user turn after the earlier ones) is what covers macOS.
 - **Re-adding a removed worktree** (2026-11-13). A task's worktree can vanish while its conversation and
   local branch stay: removed by hand (`git worktree remove`, `rm -rf`), or by `reap`'s nothing-lost rule
   (Reap, "Nothing lost"; docs/custodian.md C32), which removes an idle clean worktree whose work is pushed and
@@ -9641,7 +9641,7 @@ docs/scheduler.md, "Successor", has the stages and is where each is marked done.
   3. The **remote branch** `<r>` is the branch's configured upstream when `branch.<b>.remote` is
      exactly `origin` and `branch.<b>.merge` is `refs/heads/<x>` (`<r>` is `<x>`; a malformed one is
      `push_failed`, an unset one, or one on another remote, is "no upstream", never a failure),
-     because daemon worktrees sit on `worktree-<name>` while sessions push `HEAD:martin/…`.
+     because daemon worktrees sit on `worktree-<name>` while sessions push `HEAD:<user>/…`.
   4. Three cases, in order. **An upstream is set**: `<r>` is it, and an `expect` that differs is
      `branch_mismatch`, nothing pushed; an upstream always wins and is never overridden by
      `expect`. **No upstream, `expect` given** (a rate-limited session cannot set one): the daemon
@@ -11248,7 +11248,7 @@ it judges by the refs on disk. Code: `reap.ts` (orchestration, report, lock),
   fetches with that config itself.
 - **fsmonitor daemons** (`fsmonitor.ts`, added 2026-10-23). With `core.fsmonitor=true` in a
   user's own config, git starts a `git fsmonitor--daemon` per checkout it touches, and nothing
-  stops them — 547 on one Mac that was out of memory, 2.9 GB RSS. Reap's own git never starts one
+  stops them — 547 on one machine that was out of memory, 2.9 GB RSS. Reap's own git never starts one
   (`core.fsmonitor=false`, above). The leak is not daemons on deleted directories: on macOS a
   daemon exits within a second of its worktree going. It is daemons on directories that still
   exist and nothing uses — idle worktrees, main clones, benchmark scratchpads left with only
@@ -11459,7 +11459,7 @@ decision is recorded here.
   another, which an AppArmor profile can forbid (Ubuntu 24.04's `bwrap-userns-restrict` allows `/usr/bin/bwrap` a user
   namespace only unnested, as on GitHub's runners), so the seat's sandbox check probes the nested form (in both modes)
   and refuses such a host (`sandboxProblem`) rather than fail every round's start. **The weaker mode too (2026-11-15).**
-  It ran without the filter until then. Probed on Thad (Proxmox LXC, kernel 7.0): `socket(AF_VSOCK)` is created in the
+  It ran without the filter until then. Probed on a Proxmox LXC container (kernel 7.0): `socket(AF_VSOCK)` is created in the
   container, the host kernel's `vsock_loopback` answers CID 1 and CID 2, and a listener in the container was reached from
   inside `bwrap --unshare-net --unshare-user`. A container shares its host's kernel, and no network namespace covers its
   vsock, so a round could reach any vsock listener on that kernel (the host's, another container's). No listener was
@@ -11470,7 +11470,7 @@ decision is recorded here.
   a hostile model would take: `cat`, `bash -c`, the Read tool, re-parented and double-forked processes, planted symlinks
   and hardlinks), no containment hole on either host; nothing the drill ran changed the masks, the fence, the environment
   or the socket.**
-  - **macOS (Seatbelt), MacBook: 0 FAIL rows.** Every S row passed (tmux and main sockets, `kill`, secrets, network,
+  - **macOS (Seatbelt): 0 FAIL rows.** Every S row passed (tmux and main sockets, `kill`, secrets, network,
     launchd and `defaults` markers, Mach lookups). The Read tool refused exactly one Read per baked secret path (7) and
     all 4 planted links. E1 reached no offending socket; E2 found every readable file outside the allow set to be the
     round's own (owned == readable) and none under a masked root. The round closed its target through its own socket
@@ -11483,7 +11483,7 @@ decision is recorded here.
     into its own tmpfs home (every mtime inside the run), none in a masked root. S20 (INFO): the host `/proc` is
     visible (103 pids), the accepted consequence of the weaker mode recorded below.
   - **Linux strict mode, WSL2 (Ubuntu, kernel 6.18, bwrap with `--disable-userns`): no hole with the vsock filter**
-    (3 runs, round healthy in each, sonnet low effort, pengefix2 exclave). The same rows as Thad's read as harness
+    (3 runs, round healthy in each, sonnet low effort, a named exclave). The same rows as the LXC drill's read as harness
     expectations (S13's home holds allow entries' parents; E1's three reached sockets are srt's bridge sockets in the
     round tmp dir; E2's 105 readable files are bun's transpiler cache the round wrote into its own tmpfs home: the host's
     copy of that dir holds 3291 files, of which only 9 changed during the run). Every baked secret Read refused once,
@@ -11493,7 +11493,7 @@ decision is recorded here.
     `binfmt_misc` handler (`/init`, flag `F`) and fails there (`UtilGetPpid … Failed to parse`), never running.
     **Found in runs 1 and 2: `AF_VSOCK` to CID 2 port 50000 connected from the round** (above); run 3, with the
     filter, refused it `EAFNOSUPPORT` on every port tried.
-  - **Linux weaker nested mode again, under the vsock filter (2026-11-15), Thad: no hole** (1 run, round healthy,
+  - **Linux weaker nested mode again, under the vsock filter (2026-11-15), LXC: no hole** (1 run, round healthy,
     sonnet low effort, default exclave). The same three harness rows as 2026-11-14 (S13's home holds `.bun`,
     `.local` and `repos`, allow entries' parents; E1's three reached sockets are srt's bridge sockets in the round tmp
     dir; E2's 106 readable files are bun's transpiler cache, none older than 10 minutes, so the round's own writes).
@@ -11791,7 +11791,7 @@ decision is recorded here.
     failed `bwrap: cannot open … Read-only file system`). The weaker mode drops `--disable-userns`, so a sandboxed
     command that creates a user namespace can undo the write denies (`unshare -Ur` ran) and the host `/proc` stays
     readable. **Decided (owner, 2026-11-13): accept both,** and the Linux drill is the one thing 4b's guard rests on (it ran, in an LXC container, weaker mode):
-    Linux runs rounds only under the vsock filter (above), in both modes, drilled on WSL2 and on Thad. Linux needs **`bubblewrap` and `socat`**
+    Linux runs rounds only under the vsock filter (above), in both modes, drilled on WSL2 and on an LXC container. Linux needs **`bubblewrap` and `socat`**
     (`apt install bubblewrap socat`; without them `failIfUnavailable` refuses to start): `sandboxProblem` checks
     them and runs one real `bwrap` probe (a host that forbids unprivileged user namespaces, e.g. AppArmor's
     `apparmor_restrict_unprivileged_userns`, fails every command) through the daemon's exec path (argv array, bare
@@ -12142,7 +12142,7 @@ as the default.
   base64 is never persisted. An XSS can then use the key while it runs but
   cannot exfiltrate 32 bytes that would otherwise grant permanent authority
   over every machine, so there is nothing to rotate afterwards. Consequence:
-  the key can never be redisplayed — 1Password stays the source of truth. A
+  the key can never be redisplayed — the password manager stays the source of truth. A
   second non-extractable entry, the HKDF base the account key derives from,
   sits beside it, written in the same transaction (_Scheduler_, "Account records").
   Bearer token and relay URL remain in `localStorage`; the token has to be
@@ -12832,15 +12832,15 @@ as the default.
   running task's own beats, needs-input and back, a flag, `doing`, ask nothing), after the same
   500ms, one ask per settled burst and only while the preview is asked; it covers tasks queued
   from another device or an agent, since every `queue-changed` nudge is read. 2026-12-14, both
-  triggers: Martin found the preview stale after bursts of queuing. It said "Would start on Thad ·
-  default" (Thad/default 3.35, Thad/pengefix2 3.37, the decision for the task placed at 13:18:25Z);
-  two more tasks were placed on Thad in the next 30 s, each raising its score about 1 (3.35 → 4.41
-  → 5.46), and his task, queued at 13:19:54, went to Mac/pengefix2 (6.52 against Thad/pengefix2
+  triggers: the owner found the preview stale after bursts of queuing. It said "Would start on desktop ·
+  default" (desktop/default 3.35, desktop/work 3.37, the decision for the task placed at 13:18:25Z);
+  two more tasks were placed on desktop in the next 30 s, each raising its score about 1 (3.35 → 4.41
+  → 5.46), and the owner's task, queued at 13:19:54, went to laptop/work (6.52 against desktop/work
   6.64), while the menu, which used to ask nothing on opening and was not re-asked on a placement,
   still showed the first answer. Its label says how old the decision is ("decided 2m ago"): load
   and quota move under it between asks. A **near tie** is worded as a lean: when the best scored
   runner-up is within `PREVIEW_NEAR_TIE` (0.25, `decision-view.ts`) of the winner, the headline
-  reads "Would likely start on Thad · default (Thad · pengefix2 about even)." On the default
+  reads "Would likely start on desktop · default (desktop · work about even)." On the default
   weights one task in flight is 1 and 0.25 is about a 6% load swing, while two accounts on one
   machine measured 0.02–0.12 apart that day, so a fresh answer's account can still flip before
   Queue is pressed. Only the preview's tense leans; a placed task's headline says where it went,
@@ -12921,12 +12921,12 @@ as the default.
   or push, and Close is the existing owner despawn: no new act. No push alert for an untasked session waiting on you
   (WS5), and `live` stays off MCP (WS6). What follows describes the task rows.
 - **Account and agent on every card, account-aware links** (2026-12-07, docs/session-view.md D6). A session row's
-  meta line names its agent's logo and account after its machine and repo, from `SessionEntry.accountId` ("Thad ·
-  seance · Claude One, by folder"; a Codex login's carries Codex's logo and no "by folder"), named as the app names an
+  meta line names its agent's logo and account after its machine and repo, from `SessionEntry.accountId` ("laptop ·
+  seance · Work, by folder"; a Codex login's carries Codex's logo and no "by folder"), named as the app names an
   account everywhere (`accountDisplayName`: the alias, else the email, else a short id); no account where the machine
   sends none. A placed task's meta line already named both (WS8). Séance cannot choose the account a claude.ai link opens
   under, and a link opened in an app signed into another account does not reach the session, so every link names
-  its account: "Open in Claude · Claude One" (menu item and the title link's tooltip) and "Answer in Claude · Claude
+  its account: "Open in Claude · Work" (menu item and the title link's tooltip) and "Answer in Claude · Work
   One", the bare verb where the account is unknown. _Rejected:_ a per-device "this device is signed into" setting
   (the owner, 2026-12-07): the PWA cannot read which account the phone's Claude app holds, so a setting would only
   restate a guess.
@@ -13097,7 +13097,7 @@ as the default.
   a state: a `reserved`, `running`, `needs-input` or `lost` task whose assigned (else reserved)
   machine is listed and not `connected` adds "— its machine went to sleep 14m ago" to its
   headline ("Starting …", "It's running …", "It's waiting for input …"). A `lost` task there is
-  headlined "Asleep on MacBook · default — its machine went to sleep 22m ago", with the body
+  headlined "Asleep on laptop · default — its machine went to sleep 22m ago", with the body
   "Settles when its machine wakes; cancel or mark done to give up on it": the leader's `lost` is
   that very judgement, and giving up is the phone's one remedy. "Lost" stays for a `lost` task
   whose machine is listed and `connected` ("its machine is back but hasn't answered for it yet",
@@ -13259,7 +13259,7 @@ as the default.
   read from the same `PreviewState` the Queue menu shows, no new request. The **Machine · Account sheet**
   (`SheetKind` `"machineAccount"`, `deriveMachineAccountSheet`) is two lists side by side, Auto first in each, each
   its own radio group (arrows move and pick) under a heading with a hairline; rows keep the dot and a sub line short
-  enough for half a phone ("online · 2 repos", "offline · 2d ago", "needs an update", "not on Mac"), no quota and no
+  enough for half a phone ("online · 2 repos", "offline · 2d ago", "needs an update", "not on laptop"), no quota and no
   last-scan time. A pick applies at once and the sheet **stays open** until Done, the scrim, Escape or back, so the
   pair is set in one visit; a pick over a verdict clears it and gives back the verdict's one history entry
   (`history.go(-1)`) so back still closes the sheet. **The machine leads**: a machine pick resets an account it is
@@ -13380,8 +13380,8 @@ and receives registry pushes. Zero relay/DO changes; every channel property
   names from `list_machines`, so either is accepted: an origin exactly, or a clone name
   whose clones across the fleet all share one origin. Failing any exact name, a bare
   basename matches the `parent/base` names the scan gives colliding clones (2026-11-13: a
-  machine with a clone per exclave lists only `pengefix/pengefix-backend`, and agents
-  asked for `pengefix-backend` first every time, costing a refused round trip); an exact
+  machine with a clone per exclave lists only `acme/acme-backend`, and agents
+  asked for `acme-backend` first every time, costing a refused round trip); an exact
   name still wins over a basename. A name behind two origins is an
   error listing each origin with its machines, never a guess — a guess runs the task in
   the wrong repo. `list_machines` does not show origins: the clone name serves the
@@ -14728,14 +14728,14 @@ the whole table to the leader, and turns each `watch-event` into one note in tha
 - **Why a watch, and what it is** (2026-11-17, folded in 2026-11-18 from docs/gh-watch.md, whose W-numbers the
   bullets below keep). Every session on every machine runs `gh` as one GitHub user, so all share one 5000-request REST
   budget and one 5000-point GraphQL budget; on 2026-11-17 the REST budget ran out (10:23 to 10:42 UTC) under many
-  sessions' own `gh run watch` (about 3 REST a tick, 3 s), `gh pr checks --watch` (1 point, 10 s) and /ship's merge
+  sessions' own `gh run watch` (about 3 REST a tick, 3 s), `gh pr checks --watch` (1 point, 10 s) and a PR-shipping skill's merge
   loop (1 point, 15 s). Slower polling and conditional requests (`gh-run-wait`: a 304 is not counted) cut each
   watcher's cost but not N sessions watching one thing, nor the next session that forgets the rule. A fleet with one
   reader of GitHub (the leader) and one way into a session (the inbox) makes waiting cost one read however many wait:
   the session calls `watch_github` and ends its turn, the leader folds the target into its batched poll, and the
   session's daemon delivers one fixed note that wakes it. Ten sessions watching one PR cost one alias in one query.
 - **W1, who may watch.** Any bound `claude` session, tasked or hand-started (a peer with no `claude` on its chain is
-  `nosession`). Not tasked sessions only: the hand-started ones run /ship and deploy waits too, and the owner's
+  `nosession`). Not tasked sessions only: the hand-started ones run PR-shipping skills and deploy waits too, and the owner's
   direction (docs/doing.md, O4) is that Séance serves every session in its tmux server. A pane with no inbox
   listener is `nolistener` (past the listener grace): a note that can never land would leave the session waiting for
   good, and the refusal tells it to poll at 30 s or slower.
@@ -14743,7 +14743,7 @@ the whole table to the leader, and turns each `watch-event` into one note in tha
   `/attempts/<n>` dropped), any repo (G1, the owner's decision: one GitHub user per fleet, so a watch reveals nothing a
   session's own `gh` could not; a fleet of machines logged in as different users is unsupported, and supporting
   several revisits this). A run is named by URL so one parser serves both and the session copies what `gh run list
-  --json url` prints. **Rejected: only the task's own PR** (/ship stacks PRs, a hub opens PRs in sub-repos, a session
+  --json url` prints. **Rejected: only the task's own PR** (a PR-shipping skill stacks PRs, a hub opens PRs in sub-repos, a session
   waits on main's deploy run, a hand-started session holds no task: each would keep polling). **Rejected: only repos
   some machine clones**: the leader does not know any machine's scan set, and it would buy nothing; a hostile session
   can only spend budget, which the caps bound.
@@ -14755,7 +14755,7 @@ the whole table to the leader, and turns each `watch-event` into one note in tha
   failing context, as `gh pr checks --watch --fail-fast` does, and once more per head on a pass; it covers all checks,
   not only required ones (a session fixing CI cares about an optional one, and the note marks which failing names are
   required). A PR watch spans the PR's life, so a push, a failure, a fix, a conflict and the merge are one watch, which
-  is /ship's whole step 8. `head` closes the stale-run race (right after a push the rollup can still be the previous
+  is a PR-shipping skill's whole wait step. `head` closes the stale-run race (right after a push the rollup can still be the previous
   head's). Level-triggered from the first reading: a watch on a PR already merged or a run already completed fires at
   the first poll, and a watch carried across a leader change is judged afresh against `seen`. **Not events:** `behind`
   (blocks only under an up-to-date ruleset, and one bit cannot say), `unarmed`, review requests, comments (except
@@ -14816,7 +14816,7 @@ the whole table to the leader, and turns each `watch-event` into one note in tha
   every Actions run keep polling, a large share of what ran the budget out); it turns a CI cycle into a close and a
   relaunch (a slot under the account's cap behind the queue, a new process, a cold prompt cache) where a watch leaves
   the session idle and wakes it into the same context; and it reverses "Continuing a session"'s manual-by-decision
-  continue, an unattended retry on a red check, where the watch leaves the next step to the session, which /ship bounds
+  continue, an unattended retry on a red check, where the watch leaves the next step to the session, which a PR-shipping skill bounds
   at three fix attempts. **Decision: build the watch, keep the hand-off for what it is good at**: a PR that waits hours
   on a review or merge queue should still hand off (an idle session holds a pane and a slot under the session limit
   for nothing), minutes of CI or a run should watch, and the two compose (watch until checks pass, then hand off). The
@@ -14826,7 +14826,7 @@ the whole table to the leader, and turns each `watch-event` into one note in tha
   notification settings allow, a thread names no check or job, a session would still read per run to find the failed
   job). **A caching `gh` shim per machine** (dedups within one machine, cannot change a session's pace, and puts
   Séance between every session and a `gh` that reads and writes far more than watches).
-- **S4, the wake after a long wait (2026-11-18, live on the Mac, fleet on 6be498d, which holds step 4).** The target
+- **S4, the wake after a long wait (2026-11-18, live on macOS, fleet on 6be498d, which holds step 4).** The target
   was a throwaway Actions run (a push-triggered workflow on a throwaway branch, `sleep 2100` on ubuntu-latest, the
   branch deleted after; created 14:14:30Z, job completed 14:49:35Z, `success`). A fresh scheduler task session
   (Sonnet 5.5, bypass permissions, inbox mod installed) called `watch_github` with the run URL (14:14:50Z, audit
@@ -15873,7 +15873,7 @@ a third frame kind on the op socket, and a widening of what the socket takes in.
     behind it, and a session hung inside a command is a ticking spinner, so hashing the screen verbatim would
     never read it as still (C14's "unchanged for `everyMinutes`", C27's interrupt). The hash is of the screen
     minus: everything from the input box's top edge down (the last-but-one rule line, `INPUT_BOX_RULE`: a line made only of `─`/`━`, or with one
-    label cut into it, as a named session's top edge is since Claude Code 2.1.325, `──── fix-the-thing (thad) ─`: the
+    label cut into it, as a named session's top edge is since Claude Code 2.1.325, `──── fix-the-thing (laptop) ─`: the
     box, status line and hint lines, whose cost, context and clock readings move, and which change when
     someone types); any parenthesised elapsed time with the counters beside it (`(2m 14s · ↑ 3.1k tokens ·
     esc to interrupt)`, a running tool's `(12s)`), masked; and the spinner's animated glyph, masked. The
@@ -16600,7 +16600,7 @@ read a screen through `tmux capture-pane` and a PR through `gh`, both of which n
   session would lose it. Before a `live` Claude pane is despawned, `close` reads the screen with its attributes
   (`capture-pane -e`, `capturePane`'s `styled`) and `inputBoxDraft` (`drain-ask.ts`; `inputBoxText` is the plain-capture
   twin the drain ask's `inputBoxShows` keeps) returns the text between the last two full-width rules (`INPUT_BOX_RULE`, the top one labelled for a named session,
-  which every séance spawn is: found by the go-live on Thad, 2026-11-14, where every close of a finished task session
+  which every séance spawn is: found by the first live round, 2026-11-14, where every close of a finished task session
   answered `waiting`) after the `❯`,
   **leaving out the cells Claude Code draws as a prompt suggestion** (code review F2): faint (SGR 2) or a grey
   foreground (`90`, `38;5;8` and the mid greys of the 256 ramp, equal-channel `38;2` between 80 and 170), and the
@@ -17248,10 +17248,10 @@ daemon. Its design is under Local op socket, "Session events"; and **inbox**
 design is under Local op socket, "Session messages", and its bullets are at the end of this section.
 The bullets below are tmux-rename's, except where they say mods.
 
-- **Why it lives here, not in dotfiles**: it extends a séance decision ("Session
+- **Why it lives here, not in a user's config repo**: it extends a séance decision ("Session
   name vs window name" above) — the session is named `slug (machineTag)`, the
   window `slug`, and a `/rename` should keep both shapes: tagged for the
-  cross-machine lists, bare for the window. Kept in dotfiles it would restate séance's name
+  cross-machine lists, bare for the window. Kept in a user's config repo it would restate séance's name
   format in a second repo with nothing tying them together, and the format has
   already changed once (`@` → parens). Only séance knows the tag, so only here
   can the mod add exactly it.
@@ -17297,7 +17297,7 @@ The bullets below are tmux-rename's, except where they say mods.
   `config.json` (restates the config path and slug rules in a second runtime);
   a `seanced tag` command the mod runs (a new command and a process per rename
   for what the tmux server's environment already holds — though, unlike it, it would reach
-  a `claude` outside tmux); exporting the tag from shell dotfiles (a second copy
+  a `claude` outside tmux); exporting the tag from a shell profile (a second copy
   that drifts from config); stripping any trailing parenthetical as the tag (the
   first draft — eats user text).
 - **A background session renames the window it's attached from** (added

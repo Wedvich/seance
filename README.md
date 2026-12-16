@@ -191,7 +191,7 @@ Edit `~/.config/seance/config.json`:
 - `repoRoots` — directories to scan for repos. Only these are scanned, so if you use
   exclaves (below) the roots must cover their trees for the clones there to appear.
 - `machineTag` — optional short tag naming this machine, suffixed onto the session name
-  Claude Code registers, so the Claude UIs read `fix-the-thing (thad)`. The tmux window
+  Claude Code registers, so the Claude UIs read `fix-the-thing (laptop)`. The tmux window
   name stays bare — locally the machine is never in question. Leave it empty for
   unsuffixed names.
 - `reap` — optional: `{ "intervalHours": 24, "minAgeDays": 4 }` runs `seance reap`
@@ -233,13 +233,13 @@ Edit `~/.config/seance/config.json`:
   a `.credentials.json` in the config dir included: Claude Code keeps a Mac's login in the keychain.
 
 - `traits` — optional: what this machine's exclaves can do that others cannot, as names you choose:
-  `{ "atlas": {}, "gpu": { "exclaves": ["work"] } }`. A trait with no `exclaves` is carried by
+  `{ "registry": {}, "gpu": { "exclaves": ["work"] } }`. A trait with no `exclaves` is carried by
   every exclave on the machine; with them, only by those. A task that requires a trait
-  (`seance spawn --requires atlas`, the `requires` field in MCP, or Requires under More options in the app)
+  (`seance spawn --requires registry`, the `requires` field in MCP, or Requires under More options in the app)
   is placed only on an exclave that carries all of them, and waits otherwise. Only this file
   declares a trait: nothing on the wire can. Names are lowercase letters, digits and `-`; a mistake
   fails the load. A trait may also name a health check:
-  `"atlas": { "probe": { "argv": ["/usr/local/bin/az", "account", "show"], "everyMinutes": 30, "timeoutSeconds": 10 } }`.
+  `"registry": { "probe": { "argv": ["/usr/local/bin/az", "account", "show"], "everyMinutes": 30, "timeoutSeconds": 10 } }`.
   The daemon runs the argv (no shell; stdout and stderr are discarded) at start and then every
   `everyMinutes` (5 to 1440), one probe at a time, with the environment a session gets. Exit 0 is
   healthy, any other exit is failing: a task requiring the trait is not placed on that exclave and
@@ -410,8 +410,8 @@ seance mod install    # installs this checkout's Claude Code mods (user scope, e
 After a `/rename` in any Claude session in tmux — spawned or started by hand —
 the remote-control name keeps this machine's ` (machineTag)` suffix (added when
 you leave it out) and the tmux window takes the name without it, so
-`/rename fix-auth` and `/rename fix-auth (thad)` both name the session
-`fix-auth (thad)` and the window `fix-auth`. The daemon puts the tag in tmux's
+`/rename fix-auth` and `/rename fix-auth (laptop)` both name the session
+`fix-auth (laptop)` and the window `fix-auth`. The daemon puts the tag in tmux's
 global environment when it starts, so a shell opened before that (or before a
 tag change) needs a new window. The mod is read in
 place from the checkout, so a `git pull` reaches new sessions with nothing re-run
@@ -865,8 +865,8 @@ seance spawn --machine here seance -p "fix the flaky spawn test"
 #   pinned to this machine: it waits for a slot here rather than going elsewhere
 seance spawn --account work --not here seance -p "rerun the slow suite"
 #   pinned to an account (alias, email or id) and kept off this machine
-seance spawn --requires atlas seance -p "regenerate the atlas index"
-#   runs only where an exclave declares the trait atlas (repeat --requires for more, up to four)
+seance spawn --requires registry seance -p "publish the nightly build"
+#   runs only where an exclave declares the trait registry (repeat --requires for more, up to four)
 seance spawn --in 2h seance -p "run the slow suite"
 #   not placed before 2 hours from now (--at 21:30 or --at 2026-11-18T21:30, local time unless it ends in Z or an offset, instead; one of the two; Start now skips the wait)
 seance spawn --every 5h seance -p "triage new issues"
