@@ -139,6 +139,17 @@ describe("a session's own pass, with branches it listed", () => {
     expect(await originTip(hub, "task/empty-hub")).toBeNull();
   });
 
+  test("an empty own branch is still pushed beside its own repo's PR: that branch is the work", async () => {
+    const hubPath = await worktree(hub, "task/empty-pr");
+    await git(hubPath, "push", "-q", "origin", "HEAD:refs/heads/task/empty-pr");
+    await git(hubPath, "branch", "--set-upstream-to=origin/task/empty-pr");
+    const spokePath = await worktree(spoke, "work/beside-pr");
+    await commit(spokePath);
+    expect(
+      await pushTaskBranch(own(hubPath), { expect: "task/empty-pr", carried: [named("work/beside-pr")] }),
+    ).toMatchObject({ ok: true, remoteBranch: "task/empty-pr" });
+  });
+
   test("an empty own branch is still pushed when nothing is carried, as before", async () => {
     const hubPath = await worktree(hub, "task/empty-alone");
     expect(await pushTaskBranch(own(hubPath))).toMatchObject({ ok: true, remoteBranch: "task/empty-alone" });
@@ -225,6 +236,8 @@ describe("the scheduler's push-branch, by the PR head it read", () => {
     await commit(first);
     const second = await worktree(spoke, "local/also-twice", "origin/pr/twice");
     await git(second, "branch", "--set-upstream-to=origin/pr/twice");
+    // Both hold work origin lacks: a checkout already on origin would not count (below).
+    await commit(second);
     const hubPath = await worktree(hub, "task/twice-hub");
     await commit(hubPath);
     const before = await originTip(spoke, "pr/twice");
@@ -233,6 +246,27 @@ describe("the scheduler's push-branch, by the PR head it read", () => {
     ).toMatchObject({ ok: false, code: "branch_ambiguous", repo: SPOKE });
     expect(await originTip(spoke, "pr/twice")).toBe(before);
     expect(await originTip(hub, "task/twice-hub")).toBeNull();
+  });
+
+  test("a checkout origin already holds is not a match: the one with work is pushed, none at all is origin's tip", async () => {
+    // The predecessor's checkout, all on origin, beside the successor's own one tracking the same branch.
+    await spoke.pushBranch("pr/chained");
+    const successorPath = await worktree(spoke, "successor/chained", "origin/pr/chained");
+    await git(successorPath, "branch", "--set-upstream-to=origin/pr/chained");
+    const atOrigin = await originTip(spoke, "pr/chained");
+    const hubPath = await worktree(hub, "task/chained-hub");
+    await commit(hubPath);
+    const ask = { carried: [{ repo: SPOKE, clone: spoke.repoPath, expect: "pr/chained" }] };
+    expect(await pushTaskBranch(own(hubPath), ask)).toMatchObject({
+      ok: true,
+      carried: [{ remoteBranch: "pr/chained", tip: atOrigin, pushed: false }],
+    });
+    const tip = await commit(successorPath);
+    expect(await pushTaskBranch(own(hubPath), ask)).toMatchObject({
+      ok: true,
+      carried: [{ remoteBranch: "pr/chained", tip, pushed: true }],
+    });
+    expect(await originTip(spoke, "pr/chained")).toBe(tip);
   });
 
   test("a head with nothing local is answered with origin's tip, nothing pushed", async () => {

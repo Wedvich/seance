@@ -1769,10 +1769,14 @@ function passRefusal(
   | "push_failed"
   | "repo_unknown"
   | "branch_ambiguous"
-  | "too_many_branches" {
+  | "too_many_branches"
+  | "repo_repeated" {
   switch (code) {
     case "not_launched":
       return "unrecorded";
+    // A pass sends no `expect`, so its push meets `invalid_request` only from `resolveCarried`: two entries of one repo.
+    case "invalid_request":
+      return "repo_repeated";
     case "dirty_worktree":
     case "detached_head":
     case "default_branch":

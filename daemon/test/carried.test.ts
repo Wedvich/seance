@@ -49,6 +49,14 @@ describe("resolveCarried", () => {
     });
   });
 
+  test("never another clone of the task's own origin: that is its own repo, not a carried one", () => {
+    const second = repo("pengefix-hq-2", "github.com/acme/hq");
+    expect(resolveCarried([HUB, second, SPOKE], HUB, [{ repo: "pengefix-hq-2", branch: "b" }])).toEqual({
+      ok: false,
+      code: "repo_unknown",
+    });
+  });
+
   test("two clones of one origin: the one beside the task's clone, else ambiguous", () => {
     const beside = SPOKE;
     const away = repo("pengefix-recruitment", "github.com/acme/recruitment", "/old");

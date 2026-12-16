@@ -29,7 +29,13 @@ export function resolveCarried(
   wants: readonly CarriedWant[],
 ): CarriedResolution {
   const candidates = repos.filter(
-    (r) => r.exclave === own.exclave && r.path !== own.path && r.origin !== undefined && isOriginKey(r.origin),
+    // Another clone of the task's own origin is its own repo, never a carried one (`TaskSpec.carried` refuses it).
+    (r) =>
+      r.exclave === own.exclave &&
+      r.path !== own.path &&
+      r.origin !== undefined &&
+      r.origin !== own.origin &&
+      isOriginKey(r.origin),
   );
   const sites: CarriedSite[] = [];
   for (const want of wants) {

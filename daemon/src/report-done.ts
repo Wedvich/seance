@@ -68,6 +68,7 @@ type PassOnlyCode =
   | "repo_unknown"
   | "branch_ambiguous"
   | "too_many_branches"
+  | "repo_repeated"
   | "unsent";
 
 type Refusals = Record<Exclude<ReplyCode, PassOnlyCode>, string>;
@@ -142,6 +143,8 @@ const PASS_REFUSED = {
   branch_ambiguous:
     "more than one clone on this machine could be a repo in `branches`; name it by its origin instead; nothing was pushed",
   too_many_branches: "`branches` lists more repos than a pass carries; nothing was pushed",
+  repo_repeated:
+    "two entries in `branches` name the same repo (its folder name and its origin, say); list each repo once; nothing was pushed",
   unsent:
     "the branch is pushed, but this machine's daemon could not hand the pass to the scheduler (no relay connection, or the scheduler here is still taking over); call again shortly",
   stopping_pushed:

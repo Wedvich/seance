@@ -56,6 +56,8 @@ export const SESSION_EVENT_REPLY_CODES = [
   "branch_ambiguous",
   /** More branches listed than a pass carries (`CARRIED_BRANCHES_MAX`). */
   "too_many_branches",
+  /** Two listed repos resolve to the same clone's origin (a name and an origin of one repo). */
+  "repo_repeated",
   /** Pushed, but this daemon could not hand the pass to the scheduler (no relay connection and no leader here). */
   "unsent",
   /** A pass whose push finished as this daemon began to stop: the branch is on origin, nothing was sent. */

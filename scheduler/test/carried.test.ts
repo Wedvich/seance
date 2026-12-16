@@ -41,4 +41,15 @@ describe("splitPrs", () => {
     const bare = [{ repo: "github.com/acme/spoke", remoteBranch: "spoke/work", tip: TIP }];
     expect(splitPrs({ spec: spec({ carried: bare }) }).others).toEqual([]);
   });
+
+  test("the task's own PR stays its own under an SSH host alias, which keys its clone by another host", () => {
+    const aliased = spec({ repo: "github-work/acme/app" });
+    expect(splitPrs({ prUrl: OWN, spec: aliased })).toEqual({ own: OWN, others: [] });
+    expect(carriedRepos({ prUrl: OWN, spec: aliased })).toEqual([]);
+  });
+
+  test("a PR-less carried branch is a repo routing must find, though it adds nothing to cover", () => {
+    const bare = [{ repo: "github.com/acme/spoke", remoteBranch: "spoke/work", tip: TIP }];
+    expect(carriedRepos({ spec: spec({ carried: bare }) })).toEqual(["github.com/acme/spoke"]);
+  });
 });

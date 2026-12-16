@@ -1833,7 +1833,7 @@ export class Scheduler {
         expect = reading.head;
       }
     }
-    const asks: { readonly repo: string; readonly expect: string; readonly pr: string }[] = [];
+    const asks: { readonly repo: string; readonly expect: string; readonly pr?: string }[] = [];
     for (const other of prs.others) {
       if (prHead === undefined) break;
       // oxlint-disable-next-line no-await-in-loop -- a few PRs, each one read of the leader's own budget
@@ -1847,6 +1847,13 @@ export class Scheduler {
       // One branch per repo: two open PRs there on two branches cannot both be carried.
       if (same !== undefined && same.expect !== reading.head) return { ok: false, code: "too_many_branches" };
       if (same === undefined) asks.push({ repo: other.repo, expect: reading.head, pr: other.url });
+    }
+    // A leader-driven pass of a successor carries its PR-less branches on: no session is there to list them again.
+    if (session === undefined) {
+      for (const c of task.spec.carried ?? []) {
+        if (c.pr === undefined && !asks.some((a) => a.repo === c.repo))
+          asks.push({ repo: c.repo, expect: c.remoteBranch });
+      }
     }
     if (asks.length > CARRIED_BRANCHES_MAX) return { ok: false, code: "too_many_branches" };
 
@@ -1871,6 +1878,9 @@ export class Scheduler {
         ...(asks.length === 0 ? {} : { carried: asks.map(({ repo, expect: head }) => ({ repo, expect: head })) }),
       });
       if (!reply.ok) return passPushFailure(reply.code);
+      // The task's own PR's branch is the work: a reply that skipped it, or pushed elsewhere, would start the
+      // successor from the default branch beside an open PR.
+      if (expect !== undefined && reply.remoteBranch !== expect) return { ok: false, code: "branch_mismatch" };
       // The daemon answers every ask, on the head asked, or refuses: anything else is not this pass's.
       for (const ask of asks) {
         const carried = reply.carried?.find((c) => c.repo === ask.repo);
@@ -1882,6 +1892,8 @@ export class Scheduler {
       return { ok: false, code: "push_failed" };
     const carried: CarriedBranch[] = [];
     for (const c of pushed.carried ?? []) {
+      // The task's own repo is its own branch, never a carried one: the spec parser refuses the successor that names it.
+      if (c.repo === task.spec.repo) return { ok: false, code: "branch_mismatch" };
       const pr = asks.find((a) => a.repo === c.repo)?.pr;
       carried.push({ repo: c.repo, remoteBranch: c.remoteBranch, tip: c.tip, ...(pr === undefined ? {} : { pr }) });
     }

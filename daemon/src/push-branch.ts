@@ -209,9 +209,9 @@ export async function pushTaskBranch(site: TaskSite, options: PushOptions = {}):
 }
 
 /**
- * The task's own worktree, checked: a linked worktree of its clone on a branch. With carried branches, `skip` when it
- * holds nothing of its own (clean, and its tip already in the freshly fetched default branch): a pushed branch would
- * be an empty one on its origin.
+ * The task's own worktree, checked: a linked worktree of its clone on a branch. With carried branches and no PR of its
+ * own repo, `skip` when it holds nothing of its own (clean, and its tip already in the freshly fetched default
+ * branch): a pushed branch would be an empty one on its origin.
  */
 async function planOwn(path: string, options: PushOptions, carrying: boolean): Promise<Planned | Refusal | "skip"> {
   const checkout = await inspectCheckout(path);
@@ -223,7 +223,9 @@ async function planOwn(path: string, options: PushOptions, carrying: boolean): P
     await Promise.all(trees.map(async (tree) => ((await canonical(tree.path)) === here ? tree : null)))
   ).find((tree) => tree !== null && tree !== undefined);
   if (own === undefined || own === null) return fail("not_launched");
-  if (carrying && (await nothingOfItsOwn(path))) return "skip";
+  // Never beside a PR of its own repo (`expect`, `hasPr`): that PR's branch is the work, and the successor must reset onto it.
+  const ownPr = options.expect !== undefined || options.hasPr === true;
+  if (carrying && !ownPr && (await nothingOfItsOwn(path))) return "skip";
   const local = own.branch;
   if (local === null) return fail("detached_head");
   if (!isBranchName(local)) return fail("push_failed");
@@ -265,8 +267,16 @@ async function planCarried(site: CarriedSite): Promise<Planned | Refusal> {
     const upstream = await upstreamOf(tree.path, local);
     if (local === expect || upstream?.branch === expect) matches.push({ path: tree.path, local });
   }
-  if (matches.length > 1) return fail("branch_ambiguous");
-  const [match] = matches;
+  // A successor adds its own checkout of the branch beside its predecessor's, so only a checkout still holding work
+  // (changes, or commits origin lacks) counts: one origin already holds is nothing to lose.
+  const holding = matches.length > 1 ? await holdingWork(site.clone, expect, matches) : matches;
+  if (holding === null) return fail("push_failed");
+  if (holding.length > 1) return fail("branch_ambiguous");
+  if (holding.length === 0 && matches.length > 0) {
+    const tip = await resolve(site.clone, `${REMOTES}${expect}`);
+    return tip === null ? fail("push_failed") : { path: site.clone, remote: expect, tip, held: true };
+  }
+  const [match] = holding;
   if (match !== undefined) return planSite({ ...match, checkedOut: true }, { expect });
   if ((await resolve(site.clone, `${HEADS}${expect}`)) !== null) {
     return planSite({ path: site.clone, local: expect, checkedOut: false }, { expect });
@@ -274,6 +284,25 @@ async function planCarried(site: CarriedSite): Promise<Planned | Refusal> {
   if ((await fetchBranches(site.clone, [expect])) !== "fetched") return fail("push_failed");
   const tip = await resolve(site.clone, `${REMOTES}${expect}`);
   return tip === null ? fail("push_failed") : { path: site.clone, remote: expect, tip, held: true };
+}
+
+/** The checkouts among `matches` with changes or commits not in the freshly fetched `origin/<expect>`; null when unreadable. */
+async function holdingWork<T extends { readonly path: string }>(
+  clone: string,
+  expect: string,
+  matches: readonly T[],
+): Promise<readonly T[] | null> {
+  if ((await fetchBranches(clone, [expect])) !== "fetched") return null;
+  const held: T[] = [];
+  for (const match of matches) {
+    // oxlint-disable-next-line no-await-in-loop -- a few checkouts per clone
+    const pending = await pendingChanges(match.path);
+    if (pending === null) return null;
+    // oxlint-disable-next-line no-await-in-loop -- as above
+    const contained = await hardenedGit(match.path, ["merge-base", "--is-ancestor", "HEAD", `${REMOTES}${expect}`]);
+    if (pending > 0 || contained.exitCode !== 0) held.push(match);
+  }
+  return held;
 }
 
 interface SiteRef {

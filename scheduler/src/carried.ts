@@ -1,4 +1,4 @@
-import { primaryPr, prRepoKey, taskPrs, type Task } from "@seance/shared";
+import { primaryPr, prInRepo, prRepoKey, taskPrs, type Task } from "@seance/shared";
 
 /** An open PR of the task in another repo, as its record holds it: the repo's origin key and the URL. */
 export interface OtherPr {
@@ -20,7 +20,7 @@ export function splitPrs(task: Pick<Task, "prUrl" | "prs" | "spec">): {
   const others: OtherPr[] = [];
   const own = prs.filter((pr) => {
     const repo = prRepoKey(pr.url);
-    if (repo === null || repo === task.spec.repo) return true;
+    if (repo === null || prInRepo(repo, task.spec.repo)) return true;
     if (pr.closed !== true) others.push({ repo, url: pr.url });
     return false;
   });
@@ -29,13 +29,17 @@ export function splitPrs(task: Pick<Task, "prUrl" | "prs" | "spec">): {
     const url = carried.pr;
     if (url === undefined || prs.some((pr) => pr.url === url)) continue;
     const repo = prRepoKey(url);
-    if (repo !== null && repo !== task.spec.repo) others.push({ repo, url });
+    if (repo !== null && !prInRepo(repo, task.spec.repo)) others.push({ repo, url });
   }
   if (others.length === 0 && own.length === prs.length) return { own: task.prUrl, others };
   return { own: primaryPr(own), others };
 }
 
-/** The repos a pass of `task` would carry a branch of, from its open PRs elsewhere: what routing must find clones of. */
+/**
+ * The repos a pass of `task` would carry a branch of, from its open PRs elsewhere and its own PR-less carried
+ * branches (a leader-driven pass carries those on): what routing must find clones of.
+ */
 export function carriedRepos(task: Pick<Task, "prUrl" | "prs" | "spec">): readonly string[] {
-  return [...new Set(splitPrs(task).others.map((pr) => pr.repo))];
+  const prless = (task.spec.carried ?? []).filter((c) => c.pr === undefined).map((c) => c.repo);
+  return [...new Set([...splitPrs(task).others.map((pr) => pr.repo), ...prless])];
 }

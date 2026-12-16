@@ -21,6 +21,7 @@ import {
   type Task,
   type TaskCreateResult,
 } from "../src/index.ts";
+import { carriedRepos } from "../src/carried.ts";
 import { clone, exclave, FakeFleet, machine, NOW, obs, readerChecked, spec, status, unreachable } from "./fixtures.ts";
 
 /**
@@ -2830,6 +2831,43 @@ describe("carried branches", () => {
     const t = await spanning(older);
     expect(await older.scheduler.pass(t.id)).toEqual({ ok: false, code: "successor_unsupported" });
     expect(older.fleet.pushes).toEqual([]);
+  });
+
+  test("a leader-driven pass of a successor carries its PR-less branches on, and needs their clones", async () => {
+    const s = setup([both()]);
+    const old = await running(s);
+    const first = ok(
+      await s.scheduler.pass(old.id, "session", { from: "a", pushed: { ...PUSHED, carried: carried("spoke/plain") } }),
+    );
+    await s.scheduler.onSession(old.id, "ended", { deviceId: "a", pane: "%1" });
+    await tick(s.scheduler);
+    await tick(s.scheduler);
+    const successor = s.scheduler.task(first.successorId);
+    if (successor?.state !== "running") throw new Error(`the successor did not start: ${successor?.state}`);
+    expect(successor.spec.carried).toEqual([{ repo: SPOKE, remoteBranch: "spoke/plain", tip: SPOKE_TIP }]);
+    expect(carriedRepos(successor)).toEqual([SPOKE]);
+    s.fleet.pushReply = () => ({
+      ok: true,
+      remoteBranch: "feature/x",
+      tip: TIP,
+      pushed: true,
+      carried: carried("spoke/plain"),
+    });
+    const second = ok(await s.scheduler.pass(successor.id));
+    expect(s.fleet.pushes.map((p) => p.request)).toEqual([
+      { taskId: successor.id, expect: "feature/x", carried: [{ repo: SPOKE, expect: "spoke/plain" }] },
+    ]);
+    expect(s.scheduler.task(second.successorId)?.spec.carried).toEqual([
+      { repo: SPOKE, remoteBranch: "spoke/plain", tip: SPOKE_TIP },
+    ]);
+  });
+
+  test("the outside path refuses a reply that left the task's own PR branch unpushed", async () => {
+    const s = setup([both()]);
+    const old = await spanning(s);
+    s.fleet.pushReply = () => ({ ok: true, pushed: true, carried: carried() });
+    expect(await s.scheduler.pass(old.id)).toEqual({ ok: false, code: "branch_mismatch" });
+    expect(s.creates).toEqual([]);
   });
 
   test("an answer that leaves a carried head out is push_failed", async () => {
