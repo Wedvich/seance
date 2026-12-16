@@ -10,6 +10,7 @@ import {
   dropLegacyHidden,
   dropLegacyPending,
   readForm,
+  readWorkColumn,
   readFormAttachments,
   readFormFiles,
   readHeld,
@@ -17,6 +18,7 @@ import {
   trackFormFiles,
   trackHeld,
   writeForm,
+  writeWorkColumn,
 } from "./persist.ts";
 import { deriveAccountKey, FLEET_QUOTA_INTERVAL_MS, RelayClient } from "@seance/shared";
 import { formBytesReader, restoreFormBytes, trackFormBytes } from "./form-bytes.ts";
@@ -113,6 +115,16 @@ if (key === null || token === null) {
       written = store.getState().form;
       writeForm(written);
     }, PERSIST_DEBOUNCE_MS);
+  });
+
+  // A desk that hid its Work column finds it hidden on the next visit.
+  let workColumn = readWorkColumn();
+  store.setWorkColumn(workColumn);
+  store.subscribe(() => {
+    const shown = store.getState().workColumn;
+    if (shown === workColumn) return;
+    workColumn = shown;
+    writeWorkColumn(shown);
   });
 
   client.start();

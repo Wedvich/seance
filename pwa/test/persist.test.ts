@@ -35,12 +35,14 @@ const {
   readFormAttachments,
   readFormFiles,
   readHeld,
+  readWorkColumn,
   trackFormAttachments,
   trackFormFiles,
   trackHeld,
   writeForm,
   writeFormFiles,
   writeHeld,
+  writeWorkColumn,
 } = await import("../src/persist.ts");
 const { fileKeyTime, STORED_MAX_AGE_MS } = await import("../src/attachments.ts");
 const { DEFAULT_FORM, HELD_MAX, HELD_MAX_AGE_MS, WORKTREE_REPOS_MAX } = await import("../src/state.ts");
@@ -185,6 +187,19 @@ describe("form persistence", () => {
   test("ignores wrongly typed fields rather than trusting them", () => {
     store.set("seance:form", JSON.stringify({ machine: 7, account: false, repo: 3, prompt: null, worktree: "yes" }));
     expect(readForm()).toEqual({ ...DEFAULT_FORM, prompt: "" });
+  });
+});
+
+describe("a desk's Work column", () => {
+  test("shows until its toggle hid it, and a stored value of any other shape shows it", () => {
+    expect(readWorkColumn()).toBe(true);
+    writeWorkColumn(false);
+    expect(readWorkColumn()).toBe(false);
+    writeWorkColumn(true);
+    expect(readWorkColumn()).toBe(true);
+    expect(store.size).toBe(0);
+    store.set("seance:work-column-hidden", "{not json");
+    expect(readWorkColumn()).toBe(true);
   });
 });
 

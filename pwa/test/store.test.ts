@@ -285,20 +285,65 @@ describe("layers and history", () => {
     expect(fake.index()).toBe(0);
   });
 
-  test("Queue and Fleet share one entry over the form: a switch replaces it, and back lands on the form", () => {
+  test("Fleet takes the Work drawer's entry, and the drawer opens over Fleet on one of its own", () => {
     fake = fakeHistory();
     const store = new Store(idleClient());
 
     store.openWork();
     store.openFleet();
+    expect(store.getState()).toMatchObject({ work: false, fleet: true });
+    expect(fake.entries()).toMatchObject([null, { depth: 1 }]);
+
+    store.openWork();
+    expect(store.getState()).toMatchObject({ work: true, fleet: true });
+    expect(fake.index()).toBe(2);
+
+    // Back closes the drawer onto the screen it slid over, then that screen.
+    store.dismissLayer();
+    fake.settle(store);
+    expect(store.getState()).toMatchObject({ work: false, fleet: true });
+    expect(fake.index()).toBe(1);
+
     store.openWork();
     store.openFleet();
-    expect(fake.entries()).toMatchObject([null, { depth: 1 }]);
+    fake.settle(store);
     expect(store.getState()).toMatchObject({ work: false, fleet: true });
+    expect(fake.index()).toBe(1);
 
     store.dismissLayer();
     fake.settle(store);
     expect(store.getState()).toMatchObject({ work: false, fleet: false });
+    expect(fake.index()).toBe(0);
+  });
+
+  test("the Work toggle opens the drawer and closes it only as the top layer; on a desk it flips the column", () => {
+    fake = fakeHistory();
+    const store = new Store(idleClient());
+
+    store.toggleWork();
+    expect(store.getState().work).toBe(true);
+    expect(fake.index()).toBe(1);
+
+    // A sheet over the drawer: the toggle is under it, and closes nothing past it.
+    store.openOlderSheet("repo");
+    store.toggleWork();
+    fake.settle(store);
+    expect(store.getState()).toMatchObject({ work: true, older: { sheet: "repo" } });
+    store.dismissLayer();
+    fake.settle(store);
+
+    store.toggleWork();
+    fake.settle(store);
+    expect(store.getState().work).toBe(false);
+    expect(fake.index()).toBe(0);
+
+    store.setWide(true);
+    expect(store.getState().workColumn).toBe(true);
+    store.toggleWork();
+    expect(store.getState()).toMatchObject({ work: false, workColumn: false });
+    // A link, a Fleet row or a verdict asking for Work brings the column back.
+    store.openWork();
+    expect(store.getState()).toMatchObject({ work: false, workColumn: true });
     expect(fake.index()).toBe(0);
   });
 
@@ -317,18 +362,18 @@ describe("layers and history", () => {
     store.openSettings();
     store.openWork();
     fake.settle(store);
-    expect(store.getState()).toMatchObject({ work: true, fleet: false, settings: true });
+    expect(store.getState()).toMatchObject({ work: true, fleet: true, settings: true });
+    expect(fake.index()).toBe(3);
+
+    store.dismissLayer();
+    fake.settle(store);
+    expect(store.getState()).toMatchObject({ work: true, fleet: true, settings: false });
     expect(fake.index()).toBe(2);
 
     store.dismissLayer();
     fake.settle(store);
-    expect(store.getState()).toMatchObject({ work: true, settings: false });
+    expect(store.getState()).toMatchObject({ work: false, fleet: true, settings: false });
     expect(fake.index()).toBe(1);
-
-    store.dismissLayer();
-    fake.settle(store);
-    expect(store.getState()).toMatchObject({ work: false, settings: false });
-    expect(fake.index()).toBe(0);
   });
 
   test("a screen opened over Settings on the form takes an entry of its own", () => {
@@ -350,7 +395,7 @@ describe("layers and history", () => {
     expect(fake.index()).toBe(0);
   });
 
-  test("a switch right after a dialog's close was asked pops no entry twice", () => {
+  test("the drawer opened right after a dialog's close was asked pops no entry twice", () => {
     fake = fakeHistory();
     const store = new Store(idleClient());
 
@@ -359,8 +404,8 @@ describe("layers and history", () => {
     store.closeAccountRename();
     store.openWork();
     fake.settle(store);
-    expect(store.getState()).toMatchObject({ work: true, fleet: false, accounts: { renaming: null } });
-    expect(fake.index()).toBe(1);
+    expect(store.getState()).toMatchObject({ work: true, fleet: true, accounts: { renaming: null } });
+    expect(fake.index()).toBe(2);
   });
 
   test("the menu's Prompt right after a dialog's close was asked lands on the form once", () => {
@@ -393,7 +438,7 @@ describe("layers and history", () => {
     expect(fake.index()).toBe(0);
   });
 
-  test("a link while Settings' own close is still pending shows the linked screen, then Prompt", () => {
+  test("a link while Settings' own close is still pending opens the drawer over the screen, and back closes it", () => {
     fake = fakeHistory();
     const store = new Store(idleClient());
 
@@ -402,13 +447,13 @@ describe("layers and history", () => {
     store.dismissLayer();
     store.openWork();
     fake.settle(store);
-    expect(store.getState()).toMatchObject({ work: true, fleet: false, settings: false });
-    expect(fake.index()).toBe(1);
+    expect(store.getState()).toMatchObject({ work: true, fleet: true, settings: false });
+    expect(fake.index()).toBe(2);
 
     store.dismissLayer();
     fake.settle(store);
-    expect(store.getState()).toMatchObject({ work: false, settings: false });
-    expect(fake.index()).toBe(0);
+    expect(store.getState()).toMatchObject({ work: false, fleet: true, settings: false });
+    expect(fake.index()).toBe(1);
   });
 
   test("a link while Settings is open over a verdict opens beneath it; back reaches the screen, then the verdict", async () => {
@@ -508,16 +553,16 @@ describe("layers and history", () => {
     expect(fake.index()).toBe(1);
   });
 
-  test("a switch closes the dialog over the screen it leaves and gives back that dialog's entry", () => {
+  test("the drawer closes the dialog over the screen it slides over and takes that dialog's entry", () => {
     fake = fakeHistory();
     const store = new Store(idleClient());
 
     store.openFleet();
     store.openAccountRename("acct-a");
     store.openWork();
-    expect(store.getState()).toMatchObject({ work: true, fleet: false, accounts: { renaming: null } });
+    expect(store.getState()).toMatchObject({ work: true, fleet: true, accounts: { renaming: null } });
     fake.settle(store);
-    expect(fake.index()).toBe(1);
+    expect(fake.index()).toBe(2);
     expect(store.getState().work).toBe(true);
   });
 
@@ -4398,6 +4443,21 @@ describe("authoring a task from the auto form", () => {
     expect(store.getState()).toMatchObject({ work: false, verdict: null, workNotice: null });
     expect(store.getState().form).toMatchObject({ after: [{ task: "base", after: "opened" }] });
     expect(created.id).not.toBe("base");
+  });
+
+  test("following up from the drawer over Fleet closes both, and lands on the form", async () => {
+    const { store } = await followedAndListed(new ScriptedClient());
+    store.showPrompt();
+    fake.settle(store);
+    store.openFleet();
+    store.openWork();
+    expect(fake.index()).toBe(2);
+
+    store.followUp("base");
+    fake.settle(store);
+    expect(fake.index()).toBe(0);
+    expect(store.getState()).toMatchObject({ work: false, fleet: false, verdict: null });
+    expect(store.getState().form).toMatchObject({ after: [{ task: "base", after: "opened" }] });
   });
 
   test("following up where the queue is a column pops nothing, and where the relay is not connected does nothing", () => {

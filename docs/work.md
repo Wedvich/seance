@@ -56,7 +56,7 @@ threat model are recorded in DESIGN.md (index below); what stays here is the own
   table above it ("PWA (Work, task details)", "`sessions` op to an app").
 - The reversed rejection of a per-pane state on `sessions`: DESIGN.md, "The drain's outside pass", "Soft or draining".
 - The screen (step 2 and the rename): what a session that is not a task is, the reads, the join, the row kinds, the
-  sections, the order within one, Close on a tasked row, and the `Screen` key, `"work"` since 2026-12-02: DESIGN.md, PWA, "The
+  sections, the order within one, Close on a tasked row, and the `Screen` key, `"work"` from 2026-12-02 until the Work toggle made the screen a sidebar (2026-12-16, DESIGN.md, "The Work toggle"): DESIGN.md, PWA, "The
   Work screen" (the bullet before "The Work screen", which still describes the task rows).
 - Account and agent on the cards, and the links' labels (WS10): DESIGN.md, "Tags and session identity", "A session's
   account", and PWA, "Account and agent on every card".

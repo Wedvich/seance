@@ -18,8 +18,11 @@ export const TRANSITION_KINDS = [
 
 export type TransitionKind = (typeof TRANSITION_KINDS)[number];
 
-/** The phone's three peer screens under its one header; the verdict belongs to the prompt's. */
-export type Screen = "prompt" | "work" | "fleet";
+/**
+ * The phone's two peer screens under its one header; the verdict belongs to the prompt's. The Work screen is
+ * neither: a drawer over either, moved by its own CSS, so opening it is no screen change.
+ */
+export type Screen = "prompt" | "fleet";
 
 /**
  * What decides whether a store change is a screen change. Screen identity
@@ -28,6 +31,8 @@ export type Screen = "prompt" | "work" | "fleet";
  */
 export interface ScreenKey {
   readonly screen: Screen;
+  /** The phone's Work drawer, open over the screen. */
+  readonly drawer: boolean;
   /** The modal over every screen. */
   readonly settings: boolean;
   /** Mirrors VerdictView's key in app.tsx: a queued task by id, so its polls are not a change; any other verdict by object. */
@@ -38,7 +43,8 @@ export interface ScreenKey {
 export function screenKey(state: AppState): ScreenKey {
   const { verdict } = state;
   return {
-    screen: state.work ? "work" : state.fleet ? "fleet" : "prompt",
+    screen: state.fleet ? "fleet" : "prompt",
+    drawer: state.work && !state.wide,
     settings: state.settings,
     verdict: verdict === null ? null : verdict.kind === "queued" ? `queued:${verdict.task.id}` : verdict,
     wide: state.wide,
@@ -63,7 +69,10 @@ export function transitionKind(prev: ScreenKey, next: ScreenKey): TransitionKind
   }
   // Under the modal nothing shows; on a desk Queue and Fleet are columns, always on screen.
   if (next.settings) return null;
-  // A screen change wins over a verdict change, so one popstate closing the Work screen and the verdict is one switch.
+  // The drawer slides by its own CSS, and covers the screen: a transition under it would paint that screen's
+  // snapshot over the drawer for its length, cutting the slide out short.
+  if (prev.drawer || next.drawer) return null;
+  // A screen change wins over a verdict change, so one popstate closing the Fleet screen and the verdict is one switch.
   if (prev.screen !== next.screen) return next.wide ? null : "switch";
   // A verdict under a phone screen is not on screen.
   if (next.screen !== "prompt" && !next.wide) return null;

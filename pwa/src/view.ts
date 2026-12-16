@@ -374,8 +374,10 @@ export interface AppState {
   readonly preview: PreviewState | null;
   /** By deviceId; "unknown" once a fetch failed or timed out. */
   readonly sessions: Readonly<Record<string, SessionsView | "unknown">>;
-  /** The Work screen, a layer like settings. */
+  /** The phone's Work drawer, a layer like settings. */
   readonly work: boolean;
+  /** A desk's Work column, shown or hidden by the Work toggle; kept per browser (`writeWorkColumn`). */
+  readonly workColumn: boolean;
   /** Desktop layout: the Queue and Fleet screens sit beside the form, so they are always on screen. */
   readonly wide: boolean;
   /** What the screen last read; null until it was opened. */

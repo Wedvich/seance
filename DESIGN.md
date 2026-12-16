@@ -12359,7 +12359,7 @@ as the default.
   `POST /share` route is one `runtimeCaching` entry (Attachments, "Share target").
 - **Every layer is exactly one history entry, owned by the store.** Sheets, the
   verdict, the Settings dialog and the phone's Queue and Fleet screens all push on open and are cleared by
-  `popstate`, so Android back dismisses the layer instead of exiting the app. Queue and Fleet share one entry
+  `popstate`, so Android back dismisses the layer instead of exiting the app. (Since 2026-12-16 Work is a drawer with its own entry over Fleet's: "The Work toggle".) Queue and Fleet share one entry
   over the prompt flow (the verdict included): opening either closes whatever sits over that flow — the other
   screen, a sheet, the rename dialog — in one patch and keeps the lowest of their entries
   (`history.go` past the rest, less any close already asked for and not yet delivered), so back from either lands on
@@ -12403,7 +12403,7 @@ as the default.
   global clamp, which would freeze it at full size over the dot. The settings
   header's own status line renders the same three dots from the same component:
   one state must never read two ways.
-- **On a phone the pill's face is a menu, in one header every screen shares.** Below the desktop
+- **On a phone the pill's face is a menu, in one header every screen shares.** (Work left the menu and the peers 2026-12-16: "The Work toggle", below.) Below the desktop
   breakpoint Prompt, Queue and Fleet are peers under one fixed header that `app.tsx` renders outside
   the keyed screen body, so the pill never moves or re-mounts and any screen is two taps from any other;
   Queue and Fleet have no back button. Its left holds the screen's title block (`PromptHeading`,
@@ -12428,6 +12428,30 @@ as the default.
   unsaved credential edits; the cost is that the tap shows no change until Settings closes, which a cue
   would answer later. A task link's Queue focus waits for Settings to close (`visibleFocus`), so the row
   is scrolled to and marked when the Queue is first seen.
+- **The Work toggle: Work is a sidebar, a desk's column or the phone's drawer (2026-12-16).** The owner's brief:
+  free the room Work takes, as other agent tools do with their session list. One control, `WorkToggle`
+  (`work-toggle.tsx`), stands in the title line of whichever heading is leftmost (`lead` on `PromptHeading`,
+  `WorkHeading`, `FleetHeading`), so the header is no taller and the line under the title keeps its width; beside the
+  title in a row of its own it wrapped the phone's meta line. It carries the attention dot the menu's face had, while
+  Work is out of sight. **On a desk** it shows or hides the Work column (`AppState.workColumn`, kept per browser by
+  `writeWorkColumn`, shown by default); hidden, the form takes the room (`2fr 1fr`), so the Fleet column neither moves
+  nor resizes, and a queued verdict gets its "See it on Work" back. `openWork` (a link, a Fleet row, that verdict)
+  shows a hidden column. **On a phone** Work is no longer a peer screen: `WorkDrawer` is a modal `<dialog>` sliding in
+  from the left over the Prompt flow or the Fleet screen, leaving a 48px strip of the page that closes it on a tap;
+  the toggle (the drawer's own, at the same spot), Escape and back close it too, each through the store, so the
+  history pop is the one way out. It still holds one history entry (`AppState.work`), now over Fleet's where Fleet
+  shows, so back lands on the screen it slid over; opening Fleet closes it. A follow-up from the drawer closes Fleet
+  under it too. The header menu lists Prompt, Fleet and Settings. The slide is CSS keyframes, mirrored on the way
+  out with the DOM lingering for it as a sheet's does; `transitionKind` starts no view transition while the drawer is
+  open or closing, since a screen's snapshot would paint over it. Under Settings the drawer is not mounted (a dialog
+  shown later would stand over Settings) and slides in when Settings closes. `Screen` is `"prompt" | "fleet"`.
+  For depth the page under the drawer steps back to 97% with rounded corners as it opens (the owner, against a
+  reference at about 93%: 94% was tried and read as too much); it is transformed only while the drawer is mounted, so
+  at rest it is no containing block for a sheet's fixed scrim.
+  Rejected: keeping Work a peer screen behind the toggle (the page under the drawer would switch to Prompt, and
+  closing would not return to Fleet); an animated column on a desk (the form's reflow on every frame); a full-width
+  drawer (nothing left to say what it covers, or to tap); a swipe to close, for now (the cards' own horizontal and
+  long-press gestures first need a rule for who wins).
 - **A relative time shows its timestamp on hover.** "6m ago" and "resets in 2h" stay coarse on
   the page; a mouse resting on one opens a small styled tip with the full timestamp in Norwegian form (24-hour, viewer's zone), to
   the second (`tooltip.ts`), not the browser's `title`. View models keep the instant beside the
