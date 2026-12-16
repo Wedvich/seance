@@ -9168,725 +9168,469 @@ e2e suite runs a keyless MCP against two real daemons, but the "keyless" is a se
 
 ### Session events (`daemon/src/session-events.ts`)
 
-The scheduler needs to hear what a session is doing when it happens: busy, idle,
-waiting on a person, ended, the PR it opened. The `claude-mods/session-events` mod reports these to the
-local daemon, and the daemon forwards task sessions' states to the leader. This is
-a third frame kind on the op socket, and a widening of what the socket takes in.
+The scheduler needs to hear what a session is doing when it happens: busy, idle, waiting on a person, ended, the PR it
+opened. The `claude-mods/session-events` mod reports these to the local daemon, and the daemon forwards task sessions'
+states to the leader. This is a third frame kind on the op socket, and a widening of what the socket takes in. Its
+reply codes are `SESSION_EVENT_REPLY_CODES` (`daemon/src/session-event-frame.ts`).
 
-- **Its own frame kind, never a `Plain` or an `OpName`.** `{v, kind: "session-event",
-  state?, prUrl?, remoteSession?, agent?, pane?, turnEnded?, asks?, reason?}` (`agent` alone too, below), or `{v, kind, handoff: true, pane?}` alone (below), or `{v, kind, pass: true, record, pane?}` alone ("`pass`", below), or `{v, kind, stop, agent?, pane?}` ("Settings hooks", below), routed on `kind` before the `Plain` check, as
-  broker frames are. A frame with `rateLimits` and no state, from a mod that predates
-  2026-10-20 (below), is still taken as activity; its numbers go unread. It has no `op`, `id` or `ts`, so it cannot arrive from the relay
-  and no op rides in as one. A daemon that predates it drops it as malformed. The mod
-  reaches the socket through the CLI's `session-event` (JSON on stdin). A hooks module
-  runs with no Node and no sockets of its own, so it runs that command through
-  `$.process.run`, as `bun <checkout>/daemon/src/main.ts session-event` from its own
-  `$.plugin.root`, never the `seanced` name on PATH: the mod is
-  read in place from the checkout (Claude Code mods), so the path always names the same
-  checkout's CLI, while the PATH link is opt-in and nothing re-points it on a pull — a
-  machine without it, or with a link into another clone, reported nothing, silently. The command is silent, always exits 0, and waits for the daemon's
-  one-line answer before exiting: the binding below needs the sender alive. It runs
-  two or three times a turn in every session on the machine, so `main.ts` dispatches it
-  before loading anything else of the CLI (`cli.ts` pulls in the MCP SDK and zod), and the
-  command imports the frame constants from `session-event-frame.ts`, not the daemon side:
-  11 ms a run on macOS where loading the whole CLI took 47 ms, against 5 ms for a bare
-  `bun -e 0`. Fire-and-forget from the mod's side, and skipped there when `TMUX_PANE`
-  is unset: such a session is in no pane the daemon could bind it to, so every report
-  would be `unbound` (below) at the cost of a Bun start and the daemon's tmux and
-  parent-walk reads. The daemon still binds every report that does arrive.
-- **Where the states come from: engine events, never `classic.*`** (changed 2026-10-22,
-  mod 0.2.0). On Team/Enterprise orgs Claude Code 2.1.308's built-in
-  `cc-plugin-sec-default` sits first on the classic chain and passes every classic event
-  past the plugins a person installs, so the first mod's `classic.*` hooks never ran there.
-  Now: the main
-  loop's `turn.start` and `turn.complete`
-  (`agentId` unset — a subagent's turns say nothing about whether the main loop is at
-  its prompt) clear and set `atPrompt`. A `tool.check` whose verdict beneath the mod is
-  `ask` with `approver: "person"` on a real call (a `$.tool.check` query has no
-  `tool_use_id`) is a dialog, from any loop, as the old permission notification was; an
-  `AskUserQuestion` call is one too. Each dialog is kept in one map, `tool_use_id` to the
-  loop it holds (`agentId`; core's check for `AskUserQuestion` settles `ask`/person under
-  the same id, so it enters once), until its `tool.call` settles or rejects. **One function
-  names the state every report carries**: needs-input while any dialog is outstanding, else
-  idle while `atPrompt`, else busy. A needs-input carries `reason: "question"` while any
-  outstanding dialog is an `AskUserQuestion`, a permission ask beside it or not; else
-  `reason: "permission"`, with `tool` only while exactly one permission dialog is outstanding (mod
-  0.5.0; with two open the older is usually an approved call still running and nothing says which
-  prompt is on screen, so none is named, and the one left is named when the other closes). The
-  reason and tool are part of the state, so a change in either is a report. A report goes out whenever that changes (and only then,
-  bar a PR below), so two overlapping prompts report busy after the second, and a subagent's
-  dialog closing after the main turn ended resumes to idle, not busy. A rejection resumes
-  the same way when it empties the map. The main loop's own turn events drop its own entries
-  (a main-loop dialog cannot be open across them: any left is a leak that would silence
-  busy) and never a subagent's: a continuation turn starts with no typed prompt
-  (`text: ""`) while a background subagent's dialog may be open.
-  A Bash `gh pr create` that printed an `https:` `/pull/<n>` URL adds `prUrl` to the current
-  state — read from the call's error text too when the call exited non-zero, since a create
-  chained before a failing `gh pr merge --auto` has still opened the PR, and losing it refuses
-  the session's `hand_off_task` — needs-input included: the daemon refuses a frame without a `state` (its note of the
-  PR is behind that check), so a bare `prUrl` would be lost. The map is updated before the
-  result is read, so an odd result shape cannot drop the resume. `session.end` is ended
-  unless its reason is `clear` or `resume`, carrying the last `prUrl` seen. Reports go out
-  one in flight and one pending slot, in the order raised, never awaited by a hook: the
-  latest state overwrites the pending slot (a `prUrl` is kept), since an Esc on a prompt
-  raises busy then idle within a millisecond and two Bun starts race, and a wedged daemon
-  (3 s a run) must not grow a queue. `ended` skips the queue and replaces the pending slot:
-  it is terminal, so nothing queued is still true, and it must not wait out a wedged daemon.
-  All of it is per registration (a tracker value created in `register`), not module state.
-  **The verdict is the one beneath the mod**: `await next(e)` at `tool.check` returns what
-  the hooks below it settled, and a plugin above may still override it. One that asks over
-  an allow is a missed needs-input; one that turns an ask into an allow or deny is a brief
-  needs-input with no dialog, until the call settles. No hook can see either. **An asked
-  call reads needs-input until it settles, run included**: the dialog closes only when
-  `tool.call`'s `next` resolves, which is after the tool ran, since core prompts and runs
-  under one `next` and no engine event says an ask was settled. So an approved call reads
-  needs-input for its whole runtime, a person's approval or auto mode's classifier alike
-  (core answers `ask` there too, no engine event says a dialog was shown, and `$` reads no
-  permission mode): a 70 s test run in auto mode showed "needs you" throughout (observed
-  2026-10-27, engine 2.1.311). Accepted until the engine gives a settled-ask signal, where
-  the close moves: the leader escalates only a needs-input that lasts (the 2-minute alert
-  debounce, "Needs input"), so only a tool running past it alerts anyone; it costs two task-record writes per such call.
-  Rejected: delaying the report (the fault is the late close, not the open) and reading
-  `ToolUse`/`ToolProgress` renders (`isRunning` is true while asked too, and only a drawn
-  surface raises them). **Not covered by the mod**: an MCP server's elicitation, which
-  has no engine event (only the skipped `classic.Elicitation`), a fresh session's first idle, and
+- **Its own frame kind, never a `Plain` or an `OpName`.** `{v, kind: "session-event", state?, prUrl?, remoteSession?,
+  agent?, pane?, turnEnded?, asks?, reason?}` (`agent` alone too, below), or `{v, kind, handoff: true, pane?}` alone,
+  or `{v, kind, pass: true, record, pane?}` alone ("`pass`"), or `{v, kind, stop, agent?, pane?}` ("Settings hooks"),
+  routed on `kind` before the `Plain` check, as broker frames are. It has no `op`, `id` or `ts`, so it cannot arrive
+  from the relay and no op rides in as one. The mod reaches the socket through the CLI's `session-event` (JSON on
+  stdin), run through `$.process.run` as `bun <checkout>/daemon/src/main.ts session-event` from its own
+  `$.plugin.root`, never the `seanced` name on PATH: the mod is read in place from the checkout, so the path always
+  names the same checkout's CLI, while the PATH link is opt-in and nothing re-points it on a pull (a machine without
+  it, or with a link into another clone, reported nothing, silently). The command is silent, always exits 0, and
+  waits for the daemon's one-line answer before exiting: the binding below needs the sender alive. It runs two or
+  three times a turn in every session, so `main.ts` dispatches it before loading the rest of the CLI and it imports
+  the frame constants from `session-event-frame.ts`, not the daemon side (a quarter of the whole CLI's load). The mod
+  skips it when `TMUX_PANE` is unset: such a session is in no pane, so every report would be `unbound` at the cost of
+  a Bun start and the daemon's reads.
+- **Where the states come from: engine events, never `classic.*`.** On Team/Enterprise orgs Claude Code's built-in
+  security plugin sits first on the classic chain and passes every classic event past the plugins a person installs,
+  so `classic.*` hooks never run there. The main loop's `turn.start` and `turn.complete` (`agentId` unset: a
+  subagent's turns say nothing about whether the main loop is at its prompt) clear and set `atPrompt`. A `tool.check`
+  whose verdict beneath the mod is `ask` with `approver: "person"` on a real call (a `$.tool.check` query has no
+  `tool_use_id`) is a dialog, from any loop; an `AskUserQuestion` call is one too. Each dialog is kept in one map,
+  `tool_use_id` to the loop it holds, until its `tool.call` settles or rejects. **One function names the state every
+  report carries**: needs-input while any dialog is outstanding, else idle while `atPrompt`, else busy. A needs-input
+  carries `reason: "question"` while any outstanding dialog is an `AskUserQuestion`, else `reason: "permission"`, with
+  `tool` only while exactly one permission dialog is outstanding (with two open the older is usually an approved call
+  still running, and nothing says which prompt is on screen). The reason and tool are part of the state, and a report
+  goes out whenever the state changes, and only then (bar a PR), so a subagent's dialog closing after the main turn
+  ended resumes to idle, not busy. The main loop's own turn events drop its own map entries (any left is a leak that
+  would silence busy) and never a subagent's: a continuation turn starts with no typed prompt while a background
+  subagent's dialog may be open. A Bash `gh pr create` that printed an `https:` `/pull/<n>` URL adds `prUrl` to the
+  current state, read from the error text too when the call exited non-zero (a create chained before a failing
+  `gh pr merge --auto` has still opened the PR, and losing it refuses the session's `hand_off_task`); the daemon
+  refuses a frame without a `state`, so a bare `prUrl` would be lost. `session.end` is ended unless its reason is
+  `clear` or `resume`, carrying the last `prUrl` seen. `session.start` reports nothing, since it is also raised on an
+  enable, a hooks-worker respawn or a reload, and a respawned module starts at `atPrompt: false` until the next turn
+  event; so only `turn.complete` marks an idle `turnEnded: true`, the one thing a hand-off's close waits for. Reports
+  go out one in flight and one pending slot, never awaited by a hook: the latest state overwrites the pending slot (a
+  `prUrl` is kept), since an Esc on a prompt raises busy then idle at once and a wedged daemon must not grow a queue;
+  `ended` replaces the pending slot and skips the queue, since it is terminal. All of it is per registration, not
+  module state. **The verdict is the one beneath the mod**: `await next(e)` at `tool.check` returns what the hooks
+  below settled, and a plugin above may override it, as a missed or a brief needs-input no hook can see. **An asked
+  call reads needs-input until it settles, run included**: the dialog closes only when `tool.call`'s `next` resolves,
+  after the tool ran, since core prompts and runs under one `next` and no engine event says an ask was settled. So an
+  approved call reads needs-input for its whole runtime, a person's approval or auto mode's classifier alike (a 70 s
+  auto-mode test run read "needs you" throughout). Accepted until the engine gives a settled-ask signal: the leader
+  escalates only a needs-input that outlasts the 2-minute alert debounce ("Needs input"), and it costs two
+  task-record writes per such call. Rejected: delaying the report (the fault is the late close, not the open) and
+  reading `ToolUse`/`ToolProgress` renders (`isRunning` is true while asked too, and only a drawn surface raises
+  them). **Not covered by the mod**: an MCP server's elicitation (no engine event), a fresh session's first idle, and
   what a turn left running; the settings hooks below report those.
-  Until mod 0.6.0 `session.start` reported idle too, but it is also raised on an enable, a
-  hooks-worker respawn or a reload, so a restart mid-turn read idle until the next turn event; it
-  now reports nothing, and a respawned module starts at `atPrompt: false`, which the next turn
-  event corrects. This is why only `turn.complete` marks an idle with `turnEnded: true` (mod 0.3.0,
-  the one thing a hand-off's close waits for, below).
-- **Settings hooks**. A plugin's `classic.*` hooks are skipped (above), but
-  hooks in a Claude settings file still run, and a few carry what no engine event does. `seance mod
-  install` writes one command group per event in `SETTINGS_HOOK_EVENTS` (`session-event-frame.ts`)
-  into each config dir's `settings.json` (`settings-hooks.ts`), beside the mods, and `uninstall`
-  removes them, so every hook séance installs comes and goes with that one command. The command is
-  `bun '<checkout>/daemon/src/main.ts' session-event --hook`, bare `bun` as the mod runs it, for the
-  same reason; an entry naming any checkout's CLI counts as ours, so a moved clone's is replaced, not
-  doubled, and the person's own hooks in the file are never touched. A file that is not a JSON
-  object, or whose `hooks` is not one, is left alone and the install fails for that dir. Doctor warns
-  for a missing event or another checkout's command. `--hook` reads the hook's stdin through
-  `hookFrame` (`session-event-cli.ts`) and passes on only the state, counts and enum it maps to,
-  never a command, description or prompt, and prints nothing (a `Stop` hook's stdout is a decision
-  to Claude). Outside tmux it sends nothing, as the mod does. The events:
-  - `SessionStart` with source `startup`, `resume` or `clear` is `idle` without `turnEnded`: the
-    session at its prompt. `compact` is not one (it can fall mid-turn), and a hooks-worker respawn
-    raises no `SessionStart`, which is what it improves on over the mod's `session.start`.
-  - `Elicitation` is `needs-input` with `reason: "elicitation"` and `ElicitationResult` is `busy`:
-    an MCP server asks inside a tool call, which the mod reports nothing of.
-  - `Stop` and `StopFailure` are a **note**, never a state (`{v, kind, stop, pane?}` alone): Claude
-    runs them before the turn is over, and another `Stop` hook may continue it, so the turn's end
-    stays the mod's `turn.complete`. `Stop`'s note is `background`, the turn's background work
-    counted by `BACKGROUND_KINDS` (Claude's `background_tasks` by type, `subagent` as `agent`, which text calls a subagent, TAXONOMY.md; any
-    unknown type `other`, and each of `session_crons` a `wakeup`), each count 1–99; `StopFailure`'s
-    is `stopError`, the API error that ended the turn, one of `STOP_ERRORS` or `unknown`. The daemon
-    keeps the latest note per pane, in memory, bound to the pane's pid and task (an untasked pane's
-    too, forwarded nowhere; a frame that finds the pane gone or under another pid drops it), and joins
-    it to a tasked pane's `idle` events
-    (`parseIdleNote` at ingest and at `parseSessionEvent`, each field dropped alone); one landing
-    after the idle re-sends that idle with it, and any other state drops it, so a note never
-    outlives its turn. The leader keeps it beside its idle clock (`#idleSince`), replaced by each
-    idle, never on the task record and never stamped, and the `queue` reply's idle entries
-    (`IdleTaskRef`) carry it for the Queue screen. Display-only: it binds, moves, settles and
-    releases nothing; the idle release counts the same with or without it ("A session idle at its
-    prompt past a grace holds no slot", limitation (b)). A same-uid process can make its own idle
-    task's row say it is waiting on background work.
-    One act reads it, on the daemon alone (added 2026-11-17, from PR #502's command hooks): a held
-    note with any count is `awaitsWake`, which makes the custodian's `close` answer `busy` and the
-    seat count no round due for that pane. The custodian acts without the session's word, so it must
-    not kill work that will wake the session; there is no age cap and crons count, and the pane still
-    lists in `sessions`, so a round can flag or nudge it. The hand-off and pass closes ignore it: each
-    is the session's own word that it is done, and a never-ending job (a Monitor, a dev server) would
-    hold the pane for good. A same-uid process can keep its own pane from the custodian's close,
-    which it could already do by never reporting a turn's end.
-    Rejected: `PermissionRequest`, which fires only when the dialog shows (none in auto mode for an
-    allowed call) and gives no event when it is approved, so it cannot close what it opens; the
-    mod's `tool.check` already covers the open. Rejected: launching each session with `--settings`,
-    which covers only sessions séance spawns and is invisible to `seance mod uninstall`.
-- **A `claude` another `claude` started is not the pane's session**. A `claude -p`
-  that a tool or script runs in a task's pane (a frame reader shelling out to it, a skill's eval) loads
-  the same exclave's mods and settings hooks, and its start, turns and exit bound to the pane: the outer
-  task read idle mid-turn from the inner one's `SessionStart` and turn end, and settled `done` ("ended
-  clean, no PR") when it exited, both observed. So every frame whose peer's chain holds, above the
-  innermost `claude` (`sessionOf`), a `claude`-named process that has its own session file
-  (`<configDir>/sessions/<pid>.json` in any exclave's config dir, matched on pid and start time by
-  `readAgentSession`; `nestedClaude`, `claude-process.ts`) is answered `nested` and acted on in no way: no
-  state, note, `done`, hand-off or pass. Its claims are still retained under its own process (Session
-  identity). The file is the proof because Claude Code writes one for every running `claude`, `-p`
-  included, and a wrapper script called `claude` never does: a wrapper above the session still lets it
-  speak for the pane, however many processes stand between them. Rejected: reading only the names on the
-  chain (a `claude` above another, past a process without the name), which also mutes a wrapper whose
-  shell sits between it and the real `claude` (`claude "$@"; claude --continue`), a shape the messages
-  suite holds. Only on a host that names peers: the `pane` fallback has no chain to read. The inbox
-  refuses such a listener too (Session messages, `inbox`).
-- **Ingest-only.** The handler stores (the ended-task memory) and forwards (to the
-  leader). Its one other effect is a poke at the `/usage` refresh for the bound
-  pane's exclave (Daemon, "Usage refresh"), which spawns only when that exclave's
-  cached reading is stale, with a fixed argv and an env built from the scan — no
-  frame field reaches either. It never runs a command shaped by a frame, and its one
-  despawn is a hand-off's (below): the bound pane's own, never one a frame names. Its own only subprocesses are fixed-argv reads: `tmux list-panes`, and on
-  macOS, where the parent walk below cannot read a hop itself, `ps -Ao pid=,ppid=`.
-  No frame field reaches any argv. The one indirect run is the `/usage` refresh above:
-  poked, staleness-gated, fixed argv, built env. The one other act is the `done` report below:
-  noted in the launch ledger and forwarded, never a command.
-- **`done`** (#21, decided 2026-10-20, built 2026-10-23). A session reports that its task is
-  finished, so a task can stay open past its merge ("after X is in prod" is X's session
-  merging, watching the deploy, then reporting). The state has been in `SESSION_STATES` since
-  the schema PR. Ingest now accepts it, from `report_task_done` (MCP) alone: `seance
-  session-event` drops a `done` unsent, so the mod's hook can never settle a task. For the
-  pane's own task only (the task is the pane's `@seance-task`, as for every event, never a frame
-  field), the daemon **notes it in the launch ledger** (`reported: true`, sticky, so a leader
-  that missed the event reads it from `progress` on takeover; it is written before the reply,
-  so `ok` tells the session its report is on disk) and **forwards it**, whatever the task's
-  `until`: the daemon does not read the spec, the leader decides. It forwards once per task: a
-  repeat finds the ledger holding `reported` and sends nothing. A pane with no task answers
-  `untasked`; a task the ledger holds no launch of answers `unrecorded`, with nothing noted or
-  sent; a failed ledger write answers `unwritten` (sent, but a restart could lose it); a stopped
-  ingest answers `stopping`; and a daemon that predates it answers `invalid`. The forward is
-  never coalesced into the outbox window, since a report is acted on once and a later state must
-  not replace it. The leader settles the task `done` by `reported` only from the machine
-  the task was placed (or reserved) on, so a session can finish only its own task. Under `until:
-  "reported"` it settles beside `mark-done`, Linear Done and a session ending clean with no PR;
-  `after: "done"` dependents release on it. Under `until: "merged"` it settles only a task holding
-  no PR and no successor (`reportSettles`, `scheduler/src/done.ts`); beside a PR (the task's or the
-  event's) it is ignored and the merge settles, as before. The case it was
-  widened for: a session that designs something and queues another task to build it, which opens
-  the PR; its own task had nothing to settle it but its exit, and held a slot while it sat at its
-  prompt. Inferring that from the spawn was rejected: a coordinator spawns and keeps working, and
-  the leader has no lineage for a brokered spawn. A session that reports this way can do no more
-  than one that exits with no PR, which settles `done` by `session` too. Two things follow. The report is the first act beyond ingest, so a threat-model
-  change (Threat model, item 6), and a session that lies about being done can do no more than
-  one that exits. And the slot is freed at the report while the session may still be running
-  (Scheduler, "Done detection"): the leader counts `done` tasks as holding no capacity, so a
-  session that keeps working after reporting overcommits its machine until it ends. Accepted
-  (decided 2026-10-23): the instruction tells it to report last, and killing a session on a
-  claim would turn a report into a despawn. A session stopped on a permission prompt, or in plan
-  mode, cannot call the tool, so **Mark done** is the fallback; Linear Done (M4) is the other
-  settle.
-- **`handoff`** (threat-model change accepted by the owner). A session that has opened
-  its PR and put in place what merges it (auto-merge armed behind a required check, or a reviewer
-  asked) hands the PR to the scheduler and closes, rather than staying alive to watch CI. Measured
-  across one fleet over 30 days, sessions kept alive only to watch and merge made thousands of
-  sleep and poll calls, and their idle tails ran to hours. A task only reaches `awaiting-merge`
-  once its session ends, and until this nothing let a session end itself. `hand_off_task` (MCP) sends
-  `{handoff: true}` and nothing else: no state, so no path reads it as one, and `seance
-  session-event` drops it unsent, as it does a `done`. For the bound pane's own task, the daemon
-  answers `untasked` for a pane with none, `unrecorded` for a task its ledger holds no launch of,
-  `prless` for one whose launch noted no PR URL, its own or, for a continuation or a successor, the one it inherited
-  (`TaskNote.continuedPr`, below; a launch with no PR would settle `done` or `failed`, never `awaiting-merge`), `stopping` once ingest stopped, and `unsupported` on a daemon wired without the
-  act (one whose session backend cannot despawn). Otherwise it marks the pane, in memory only, and answers `ok`. Nothing is forwarded: the
-  leader learns of the hand-off from the session's end, as it would from any exit. A PR URL still
-  on its way is waited for: the mod reports it from its own queue, which can hold one report in
-  flight for up to its 3 s timeout, so the daemon polls the ledger for up to
-  `HANDOFF_PR_WAIT_MS` (3 s, under the tool's 5 s wait for an answer) before answering `prless`. At
-  that pane's next idle carrying `turnEnded: true` (the end of the turn that called the tool, so its
-  last message is written; a plain idle, which a hooks-worker respawn mid-turn also sends, leaves the
-  mark standing), after the idle is queued to the leader (a coalesced one may give way to the `ended`, which carries the PR too), the daemon closes it through the graceful despawn (`/exit`, Keep on the
-  worktree prompt, the close noted first so harvest reads exit 0, never `vanished`), audited
-  `origin=handoff` (`daemon/src/handoff.ts`), after a re-read that the pane still carries the task
-  that handed off. The close notes `handedOff` beside `closedHere` (`EndedTasks.handingOff`; reap and
-  despawn keep plain `closedHere`), so a continuation's seed can say so. An `ended` first, or the pane id reused for another task, drops the mark; so
-  does a daemon restart, which leaves the session running as it would have without the call. The
-  task then ends `awaiting-merge` (`ended`, Scheduler, "Done detection"; a continuation, which carries
-  no PR of its own, ends `done`, and the task it continued keeps waiting), and its worktree and
-  branch stay, for a continuation and for reap's merged-only rules. Like `done`, it is bound by
-  the kernel's peer pid and needs `mcp__seance__hand_off_task` allowed in the exclave. A session
-  that lies about handing off can do no more than one that runs `/exit`. A continuation that carries the
-  PR on (2026-11-12, "Continuing a session") has no PR of its own to report: the mod reports one only
-  when it opens a PR, and a resumed session that fixes the old one never does. Its note carries
-  `continuedPr`, which the daemon copied at launch from the continued launch's own note (`prUrl`, else its
-  own `continuedPr`), from any launch but one the scheduler cancelled (noted `cancelled`, "Continuing a
-  session"), under the same path-owner rule as the session id, never from a frame; the check
-  reads only the pane's own task's note, so another launch sharing the path or session cannot supply
-  one, and it survives the continued launch's eviction. A successor (2026-11-12, "Passing to a successor")
-  inherits its predecessor's PR the same way: the same `continuedPr`, noted at launch by `handleSpawn` from
-  the spawn's `inheritedPr`, taken only from a worktree spawn sealed from the scheduler with `client: "scheduler"` and
-  a task id, never from a session-event frame. Watching the PR after
-  that, and alerting on a red required check or a conflict, is the leader's (docs/scheduler.md,
-  "PR hand-off"). The same spawn may carry `ref` (2026-11-18, "Task tags"): `handleSpawn` notes it in the same
-  launch note (`TaskNote.ref`, `{ ref, url? }`, kept only as `parseRef` and `httpsUrl` hold it, outside `progress`),
-  taken only from a spawn sealed from the scheduler with `client: "scheduler"` and a task id, in any mode; it reaches
-  only an adapter's `Session` (`task.ref`) and is never used to bind, route or move anything.
-- **`pass`** (the fifth act past ingest, a threat-model change; Scheduler,
-  "Passing to a successor"). A session running out of usage commits its work and passes the task to
-  a successor. `pass_to_successor` (MCP) sends `{pass: true, record}` and nothing else: no state, so no
-  path reads it as one, and `seance session-event` drops it unsent, as it does a `done` and a hand-off.
-  `record` is at most `SUCCESSOR_RECORD_MAX` (7 168) UTF-16 units, the session's claim, prompt text
-  only, never logged and never used to bind, route or close anything. For the bound pane's own task
-  (the pane by the kernel's peer pid, the task from the pane's `@seance-task`, never a frame field)
-  the daemon answers `untasked`, `unrecorded` (a task its ledger holds no launch of), `here` (a `here`
-  launch has no worktree branch), `dirty_worktree`, `detached_head`, `default_branch`, `no_upstream`
-  (no upstream on `origin` while its ledger holds a PR URL for the task: the leader would refuse the
-  PR's other branch after the push, so the daemon refuses before it, and the session is told to
-  `git push -u origin HEAD:<pr branch>` or set the upstream and call again), `push_rejected`,
-  `push_failed` (also when the push path itself threw, an audit write or a repo read, which the session
-  would otherwise be told is a daemon that predates passing), `stopping` once ingest stopped before the push,
-  `stopping_pushed` (the daemon began to stop while the push ran: the branch is on origin, nothing was
-  sent, and the text says so; call again once it is back), `cancelled` (the caller was gone, below),
-  `unsent` (pushed, but this daemon could hand the
-  pass to neither the leader in process nor a relay connection; the mark is dropped; a leader whose term is still
-  taking over drops an in-process pass, which reconcile would not recover, so it is logged and counts as
-  neither), and `invalid` on a
-  daemon that predates it. Otherwise
-  it pushes the ledger-noted worktree's branch through `pushTaskBranch` with no `expect` and `hasPr`
-  from its ledger (the daemon has no PR head; the leader checks it, D1 step 3; a PR the session opened a moment ago and
-  the ledger has not yet noted is not waited for, as the hand-off waits: a pass without a PR is normal, and the
-  head comparison is the backstop), audits it under
-  `origin=successor`, marks the pane
-  in memory, sends one `session-pass` sealed to the scheduler (in process on the leader's machine),
-  and answers `ok` with `pass { taskId, remoteBranch, tip, pushed }`. It never logs `record` or the
-  remote branch. The mark is `{ taskId, confirmed, turnEnded }`. The daemon closes the session, through
-  the graceful despawn (`/exit`, Keep on the worktree prompt, the close noted first so harvest reads
-  exit 0), audited `origin=successor`, only when **both** hold: that pane's `idle` carrying
-  `turnEnded` has arrived since its last frame in any other state (a `busy` or `needs-input` frame
-  clears the flag, so a turn begun after an unconfirmed pass is never cut by a late `pass-close`), and a
-  `pass-close` sealed `from` the scheduler (or the leader in process) naming that pane's task has set
-  `confirmed`; whichever lands second closes, after a re-read that the pane still carries the task. An
-  `ended`, a pane reused for another task, or a restart drops the mark (`pass-close` then recreates it
-  from the live pane carrying the task, with no turn end seen, so a session already idle is closed only
-  by the leader's backstop), and a plain idle, which a respawn also sends, closes nothing. The leader
-  acts on a `session-pass` only when its `from` is the machine the task is placed on
-  (`assignment.deviceId`) and the task is `running` or `needs-input`: the session calling the tool is
-  itself the proof that nobody is being asked, and the leader's view can lag its last answer by an
-  event. Any other state or `from` does nothing but a log line naming the op and the machine. The hand-off keeps its behaviour: marked
-  only by a `handoff` frame, closed only at its pane's `turnEnded` idle, audited `origin=handoff`;
-  `createHandOff` and `createPassClose` share one close routine that takes the origin, and its crash
-  log line keeps each act's own text (`hand-off despawn crashed`, `pass despawn crashed`), nothing else
-  changes. _Decided: one close per pane, a pass outranks a hand-off_, because a pass is irreversible once
-  the leader acts on it and two graceful despawns of one pane interleave their keystrokes (`/exit` and
-  the worktree prompt's answer, with no per-pane lock): a pass drops the pane's hand-off mark, and a
-  hand-off on a pane carrying a pass mark is refused `passed` ("this session already passed its task").
-  _Decided: fail closed on an interrupted call_, because a pass confirmed after the person stopped the
-  tool would close the session mid-use at a later turn's end, or by the backstop, and queue a successor
-  the person did not want. The local socket hands the ingest an `AbortSignal` that aborts when the
-  connection closes; `pass_to_successor` gives the exchange the MCP request's own cancellation signal, so
-  an interrupt (or a timeout) closes the connection; the daemon checks the signal before the push and
-  again after it and then answers `cancelled`, creating no mark and sending no pass. A branch already
-  pushed stays pushed (a clean tree, never forced). A call past the second check has sent; a pass the
-  caller abandoned after that is the unavoidable window. A session that lies about
-  passing can do no more than one that pushes its own branch and runs `/exit`; the leader's PR-head
-  check bounds what it can claim, and the worst case of an unconfirmed pass is a pushed branch no
-  successor follows. The session is told the leader's answer (2026-11-16): `session-pass` stays
-  fire-and-forget, and the leader keeps each session pass it refuses in memory (`sessionPassRefusals`, ten
-  minutes, at most 64, the frame's `at` beside the code), which `queue` lists as `passRefused` and
-  `pass_to_successor` reads (MCP server). _Decided: an answer read from the queue, not a synchronous reply_:
-  a reply would need a new leader → daemon op (or a reply to an event op), a capability to gate it, and the
-  daemon holding the local frame open across a relay round trip, for what the tool already polls the queue
-  for; the queue also shows the task finished, which an older leader's refusal of a finished task can be
-  read from too. The leader also logs each refusal at warn with the task and the sending machine (never the
-  record or the branch), and a refusal other than `conflict`, `finished` or `not_found` is pushed as
-  `pass-refused`; a refused pass leaves the daemon's mark on the pane unconfirmed, so it closes nothing
-  (a later `hand_off_task` there still answers `passed` until the pane's `ended` drops the mark). _Decided: a `pass-close` answered `no_pane` sets the
-  task's close deadline to now_ (the session is gone, so no turn's end will close it, and the 2-minute
-  grace only holds the successor blocked), and reconcile's re-ask is not awaited by the tick.
-- **The drain ask's hook** ("The drain's session ask"). While this machine is closed, a bound,
-  tasked frame's state, `turnEnded` and reason are also handed to the daemon's drain ask (`onState`), once per
-  frame and before any coalescing, and a pass the session sends then carries `drain: true`. That is the whole
-  effect: the state times the constant keys the daemon types into that pane (and the Escape after the deadline; a
-  Codex pane's, the constant requests over its connection), and no frame field chooses what is typed or which pane. The pane is still the kernel's answer, the task the
-  pane's own.
-- **Per-pane retention and the screen sampler** (docs/custodian.md C15; `daemon/src/pane-activity.ts`).
-  Both run only while a custodian seat runs ("The custodian's seat"): the seat starts the sampler and turns
-  retention on, and stopping it undoes both, so a machine with no seat keeps and samples nothing.
-  The custodian decides when a round is due (C14) and what its `sessions` verb reports (C23, C24) from facts the
-  daemon keeps per pane séance started (`ours`, the `--remote-control` start-command match, now also a field of
-  the binding's own `list-panes` read, `BoundPane.ours`), tasked or not, in memory and, from 2026-11-17, in a file the
-  daemon writes so a restart can take them back (below):
-  - **The last state.** Every bound frame carrying a state, untasked panes' included (before this they were
-    dropped after the `/usage` poke), is handed to the tracker (`retain`) before the untasked return and before
-    any reply is chosen: the state, when the current run of it began, whether the frame was an `idle`
-    carrying `turnEnded`, and (2026-12-02) whether that turn's end carried `asks` (Session events, "A turn that ends
-    asking": kept only beside an `idle` with `turnEnded`, false otherwise). A run is the three: a turn-ended idle
-    after a plain one starts a new run, so C24's grace counts from the turn's end; a later plain idle (a respawn)
-    makes `turnEnded` false again, and an asking turn end after a plain one (or the reverse) starts a run too. **`done` is
-    never retained**, tasked or not: it is a report the session sends mid-turn, not a state it rests in, and an
-    untasked one is refused `untasked` anyway. Hand-off and pass frames carry no state and are not retained.
-    Nothing is retained once ingest has stopped. The tracker is one per process, like `endedTasksFor`: a config
-    reload's stop and start keeps the facts, and a process restart takes back only what the file below confirms. A
-    pane with no frame since this process started, and none taken back, reads `state: null`: C24's `unobserved`,
-    never closed on the screen alone.
-  - **When the screen last changed.** Once a minute, one `list-panes` (the binding's format, through
-    `readPanePids`, which unlike `listPanePids` throws on a failed read) and one `capture-pane` of the visible
-    screen, no history, per live `ours` pane, one capture at a time; none when there is none. A capture
-    that throws (a spawn failure) counts as a failed one: the pass goes on and never rejects. The capture is
-    normalised (below), hashed (`Bun.hash`) at once and the text dropped: `screenSince` moves when the hash differs from the last
-    one, and `sampledAt` says when it was last captured, so a reader can tell a stalled sampler from a still
-    screen. The first sample of a pane counts as a change, so `screenSince` is how long the screen has been
-    still as far as this process has seen, never longer, bar an entry taken back across a restart (below), whose
-    unchanged hash is what shows the screen stood still through the gap. A pass asked for while one runs joins it,
-    so a slow tmux never stacks passes.
-  - **What counts as unchanged** (`normaliseScreen`). A busy Claude repaints its own chrome with no work
-    behind it, and a session hung inside a command is a ticking spinner, so hashing the screen verbatim would
-    never read it as still (C14's "unchanged for `everyMinutes`", C27's interrupt). The hash is of the screen
-    minus: everything from the input box's top edge down (the last-but-one rule line, `INPUT_BOX_RULE`: a line made only of `─`/`━`, or with one
-    label cut into it, as a named session's top edge is since Claude Code 2.1.325, `──── fix-the-thing (laptop) ─`: the
-    box, status line and hint lines, whose cost, context and clock readings move, and which change when
-    someone types); any parenthesised elapsed time with the counters beside it (`(2m 14s · ↑ 3.1k tokens ·
-    esc to interrupt)`, a running tool's `(12s)`), masked; and the spinner's animated glyph, masked. The
-    transcript is kept, so new output, a tool finishing or the spinner's verb changing still count. A screen
-    with fewer than two rule lines (an exit dialog, a non-Claude pane) is hashed whole bar the masks. Wording
-    is from Claude Code 2.1.x; what it misses can only make a still session read as moving, never the
-    reverse (open details in docs/custodian.md).
-  - **Entries go when the pane does.** An entry is keyed by pane id and holds the pane's pid: a tmux server
-    restart reuses `%n`, and a new pid starts a fresh entry. A successful listing prunes every entry it does not
-    list as a live `ours` pane, or lists under another pid (a reused `%n` must not show the old pane's state) (so a dead pane's entry goes too: C24 closes a dead pane without these facts),
-    except one made after the listing began, which may be a pane newer than it. A failed listing prunes nothing.
-    A failed capture leaves the entry as it was.
-  - **Across a restart** (`custodian/activity.json`, `daemon/src/pane-activity-store.ts`; built 2026-11-17). An
-    idle session sends no frame, so with memory alone every session already at rest when the daemon restarted
-    read `unobserved` until its next turn, which a finished one never takes: a day of fleet auto-updates left
-    finished, merged sessions piling up that no round could close. The daemon, not the round (sandboxed and
-    read-only), writes each entry that has a state and a screen hash: pane id, the pane process's pid **and start
-    time** (`processStart`), state, `stateSince`, `turnEnded`, `asks` (absent, read as false, in a file a daemon
-    before 2026-12-02 wrote; any other value drops the entry), the normalised screen's hash and `screenSince`; never
-    screen text. One write at a time, 0600 in the 0700 `custodian/` dir through `writeAtomic`, debounced
-    (`SAVE_DELAY_MS`) after a frame or a pass changes them; a seat's stop writes at once what was waiting and the
-    daemon's `stop` waits for it, as it does for state.json's (#525). The file is read once per process, at the
-    seat's first pass or write, so no write replaces it before it was read. A frame since this process began beats
-    the file's entry for that pane. A reloaded entry is **provisional**, hidden from every reader (`activity` null,
-    left out of `all`, so `close` answers `unobserved` and the due check passes it over), until a sample: the
-    daemon was down for seconds and may have missed a whole turn, `busy` frame and all. It is dropped when its pane
-    is gone or not `ours`, under another pid, or under the same pid with another start time (tmux reuses `%n` after
-    a server restart, the kernel reuses pids; a start time that cannot be read matches nothing); a capture whose hash
-    differs from the saved one drops it too and the pane starts afresh, and only an equal hash makes it an ordinary
-    entry again, keeping its original `stateSince`, `turnEnded` and `screenSince`, so C24's grace counts from when
-    the session really went idle. A frame for a provisional pane starts a fresh entry. `forgetStates` (the first
-    seat's take) leaves provisional entries alone: the confirming sample is what covers their gap. A missing file
-    is an empty start; an unreadable or corrupt one is the same, warned once, and never fails the start; a
-    malformed entry is dropped alone. `retainedSince` reaches back to the oldest confirmed entry's `stateSince`
-    (`restoredSince`). Rejected: the round writing it (it cannot, and must not, write the state dir); keying by pane
-    id and pid alone (a reused pid after a reboot would hand an old session's idle to a new one); trusting a
-    reloaded state outright (a turn missed in the gap would read as rest, and `close` would end a session that just
-    did work); having the `session-events` mod re-announce its state when the daemon reconnects (a possible later
-    cross-check; it needs a mod change in every exclave, where this needs none).
+- **Settings hooks**. Hooks in a Claude settings file still run where a plugin's `classic.*` hooks are skipped, and a
+  few carry what no engine event does. `seance mod install` writes one command group per event in
+  `SETTINGS_HOOK_EVENTS` into each config dir's `settings.json` (`settings-hooks.ts`) and `uninstall` removes them, so
+  every hook Séance installs comes and goes with that one command. The command is
+  `bun '<checkout>/daemon/src/main.ts' session-event --hook`, for the mod's reason; an entry naming any checkout's CLI
+  counts as ours, so a moved clone's is replaced, not doubled, and the person's own hooks are never touched. A file
+  that is not a JSON object, or whose `hooks` is not one, is left alone and that dir's install fails; doctor warns for
+  a missing event or another checkout's command. `--hook` reads stdin through `hookFrame` (`session-event-cli.ts`) and
+  passes on only the state, counts and enum it maps to, never a command, description or prompt, and prints nothing (a
+  `Stop` hook's stdout is a decision to Claude). Outside tmux it sends nothing. The events:
+  - `SessionStart` with source `startup`, `resume` or `clear` is `idle` without `turnEnded`. `compact` is not (it can
+    fall mid-turn), and a hooks-worker respawn raises no `SessionStart`, which is its gain over `session.start`.
+  - `Elicitation` is `needs-input` with `reason: "elicitation"` and `ElicitationResult` is `busy`.
+  - `Stop` and `StopFailure` are a **note**, never a state (`{v, kind, stop, pane?}` alone): Claude runs them before
+    the turn is over, and another `Stop` hook may continue it, so the turn's end stays the mod's `turn.complete`.
+    `Stop`'s note counts the turn's background work by `BACKGROUND_KINDS` (any unknown type `other`, each
+    `session_crons` a `wakeup`); `StopFailure`'s is `stopError`, one of `STOP_ERRORS` or `unknown`. The daemon keeps
+    the latest note per pane, in memory, bound to the pane's pid and task, and joins it to a tasked pane's `idle`
+    events (`parseIdleNote`, each field dropped alone): one landing after the idle re-sends that idle with it, and
+    any other state drops it, so a note never outlives its turn. The leader keeps it beside its idle clock, never on
+    the task record, and the `queue` reply's idle entries carry it for the Queue screen. Display-only: it binds,
+    moves, settles and releases nothing. One act reads it, on the daemon alone: a held note with any count is
+    `awaitsWake`, which makes the custodian's `close` answer `busy` and the seat count no round due for that pane. The
+    custodian acts without the session's word, so it must not kill work that will wake the session; there is no age
+    cap and crons count, and the pane still lists in `sessions`, so a round can flag or nudge it. The hand-off and
+    pass closes ignore it: each is the session's own word that it is done, and a never-ending job (a Monitor, a dev
+    server) would hold the pane for good. Residual: a same-uid process can make its own idle task's row say it waits
+    on background work, and keep its own pane from the custodian's close, which it could already do by never
+    reporting a turn's end.
+  - Rejected: `PermissionRequest`, which fires only when the dialog shows (none in auto mode for an allowed call) and
+    gives no event when it is approved, so it cannot close what it opens. Rejected: launching each session with
+    `--settings`, which covers only sessions Séance spawns and is invisible to `seance mod uninstall`.
+- **A `claude` another `claude` started is not the pane's session**. A `claude -p` a tool or script runs in a task's
+  pane loads the same exclave's mods and settings hooks: the outer task read idle mid-turn from the inner one's turn
+  end, and settled `done` when it exited, both observed. So every frame whose peer's chain holds, above the innermost
+  `claude` (`sessionOf`), a `claude`-named process with its own session file (`<configDir>/sessions/<pid>.json` in any
+  exclave's config dir, matched on pid and start time; `nestedClaude`, `claude-process.ts`) is answered `nested` and
+  acted on in no way: no state, note, `done`, hand-off or pass. Its claims are still retained under its own process
+  ("Session identity"). The file is the proof because Claude Code writes one for every running `claude`, `-p`
+  included, and a wrapper script called `claude` never does. Rejected: reading only the names on the chain, which
+  also mutes a wrapper whose shell sits between it and the real `claude` (`claude "$@"; claude --continue`). Only on
+  a host that names peers. The inbox refuses such a listener too ("Session messages", `inbox`).
+- **Ingest-only.** The handler stores (the ended-task memory and the ledger notes below) and forwards (to the
+  leader). It never runs a command shaped by a frame: its own subprocesses are fixed-argv reads (`tmux list-panes`,
+  and on macOS, where the parent walk cannot read a hop itself, `ps -Ao pid=,ppid=`), its one indirect run is a poke
+  at the `/usage` refresh for the bound pane's exclave (Daemon, "Usage refresh": staleness-gated, fixed argv, an env
+  built from the scan), and its only despawns are the hand-off's and pass's closes of the bound pane itself, never
+  one a frame names. No frame field reaches any argv.
+- **`done`**. A session reports that its task is finished, so a task can stay open past its merge ("after X is in
+  prod" is X's session merging, watching the deploy, then reporting). Ingest accepts it from `report_task_done` (MCP)
+  alone: `seance session-event` drops a `done` unsent, so the mod's hook can never settle a task. For the pane's own
+  task only (the pane's `@seance-task`, never a frame field), the daemon **notes it in the launch ledger**
+  (`reported: true`, sticky, so a leader that missed the event reads it from `progress` on takeover; written before
+  the reply, so `ok` tells the session its report is on disk; a failed write answers `unwritten`: sent, but a restart
+  could lose it) and **forwards it** once per task, whatever its `until`:
+  the leader decides. The forward is never coalesced, since a report is acted on once. The leader settles the task
+  `done` by `reported` only from the machine the task was placed (or reserved) on, so a session can finish only its
+  own task. Under `until: "reported"` it settles beside `mark-done`, Linear Done and a clean exit with no PR, and
+  `after: "done"` dependents release on it; under `until: "merged"` it settles only a task holding no PR and no
+  successor (`reportSettles`, `scheduler/src/done.ts`), and beside a PR the merge settles. The case it was widened
+  for: a session that designs something and queues another task to build it, which opens the PR, while its own task
+  held a slot at its prompt. Rejected: inferring that from the spawn (a coordinator spawns and keeps working, and the
+  leader has no lineage for a brokered spawn). The report is the first act beyond ingest, so a threat-model change
+  (Threat model, item 6); a session that lies about being done can do no more than one that exits with no PR. The
+  slot is freed at the report while the session may still run (Scheduler, "Done detection"), so a session that keeps
+  working after reporting overcommits its machine until it ends. Accepted: the instruction tells it to report last,
+  and killing a session on a claim would turn a report into a despawn. A session stopped on a permission prompt or in
+  plan mode cannot call the tool, so **Mark done** is the fallback.
+- **`handoff`** (threat-model change accepted by the owner). A session that has opened its PR and put in place what
+  merges it (auto-merge behind a required check, or a reviewer asked) hands the PR to the scheduler and closes,
+  rather than staying alive to watch CI: across one fleet over 30 days, sessions kept alive only to watch and merge
+  made thousands of sleep and poll calls, with idle tails of hours, and nothing let a session end itself.
+  `hand_off_task` (MCP) sends `{handoff: true}` and
+  nothing else, so no path reads it as a state, and `seance session-event` drops it unsent. For the bound pane's own
+  task the daemon refuses a pane with no task, a task its ledger holds no launch of, one whose launch noted no PR URL
+  of its own or inherited (`prless`: such a launch would settle `done` or `failed`, never `awaiting-merge`), and a
+  daemon whose backend cannot despawn; otherwise it marks the pane, in memory only, and answers `ok`. Nothing is
+  forwarded: the leader learns of the hand-off from the session's end. A PR URL still in the mod's queue is waited
+  for, up to `HANDOFF_PR_WAIT_MS` (under the tool's own wait), before `prless`. At that pane's next idle carrying
+  `turnEnded: true` (the end of the turn that called the tool, so its last message is written; a plain idle, which a
+  respawn also sends, leaves the mark), after the idle is queued to the leader, the daemon closes it through the
+  graceful despawn (`/exit`, Keep on the worktree prompt, the close noted first so harvest reads exit 0), audited
+  `origin=handoff` (`daemon/src/handoff.ts`), after a re-read that the pane still carries the task. The close notes
+  `handedOff` beside `closedHere`, so a continuation's seed can say so. An `ended`, the pane reused for another task,
+  or a daemon restart drops the mark, leaving the session running as it would have without the call. The task then
+  ends `awaiting-merge` (a continuation, which carries no PR of its own, ends `done` and the task it continued keeps
+  waiting), and its worktree and branch stay, for a continuation and for reap's merged-only rules. Bound by the kernel's
+  peer pid like `done`; a session that lies about
+  handing off can do no more than one that runs `/exit`. A continuation or a successor has no PR of its own to
+  report, so its note carries `continuedPr`, copied by the daemon at launch from the continued launch's note (never
+  one the scheduler cancelled) or from a successor's `inheritedPr`, under the path-owner rule, read only from the pane's
+  own task's note (so another launch sharing the path or session cannot supply one, and it survives the continued
+  launch's eviction), taken only from a worktree spawn sealed from the scheduler with `client: "scheduler"` and a task
+  id, never from a frame. The same
+  spawn may carry `ref` ("Task tags"), noted as `TaskNote.ref` only as `parseRef` and `httpsUrl` hold it, which
+  reaches only an adapter's `Session` and never binds, routes or moves anything. Watching the PR after that is the
+  leader's (docs/scheduler.md, "PR hand-off").
+- **`pass`** (a threat-model change; Scheduler, "Passing to a successor"). A session running out of usage commits its
+  work and passes the task to a successor. `pass_to_successor` (MCP) sends `{pass: true, record}` and nothing else;
+  `seance session-event` drops it unsent. `record` is at most `SUCCESSOR_RECORD_MAX` UTF-16 units, the session's
+  claim, prompt text only, never logged and never used to bind, route or close anything. For the bound pane's own task
+  the daemon refuses what cannot be pushed (no task, no recorded launch, a `here` launch, a dirty, detached or
+  default-branch worktree, a failed or rejected push), and `no_upstream` where the branch has no upstream on `origin`
+  while its ledger holds a PR URL (the leader would refuse the PR's other branch after the push, so the daemon refuses
+  before it and the session is told to push to the PR's branch). Otherwise it pushes the ledger-noted worktree's
+  branch through `pushTaskBranch` with no `expect` (the leader checks the PR head, D1 step 3; a PR the ledger has not
+  noted yet is not waited for, since the head comparison is the backstop), audits it under `origin=successor`, marks
+  the pane in memory, sends one `session-pass` sealed to the scheduler (in process on the leader's machine), and
+  answers `ok` with `pass { taskId, remoteBranch, tip, pushed }`. A pass the daemon could hand to neither the leader
+  in process nor a relay connection is `unsent` and drops the mark (a leader whose term is still taking over drops an
+  in-process pass, which reconcile would not recover, so it is logged and counts as neither); a stop during the push is
+  `stopping_pushed` (on
+  origin, nothing sent). It never logs `record` or the remote branch. The daemon closes the session through the
+  graceful despawn, audited `origin=successor`, only when **both** hold: that pane's `idle` carrying `turnEnded` has
+  arrived since its last frame in any other state (a `busy` or `needs-input` clears it, so a turn begun after an
+  unconfirmed pass is never cut by a late `pass-close`), and a `pass-close` sealed from the scheduler (or the leader
+  in process) naming that pane's task has set `confirmed`; whichever lands second closes, after a re-read that the
+  pane still carries the task. An `ended`, a reused pane or a restart drops the mark (`pass-close` then recreates it
+  from the live pane with no turn end seen, so a session already idle is closed only by the leader's backstop). The
+  leader acts on a `session-pass` only from the machine the task is placed on and while it is `running` or
+  `needs-input`: the session calling the tool is itself the proof that nobody is being asked, and the leader's view
+  can lag by an event; anything else is a log line. `createHandOff` and `createPassClose` share one close routine
+  that takes the origin. _Decided: one close per pane, a pass outranks a hand-off_, because a pass is irreversible
+  once the leader acts on it and two graceful despawns of one pane interleave their keystrokes, with no per-pane lock: a
+  pass drops the
+  pane's hand-off mark, and a hand-off on a pane carrying a pass mark is refused `passed`. _Decided: fail closed on an
+  interrupted call_, because a pass confirmed after the person stopped the tool would close the session mid-use and
+  queue a successor nobody wanted: the socket hands the ingest an `AbortSignal` that aborts when the connection
+  closes, `pass_to_successor` ties the exchange to the MCP request's cancellation, and the daemon checks it before
+  the push and after it, answering `cancelled` with no mark and nothing sent. A branch already pushed stays pushed
+  (a clean tree, never forced); a call abandoned after the second check is the unavoidable window. A session that
+  lies about passing can do no more than one that pushes its own branch and runs `/exit`; the leader's PR-head check
+  bounds what it can claim, and the worst case of an unconfirmed pass is a pushed branch no successor follows. The
+  session is told the leader's answer: `session-pass` stays fire-and-forget, and the leader keeps each refusal in
+  memory (`sessionPassRefusals`, ten minutes, at most 64), which `queue` lists as `passRefused` and
+  `pass_to_successor` reads. _Decided: an answer read from the queue, not a synchronous reply_: a reply would need a
+  new leader → daemon op, a capability to gate it and the local frame held open across a relay round trip, for what
+  the tool already polls the queue for. The leader logs each refusal (never the record or the branch), and one other
+  than `conflict`, `finished` or `not_found` is pushed as `pass-refused`; a refused pass leaves the daemon's mark
+  unconfirmed, so it closes nothing. _Decided: a `pass-close` answered `no_pane` sets the task's close deadline to
+  now_ (the session is gone, so no turn's end will close it, and the grace only holds the successor), and
+  reconcile's re-ask is not awaited by the tick.
+- **The drain ask's hook** ("The drain's session ask"). While this machine is closed, a bound, tasked frame's state,
+  `turnEnded` and reason are also handed to the daemon's drain ask (`onState`), once per frame and before any
+  coalescing, and a pass sent then carries `drain: true`. The state only times the constant keys the daemon types
+  into that pane (a Codex pane's, the constant requests over its connection); no frame field chooses what is typed or
+  which pane.
+- **Per-pane retention and the screen sampler** (docs/custodian.md C15; `daemon/src/pane-activity.ts`). Both run only
+  while a custodian seat runs ("The custodian's seat"), so a machine with no seat keeps and samples nothing. The
+  custodian decides when a round is due (C14) and what `sessions` reports (C23, C24) from facts the daemon keeps per
+  pane Séance started (`ours`, `BoundPane.ours`), tasked or not:
+  - **The last state.** Every bound frame carrying a state, untasked panes' included, is handed to the tracker
+    (`retain`) before any reply is chosen: the state, when its current run began, whether it was an `idle` carrying
+    `turnEnded`, and whether that turn's end carried `asks` ("A turn that ends asking"). A run is the three: a
+    turn-ended idle after a plain one starts a new run, so C24's grace counts from the turn's end. **`done` is never
+    retained**: it is a report sent mid-turn, not a state the session rests in; hand-off and pass frames carry no
+    state. One tracker per process, so a config reload keeps the facts. A pane with no frame since this process
+    started, and none taken back, reads `state: null`: C24's `unobserved`, never closed on the screen alone.
+  - **When the screen last changed.** Once a minute, one `list-panes` and one `capture-pane` of the visible screen per
+    live `ours` pane, one at a time. The capture is normalised, hashed at once and the text dropped: `screenSince`
+    moves when the hash differs, and `sampledAt` says when it was last captured, so a reader can tell a stalled
+    sampler from a still screen. The first sample counts as a change, so `screenSince` never overstates stillness.
+    A pass asked for while one runs joins it.
+  - **What counts as unchanged** (`normaliseScreen`). A busy Claude repaints its own chrome with no work behind it,
+    and a session hung inside a command is a ticking spinner, so hashing the screen verbatim would never read it as
+    still (C14, C27). The hash leaves out everything from the input box's top edge down (`INPUT_BOX_RULE`), masks
+    elapsed-time counters and the spinner glyph, and keeps the transcript, so new output still counts. What it
+    misses can only make a still session read as moving, never the reverse (the wording it matches and what it
+    cannot see: docs/custodian.md, "Open details").
+  - **Entries go when the pane does.** Keyed by pane id and holding the pane's pid (a tmux restart reuses `%n`): a
+    successful listing prunes every entry it does not list as a live `ours` pane under the same pid, bar one made
+    after the listing began. A failed listing prunes nothing; a failed capture leaves the entry as it was.
+  - **Across a restart** (`custodian/activity.json`, `daemon/src/pane-activity-store.ts`). An idle session sends no
+    frame, so with memory alone every session at rest when the daemon restarted read `unobserved` until its next
+    turn, which a finished one never takes: a day of fleet auto-updates left finished sessions piling up that no
+    round could close. The daemon writes each entry with a state and a screen hash: pane id, pid **and start time**,
+    state, `stateSince`, `turnEnded`, `asks`, the hash and `screenSince`, never screen text, 0600 in the 0700
+    `custodian/` dir, debounced, and flushed by a seat's stop. The file is read once per process, at the seat's first
+    pass or write, so no write replaces it unread. A frame since this process began beats the file, and a frame for a
+    provisional pane starts a fresh entry. A
+    reloaded entry is **provisional**, hidden from every reader, until a sample whose hash equals the saved one makes
+    it an ordinary entry again with its original times (so C24's grace counts from when the session really went
+    idle): the daemon was down and may have missed a whole turn. It is dropped when the pane is gone, not `ours`, or
+    under another pid or start time (tmux reuses `%n`, the kernel reuses pids; a start time that cannot be read matches
+    nothing), or the hash differs. `forgetStates` (the first seat's take) leaves provisional entries alone: the
+    confirming sample covers their gap. A missing,
+    unreadable or corrupt file is an empty start; a malformed entry is dropped alone. `retainedSince` reaches back to
+    the oldest confirmed entry's `stateSince`. Rejected: the round writing it
+    (it cannot, and must not, write the state dir); keying by pane id and pid alone (a reused pid after a reboot
+    would hand an old session's idle to a new one); trusting a reloaded state outright (a turn missed in the gap
+    would read as rest, and `close` would end a session that just did work); the mod re-announcing its state on
+    reconnect (it needs a mod change in every exclave, where this needs none).
   - **Read API:** `activity(paneId)` → `{state, stateSince, turnEnded, asks, screenSince, sampledAt}`, or null for a
-    pane not tracked (foreign, gone, or neither sampled nor heard from). Its readers are the seat's due check
-    (`roundDue`) and, from custodian 4, the `sessions` and `close` verbs (the same facts, through the seat's tracker).
-  - **Threat model: retention, not an act.** It gives the frame no new act: the pane is the kernel's answer
-    (the frame names nothing, except on a host with no peer pid, where its `pane` decides, as above), only the state, `turnEnded` and `asks` are kept, nothing is run, sent, forwarded or
-    persisted, and no reply, forward, coalescing, hand-off, pass or drain behaviour depends on it (`onState`
-    still sees tasked frames only). The sampler's subprocesses are fixed-argv tmux reads with a validated `%n`
-    target. The screen's text is never kept, written, logged or sent; what stays is a 64-bit hash and timestamps,
-    in memory and in the daemon's own 0600 `custodian/activity.json` (the state dir a round's sandbox masks), which
-    only the daemon reads, and only into these facts. A same-uid process could write that file, which buys no more
-    than sending frames does (below), and a reloaded entry still has to match the pane's live process and screen. A same-uid process can make a pane's facts say what it likes (it can send frames from
-    that pane, or type into it), which is the residual already accepted above, and those facts will bound only
-    what the custodian's own verbs allow (docs/custodian.md, C19).
-- **Every field is untrusted; the pane is the kernel's answer.** The 0700 run
-  directory admits any process of this user, and every session is this user, so a
-  frame could name any pane or task. The daemon asks the kernel who connected. Bun
-  surfaces no peer credentials (probed on 1.4.3: no `peerCredentials`,
-  `remoteAddress` undefined), but its sockets carry the accepted `fd` (untyped,
-  read through `socketFd`). `daemon/src/peer.ts` therefore calls libc through
-  `bun:ffi`: `getsockopt(SOL_SOCKET, SO_PEERCRED)` on Linux and WSL (tested: the
-  peer pid matched the connecting child's), and `getsockopt(SOL_LOCAL, LOCAL_PEERPID)`
-  on macOS. The macOS path is documented in `<sys/un.h>` since 10.8 but not
-  tested by hand; CI's macOS leg runs the suite that exercises it. Both record the
-  pid at `connect(2)`. The daemon walks that pid's parents (`/proc/<pid>/stat` on
-  Linux, `proc_pidinfo(PROC_PIDTBSDINFO)` through `bun:ffi` on macOS, at most 32 hops)
-  to the first `pane_pid` of a live pane. On macOS that is 0.3 µs a hop where the one
-  `ps` it replaced took 20 ms and grew with the process count; `ps` stays the fallback
-  where the symbol will not load, and for a hop `proc_pidinfo` refuses (another user's
-  process, such as a `sudo` between pane and peer), which `ps` can read.
-  The session (the pane id), the task (the pane's `@seance-task`, the tag spawn writes
-  and `task_running` reads) and the exclave (the pane's path through `exclaveOf`) all
-  come from that pane. The `taskId`, `session` and `exclave` a frame might carry are
-  not even parsed. A sender in no pane (outside tmux, a `claude --bg` session) is
+    pane not tracked. Its readers are the seat's due check (`roundDue`) and the `sessions` and `close` verbs.
+  - **Threat model: retention, not an act.** It gives the frame no new act: the pane is the kernel's answer, only the
+    state, `turnEnded` and `asks` are kept, and no reply, forward, coalescing, hand-off, pass or drain behaviour
+    depends on it. The sampler's subprocesses are fixed-argv tmux reads with a validated `%n` target. The screen's
+    text is never kept, written, logged or sent; what stays is a 64-bit hash and timestamps, in memory and in the
+    daemon's own 0600 `custodian/activity.json` (the state dir a round's sandbox masks). A same-uid process could
+    write that file, which buys no more than sending frames does, and a reloaded entry still has to match the pane's
+    live process and screen; a same-uid process can make a pane's facts say what it likes, the residual accepted
+    below, and those facts bound only what the custodian's own verbs allow (docs/custodian.md, C19).
+- **Every field is untrusted; the pane is the kernel's answer.** The 0700 run directory admits any process of this
+  user, so a frame could name any pane or task. The daemon asks the kernel who connected: Bun surfaces no peer
+  credentials, but its sockets carry the accepted `fd` (untyped, read through `socketFd`), so `daemon/src/peer.ts`
+  calls libc through `bun:ffi`: `getsockopt(SOL_SOCKET, SO_PEERCRED)` on Linux and WSL, `getsockopt(SOL_LOCAL,
+  LOCAL_PEERPID)` on macOS. Both record the pid at `connect(2)`. The daemon walks that pid's parents
+  (`/proc/<pid>/stat` on Linux, `proc_pidinfo` through `bun:ffi` on macOS, at most 32 hops) to the first `pane_pid` of
+  a live pane, rather than one `ps` a walk, which grew with the process count; `ps` stays the macOS fallback where the
+  symbol will not load and for a hop `proc_pidinfo` refuses (another user's process, such as a `sudo` between pane and
+  peer). The session (the pane id), the task (the pane's
+  `@seance-task`) and the exclave (`exclaveOf` on the pane's path) all come from that pane; a `taskId`, `session` or
+  `exclave` a frame might carry is not even parsed. A sender in no pane (outside tmux, a `claude --bg` session) is
   answered `unbound` and dropped.
-- **The fallback binding, and why it is the next best.** Where the host cannot name
-  a peer at all (another platform, or libc will not load), the frame's own `pane`
-  (`$TMUX_PANE`, which the CLI adds) decides, provided a live pane has that id. The
-  daemon logs once at start that it is binding this way. Any binding without the
-  kernel is a claim. A claimed pid would be no better: it is just as forgeable and
-  costs a walk. The pane id is the narrowest claim, one session, and it is
-  checkable against the live pane list. Dropping every event instead would
-  silently remove the feature on exactly the host nobody tested. When the kernel
-  did name a peer and the walk finds no pane, the event is dropped. It never falls
-  back to the claim.
-- **The fallback is per host, never per connection** (M2 review, 2026-10-17). It used
-  to apply whenever one connection's pid came back null, on any host — and macOS's
-  `LOCAL_PEERPID` fails once the peer has closed (reproduced: 2 of 20 fast
-  clients), so a sender that wrote its frame and exited at once reached the fallback
-  on a host that names every other connection, and picked any pane it liked. Now the
-  frame's `pane` is consulted only where `peerPidSupported()` says the host can name
-  no peer at all; where it can, a connection the kernel named no pid for is answered
-  `unbound`. A real session's CLI waits for its reply, so it is never that sender.
-  The binding also rests on `socket.fd`, a field Bun leaves undocumented: an upgrade
-  that dropped it would refuse every event. So the daemon probes at start
-  (`peerBindingProblem`: a self-connect over a throwaway unix socket must yield an
-  accepted fd and the kernel must name this process on it) and warns if it fails.
-- **What this leaves (threat model).** A same-uid process can still move another
-  session's scheduler state on its own machine. It can `tmux send-keys` into that
-  pane and have the session report whatever it likes. It can also set
-  `@seance-task` on its own pane to another task's id (pane options are same-uid
-  writable). On a host with no peer pids at all, it can simply name the pane. Each of these needs
-  what already controls that session outright (it can `kill-pane` it), and none
-  reaches another machine. The leader also takes an event only for a task placed
-  on the machine that sealed it (below). So the residual is one same-uid process
-  mislabelling the state of a session on its own machine. Accepted: it is strictly
-  less than the same-uid reach "It grants no authority…" already concedes.
-- **A PR URL is kept only as `https:`** (`httpsUrl`, `shared/src/parse.ts`). It must
-  parse, carry no credentials, and stay under 2 KiB. Anything else is dropped from
-  the event, never echoed. The check runs before the URL can become an `href` in the
-  PWA or text in a push, and the leader re-checks it in `parseSessionEvent`, then passes it to
-  `Scheduler.onSession` (done detection: a session that ends with a PR is `awaiting-merge`). The daemon also
-  records the checked URL in the launch ledger (`EndedTasks.notePr`, for a task launched here
-  only), where `progress` carries it to a leader that missed the event.
-- **The remote session id** (threat-model change accepted by the owner).
-  Remote Control names each session `session_<base62>`, and claude.ai opens it at
-  `https://claude.ai/code/<id>`. Claude Code sets it as `$CLAUDE_CODE_BRIDGE_SESSION_ID` once
-  the bridge connects, and `$.process.run` inherits it, so `seance session-event` adds it to
-  every frame as `remoteSession`, as it adds `pane`. An event raised before the bridge connects
-  has none, and a later one fills it in. The bridge connects a second or so after the seeded
-  prompt's turn starts (measured 2026-11-14: absent at `session.start` and `turn.start`, present
-  at the first `tool.call`), and a busy turn changes no state until it ends, so the mod also reads
-  the variable (`$.env.get`, live, unawaited so no tool waits on it) at each `tool.call` and sends
-  the unchanged state once when the id is new to it: the link appears within the first tool call,
-  not at the first turn's end. A turn with no tool call still waits for its end. Never at idle: an
-  idle carrying `turnEnded` is a turn's end to the daemon (a hand-off's or a pass's close, the
-  drain ask), so an id first seen there waits for the next `turn.start`. A session that inherited
-  another's id (a tmux server booted from inside a Claude session) reports it until its own bridge
-  connects and replaces it, and for good if that never happens. The mod's read only decides that a
-  report goes; the id itself is still the CLI's, from the env it inherits. It is the session's claim,
-  and a display-only one: it binds nothing and moves no state, and the task is still the pane's
-  `@seance-task`. It is kept only as `isRemoteSessionId` (`shared/src/parse.ts`) passes it, at
-  ingest, at the leader's `parseSessionEvent` and at `parseTask`: `session_` and base62 alone,
-  so no `/`, `?`, `#` or `..` reaches the PWA's URL, and the origin is the PWA's constant,
-  never the frame's. Anything else is dropped from the event, never echoed, and never costs the
-  event or the record, since a link is not worth the state it rides with. The leader writes it
-  through `sessionChange` (on `SessionSource`, so only where the event may move the task: its
-  own machine) onto `Task.remoteSession`, and only when it changed, since every event carries
-  it again. `advance` drops it on a return to `ready`, as it does the assignment. It skips the
-  launch ledger: a leader that missed it learns it from the session's next event. The residual
-  is the one above: a same-uid process on the task's machine can make the title link to
-  another claude.ai session the same account owns. Not covered: the spawn verdict (above,
-  "Out of scope for v1"), and sessions with no task, whose events go nowhere. The custodian's round is such a session
-  and its id reaches the machine card another way (custodian 5, "the live link").
-- **Session identity: the `agent` claims and the conversation table** (tags step 1; the model and
-  its rationale: "Tags and session identity";
-  `daemon/src/conversations.ts`, `daemon/src/agent-session-file.ts`, the vocabulary in `shared/src/tags.ts`).
+- **The fallback binding, and why it is the next best.** Where the host cannot name a peer at all (another platform,
+  or libc will not load), the frame's own `pane` (`$TMUX_PANE`, which the CLI adds) decides, provided a live pane has
+  that id; the daemon logs once at start that it binds this way. Any binding without the kernel is a claim. A claimed
+  pid would be no better: as forgeable, and it costs a walk. The pane id is the narrowest claim, one session,
+  checkable against the live pane list. Dropping every event instead would silently remove the feature on exactly
+  the host nobody tested. When the kernel did name a peer and the walk finds no pane, the event is dropped. It never
+  falls back to the claim.
+- **The fallback is per host, never per connection** (M2 review). macOS's `LOCAL_PEERPID` fails once the peer has
+  closed (2 of 20 fast clients), so a per-connection fallback let a sender that wrote and exited at once pick any pane
+  on a host that names every other connection. So the frame's `pane` is consulted only where `peerPidSupported()`
+  says the host can name no peer at all; elsewhere a connection the kernel named no pid for is `unbound`. A real
+  session's CLI waits for its reply, so it is never that sender. The binding also rests on `socket.fd`, a field Bun
+  leaves undocumented, so the daemon probes it at start (`peerBindingProblem`: a self-connect must yield an accepted
+  fd and the kernel must name this process) and warns if it fails.
+- **What this leaves (threat model).** A same-uid process can still move another session's scheduler state on its
+  own machine. It can `tmux send-keys` into that pane and have the session report whatever it likes. It can also set
+  `@seance-task` on its own pane to another task's id (pane options are same-uid writable). On a host with no peer
+  pids at all, it can simply name the pane. Each of these needs what already controls that session outright (it can
+  `kill-pane` it), and none reaches another machine. The leader also takes an event only for a task placed on the
+  machine that sealed it (below). So the residual is one same-uid process mislabelling the state of a session on its
+  own machine. Accepted: it is strictly less than the same-uid reach "It grants no authority…" already concedes.
+- **A PR URL is kept only as `https:`** (`httpsUrl`, `shared/src/parse.ts`): it must parse, carry no credentials and
+  stay under 2 KiB, else it is dropped from the event, never echoed. The check runs before the URL can become an
+  `href` in the PWA or text in a push, and the leader re-checks it in `parseSessionEvent` before `Scheduler.onSession`
+  (a session that ends with a PR is `awaiting-merge`). The daemon also notes it in the launch ledger
+  (`EndedTasks.notePr`, a task launched here only), where `progress` carries it to a leader that missed the event.
+- **The remote session id** (threat-model change accepted by the owner). Remote Control names each session
+  `session_<base62>`, and claude.ai opens it at `https://claude.ai/code/<id>`. Claude Code sets it as
+  `$CLAUDE_CODE_BRIDGE_SESSION_ID` once the bridge connects, and `seance session-event` adds it to every frame as
+  `remoteSession`, as it adds `pane`. The bridge connects after the seeded prompt's turn starts, and a busy turn
+  changes no state until it ends, so the mod also reads the variable at each `tool.call` and sends the unchanged state
+  once when the id is new to it: the link appears within the first tool call, not at the first turn's end. Never at
+  idle: an idle carrying `turnEnded` is a turn's end to the daemon (a close, the drain ask), so an id first seen there
+  waits for the next `turn.start`. A session that inherited another's id (a tmux server booted from inside a Claude
+  session) reports it until its own bridge replaces it, and for good if that never happens. The id is still the CLI's,
+  from the env it inherits. It is the
+  session's claim, and display-only: it binds nothing and moves no state. It is kept only as `isRemoteSessionId`
+  (`shared/src/parse.ts`) passes it, at ingest, at `parseSessionEvent` and at `parseTask`: `session_` and base62
+  alone, so no `/`, `?`, `#` or `..` reaches the PWA's URL, whose origin is the PWA's constant. Anything else is
+  dropped from the event and never costs the event or the record. The leader writes it through `sessionChange` (on
+  `SessionSource`, so only from the task's own machine) onto `Task.remoteSession`, only when it changed; `advance`
+  drops it on a return to `ready`. It skips the launch ledger: a leader that missed it learns it from the next event.
+  Residual: a same-uid process on the task's machine can make the title link to another claude.ai session the same
+  account owns. Not covered: the spawn verdict ("Out of scope for v1") and sessions with no task, whose events go
+  nowhere; the custodian's round is one, and its id reaches the machine card another way ("the live link").
+- **Session identity: the `agent` claims and the conversation table** (the model and its rationale: "Tags and session
+  identity"; `daemon/src/conversations.ts`, `daemon/src/agent-session-file.ts`, the vocabulary in
+  `shared/src/tags.ts`).
   - **The claims.** Every report carries `agent: {kind, session?, remote?}`. The mod reads `$.session.id` and
     `$CLAUDE_CODE_BRIDGE_SESSION_ID` at each report, never cached, since `/clear` and `/resume` move the conversation
-    under one process. The settings hooks add the hook input's `session_id` (`hookFrame`), so the `SessionStart` that
-    follows a `/clear` or `/resume` is the report naming the new conversation. Each key is held by its own parser
-    (`parseTagValue`: `agent.kind` one of `AGENT_KINDS`, `agent.session` a lowercase UUID, `agent.remote`
-    `isRemoteSessionId`). A bad value drops that key, an unknown key drops the whole `agent`, and neither drops the
-    frame. A frame may carry `agent` with no state. `agent.remote` is read first and `remoteSession` is its fallback
-    ("Tags and session identity", "`remoteSession` and `agent.remote`"). The leader's `SessionEvent.remoteSession` keeps its name, and the PWA's claude.ai link prefers
-    the live session's `agent.remote` from its machine's last `sessions` read over `Task.remoteSession`.
+    under one process; the settings hooks add the hook input's `session_id`, so the `SessionStart` after a `/clear`
+    or `/resume` names the new conversation. Each key is held by its own parser (`parseTagValue`); a bad value drops
+    that key, an unknown key drops the whole `agent`, and neither drops the frame. `agent.remote` is read first and
+    `remoteSession` is its fallback ("Tags and session identity", "`remoteSession` and `agent.remote`"); the PWA's
+    claude.ai link prefers the live session's `agent.remote` over `Task.remoteSession`.
   - **Retention, keyed on the bound `claude` process.** The key is `<pid>:<start time>` of the innermost
-    `claude`-named process on the peer's chain (`claudeProcessOf`, `daemon/src/claude-process.ts`, the one
-    `Bound.session` messaging uses), never the pane. A hand-started pane's process is the shell, which outlives a
-    restarted `claude`, so a pane key would carry one `claude`'s facts onto the next. It holds the process's last
-    state, `reason`, `agent.remote`, `agent.kind` and its conversation claim. This applies to any pane whose peer
-    resolves to such a process, tasked or not, `ours` or not. A peer with none retains nothing. A frame bound through
-    `pane` (a host that names no peer) is retained on the pane's own process and never verified or counted. It is kept
-    in memory only, with at most 256 conversations remembered. `ended` drops a process. So does a process gone, moved
-    out of its pane or under another task, at the next report in that pane or the next `sweep` (each app `sessions`
-    read). This is retention, not an act: nothing is run or sent from it, and no reply depends on it.
+    `claude`-named process on the peer's chain (`claudeProcessOf`, the one `Bound.session` messaging uses), never the
+    pane: a hand-started pane's process is the shell, which outlives a restarted `claude`, so a pane key would carry
+    one `claude`'s facts onto the next. It holds the process's last state, `reason`, `agent.remote`, `agent.kind` and
+    its conversation claim, for any pane whose peer resolves to such a process, tasked or not. A frame bound through
+    `pane` is retained on the pane's own process and never verified or counted. Memory only, at most 256
+    conversations; `ended`, a process gone, moved out of its pane or under another task drops it at the next report
+    in that pane or the next `sweep`. Retention, not an act: nothing is run or sent from it.
   - **Verification.** An `agent.session` claim is verified only from the daemon's own sources, never the frame:
-    - **The file.** The process's own `sessions/<pid>.json` in any exclave's config dir (`readAgentSession`) decides
-      whenever exactly one exists. It is opened `O_NOFOLLOW | O_NONBLOCK` and must be a regular file of at most 64 KiB
-      whose `pid` matches. Its `procStart` is read per platform: on Linux it must equal `processStart`'s tick string;
-      on macOS it is a zone-less UTC `ctime` that must equal the seconds of `sec.usec`. A file left behind for a
-      reused pid is no match.
+    - **The file.** The process's own `sessions/<pid>.json` in any exclave's config dir (`readAgentSession`; opened
+      `O_NOFOLLOW | O_NONBLOCK`, a regular file of at most 64 KiB whose `pid` and `procStart` match, read per
+      platform: docs/tags.md, "Spikes") decides whenever exactly one exists.
     - **The ledger.** With no file, the launch ledger's session id for the pane's task (`EndedTasks.launchSession`)
-      verifies an equal claim and refutes any other at once.
-    - **Settling and refutation.** A file naming another id is re-read every 25 ms for `SETTLE_MS` (500 ms, ten times
-      the slowest lag S1 saw), and only then refutes. A refuted claim is dropped: not shown, not counted.
-    - **Unverifiable.** Two config dirs' matching files, or neither source, leave the claim unverifiable.
-    - **Conflicts.** Two live claimants of one id (verified, unverifiable or still settling) are a conflict.
-    - **At each act.** `atAct` re-reads the source before any act a verified id names, demotes the claim on a
-      mismatch and answers `ambiguous` on a conflict. The owner's `session-tag` (below) is its first act; adapter
-      delivery through a subscription ("Adapters", "The subscription") the second, and the owner's reply to an
-      untasked session ("Session messages", "The owner's reply", through `untaskedAt`, the checks `session-tag` makes)
-      the third.
+      verifies an equal claim and refutes any other.
+    - **Settling and refutation.** A file naming another id is re-read for `SETTLE_MS` (ten times the slowest lag
+      measured) before it refutes; a refuted claim is dropped.
+    - **Unverifiable.** Two config dirs' matching files, or neither source.
+    - **Conflicts.** Two live claimants of one id (verified, unverifiable or still settling).
+    - **At each act.** `atAct` re-reads the source before any act a verified id names, demotes the claim on a mismatch
+      and answers `ambiguous` on a conflict. Its acts: the owner's `session-tag` (below), adapter delivery through a
+      subscription ("Adapters", "The subscription") and the owner's reply to an untasked session ("Session messages",
+      "The owner's reply").
   - **The daemon's own read.** At start and at each `sweep`, a live pane with no report since this process began is
-    matched to a `sessions/<pid>.json` whose pid is the innermost `claude` on its own chain, exactly one under that
-    pane. That conversation is linked verified, with the file's `bridgeSessionId` as `agent.remote`. An idle session
-    is known after a daemon restart without waiting for its next turn.
+    matched to a `sessions/<pid>.json` whose pid is the innermost `claude` on its chain, exactly one under that pane,
+    and linked verified with the file's `bridgeSessionId` as `agent.remote`, so an idle session is known after a
+    restart without waiting for its next turn.
   - **Where tags go.** `SessionEntry.tags` carries the newest live process's `agent.remote` (process scope) and its
-    `agent.kind` and `agent.session` (conversation scope, `verified` when it is), each with `{value, at, scope}`.
-    They go on an app's `sessions` only, never a scheduler-sealed one, and are read only through
-    `parseTags(…, { scope: "session" })`. MCP's `get_sessions` prints only `AGENT_VISIBLE_TAG_KEYS` ("Tags and
-    session identity", "Another agent's context"), so another session never sees a conversation id or a bridge id. No tag is logged or audited:
-    `message-layering.test.ts` holds the three modules that keep them off both sinks, type-only imports included.
-  - **Rejected:** the custodian's per-pane tracker (`pane-activity.ts`) as the store. It is `ours`-only and keyed by
-    pane for the custodian's own reads, so it would have had to change both to serve this.
-  - **The owner's label** (tags step 2; `daemon/src/adapter-subscriptions.ts`,
-    `Conversations.label`, `handleSessionTag` in `daemon/src/handlers.ts`). The owner names an **untasked**
-    conversation; a tasked session's `owner.label` lives on its task ("Task tags"), so it survives the queue and its
-    chain, and the op answers `tasked` for one.
-    - **The op.** `session-tag` (`SessionTagRequest`: `{ pane, session, key: "label", value }`, `""` clears),
-      answered only when sealed `from: "app"` on the relay leg (`refused` otherwise), parsed by
-      `parseSessionTagRequest` (`invalid_request`: an unknown field, a key other than `label`, a value
-      `parseTagValue("owner.label", …)` refuses), and `unsupported` from a daemon running no conversation table. The
-      act sweeps, then takes the pane's newest live process: none is `ended`, one carrying a task `tasked`, one
-      claiming another conversation `moved`; then `atAct` re-reads its source (`unverified`, `ambiguous`), and a
-      claimant on another pane or pid is `moved` too. Only then is the label written. The reply is `{ ok: true, value }`
-      (the label now held) or `{ ok: false, code, message }`; a value that would not fit whole (past the title's
-      character cap, or `displayLine`'s 256 bytes, which multibyte text reaches first) is `invalid_request`, never
-      shortened; a write that throws, or a call before the table starts, is `internal_error`, holding nothing new. Audited `audit session-tag
-      origin=relay key-count=<0|1> outcome=<set|cleared|code>`. `CAPABILITIES.sessionTag` advertises it,
-      unconditionally: session events always run, so every daemon of this build has the table.
-    - **At rest.** `stateDir()/conversations.json`, 0600, the adapter subscriptions' file ("Adapters"), with one
-      owner: one `openSubscriptions` store per path per process (`subscriptionsFor`, `daemon/src/run-capabilities.ts`),
-      taken by the session-events capability and handed to the adapter host, and the same store across a config
-      reload's two daemons, so no second writer of another shape, and no second store over the same file, erases its
-      entries (each loading the other's as empty, or writing back what it read before the other's write). The adapter
-      CLI never writes it ("Adapters", "Installing"). Written whole through
-      `writeDurable` (temp, fsync, rename) on one chain: `{ v: 1, adapters, conversations }`, each conversation
-      `{ ownerLabel?: { value, at }, subscriptions: [{ adapter, since }], lastLive }`. At most `CONVERSATIONS_KEPT_MAX`
-      (256), the least recently live dropped first; an entry not live for `CONVERSATION_IDLE_MS` (30 days), or holding
-      neither a label nor a subscription, dropped. `lastLive` is touched on every report and reaches the disk at most
-      hourly, since only the prune reads it. A file the daemon cannot read loads empty: labels are lost, never invented;
-      a malformed label drops the label, never the entry's subscriptions. A label write awaits its own write and puts
-      the label back when it fails; a subscription's end keeps the label, and a label's clear keeps the subscriptions.
-    - **The join.** `tagsFor` adds `owner.label` (conversation scope) only to an untasked process, while its
-      conversation's claim is verified, not through the `pane` fallback, and has exactly one claimant (a tasked
-      process that resumes a labelled conversation keeps its task's title as its name): an unverified or conflicted claimer
-      of a labelled id shows its own name. A restart keeps the label and reattaches it at the next verified claim.
-    - **The name, in the PWA.** On the Queue screen since 2026-11-24 (docs/work.md), after the owner took the session
-      list off the machine card on 2026-11-19; Rename is on an untasked row's menu there. A session row is named by `displayName` over
-      `joinTags(task, conversation, process)`: owner label, then the task's title, then `self.name` (taken as docs/tags.md's open
-      question 1 recommends, pending the owner's review; nothing writes it until `set_self_tag`),
-      then the window, marked "(self-named)" or "(window)" for the last two. Rename is offered only for a connected
-      machine advertising `CAPABILITIES.sessionTag`, on an untasked row whose `agent.session` is verified; a refusal
-      shows a fixed text by its code. A rename, and a refusal that says the row is stale (`ended`, `moved`, `tasked`),
-      reads that machine's sessions again.
-- **The wait reason** (the question reason, 2026-11-12; widened the same day with `permission`
-  and a tool name). Why a needs-input waits, for the PWA to say: `NEEDS_INPUT_REASONS` is
-  `question`, `permission` and (2026-11-17, from the settings `Elicitation` hook) `elicitation`, an MCP
-  server's question, and `tool` rides beside `permission` only. `elicitation` is treated as `permission`
-  is (debounced, no early alert, no early drain Escape): it is display-only too. Closed kinds plus a
-  bounded name and never the command or the verdict's message: a command line may carry secrets,
-  and prompt text is never logged. `isToolName` (`[A-Za-z0-9_-]{1,64}`, the Claude API's own
-  tool-name alphabet, so every real name passes) holds it at ingest, at `parseSessionEvent` and
-  at `parseTask`; a bad one is dropped, never the frame, event or record. `parseTask` keeps them only
-  on a `needs-input` or `lost` task (where a wait lives; `inputClock` carries it into `lost`):
-  elsewhere a pair could only be a bug's, and the store bound need not fit one beside a `failure`. The event's reason and
-  tool are written onto `Task.inputReason`/`inputTool` through `sessionChange` (the task's own
-  machine only, like `remoteSession`; a changed one is a write even when the state stands) and
-  cleared by `inputClock`. Each changed reason or tool is one term-fenced store write plus the
-  `queue-changed` nudge, where a standing state was none before: parallel permission dialogs
-  opening and closing can flip it, bounded by the daemon's coalescing window, and accepted for a
-  field the person reads. Display-only: they bind, route, move and settle nothing and alert
-  nothing (`permission` lifts no debounce; `questionAlert` reads the event, not the record).
-  `seance mcp`'s `get_queue` carries `inputReason` and never `inputTool`: a tool name is chosen
-  by whatever MCP server a repo brings, and `[A-Za-z0-9_-]{1,64}` admits words, so it would be a
-  session-chosen string in another agent's context. The `permission` state also covers an
-  _approved_ call still running, by a person or by auto mode's classifier (a 70 s auto-mode test
-  run read needs-input throughout), and the engine gives no settled-ask signal, so the PWA words
-  it "may be waiting for permission". Residual: a same-uid process can make its own task's row
-  name another tool. The rest of this bullet is the question reason as first written.
-- **The question reason** (at the owner's request; reverses the earlier
-  rejection in docs/scheduler.md, "Autonomy level"). The autonomy levels send every real choice
-  through AskUserQuestion, and those are the waits a person should hear about first, but the
-  leader's first needs-input alert waits 2 minutes, a debounce that exists for auto mode's
-  per-call flicker (above, "An asked call reads needs-input until it settles"). A question
-  cannot flicker: its dialog is open until the person answers. So the mod adds `reason:
-  "question"` beside `needs-input` while an AskUserQuestion is outstanding (above), and the leader
-  alerts that stay at once (Scheduler, "Needs input"). `NEEDS_INPUT_REASONS` is the closed set,
-  `question` alone. The reason is kept only when it is a known value beside `needs-input`, at
-  ingest (`parseSessionEventFrame`) and at the leader's `parseSessionEvent`, and is otherwise
-  dropped, never the event: an unknown reason costs only the debounce, which is what every
-  version skew degrades to (an older daemon or leader drops the key; an older push worker words
-  the push as any wait). It rides the outbox with its state, so a later state in the 5 s window
-  replaces it. Like `remoteSession` it is the session's claim and travels on `SessionSource`,
-  read only where the event is the task's own machine's. It moves, binds and settles nothing,
-  and starts no command. All it can do is bring its own task's first alert forward, once per
-  stay, and, on a closed machine, bring the drain ask's Escape for that pane forward from the
-  deadline to now (The drain's session ask: the pane is bound by peer pid, the key is constant,
-  and the ask Escapes each pane once per `cl`). A same-uid process that sends it falsely gets a
-  push up to 2 minutes early for a task already in needs-input on its machine, which it could
-  cause anyway by holding a dialog open, and, on a closed machine, an Escape of its own pane that
-  the deadline would send within 5 minutes anyway.
-- **A turn that ends asking** (at the owner's request; mod 0.7.0). Sessions often
-  end a turn on a question in prose ("Want me to commit and open a PR?"), which read as a plain idle
-  turn end: no alert, and the Work screen showed it under Idle. Now the mod classifies the main loop's
-  final answer and the idle carries `asks: true` when it asks the person something.
-  - **In the mod, on Haiku.** At a main-loop `turn.complete` with `reason: "answer"` and a non-empty
-    answer, inside tmux, the mod calls `$.model.complete` (`haiku`, effort `low`, 16 tokens, a 5 s
-    timeout) on the answer's last 2,000 characters, fenced as data under a fixed system prompt that
-    asks for one word, `ASKS` or `DONE`. `readsAsAsking` reads the reply; anything else, a refused
-    call, an API error or the timeout is plain idle, as before. The call runs on the session's own
-    account through the engine, and the text never leaves the session: only the bit rides the frame.
-    Rejected: a regex (the phrasing varies too much, and a question mark also ends rhetorical and
-    quoted text, where a false positive costs a push) and a classifier in the daemon (the text would
-    have to cross the socket, which carries no prompt or answer text, or be read back from the
-    transcript, and the daemon holds no API credential of its own). Cost: one small call per answered
-    main-loop turn.
-  - **The idle waits on the verdict.** The mod holds that turn's idle report until the verdict lands
-    (at most the 5 s timeout; the session reads busy meanwhile), so the daemon sees one turn-end idle,
-    as before. A turn begun meanwhile drops the verdict; a `session.end` drops it too, after
-    reporting the turn's end plain at once for a `/clear` or `/resume`, so nothing follows `ended`.
-  - **Idle with a flag, not `needs-input`.** Every reader of a turn's end but the custodian reads it
-    unchanged: the hand-off's and pass's closes (a `needs-input` clears a pass close's `turnEnded`), the drain
-    ask (a question Escapes at once and never types its prompt) and the idle slot release.
-    `asks` is kept only beside `idle` with `turnEnded`, at ingest (`parseSessionEventFrame`), on
-    `SessionEvent`, `IdleNote` (`parseIdleNote`) and `SessionLive`; a settings hook's `stop` note
-    never carries it (`stopNoteOf`). The daemon's `idleNow` keeps it, so an idle re-sent with a late
-    `Stop` note asks still; the leader keeps it beside its idle clock and alerts the stay once
-    (Scheduler, "Needs input"); the conversation table carries it to an app's `sessions`
-    (`SessionLive.asks`), where the PWA places the row under Needs you, worded "Waiting on you: a
-    question", with its Answer link (docs/work.md, WS9). Version skew degrades to plain idle: an
-    older daemon, leader or PWA drops the key, and an older mod never sends it.
-  - **The custodian reads it as a wait on the owner** (at the owner's request). A turn's
-    end with `asks` is C7's, like a `needs-input`: retention keeps it beside `turnEnded` ("Per-pane retention
-    and the screen sampler"), `sessions` shows it, `close` answers `waiting` however long the session has
-    stood, `nudge` answers `waiting` (`waitsOnOwner`, also at its read after the count), and the due check
-    counts no round for it ("When a round is due"). `interrupt` is untouched: it acts only on `busy`. The
-    round's instructions (`daemon/custodian/agent.md`) tell it to leave such a pane and not flag it for that
-    wait alone, since the owner was already pushed. Before this, a finished session that offered a next step
-    was closed after `closeAfterMinutes`, its question unanswered. A misread `ASKS` keeps a finished session
-    open until its owner answers or closes it, as a session can already do by opening a dialog; a misread
-    `DONE` is today's behaviour.
-  - **Threat model.** The answer's tail goes to the API the session already talks to, on its own
-    account, fenced and told not to follow it, and comes back reduced to one bit. A session, or text it
-    quotes, that makes the classifier say `ASKS` gets its own row under Needs you and one push per
-    stay, which it can already get by opening an AskUserQuestion. Nothing binds, routes, moves,
-    settles, releases or closes on it; the custodian only refrains, as it does for a dialog the session can
-    equally open. A Codex session has no classifier yet (docs/codex.md,
-    "Questions read as idle").
-- **The session digest** (docs/session-events.md E1 and E2, docs/session-view.md V1a; mod
-  0.8.0; `CAPABILITIES.sessionDigest`; Codex's since 2026-12-08, E3). Where a session is, for the owner who opens its
-  row: its plan, its last tool, a diff stat and its background work, held in the daemon's memory and read on demand,
-  never pushed. A Codex session's plan and last tool come from its own server's notifications ("Codex session
-  events", "The session digest, from Codex") into the same retention, and every reader below reads both alike.
-  - **In the mod.** A frame's `sessionDigest: { plan?, tool? }` carries the whole snapshot each time, and a part
-    left out is none. The plan comes from
-    a settled `tool.call` of `TaskCreate`, `TaskUpdate` and `TaskList` from any loop (they share one list) and of
-    `TodoWrite` from the main loop alone (a subagent's is its own); a failed or denied call leaves it, and a
-    `/clear` or `/resume` empties it and drops the last tool. Past `PLAN_STEPS_MAX` steps `trimPlan` cuts done
-    steps first, counted in `more`, then open ones from the end, counted in `moreOpen`, so the counts stay exact. The last tool is any other tool's call: `running` before `next`, then `ok`,
-    `error` or `denied`, classed by name and summarised by `toolSummary` (`shared/src/tool-summary.ts`, copied byte
-    for byte into the mod with a drift test): Bash by its `description` first, else the fixed grammar; a path
-    relative to the cwd; a subagent's type; the name alone. The raw input never leaves the `claude` process tree.
-    A state report carries the snapshot; a change with no state goes as a digest-only frame at most once per
-    `SESSION_DIGEST_MIN_INTERVAL_MS` (10 s) on `$.clock`, with one trailing send, and `ended` carries none. The plan tools
-    are on only where Claude settings set `CLAUDE_CODE_ENABLE_TODO_TOOLS=1` (README, step 8); Séance sets nothing
-    (decided 2026-12-07), and without it the digest has no plan.
-  - **In the daemon.** Ingest keeps `sessionDigest` only for a peer-pid bind to the innermost `claude`: a fallback bind
-    (`below === null`) or a nested `claude` drops it, as it drops nothing else. A Codex pane's is its server's own,
-    bound by construction, and never a frame's: a frame from a Codex pane retains nothing ("Codex session events",
-    "The pane's own frames"). `parseSessionDigestClaim` passes each part
-    alone, under D3's caps. The process entry in `conversations.ts` holds the newest snapshot, each part with its `at`,
-    replaced whole by the next frame's (a part left out, or an empty plan, is none), and shares the entry's
-    clearing rule (process gone, pane gone, `ended`, another task, a restart). `SessionEntry.plan` is the plan's two
-    counts, `[done + more, steps + more + moreOpen]`, joined only into an
-    app's `sessions` beside `live` (MCP's `get_sessions` strips it; peers and the custodian get none in v1,
-    decided 2026-12-07), and a change in either bumps `sg`.
-  - **The `session-digest { pane }` op** (`daemon/src/session-digest.ts`) answers an app on the relay leg alone
-    (`refused` for the scheduler, the local socket and MCP; `invalid_request`, `unsupported`, `not_found` where no
-    reporting process is live in the pane, `internal_error`), audited by its request line only. It sweeps exited
-    processes first, so an exited `claude`'s digest is never served. It joins the held readings, the held `Stop`
-    note's background counts and a diff stat read now. In a worktree whose config `repoConfigRefusal` refuses (a
-    `filter.*` driver among them) it runs no git and omits `git`; otherwise four parallel `hardenedGit` runs with
-    `--no-ext-diff --no-textconv` and a trailing `--`, the fourth `ls-files --others --exclude-standard -z`, whose
-    names are counted into `dirty` and never read, against a base of the ledger's `stackedOn` commit for a
-    stacked task, else `origin/<default>` for a task (a default branch fit for argv, else `origin/HEAD`), else
-    `origin/HEAD`; none outside a scanned repo. Each run has 5 s, a worktree's stat is reused for 15 s, and any
-    failure omits `git`. The reply is cut to `SESSION_DIGEST_MAX_BYTES` by `trimPlan`, `more` and `moreOpen` as in the mod.
+    `agent.kind` and `agent.session` (conversation scope, `verified` when it is). They go on an app's `sessions` only,
+    never a scheduler-sealed one; MCP's `get_sessions` prints only `AGENT_VISIBLE_TAG_KEYS` ("Tags and session
+    identity", "Another agent's context"), so another session never sees a conversation or bridge id. No tag is
+    logged or audited (`message-layering.test.ts`).
+  - **Rejected:** the custodian's per-pane tracker as the store: it is `ours`-only and keyed by pane for the
+    custodian's own reads.
+  - **The owner's label** (`daemon/src/adapter-subscriptions.ts`, `Conversations.label`, `handleSessionTag`). The owner
+    names an **untasked** conversation; a tasked session's `owner.label` lives on its task ("Task tags"), so it
+    survives the queue and its chain, and the op answers `tasked` for one.
+    - **The op.** `session-tag` (`{ pane, session, key: "label", value }`, `""` clears) is the owner's sealed act
+      (`from: "app"` on the relay leg alone), parsed by `parseSessionTagRequest`. The act sweeps, takes the pane's
+      newest live process and refuses one ended, tasked or claiming another conversation, then `atAct` re-reads its
+      source; only then is the label written. A value that would not fit whole is refused, never shortened, and a
+      failed write holds nothing new. Audited with a key count and outcome, never the value. `CAPABILITIES.sessionTag`
+      advertises it unconditionally: every daemon of this build has the table.
+    - **At rest.** `stateDir()/conversations.json`, 0600, shared with the adapter subscriptions ("Adapters") under
+      one owner: one store per path per process, handed to the adapter host and kept across a config reload's two
+      daemons, so no second writer or store erases the other's entries; the adapter CLI never writes it. A file the
+      daemon cannot read loads empty: labels are lost, never invented. Its shape, caps and pruning: docs/tags.md,
+      "`conversations.json`".
+    - **The join.** `tagsFor` adds `owner.label` only to an untasked process whose conversation claim is verified,
+      not through the `pane` fallback, and has exactly one claimant (a tasked process that resumes a labelled
+      conversation keeps its task's title); an unverified or conflicted claimer shows its own name. A restart keeps
+      the label and reattaches it at the next verified claim.
+    - **The name, in the PWA.** On the Work screen (docs/work.md), with Rename on an untasked row's menu: a session row
+      is named by `displayName` over `joinTags(task, conversation, process)`: owner label, then the task's title, then
+      `self.name` (docs/tags.md's open question 1), then the window. Rename is offered only for a connected machine
+      advertising `CAPABILITIES.sessionTag`, on an untasked row whose `agent.session` is verified; a refusal shows a
+      fixed text by its code.
+- **The wait reason.** Why a needs-input waits, for the PWA to say: `NEEDS_INPUT_REASONS` is `question`,
+  `permission` and `elicitation` (an MCP server's question, from the settings hook), and `tool` rides beside
+  `permission` only. `elicitation` is treated as `permission` is (debounced, no early alert, no early drain Escape).
+  Closed kinds plus a bounded name, and never the command or the verdict's message: a command line may carry secrets,
+  and prompt text is never logged. `isToolName` (`[A-Za-z0-9_-]{1,64}`, the Claude API's tool-name alphabet) holds it
+  at ingest, at `parseSessionEvent` and at `parseTask`; a bad one is dropped, never the frame, event or record.
+  `parseTask` keeps them only on a `needs-input` or `lost` task, where a wait lives: elsewhere a pair could only be a
+  bug's, and the store bound need not fit one beside a `failure`. They are written onto
+  `Task.inputReason`/`inputTool` through `sessionChange` (the task's own machine only) and cleared by `inputClock`.
+  Each change is one term-fenced write plus a `queue-changed` nudge: parallel permission dialogs can flip it, bounded
+  by the daemon's coalescing window, accepted for a field the person reads. Display-only: they bind, route, move,
+  settle and alert nothing. `get_queue` carries `inputReason` and never `inputTool`: a tool name is chosen by whatever
+  MCP server a repo brings, so it would be a session-chosen string in another agent's context. `permission` also
+  covers an approved call still running ("An asked call reads needs-input until it settles"), so the PWA words it
+  "may be waiting for permission". Residual: a same-uid process can make its own task's row name another tool.
+  **The question reason** (at the owner's request; reverses the earlier rejection in docs/scheduler.md, "Autonomy
+  level"): The autonomy levels send every real choice through AskUserQuestion, and those are the waits a person should
+  hear about first, but the leader's first needs-input alert waits 2 minutes, a debounce that exists for auto mode's
+  per-call flicker. A question cannot flicker: its dialog is open until the person answers. So a needs-input with
+  `reason: "question"` is alerted at once (Scheduler, "Needs input"). The reason is kept only when it is a known value
+  beside `needs-input`, at ingest and at `parseSessionEvent`, and otherwise dropped, never the event: an unknown
+  reason costs only the debounce, which is what every version skew degrades to. It rides the outbox with its state,
+  so a later state in the window replaces it, and like `remoteSession` it is read only from the task's own machine.
+  It moves, binds and settles nothing. All it can do is bring its own task's first alert forward, once per stay, and,
+  on a closed machine, bring the drain ask's Escape for that pane forward from the deadline to now (the pane bound by
+  peer pid, the key constant, once per pane per `cl`). Residual: a same-uid process that sends it falsely gets a push
+  up to 2 minutes early for a task already in needs-input, which it could cause by holding a dialog open, and an
+  Escape of its own pane the deadline would send within 5 minutes anyway.
+- **A turn that ends asking** (at the owner's request). Sessions often end a turn on a question in prose ("Want me to
+  commit and open a PR?"), which read as a plain idle turn end: no alert, listed under Idle. So the mod classifies the
+  main loop's final answer and the idle carries `asks: true` when it asks the person something.
+  - **In the mod, on Haiku.** At a main-loop `turn.complete` with `reason: "answer"` and a non-empty answer, inside
+    tmux, the mod calls `$.model.complete` (`haiku`, effort `low`, 16 tokens, a 5 s timeout) on the answer's last
+    2,000 characters, fenced as data under a fixed system prompt that asks for one word, `ASKS` or `DONE`; anything
+    else, a refusal, an error or the timeout is plain idle. The call runs on the session's own account through the
+    engine, and only the bit rides the frame. Rejected: a regex (the phrasing varies too much, and a question mark
+    also ends rhetorical and quoted text, where a false positive costs a push) and a classifier in the daemon (the
+    text would have to cross the socket, which carries no prompt or answer text, or be read back from the
+    transcript, and the daemon holds no API credential). Cost: one small call per answered main-loop turn.
+  - **The idle waits on the verdict.** The mod holds that turn's idle report until the verdict lands (at most 5 s; the
+    session reads busy meanwhile), so the daemon sees one turn-end idle. A turn begun meanwhile drops the verdict; a
+    `session.end` drops it too, after reporting the turn's end plain for a `/clear` or `/resume`.
+  - **Idle with a flag, not `needs-input`.** Every reader of a turn's end but the custodian reads it unchanged: the
+    hand-off's and pass's closes, the drain ask and the idle slot release. `asks` is kept only beside `idle` with
+    `turnEnded`, at ingest and on `SessionEvent`, `IdleNote` and `SessionLive`; a `Stop` note never carries it, and the
+    daemon's `idleNow` keeps it, so an idle re-sent with a late `Stop` note asks still. The
+    leader keeps it beside its idle clock and alerts the stay once (Scheduler, "Needs input"); the conversation table
+    carries it to an app's `sessions`, where the PWA lists the row under Needs you (docs/work.md, WS9). Version skew
+    degrades to plain idle.
+  - **The custodian reads it as a wait on the owner** (at the owner's request). A turn's end with `asks` is C7's, like
+    a `needs-input`: `close` and `nudge` answer `waiting` however long the session has stood (`waitsOnOwner`), and
+    the due check counts no round for it; `interrupt` acts only on `busy` and is untouched. The round's instructions
+    tell it to leave such a pane, since the owner was already pushed. Before this, a finished session that offered a
+    next step was closed after `closeAfterMinutes`, its question unanswered. A misread `ASKS` keeps a finished
+    session open until its owner answers or closes it, as a dialog can; a misread `DONE` is the old behaviour.
+  - **Threat model.** The answer's tail goes to the API the session already talks to, on its own account, fenced and
+    told not to follow it, and comes back as one bit. A session, or text it quotes, that makes the classifier say
+    `ASKS` gets its own row under Needs you and one push per stay, which it can already get by opening an
+    AskUserQuestion. Nothing binds, routes, moves, settles, releases or closes on it; the custodian only refrains. A
+    Codex session has no classifier yet (docs/codex.md, "Questions read as idle").
+- **The session digest** (docs/session-events.md; docs/session-view.md V1a; `CAPABILITIES.sessionDigest`). Where a
+  session is, for the owner who opens its row: its plan, its last tool, a diff stat and its background work, held in
+  the daemon's memory and read on demand, never pushed. A Codex session's plan and last tool come from its own
+  server's notifications ("Codex session events", "The session digest, from Codex") into the same retention.
+  - **In the mod.** A frame's `sessionDigest: { plan?, tool? }` carries the whole snapshot each time; a part left out
+    is none. The plan comes from settled calls of the plan tools (`TaskCreate`, `TaskUpdate`, `TaskList` from any
+    loop, `TodoWrite` from the main loop alone); a `/clear` or `/resume` empties it. The last tool is any other
+    tool's call, summarised by `toolSummary` (`shared/src/tool-summary.ts`, copied byte for byte into the mod with a
+    drift test) by docs/session-view.md D2.2's grammar and held to D3's caps (`trimPlan` cuts done steps first, then
+    open ones from the end, counted), so the raw input never leaves the `claude` process tree. A change with no state
+    goes as a digest-only frame at most once per `SESSION_DIGEST_MIN_INTERVAL_MS`, one trailing; `ended` carries
+    none. The plan tools are on only where Claude settings set `CLAUDE_CODE_ENABLE_TODO_TOOLS=1` (README, step 8);
+    Séance sets nothing.
+  - **In the daemon.** Ingest keeps `sessionDigest` only for a peer-pid bind to the innermost `claude`: a fallback
+    bind or a nested `claude` drops it. A Codex pane's is its server's own, never a frame's. `parseSessionDigestClaim`
+    passes each part alone. The process entry in `conversations.ts` holds the newest snapshot, replaced whole, under
+    the entry's clearing rule. `SessionEntry.plan` is the plan's two counts, joined only into an app's `sessions`
+    (MCP's `get_sessions` strips it; peers and the custodian get none), and a change bumps `sg`.
+  - **The `session-digest { pane }` op** (`daemon/src/session-digest.ts`) answers an app on the relay leg alone,
+    audited by its request line only. It sweeps exited processes first, so an exited `claude`'s digest is never
+    served, and joins the held readings, the held `Stop` note's counts and a diff stat read now by D2.3's rule (no git
+    in a worktree whose config `repoConfigRefusal` refuses; `hardenedGit` with `--no-ext-diff --no-textconv`;
+    untracked names counted, never read; each run 5 s, a worktree's stat reused for 15 s, any failure omits `git`).
+    The reply is cut to `SESSION_DIGEST_MAX_BYTES`.
   - **Threat model.** See Threat model, "A session's digest is display for the owner's app only".
 - **The live view** (docs/session-events.md E4 and E5, docs/session-view.md V2a; mod 0.9.0;
   `CAPABILITIES.sessionView`). What a session is doing as it does it, for the owner who has its panel open: level-2
@@ -9920,147 +9664,83 @@ a third frame kind on the op socket, and a widening of what the socket takes in.
     claude.ai/code. No tool output and no reasoning (decided 2026-12-16), and no text mid-turn: the engine raises
     no hook between a turn's start and end that carries it.
   - **Threat model.** See Threat model, "The live view is display for the owner's open panel only".
-- **Forwarded only for task sessions, at most one per session per 5 s.** An event
-  for a pane with no task id goes nowhere; like every bound event, it still pokes the refresh. The first event in a
-  window leaves at once. A burst after it folds into one trailing send, carrying the
-  newest state and a PR URL seen earlier in the window. An `ended` with no PR of its own
-  carries the one its pane's own launch noted in the ledger (`EndedTasks.notedPr`, the session's
-  own report, never a continuation's or successor's inherited `continuedPr`), for when the event that carried it
-  was lost and the mod's own `ended` carried none (its `lastPrUrl` is per hooks-worker process)
-  (2026-11-12). The daemon seals the event
-  to `"scheduler"` (`sendToScheduler`). With no leader the relay drops it. On the
-  leader's own machine nothing crosses the relay: `run-capabilities.ts` hands the event to
-  `Leader.onSession` in process, while a term runs (Scheduler, "The leader", "Session
-  events reach the term two ways"). A leader
-  change loses nothing that matters, because `sessions` carries the same facts,
-  below.
-- **Rate limits are no longer reported** (retired 2026-10-20). From M2 the mod hooked
-  `session.measure` and sent the status line's `rateLimits`, which the daemon kept per
-  exclave as a `session` quota observation (`SessionQuota`, persisted to
-  `session-quota.json` in `stateDir()` from 2026-10-17) and merged with the cache. It
-  gave a reading only while a session ran, and the `/usage` refresh (Daemon, "Usage
-  refresh") now keeps the cache itself fresh for every signed-in exclave, so the one
-  source is Claude Code's own. A `session-quota.json` left by an older daemon is never
-  read again and is left in place, not deleted; readers still parse a `session`
-  observation from a daemon that predates the change (`QUOTA_SOURCES`). Rejected then,
-  and still: wrapping each exclave's `statusLine.command` in `settings.json`, which
-  rewrites the user's config in every exclave and reports only when the status line
-  renders (docs/scheduler.md, Risks).
-- **`sessions` carries `ended` and `ledgerSince`, the double-spawn backstop and its
-  proof.** Suppose a spawn lands, its reply is lost, and the session ends inside the
-  120 s reservation, with its `ended` event lost too. The TTL check would then find no
-  session with the task id and route it again. So the daemon remembers task ids from
-  two sources and reports in `SessionsResponse.ended` those no session in the same
-  reply carries: `ended` events (in memory, 30 min, capped at 128), and every task it
-  launched, from a **launch ledger** (`daemon/src/launch-ledger.ts`, added 2026-10-16).
-  The ledger is a small file in `stateDir()` (`launched.json`: task id and launch time,
-  never prompt text), written temp-fsync-rename and its directory synced (`writeDurable`, since
-  2026-10-18: without that a power cut could bring back the file before the rename) **before**
-  the spawn runs. On macOS `fsync` stops at the drive's cache (`F_FULLFSYNC`, which Node does not
-  expose), so there it outlasts a crash, not every power cut. A spawn whose
-  id cannot be recorded is refused `launch_error`, since launched unrecorded a lost reply
-  could later read as proof it never ran. A spawn refused for any reason but
-  `task_running` launched nothing and leaves the ledger again. A scheduler spawn
-  (`client: "scheduler"`) for an id the ledger holds, with no launch of it in flight, is
-  refused `task_launched` and audited, and nothing runs (added 2026-10-18, M3 review S1): a
-  leader re-dispatches a task only on this ledger's proof that it never landed, so such a
-  spawn comes from a record a relay rolled back (Threat model, item 4). One whose session
-  still runs is answered `task_running` with its pane, as the spawn itself would. It survives restarts, so
-  `ended` does too, and it is what makes `ledgerSince` a proof: from that time (this
-  daemon's clock) every task launched here is in `sessions` or in `ended`, so a task in
-  neither, reserved after it, never landed (_Scheduler_, "The library", "Reserve, then
-  dispatch").
-  Three rules keep that true. `ended` is reckoned against the reply's own `sessions`, not
-  a second tmux read a session could end between — which also lists a tagged pane still
-  on a startup dialog, which `sessions` does not, as ended: `done` is a wrong label, a
-  re-dispatch would be a twin. A `sessions` reply to the scheduler waits for any launch
-  in flight; two launches of one id in flight together (a duplicate dispatch) are counted
-  per id, so the one that failed never retracts the one that ran, and a failed write
-  never drops an id a concurrent record of it is about to write. Only the scheduler's
-  reply waits: a spawn can run for a minute, and a PWA refresh or an MCP `get_sessions`
-  queued behind one timed out at `OP_TIMEOUT_MS.sessions` (10 s) for fields it never
-  reads. So the two fields and the wait go only to a request whose AAD-bound sealer is
-  `scheduler` (`RelayClient` hands the handler `env.from`) or to the leader's in-process
-  `createLocalOps`; every other caller, the local socket included, gets the list at once
-  and neither field. Any PSK holder can seal `from: "scheduler"`, and all it buys is the
-  wait and a list of task ids it could already read. And the
-  ledger is bounded with `since` moving past each entry it drops: at most 128 entries
-  (eviction comes only from this machine's own launches, while the task awaiting proof
-  is one whose machine was away, so the count outlasts any absence and the reply stays a
-  few KiB) and a week of age (a laptop shut for one). A fresh install starts `since` at
-  the file's creation; a missing or corrupt file is a fresh one, never a crash. A fresh
-  ledger's `since` is never earlier than the state directory's mtime: every write
-  renames into it, so the mtime is at or after the last launch a lost ledger held, and a
-  clock still behind at boot (no RTC, NTP not yet synced) would otherwise date the fresh
-  ledger before launches it never saw — and prove them never landed. One
-  ledger per file per process (`run.ts`), so a config reload's overlapping daemon cannot
-  overwrite the other's launches. Not the `@seance-task` record, which "Task ids"
-  rejected keeping in a file: that one must die with its pane; this is history, read only
-  to say what ran. Old readers ignore both fields; a reply from an older daemon carries
-  no `ledgerSince` and proves nothing.
-  Since 2026-10-17 (M3 item 4b) the same file also keeps per-task **progress** for a
-  worktree-mode launch that landed: the main clone's path, the worktree's path, the
-  last-seen branch and tip, sticky `pushed`/`merged`, the `https:` PR URL (Scheduler,
-  "Branch state"). Unlike the ids it is **not write-ahead**: noted after the fact,
-  best-effort, a failed write costs the note and never throws into a launch, and memory
-  keeps it for the next write. It is v1 plus an optional top-level `progress` array, so
-  `v` is still 1 and `tasks` are still `[id, at]` pairs. A daemon from before this reads
-  `since` and `tasks` unchanged and ignores `progress` (a downgrade keeps the proof); its
-  next write drops it. A malformed `progress` entry is skipped on load and never makes
-  the file "corrupt, start afresh", which would reset `since` — the one thing a bad note
-  must not do. Notes live and die with their launch, so the 128-entry and 7-day bounds
-  bound progress too. Paths and branch names carry the spawn's slug (the title, or the
-  first 40 characters of the prompt, slugified), as the worktree directory and window name
-  already do and as `SpawnResponse.path` already reports; the prompt itself never reaches
-  the file, which is 0600 in the state dir.
+- **Forwarded only for task sessions, at most one per session per 5 s.** An event for a pane with no task goes
+  nowhere. The first event in a window leaves at once; a burst after it folds into one trailing send, carrying the
+  newest state and a PR URL seen earlier in the window. An `ended` with no PR of its own carries the one its pane's
+  own launch noted in the ledger (`EndedTasks.notedPr`, never an inherited `continuedPr`), for when the event that
+  carried it was lost. The daemon seals the event to `"scheduler"`; with no leader the relay drops it. On the leader's
+  own machine `run-capabilities.ts` hands it to `Leader.onSession` in process (Scheduler, "The leader", "Session
+  events reach the term two ways"). A leader change loses nothing that matters, because `sessions` carries the same
+  facts, below.
+- **Rate limits are not reported.** Rejected: the mod's `session.measure` hook sending the status line's `rateLimits`
+  as a per-exclave quota observation (a reading only while a session ran; the `/usage` refresh, Daemon, "Usage
+  refresh", keeps the cache fresh for every signed-in exclave from Claude Code's own source). Readers still parse a
+  `session` observation (`QUOTA_SOURCES`). Rejected too: wrapping each exclave's `statusLine.command` (rewrites the
+  user's config in every exclave and reports only when the status line renders; docs/scheduler.md, Risks).
+- **`sessions` carries `ended` and `ledgerSince`, the double-spawn backstop and its proof.** Suppose a spawn lands,
+  its reply is lost, and the session ends inside the 120 s reservation with its `ended` event lost too: the TTL check
+  would find no session with the task id and route it again. So the daemon reports in `SessionsResponse.ended` the
+  task ids no session in the same reply carries, from two sources: `ended` events (in memory, 30 min, capped at 128)
+  and every task it launched, from a **launch ledger** (`daemon/src/launch-ledger.ts`, `launched.json` in
+  `stateDir()`: task id and launch time, never prompt text), written durably (`writeDurable`, directory synced)
+  **before** the spawn runs. On macOS `fsync` stops at the drive's cache, so there it outlasts a crash, not every
+  power cut. A spawn whose id cannot be recorded is refused `launch_error`, since launched unrecorded a lost reply
+  could later read as proof it never ran; a spawn refused for any reason but `task_running` launched nothing and
+  leaves the ledger again. A scheduler spawn for an id the ledger holds, with no launch of it in flight, is refused
+  `task_launched` and audited (M3 review S1): a leader re-dispatches a task only on this ledger's proof that it never
+  landed, so such a spawn comes from a record a relay rolled back (Threat model, item 4); one whose session still runs
+  is answered `task_running`. The ledger survives restarts, and it is what makes `ledgerSince` a proof: from that
+  time (this daemon's clock) every task launched here is in `sessions` or in `ended`, so a task in neither, reserved
+  after it, never landed (_Scheduler_, "The library", "Reserve, then dispatch"). Three rules keep that true. `ended`
+  is reckoned against the reply's own `sessions`, not a second tmux read a session could end between (which would
+  also list a tagged pane still on a startup dialog as ended, and a re-dispatch would be a twin). A `sessions` reply
+  to the scheduler waits for any launch in flight, counted per id, so a failed duplicate never retracts the one that
+  ran. And the ledger is bounded with `since` moving past each entry it drops: at most 128 entries (eviction comes
+  only from this machine's own launches, while the task awaiting proof is one whose machine was away) and a week of
+  age. Only the scheduler's reply waits, and only it gets the two fields: a spawn can run for a minute, and other
+  callers queued behind one timed out for fields they never read. So they go only to a request whose AAD-bound sealer
+  is `scheduler` or to the leader's in-process `createLocalOps`; any PSK holder can seal `from: "scheduler"`, and all
+  it buys is the wait and task ids it could already read. A fresh or corrupt ledger starts `since` at its creation,
+  never before the state directory's mtime: every write renames into it, so the mtime is at or after the last launch
+  a lost ledger held, and a clock still behind at boot would otherwise prove those launches never landed. One ledger
+  per file per process, so a config reload's overlapping daemon cannot overwrite the other's. Not the `@seance-task`
+  record, which "Task ids" rejected keeping in a file: that one must die with its pane; this is history. A reply with
+  no `ledgerSince` proves nothing. The same file keeps per-task **progress** for a worktree-mode launch that landed
+  (Scheduler, "Branch state"): paths, the last-seen branch and tip, sticky `pushed`/`merged`, the `https:` PR URL.
+  Unlike the ids it is **not write-ahead**: best-effort, a failed write costs the note and never throws into a
+  launch. A malformed `progress` entry is skipped on load and never makes the file "corrupt, start afresh", which
+  would reset `since`, the one thing a bad note must not do. Notes live and die with their launch. Paths and branch
+  names carry the spawn's slug, as the worktree and window already do; the prompt itself never reaches the file
+  (0600 in the state dir).
 
-  **A launch the process died in the middle of** (`pending` / `interrupted`, added 2026-10-27).
-  `ended` alone cannot tell a task that ran and finished from one whose spawn was cut off by a
-  restart, a crash or a power cut (the id was recorded, the session may never have started), so
-  a leader read both as `done` — a task marked done with no session, found out only by its
-  owner. The file now also keeps a top-level `pending` array, written in the **same durable
-  write** as the `tasks` entry by `record`. A launch that settles (landed, retracted, refused
-  or crashed) leaves `pending` in `finish`, durably, before the launch counts as over — except a crash
-  with no verdict (a backend that threw something that is no refusal: a window may exist untagged),
-  which moves the id to `interrupted` instead, as if the process had died launching it (a refusal other than
-  `task_running` is still retracted) — so a
-  drain that resolves has left nothing pending; `startNote` clears it too, since a `here`
-  launch with no PR writes no note. On open, every id still `pending` is promoted to a
-  persisted `interrupted` set (one `warn` naming the ids; no write at open). The id stays in
-  `tasks` and in `ended`, and `since` does not move: **`interrupted` is always a subset of
-  `ended`**, and the reply names it in `SessionsResponse.interrupted` (scheduler only, at most
-  `SESSIONS_MAX_PROGRESS`, absent when empty; the daemon slices to it, and a test holds `LEDGER_MAX` under it,
-  since `parseInterrupted` drops a longer list whole). A reader that predates the field reads the id
-  in `ended` as ran, and never as never-landed, which would re-dispatch a twin.
-  An id is cleared, best-effort and persisted, when a `sessions` listing carries it, when
-  harvest notes its exit, when a later launch of it lands, or when a session event binds to a
-  pane carrying it on an `ended` or `done` frame. That last clear is **ingest, not a new act**: the id comes from the
-  kernel-bound pane and never from the frame, it only removes the mark of the bound pane's
-  own task, and it exists because a clean exit closes the window with no exit note. A stateless or
-  live-state frame does not clear (a live session is cleared by the `sessions` listing once it
-  registers), nor does any frame after ingest stopped. Despawn and reap's `closing`
-  do not clear it. The leader (Scheduler, "Reserve, then dispatch") does not count an
-  interrupted id as `known` while its reservation lives, since a pane tagged before the
-  crash may be on a startup dialog `sessions` does not list yet, and past the TTL with no
-  session settles it `failed` `dispatch_unconfirmed`, saying its machine restarted
-  mid-spawn; it is never re-dispatched, because the window may exist untagged (`spawn.ts`
-  creates it, then tags the task). A never-confirmed `lost` task settles the same way when its machine
-  returns. `dispatch_unconfirmed` is not continuable (`continue-task.ts`), so the task is
-  re-queued by hand; and a failed task fails its `after: "done"` dependents. The leader
-  parses the field through `parseInterrupted`, keeping only task ids that are in `ended`: a
-  bad entry falls back to `done`, never to a re-dispatch.
-  Mixed versions: an old leader ignores the field; an old daemon's file read by new code has
-  no `pending` and so no interrupted ids; a new file read by old code still parses (unknown
-  keys are ignored) and the old code's next write drops them. Neither key may ever make the
-  file corrupt, which would reset `since`: a non-array reads as empty, and an entry that is no
-  recorded task id is skipped. The two-fault case (a drain's `clearPending` write fails, so
-  the settled launch is promoted on the next open) errs to the safe side: the task is failed
-  rather than called done, at worst a launch that ran is shown failed.
+  **A launch the process died in the middle of** (`pending` / `interrupted`). `ended` alone cannot tell a task that
+  ran and finished from one whose spawn was cut off by a restart, a crash or a power cut, so a leader read both as
+  `done`: a task marked done with no session. The file also keeps a `pending` array, written in the **same durable
+  write** as the `tasks` entry. A launch that settles leaves `pending` durably before it counts as over, except a
+  crash with no verdict (a backend that threw something that is no refusal: a window may exist untagged), which moves
+  the id to `interrupted` as if the process had died launching it. On open, every id still `pending` is promoted to a
+  persisted `interrupted` set. The id stays in `tasks` and `ended` and `since` does not move: **`interrupted` is
+  always a subset of `ended`**, named in `SessionsResponse.interrupted` (scheduler only, at most
+  `SESSIONS_MAX_PROGRESS`, held above `LEDGER_MAX` by a test, since `parseInterrupted` drops a longer list whole). A
+  reader that predates the field reads the id in `ended` as ran, never as never-landed, which would re-dispatch a
+  twin. An id is cleared when a `sessions` listing carries it, when harvest notes its exit, when a later launch of it
+  lands, or when an `ended` or `done` frame binds to a pane carrying it; that last is **ingest, not a new act**: the
+  id comes from the kernel-bound pane, never the frame, and it exists because a clean exit closes the window with no
+  exit note. A stateless or live-state frame does not clear it (the `sessions` listing clears a live one once it
+  registers), nor does any frame after ingest stopped. Despawn and reap's `closing` do not clear it. The leader
+  (Scheduler, "Reserve, then dispatch") does not
+  count an interrupted id as `known` while its reservation lives, since a pane tagged before the crash may sit on a
+  startup dialog `sessions` does not list, and past the TTL with no session settles it `failed`
+  `dispatch_unconfirmed`. **It is never re-dispatched**, because the window may exist untagged (`spawn.ts` creates
+  it, then tags it); `dispatch_unconfirmed` is not continuable, so the owner re-queues it by hand. `parseInterrupted`
+  keeps only ids that are in `ended`, so a bad entry falls back to `done`, never to a re-dispatch. A non-array reads
+  as empty and an entry that is no recorded id is skipped, so neither key can make the file corrupt. The two-fault
+  case (a `clearPending` write fails, so a settled launch is promoted on the next open) errs safe: at worst a launch
+  that ran is shown failed.
 
-Untested by hand: the macOS peer-pid call itself (documented constant; CI's macOS
-leg covers it) and a real Claude Code session driving the mod end to end. The mod's
-own tests drive its hooks through `claude plugin test`, and the daemon suite drives
-the binding with real panes.
+Untested by hand: the macOS peer-pid call itself (CI's macOS leg covers it) and a real Claude Code session driving the
+mod end to end; the mod's own tests drive its hooks through `claude plugin test`, and the daemon suite drives the
+binding with real panes.
 
 ### Codex session events (`daemon/src/codex/sessions.ts`, `codex/events.ts`)
 
@@ -10070,413 +9750,299 @@ V1"); its server's notifications say the same. The threat model's "A Codex sessi
 
 - **The table** (`codexSignals`). `thread/status/changed` to `active` with no flags is `busy`; with
   `waitingOnApproval` `needs-input` `permission` (before `waitingOnUserInput`, `question`, when both); to `idle`
-  `idle`. `turn/completed`, whatever the turn's status (`completed`, `interrupted`, `failed`), is `idle` with
-  `turnEnded`, after the status's own `idle` (seen live): a status `idle` alone is no turn's end (one follows a
-  `systemError`). `turn/started` names the turn a close interrupts (an id of at most 128 of `[\w.:-]`, else none).
-  `thread/closed` is `ended`. `account/rateLimits/updated`, whatever thread, is the login's (below).
-  `turn/plan/updated` and the tool items' `item/started` and `item/completed` are the session digest (below, "The
-  session digest, from Codex"). Anything else (deltas, messages, reasoning, a reviewer's rationale) is nothing, and so
-  is a status this build does not know (`notLoaded`, `systemError`).
-- **The session digest, from Codex** (docs/session-events.md E3; Daemon, "Session events", "The
-  session digest"). Level 1 only: no message, no reasoning. `turn/plan/updated`'s `plan` is the whole plan, its step
-  statuses `pending`, `inProgress` and `completed` read as `pending`, `active` and `done` (an unknown one drops its step
-  alone), then held to the digest's caps by `parsePlan`. The tool items are `commandExecution`, `fileChange`,
-  `mcpToolCall`, `dynamicToolCall`, `webSearch`, `collabAgentToolCall` and `imageView`, each named by its type and
-  classed by `toolClassOf`; `item/started` is `running`, and `item/completed` reads the item's status (`failed` and
-  `interrupted` are `error`, `declined` is `denied`, else `ok`). The summary is docs/session-view.md D2.2's, never an
-  input: a command through `commandSummary`, a file change's first path and an image's path relative to the pane's
-  cwd (`pathSummary`), an MCP or dynamic tool as `<server or namespace>/<tool>`, a collab call its constant tool, and a
-  web search none (its query is the session's text). The registry holds the plan and the last tool, which any start
-  replaces and a completion replaces only for the item held or once nothing runs, so a command settling late never
-  covers one still running. It reports them as the mod does: the whole snapshot rides every state report but
-  `ended`, and a change with no state goes as a digest-only report at most once per
-  `SESSION_DIGEST_MIN_INTERVAL_MS`, one trailing. `SessionEvents.codex` retains a report's digest against the
-  server's process as a mod's against its `claude` (a `codex` that runs as `node` keeps none), after the same
-  re-read of the pane; a digest-only report reaches no `ingest`, so nothing is forwarded, released or closed on it.
+  `idle`. `turn/completed`, whatever the turn's status, is `idle` with `turnEnded`, after the status's own `idle`: a
+  status `idle` alone is no turn's end (one follows a `systemError`). `turn/started` names the turn a close interrupts.
+  `thread/closed` is `ended`. `account/rateLimits/updated` is the login's (below). `turn/plan/updated` and the tool
+  items' `item/started` and `item/completed` are the session digest (below). Anything else (deltas, messages,
+  reasoning, a reviewer's rationale) is nothing, and so is a status this build does not know.
+- **The session digest, from Codex** (docs/session-events.md E3; Daemon, "Session events", "The session digest").
+  Level 1 only: no message, no reasoning. `turn/plan/updated`'s `plan` is the whole plan, its step statuses mapped to
+  the digest's (an unknown one drops its step alone) and held to its caps by `parsePlan`. The tool items each are named
+  by type and classed by `toolClassOf`; `item/started` is `running`, `item/completed` reads the item's status. The
+  summary is docs/session-view.md D2.2's, never an input (a web search gets none: its query is the session's text).
+  The registry holds the plan and the last tool, which any start replaces and a completion replaces only for the item
+  held or once nothing runs, so a command settling late never covers one still running. It reports them as the mod
+  does, and `SessionEvents.codex` retains a report's digest against the server's process as a mod's against its
+  `claude`, after the same re-read of the pane; a digest-only report reaches no `ingest`, so nothing is forwarded,
+  released or closed on it.
 - **Bound by construction.** The registry (`codexSessions`, one per daemon process, keyed by pane id) holds per
-  session the pane the launch's window holds (`display-message`, then the pane listing), its pid and task, the thread
-  this daemon's `thread/start` answered and the server process. A notification naming another thread is dropped.
-  `SessionEvents.codex` re-reads the listing and drops a state whose pane is gone, dead, under another pid or task, or
-  no longer Codex's; then it reports the pane's conversation (`agent: {kind: "codex", session: <thread id>}`, which
-  the conversation table verifies against the launch ledger's `TaskNote.session` as it verifies a Claude claim) and
-  enters `ingest`, the step a bound local-socket frame reaches after binding: forwarding, the idle release, the
-  hand-off and pass closes, the needs-input alerts and the conversation table are unchanged downstream. Not reached:
-  the `/usage` poke and the claims' retention, which are a Claude exclave's.
-- **The pane's own frames.** Its `seance mcp` (the tools) binds by peer pid as any session's, to the innermost
-  `codex` (`sessionOf`), and still sends bound `session-event` frames: `done` (`report_task_done`), `handoff`
-  and, since item 11, `pass` (`pass_to_successor`: the mark, the push and `session-pass`, then the close at the turn
-  end the server reports) are taken as a Claude pane's; a state is answered `ok` and dropped, so a
-  `claude -p` one of its tools ran in the pane, with hooks of its own, never speaks for it.
+  session the pane the launch's window holds, its pid and task, the thread this daemon's `thread/start` answered and
+  the server process. A notification naming another thread is dropped. `SessionEvents.codex` re-reads the listing and
+  drops a state whose pane is gone, dead, under another pid or task, or no longer Codex's; then it reports the pane's
+  conversation (`agent: {kind: "codex", session: <thread id>}`, verified against the launch ledger's
+  `TaskNote.session` as a Claude claim is) and enters `ingest`, the step a bound local-socket frame reaches after
+  binding, so everything downstream is unchanged. Not reached: the `/usage` poke and the claims' retention, which are a
+  Claude exclave's.
+- **The pane's own frames.** Its `seance mcp` binds by peer pid as any session's, to the innermost `codex`
+  (`sessionOf`), and still sends bound `session-event` frames: `done`, `handoff` and `pass` are taken as a Claude
+  pane's (a pass's close waits for the turn end the server reports); a state is answered `ok` and dropped, so a
+  `claude -p` one of its tools ran in the pane never speaks for it.
 - **The session's process** is the pane's server: `run.sh` writes its pid to `server`, and `serverOf` takes it only
-  while it is named `codex` and under the pane, with its start time: the `<pid>:<start>` `sessionOf` binds `seance
-  mcp` to, so the conversation table and messaging name the same process. A `codex` that runs as `node` (an npm
-  install) is no process: its states still flow, its conversation is not kept, as `sessionOf`'s own rule costs a
-  `claude` that runs as `node`.
+  while it is named `codex` and under the pane, with its start time, the `<pid>:<start>` `sessionOf` binds `seance mcp`
+  to, so the conversation table and messaging name the same process. A `codex` that runs as `node` (an npm install) is
+  no process: its states still flow, its conversation is not kept, as `sessionOf`'s own rule costs a `claude` that runs
+  as `node`.
 - **Order.** What arrives before the thread is known (the first turn starts as `turn/start` is answered) is held, at
-  most 32 notifications of the table's methods and, counted apart, 32 plan updates and tool items (`mayCarryDigest`:
-  a message's or a reasoning's item never), and replayed on attach in the order they came; each session's states then
-  enter one at a time in the server's order.
-- **The login's reading.** `account/rateLimits/updated` makes the session read `account/rateLimits/read` over its
-  own connection, at most once a minute (`rateLimitsEveryMs`), a burst's last read kept on a timer; the answer goes to
-  the account's `observe` (Daemon, "Codex login"), which takes it only for its own account. The notification's own
-  body is not read: the read answers the shape the probe already parses.
+  most 32 notifications of the table's methods and, counted apart, 32 plan updates and tool items (`mayCarryDigest`),
+  and replayed on attach in the order they came; each session's states then enter one at a time in the server's order.
+- **The login's reading.** `account/rateLimits/updated` makes the session read `account/rateLimits/read` over its own
+  connection, at most once a minute, a burst's last read kept on a timer; the answer goes to the account's `observe`
+  (Daemon, "Codex login"), which takes it only for its own account. The notification's own body is not read: the read
+  answers the shape the probe already parses.
 - **No approval is answered.** A server request carries an id: `parseNotification` drops it and `parseMessage` reads
   responses only, so the connection never sees one to answer.
-- **A lost connection is no session's end; the pane's death is.** On a close the session forgets its turn (a close
-  waiting on it stops waiting) and re-dials at 1 s, 5 s and 30 s while the pane lives under the same pid and task;
-  past those it is dropped with one warning, its states unread until the daemon restarts. A pane gone or dead is
-  harvest's, as a Claude pane's is; `thread/closed` alone is `ended` from the server.
-- **Reconnect at start** (`reconnectAll`, once the account has started). Every live Codex pane of ours not held: the run
-  dir from its start command (`runDirOf`), held to `ownDirectory` (a real 0700 directory of the daemon's uid), the
-  thread from its `thread` file (`isAgentSessionId`) and, for a tasked pane, equal to the thread the launch ledger
-  noted; then the dial through `socketState`, `initialize` answering the home's realpath, and `thread/resume` with
-  `excludeTurns: true`. Its status is entered as a state; while busy or waiting, `thread/turns/list` (`limit: 1`,
-  `itemsView: "notLoaded"`) names the running turn (its status `inProgress`) for a close. **Rejected: `thread/read`**
-  (docs/codex.md's first plan): the item 7 spike saw a connection that only reads a thread hear none of its turns or
-  rate limits; resume subscribes it, and `excludeTurns` keeps its answer small.
-- **Bounded.** Every message is parsed strictly (`parseNotification`: an object whose `method` is a non-empty string
-  of at most 128, no `id`; each field kept through an exact check), each frame at most 16 MiB, and a socket error is a
-  closed connection, never an exception: a dying server is one lost connection and, once its pane dies, one ended
-  session.
-- **Wiring.** `run.ts` configures the registry once the account starts (its sink the session-event step's `codex` and
-  the account's `observe`, the home's realpath, the ledger's `launchSession`, and since item 12 messaging's
-  `attachCodex` as each held connection's inbox, "Session messages", "A Codex session"), re-joins, and stops it after the
-  account; `stop` closes every connection and leaves the servers running for the next daemon process.
+- **A lost connection is no session's end; the pane's death is.** On a close the session forgets its turn and
+  re-dials at 1 s, 5 s and 30 s while the pane lives under the same pid and task; past those it is dropped with one
+  warning, its states unread until the daemon restarts. A pane gone or dead is harvest's; `thread/closed` alone is
+  `ended` from the server.
+- **Reconnect at start** (`reconnectAll`). Every live Codex pane of ours not held is re-dialled from its own run dir
+  (a real 0700 directory of the daemon's uid) and thread file, a tasked pane's thread only when it equals the one the
+  launch ledger noted, through `thread/resume` with `excludeTurns: true`; a busy or waiting session's running turn is
+  named for a close. **Rejected: `thread/read`**: the spike saw a connection that only reads a thread hear none of its
+  turns or rate limits; resume subscribes it, and `excludeTurns` keeps its answer small.
+- **Bounded.** Every message is parsed strictly (`parseNotification`), each frame at most 16 MiB, and a socket error
+  is a closed connection, never an exception: a dying server is one lost connection and, once its pane dies, one
+  ended session. `stop` closes every connection and leaves the servers running for the next daemon process.
 
 ### The custodian frame kind (`daemon/src/custodian-verbs.ts`)
 
 The custodian frame kind, beside `Plain`, `broker`, `session-event`, `message`, `inbox` and `watch`: the round's nine
 verbs, `sessions`, `close <pane>`, `capture <pane>`, `pr <pane>`, `flag <pane> <reason> [note]`, `nudge <pane>` (text on
-stdin), `interrupt <pane>`, `notes` and `done` (C22–C34, C37–C40, C42; `capture` and `pr` are 4b's).
-`seance custodian <verb>` (`custodian-cli.ts`) sends one frame and prints the reply as JSON.
+stdin), `interrupt <pane>`, `notes` and `done` (C22–C34, C37–C40, C42). `seance custodian <verb>` (`custodian-cli.ts`)
+sends one frame and prints the reply as JSON. The requirements are `.claude/rules/custodian.md`'s; the reply codes are
+`CUSTODIAN_REPLY_CODES` (`daemon/src/custodian-frame.ts`). This section keeps each rule's reason.
 
-**The round's socket (custodian 4b).** The frame is served only on the round's own socket
-(`custodian-socket.ts`, "The custodian's seat"), which the round's environment names (`SEANCE_CUSTODIAN_SOCKET`); the
-daemon's main socket answers the kind `unsupported`, and its directory is masked in the round's sandbox. **The verbs
-still bound only what goes through them**, and what bounds the rest of the round is its sandbox: no tmux socket, no
-other acting socket, no network, and reads confined to its own directories and the read-only toolchain. The sandbox's
-**drill (2026-11-14) found no hole on macOS and on Linux in both bwrap modes under its vsock filter (strict: WSL2; weaker nested: LXC, re-drilled under the filter 2026-11-15)**, so the docs say _contained_ for those. That is why `capture` and `pr` exist: the round once
-read a screen through `tmux capture-pane` and a PR through `gh`, both of which need a reach the sandbox no longer has.
+**The round's socket.** The frame is served only on the round's own socket (`custodian-socket.ts`, "The custodian's
+seat"), which the round's environment names (`SEANCE_CUSTODIAN_SOCKET`); the daemon's main socket answers the kind
+`unsupported`, and its directory is masked in the round's sandbox. **The verbs still bound only what goes through
+them**, and what bounds the rest of the round is its sandbox: no tmux socket, no other acting socket, no network, and
+reads confined to its own directories and the read-only toolchain. The drill found no hole on macOS and on Linux in
+both bwrap modes under its vsock filter, so the docs say _contained_ for those. That is why `capture` and `pr` exist:
+the round once read a screen through `tmux capture-pane` and a PR through `gh`, both of which need a reach the sandbox
+no longer has.
 
-- **The frame is bound by the kernel, to the round the seat record names, and nothing else.** `{v: 1, kind:
-  "custodian", verb, …}` with the exact key set for the verb (`parseCustodianFrame`; a `pane` must be
-  tmux's own `%n` form; sizes are the handler's, so a round is told `too_long`). The sender is bound only by its
-  pid: `ancestorIn(peer, listRoundPanePids())` must name a live pane carrying `@seance-custodian` **and** that pane
-  must be the one the seat record names as the running round (`seat.roundPane()`: null without a seat, once the
-  seat stopped, or with no round). Anything else is `not_custodian`, as is every frame on a host that cannot name a
-  peer (`peerPidSupported`) and any pid the kernel did not give: there is no claimed-pane fallback, since the
-  frame acts. A round pane that is not the recorded round (a stray, a round the seat has not yet recorded) is
-  therefore refused too. An unreadable tmux list throws rather than answering "no round pane", and the socket
-  answers `internal`. A refusal is a warning naming the verb and a pid, and, for a `close`, `flag`, `nudge` or
-  `interrupt`, an audit line with the pane id the frame named (a `%n` that passed `PANE_ID`, so safe), `outcome=not_custodian`. Any same-uid process can
-  send a frame, so those lines are collapsed (code review F9): one per pid per minute, and at most 20 a minute
-  whatever the senders, then one warn when a window that dropped some rolls over, naming how many; the reply is the same. The round's socket is bound only once the seat's checks pass
-  (no sandbox tools, a sandbox probe failure, an unreadable agent file, a refused host: code review F10, since no round
-  will ever run to be named), so on a host without a seat there is no socket to dial; the main socket answers
-  `unsupported` whatever the seat. The verbs answer `not_custodian` until a round is recorded.
+- **The frame is bound by the kernel, to the round the seat record names, and nothing else.** The exact key set for
+  the verb (`parseCustodianFrame`; a `pane` must be tmux's own `%n` form). The sender is bound only by its pid:
+  `ancestorIn(peer, listRoundPanePids())` must name a live pane carrying `@seance-custodian` **and** that pane must be
+  the one the seat record names as the running round (`seat.roundPane()`). Anything else is `not_custodian`, as is
+  every frame on a host that cannot name a peer and any pid the kernel did not give: there is no claimed-pane fallback,
+  since the frame acts. A stray round pane, or one the seat has not yet recorded, is refused too. An unreadable tmux
+  list throws rather than answering "no round pane". Any same-uid process can send a frame, so the refusals' warnings
+  and audit lines are collapsed (code review F9): one per pid per minute and at most 20 a minute, then one count when a
+  dropping window rolls over. The round's socket is bound only once the seat's checks pass (code review F10), so a
+  host without a seat has no socket to dial.
 - **The round's own `seance` (plan review F1).** The fence allows `Bash(seance custodian *)` by name and nothing
-  guarantees the tmux server's `PATH` holds a `seance` of this checkout (linking is opt-in; nothing re-points it on a
-  pull), so `launchRound` writes `<tmp>/bin/seance`, a two-line `sh` wrapper running this process's own `bun`
-  (resolved through `PATH`, then to its realpath for the wrapper alone: it dies with the round, so nothing realpath'd persists) and `main.ts`, and puts that directory first on the round's
-  `PATH`. It sits in the round's 0700 tmp dir, which the sandbox cannot write, and goes with it. Its `[ -r main.ts ]`
-  guard (4b) stops a main the masks hide, instead of letting bun re-exec it without limit.
-- **`sessions` (C23)** answers per pane, from `listPanes` (every pane in the tmux server bar the round's own),
-  one `CustodianPaneView`: id, window name, cwd, `ours` or `foreign`, the pane's classification, the retained last
-  state and the whole minutes it has held, `turnEnded`, `asks` (2026-12-02: that turn's end asks its owner something),
-  whole minutes of unchanged screen, task id, PR URL
-  (`EndedTasks.prUrl`, the one lookup hand-off and pass share), the ledger's worktree path, whether a hand-off, pass
-  or drain mark holds it, **the open flag's reason and time** (`flag`: never its note, which is model-written from
-  pane text and is not fed back to a later round; null for none) and **the verdict `close` would reach right now**
-  (`"ok"` or its refusal code), and **the session's counts** (`nudges`, `interrupted`: C30, below; zero for a
-  session with none). It first prunes the flags file and the counts against the panes in the tmux server (below). It adds the
-  time retention began (`retainedSince`: a pane with no state before it is "unobserved after a restart", not a
-  hung one; from 2026-11-17 it reaches back to the oldest entry a restart took back from `custodian/activity.json`
-  and a sample confirmed, and a provisional one reads as no state until then: "Per-pane retention and the screen
-  sampler") and the reap refusals file counted per reason (`reapRefusals`: `at`, `total`, `byWhy`; null when there is
-  no readable file; DESIGN.md, "Nothing lost"), so a report says what holds disk. Counts, never the rows: on 2026-12-10
-  a 176-row file (~30 KB) pushed every reply past Claude Code's ~30 KB persist threshold into the denied
-  `<config dir>/projects/`, and for at least 20 rounds the round read only the 2 KB preview and never saw most panes,
-  each round still `healthy`. No
-  screen text is returned: a screen is read in memory to judge a close and dropped. Classification runs four at a
-  time.
-- **`capture` (4b)** answers the bottom of one pane's visible screen as plain text (`capture-pane` with no attributes: the
-  styled capture is `close`'s draft check alone), for the round to judge a session by what it shows now: trailing blank
-  lines dropped, then at most the last 60 lines and 4 KiB of UTF-8, cut at a line (`bottomOfScreen`), with `truncated`
-  saying whether lines above were cut. The bottom is where a final report, a draft or a dialog shows, and the cap keeps
-  several captures under Claude Code's ~30 KB persist threshold: a larger output lands in a file under the denied
-  `<config dir>/projects/`, which a real round could not read and then tried to loop around, a command `dontAsk` refuses. The pane is re-read at the
-  act and refused as `close` refuses it where it applies: `gone` (also an unreadable screen), `marked` (the round's own
-  pane or another custodian pane) and `foreign` (a hand-started pane: its screen is the owner's, not a session's). The
-  text goes to the round and nowhere else: no audit line, no log, no cache; the verb's count is the round log's. A
-  capture that throws is `internal`, the warning naming the error's type and never its text.
-- **`pr` (4b)** answers the state of the PR the launch ledger holds for the pane's task (`EndedTasks.prUrl`, the
-  lookup hand-off and pass share), through the daemon's own `gh` (`askGithub`, read-only, argv-array: `custodian-pr.ts`).
-  The query is one constant, with owner, name and number as variables (`-f`/`-F`), never the URL's text. The reply is
-  state, draft flag, mergeable, review decision, auto-merge, and the checks' rollup state with up to the first 50
-  contexts' name, status and conclusion: never a title, body, comment or author (text a stranger wrote). A pane with no
-  task is `untasked`, a task with no PR `prless`, a PR the daemon cannot read (no network, `gh` failing or signed out, a
-  URL that is not a GitHub PR, an answer of another shape) `unreadable`, and **`foreign_pr`** a PR outside the GitHub
-  repo the task's worktree's `origin` names (compared case-insensitively; owner decision 2026-11-14): the URL is the
-  ledger's, which a session itself can report, so without this a session could steer the daemon's `gh` at any repo its
-  token reads. A task with no worktree here (a `here` task, or a launch still in flight), or an origin that is not GitHub's, proves
-  nothing and is `unreadable`: `foreign_pr` is only for a PR shown to be in another repo. A good answer is cached for 60 s and at most 64 entries (`PR_CACHE_TTL_MS`, `PR_CACHE_MAX`; the oldest drop), an
-  unreadable one never.
-- **`close` (C24, `closeVerdict`)** is a pure function of the daemon's own facts, in this order: the round's own pane
-  and anything marked (hand-off, pass, drain ask, or a close already under way for that pane) are `marked`; a
-  hand-started pane is `foreign`; a pane whose session asked to be left open is `held_open` whatever its state (the
-  hold lasts only while that `claude` runs, so a dead pane never carries one: "Keep open"); a `dead` task pane that
-  registered is **harvested** (`EndedTasks.harvestExits` notes its exit status, then closes it: killed first it would
-  lose the status), any other dead pane is `too_soon`
-  while younger than reap's `DEAD_PANE_MIN_AGE_MS` (spawn's own dying pane's guard) or of unknown age, else killed
-  (`closing` first, so the leader reads a close, not a death); a
-  `shell` or `starting` pane is `unobserved`; a `background-prompt` is `waiting`; an `exit-prompt` is despawned
-  (someone already asked, and the despawn's Keep answers it); a `live` pane is `unobserved` with no retained state
-  or an `ended` one, `waiting` on `needs-input`, `busy` on `busy`, `unobserved` on an `idle` that is not a turn's
-  own end, `waiting` on a turn's end that asks its owner something (`asks`, 2026-12-02: the leader pushed it to them
-  as a question, so it is theirs as a dialog is; checked before `awaitsWake` and the grace), `busy` when that turn's settings `Stop` note left background work or a cron pending (`awaitsWake`,
-  "Settings hooks"), `too_soon` before it has stood `closeAfterMinutes`, and otherwise despawned through the graceful path
-  (`despawnSession`, `force: false`, audited `origin=custodian`). The pane is **re-read at the moment of the act**
-  (`paneInfo`, then the classification), never trusted from an earlier `sessions`, and a pane id the frame names
-  that is gone is `gone`. A close holds its pane while it runs, so a second for it is `marked`.
-  For a `live` pane the daemon's facts (not the screen) are read once more after the capture and the worktree's
-  stat calls and before the despawn's first key (code review F6): a prompt the owner sent in that window, from
-  claude.ai say, turns the pane `busy` and the close is refused `busy`, so its Escape never interrupts that turn.
-- **A draft is never typed over (plan review F5).** The graceful despawn clears the input box with Escape and
-  Ctrl+C, and neither the screen hash nor a session event sees typing: an owner composing a reply in a finished
-  session would lose it. Before a `live` Claude pane is despawned, `close` reads the screen with its attributes
-  (`capture-pane -e`, `capturePane`'s `styled`) and `inputBoxDraft` (`drain-ask.ts`; `inputBoxText` is the plain-capture
-  twin the drain ask's `inputBoxShows` keeps) returns the text between the last two full-width rules (`INPUT_BOX_RULE`, the top one labelled for a named session,
-  which every séance spawn is: found by the first live round, 2026-11-14, where every close of a finished task session
-  answered `waiting`) after the `❯`,
-  **leaving out the cells Claude Code draws as a prompt suggestion** (code review F2): faint (SGR 2) or a grey
-  foreground (`90`, `38;5;8` and the mid greys of the 256 ramp, equal-channel `38;2` between 80 and 170), and the
-  cursor's inverse first cell when more suggestion text follows. **Any other text, or a machine that cannot be found (a
-  dialog, a menu), is `waiting`**, as is a paste or image placeholder (`[Pasted text #1 …]`, `[Image #1]`) however it is styled (a wording match, review round 2 F6: its styling is not measured, and a machine whose every cell is grey is otherwise a suggestion); a cell whose attribute is not recognised counts as typed (the underline colour `58;…` is skipped with its parameters, as `38`/`48` are, so its numbers are never read as standalone codes), so a Claude Code release
-  that restyles the suggestion costs a later round (the session is refused `waiting`), never an owner's draft. The
-  styled capture is read in memory for this check only and is never hashed, logged or audited. A Codex pane's
-  composer is not read (item 7): its TUI draws it otherwise, unmeasured, and its close types nothing, so an owner's
-  draft there is lost with the pane, as with despawn's kill. The grey values are
-  what Claude Code's themes use as far as is known, not measured on a release here: `daemon/test/capture-styled.test.ts`
-  proves what tmux emits for the faint attribute and for each grey form listed (`90`, `38;5;8`, `38;5;244`, `38;2;153;153;153`), not what Claude Code draws. The screen is read last, after the worktree's stat reads, so the draft check and the busy re-check are both the final reads before the despawn's keys (review round 2 F8). Not checked for `exit-prompt` panes (no box) or `dead` ones.
-- **The worktree (C31–C34, `custodian-worktree.ts`)** is decided after a successful close, for a task whose launch
-  this machine's ledger holds a worktree of (`EndedTasks.worktree`, the one authority on a path: a frame never names
-  one), and nothing is decided for a here-mode task or a worktree already gone. In order, the worktree is kept as:
-  `unscanned` (its repo is not in the cached scan set), `outside` (the path is not, by its realpath, under that
-  clone's `.claude/worktrees/`, or a symlink), `unevaluated` (git cannot list worktrees), **`touched`** (plan review
-  F3: reap's own newest-signal read, `lastTouched`, taken **before** the despawn whose `/exit` writes the
-  session's transcript, is more than `TOUCH_SLACK_MS` (120 s) past the turn's end, so a `claude` or an editor working
-  there outside tmux is not mistaken for finished; applies only where a turn end was observed), **`locked`** (a
-  worktree locked in git is someone's; only **Claude's own lock whose process is gone**, `claude agent <id> (pid N)`
-  with N dead through `staleClaudeLock`, now shared with spawn's identical check, is cleared first, plan review F2: a
-  session that was killed leaves one and reap keeps it for good), **`in-use`** (a pane's cwd is inside it, checked
-  again after the rule's network reads, which take long enough for a continuation to start there), then
-  `nothingLost` with `fetch: true` and no `merged` (the close has no `classifyTip` verdict): `dirty`, `unpushed` or
-  `unevaluated` keep it, and `safe` stops the file-system monitor and runs `git worktree remove`, **never
-  `--force`** (`remove-failed` when git refuses). The local branch is left for reap's merged-branch sweep (C34).
-  The outcome is audited (`op=worktree … outcome=removed how=<origin|pr|…>` or `outcome=kept why=<…>`, no path or
-  branch), tallied for the round log and returned in the reply. `dirty` and `unpushed`, the two the owner would
-  want told, are flagged by the daemon itself (below). A worktree decision that throws is `unevaluated`, never a
-  failed close.
-- **`flag` (C29, custodian 6)** takes a pane, a reason from `FLAG_REASONS` (`stuck`, `look`, and the daemon's own
-  `dirty` and `unpushed`) and an optional note. Refusals, in order: `round_done` after `done`; `bad_reason`
-  (a reason outside the set); `too_long` (a note over `FLAG_NOTE_MAX`); `invalid` (an empty note, or one
-  `isFlagNote` refuses: a newline, a bidi or zero-width mark, a control character); `gone` (the pane is not there);
-  `foreign` (not `ours`, or the round's own pane). The pane is re-read at the act, as `close` does. An accepted flag
-  is written to the flags file and, for a pane with a task, **sent to the leader as a `custodian-event` `flag` every
-  time**, a repeat included: that is the only retry a lost event gets, and the leader writes and pushes nothing for
-  what the record already holds. The reply says `sent` (false when nothing could take the event: no relay, or a term
-  still taking over), never an error. An untasked pane is flagged in the file under its pane id and sent nowhere
-  (a task id is what the record is keyed by). Every call, taken or refused, is one audit line, `custodian
-  origin=custodian op=flag pane=<id> task=<id|-> reason=<reason|-> outcome=<ok|unsent|code> by=<round|daemon>`, and the note
-  is in none. `unsent` is a flag nothing took, the round's as the daemon's; an untasked pane's is `ok`, it has no record to tell.
-- **`nudge` (C22, C26, custodian 8)** delivers one `request` message to a task session through messaging's local
-  delivery (`Messages.deliverAsCustodian`, "Session messages"), so it reaches the session only through the `inbox`
-  mod's `$.prompt.submit`, or for a Codex pane (since docs/codex.md item 12) the daemon's own inbox's `turn/steer` or
-  `turn/start` ("Session messages", "A Codex session"), never a key: it cannot answer a dialog, approve a permission or touch a draft (the
-  evidence docs/messaging.md recorded against `send-keys` delivery, and why C22 replaced the owner's earlier "raw
-  send-keys allowed"). The daemon is the sender: the push is `custodianRequest` (`shared/src/messages.ts`), "The
-  custodian on `<machine>` (message `<id>`), the agent your user runs to look after this machine's sessions, asks you
-  to do the following…", the text fenced as every message's is; it cannot be replied to. Refusals, in order:
-  `round_done`; `too_long` (over `MESSAGE_PUSH_MAX`, 8 KiB of UTF-8, the request cap: a request is always pushed);
-  `invalid` (blank); `marked` (a nudge, close or interrupt of that pane in flight, the round's own pane, a round pane,
-  or a hand-off, pass or drain mark); `gone` (not there, dead, or no pid); `foreign`; `waiting` (last state
-  `needs-input` or an idle whose turn ended asking its owner (`asks`, `waitsOnOwner`, 2026-12-02), or the screen is the background-work dialog or an exit prompt: C7, the alert's, the same screens
-  `close` leaves to the owner; any other pane that is not `live` is `unobserved`); `untasked` (no task, or one this machine's launch ledger holds no launch of:
-  messaging addresses tasks only, its D3); `limit` (the session has had `maxNudges`); `once_per_round` (it was
-  nudged in this round); `marked` also for two live `ours` panes under one task id (the counts hold one pid a task,
-  so they could not tell the panes apart); and the delivery's own answers, `gone`, `untasked`, **`no_listener`** (no
-  listener connected within messaging's grace, audited `nolistener`: the exclave lacks the `inbox` mod, which
-  `doctor` warns about, or its listener dropped and did not come back in time) and **`unsupported`** (a daemon
-  stopping, or one wiring no messaging; the frame-level `unsupported` of held rounds is the same word for a
-  different cause, and answers every verb). **The pane is read again after the count is written** (the write is a
-  durable file, a window): its pid and task must still be the ones counted, it must not have become marked or shared with a second pane, `needs-input`
-  or a dialog, and `deliverAsCustodian` is handed that pid and task and answers `gone` for a pane that carries other
-  ones now, so a nudge never lands on a different session than the one whose count was written. A held delivery
-  (the listener not connected yet, inside the grace) is `outcome: "sent"` and **stays counted**: the hold may still
-  deliver, and refunding it would let a later listener's delivery make `maxNudges` plus one; if no listener comes
-  its grace ends audited `nolistener` with the count spent (after a daemon restart the first grace is the daemon's
-  own, so a round in that window can spend a nudge on an exclave without the mod: accepted, `doctor` warns about
-  the mod). A placed delivery is `delivered`, and the reply carries the session's `nudges` after it. No rate limit applies beside the
-  counts: the custodian is not a task, and the counts bound it tighter than `MESSAGE_RATE` would.
-- **`interrupt` (C27, custodian 8)** reaches a Codex pane only over the daemon's connection to its server (docs/codex.md
-  item 11): `turn/interrupt` of the turn the server named (`CodexSessions.interruptTurn`, under the pid the verb read),
-  never a key, with the same verdict, counts and audit; its box-draft check is skipped, since nothing touches the
-  composer, and a request the server did not take answers `internal` with the count kept. Unwired (no `codexSessions`),
-  a Codex pane answers `unsupported`, and the round's `reach` counts one only where it is wired. Otherwise it sends a single Escape, the constant key `["Escape"]` and never a frame field
-  (`send-keys -t <pane> Escape`, the drain ask's `sendKeys`), for a session hung inside a command, where a message
-  would wait for a turn that never ends: Escape on a busy turn ends it and a turn-ended idle follows (the drain ask's
-  verified key). `interruptVerdict`, a pure function of the daemon's facts, allows it only for an `ours` pane that is
-  not a round pane, the round's own or marked, classified `live`, whose last state is `busy` (`needs-input` is
-  `waiting`: an Escape there would dismiss the owner's question or deny a permission; anything else, no state
-  included, is `not_busy`), not interrupted before (`limit`: once per session), and whose screen, **as sampled by a pass taken at the act** (after the count is written, through the tracker's own
-  `sample`, and only a reading that pass made counts, judged on the tracker's own clock (`activityNow`) so an
-  overridden `now` cannot make every reading look too old or too new; within `SCREEN_FRESH_MS`, three sampler intervals, when no pass
-  is wired), has stood still for `interruptAfterMinutes` (`too_soon` otherwise, and for a failed capture or a stalled
-  sampler, whose frozen `screenSince` would read as a still screen). **A typed draft, or an input box that cannot be
-  found or read, is `waiting`**, read last (after the second pane read and classification, nothing awaited between it, the verdict and the key) (`inputBoxDraft`, as `close`'s rule): this build does not know that Escape on a busy
-  turn leaves a draft alone, so it refuses where it cannot show it does. It works for an untasked session too. **The count is written before the key**, so neither a failed key nor a restart after it makes a
-  second; the pane and its classification are then **read again**, and the verdict taken once more from those and
-  the daemon's facts with nothing awaited between it and the key, so a session that answered, asked, ended or was
-  re-tagged to another task (its pid and task must be the first read's, and it must still be `ours` and alive) while
-  the count was written gets no key (and its count back); two live panes under one task id are `marked`, as for `nudge`.
-  `limit` for an `interrupt` means "already interrupted" and says nothing of the nudges. A key tmux refused, or a throw from the key's own call, is `internal` and stays counted: at most
-  once is the promise, and the key may have landed. A throw before the key was attempted (a failed capture or sampling
-  pass) sent nothing and gives the count back. Not verified against the pinned Claude Code release (second review F2): where it draws a
-  message queued by an earlier `nudge` while the turn is busy, and whether Escape moves queued messages back into the
-  box as a draft. If the box shows them, `interrupt` answers `waiting` and the session is flagged, the safe direction;
-  the restore case would leave a draft that `close` then refuses. Neither drill exercised a nudge or an interrupt, so both stay unmeasured. The agent follows an interrupt with a nudge in the same round.
+  guarantees the tmux server's `PATH` holds a `seance` of this checkout, so `launchRound` writes `<tmp>/bin/seance`, a
+  two-line `sh` wrapper running this process's own `bun` (resolved through `PATH`, realpath'd for the wrapper alone,
+  which dies with the round) and `main.ts`, first on the round's `PATH`, in the round's 0700 tmp dir, which the
+  sandbox cannot write. Its `[ -r main.ts ]` guard stops a main the masks hide, instead of letting bun re-exec it
+  without limit.
+- **`sessions` (C23)** answers per pane (every pane bar the round's own) one `CustodianPaneView` of the daemon's own
+  facts: ownership, classification, the retained state and how long it held, `turnEnded`, `asks`, the unchanged-screen
+  minutes, task, PR URL and worktree path from the ledger, any hand-off, pass or drain mark, **the open flag's reason
+  and time** (never its note, which is model-written from pane text and is not fed back to a later round), **the
+  verdict `close` would reach right now**, and **the session's counts** (C30). It first prunes the flags file and the
+  counts against the live panes. It adds `retainedSince` (a pane with no state before it is "unobserved after a
+  restart", not a hung one) and the reap refusals file counted per reason (`reapRefusals`; Reap, "Nothing lost"), so
+  a report says what holds disk. Counts, never the rows: a 176-row file once pushed every reply past Claude Code's
+  ~30 KB persist threshold into the denied `<config dir>/projects/`, and for at least 20 rounds the round read only
+  the preview and never saw most panes, each round still `healthy`. No screen text is returned.
+- **`capture`** answers the bottom of one pane's visible screen as plain text (`bottomOfScreen`: at most the last 60
+  lines and 4 KiB, cut at a line, with `truncated`), for the round to judge a session by what it shows now. The
+  bottom is where a final report, a draft or a dialog shows, and the cap keeps several captures under Claude Code's
+  ~30 KB persist threshold: a larger output lands in a file the round cannot read, which a real round then tried to
+  loop around. The pane is re-read at the act and refused as `close` refuses it where that applies (`gone`, `marked`,
+  and `foreign`: a hand-started pane's screen is the owner's, not a session's). The text goes to the round and
+  nowhere else: no audit line, no log, no cache; a failure's warning names the error's type, never its text.
+- **`pr`** answers the state of the PR the launch ledger holds for the pane's task, through the daemon's own `gh`
+  (`askGithub`, read-only, argv-array: `custodian-pr.ts`): one constant query with owner, name and number as
+  variables, never the URL's text. The reply is state, draft, mergeable, review decision, auto-merge and the checks'
+  rollup with up to 50 contexts' name, status and conclusion: never a title, body, comment or author (text a stranger
+  wrote). **`foreign_pr`** is a PR outside the GitHub repo the task worktree's `origin` names (compared
+  case-insensitively; owner decision): the URL is the ledger's, which a session itself can report, so without this a
+  session could steer the daemon's `gh` at any repo its token reads. A task with no worktree here, or a non-GitHub
+  origin, proves nothing and is `unreadable`. A good answer is cached 60 s (at most 64 entries), an unreadable one
+  never.
+- **`close` (C24, `closeVerdict`)** is a pure function of the daemon's own facts, never the round's word: it acts only
+  on a session at rest. The round's own pane and anything marked (hand-off, pass, drain ask, a close under way) are
+  `marked`; a hand-started pane is `foreign`; a pane whose session asked to be left open is `held_open` ("Keep open");
+  a `dead` task pane that registered is **harvested** (its exit status noted, then closed: killed first it would lose
+  the status), any other dead pane `too_soon` while younger than reap's `DEAD_PANE_MIN_AGE_MS` or of unknown age (never
+  killed on a guess), else killed (`closing` first, so the leader reads a close, not a death); a `shell` or `starting`
+  pane is `unobserved`; a `background-prompt` is `waiting` (it stays the owner's); an `exit-prompt` is despawned (the
+  despawn's Keep answers it); a `live` pane is
+  `waiting` on `needs-input` or on a turn's end with `asks` (the leader pushed it to the owner as a question, so it is
+  theirs as a dialog is), `busy` on `busy` or when the turn's `Stop` note left background work (`awaitsWake`),
+  `unobserved` with no state or an idle that is not a turn's own end, `too_soon` before it has stood
+  `closeAfterMinutes`, and otherwise despawned through the graceful path (`despawnSession`, `force: false`, audited
+  `origin=custodian`). The pane is **re-read at the moment of the act**, never trusted from an earlier `sessions`. A
+  close holds its pane while it runs. For a `live` pane the daemon's facts are read once more after the capture and
+  the worktree's stat calls and before the despawn's first key (code review F6): a prompt the owner sent meanwhile,
+  from claude.ai say, turns the pane `busy` and its Escape never interrupts that turn.
+- **A draft is never typed over (plan review F5).** The graceful despawn clears the input box with Escape and Ctrl+C,
+  and neither the screen hash nor a session event sees typing: an owner composing a reply in a finished session would
+  lose it. So before a `live` Claude pane is despawned, `close` reads the screen with its attributes (`capture-pane
+  -e`) and `inputBoxDraft` (`drain-ask.ts`) returns the text between the last two full-width rules (`INPUT_BOX_RULE`,
+  the top one labelled for a named session, which every Séance spawn is: found by the first live round, where every
+  close answered `waiting`), **leaving out the cells Claude Code draws as a prompt suggestion** (code review F2: faint
+  or grey). **Any other text, or a box that cannot be found (a dialog, a menu), is `waiting`**, as is a paste or image
+  placeholder however it is styled (its styling is not measured); a cell whose attribute is not recognised counts as
+  typed, so a Claude Code release that restyles the suggestion costs a later round, never an owner's draft. The grey
+  values are what Claude Code's themes use as far as is known, not measured on a release (docs/custodian.md, "Open
+  details"). The styled capture is read in memory for this check only. The screen is read last, so the draft check and
+  the busy re-check are the final reads before the keys (review round 2 F8). A Codex pane's composer is not read: its
+  TUI draws it otherwise, unmeasured, and its close types nothing, so an owner's draft there is lost with the pane, as
+  with despawn's kill.
+- **The worktree (C31–C34, `custodian-worktree.ts`)** is decided after a successful close, only for a worktree this
+  machine's ledger holds for the task (`EndedTasks.worktree`, the one authority on a path: a frame never names one).
+  It is kept when its repo is not scanned, it is not under that clone's `.claude/worktrees/` by realpath (or is a
+  symlink), or git
+  cannot list worktrees; **`touched`** (plan review F3) when reap's newest-signal read, taken **before** the despawn
+  whose `/exit` writes the transcript, is more than `TOUCH_SLACK_MS` past the turn's end, so a `claude` or an editor
+  working there outside tmux is not mistaken for finished; **`locked`** in git (bar **Claude's own lock whose process is gone**, `staleClaudeLock`, plan review F2: a killed session leaves one and reap keeps it for good); **`in-use`** when a
+  pane's cwd is inside it, checked again after the network reads, long enough for a continuation to start there; then
+  `nothingLost` with `fetch: true` keeps `dirty`, `unpushed` and `unevaluated`, and `safe` runs `git worktree remove`,
+  **never `--force`**. The local branch is left for reap's merged-branch sweep (C34). The outcome is audited with no
+  path or branch; a decision that throws is `unevaluated`, never a failed close. `dirty` and `unpushed`, the two the
+  owner would want told, are flagged by the daemon itself (C33, below).
+- **`flag` (C29)** takes a pane, a reason from `FLAG_REASONS` (`stuck`, `look`, and the daemon's own `dirty` and
+  `unpushed`) and an optional note, held to `FLAG_NOTE_MAX` and `isFlagNote` (no newline, bidi, zero-width or control
+  character). The pane is re-read at the act. An accepted flag is written to the flags file and, for a pane with a
+  task, **sent to the leader as a `custodian-event` `flag` every time**, a repeat included: that is the only retry a
+  lost event gets, and the leader writes and pushes nothing for what the record already holds. An untasked pane is
+  flagged in the file under its pane id and sent nowhere (a task id is what the record is keyed by). Every call is one
+  audit line, and the note is in none.
+- **`nudge` (C22, C26)** delivers one `request` message to a task session through messaging's local delivery
+  (`Messages.deliverAsCustodian`, "Session messages"): the `inbox` mod's `$.prompt.submit`, or for a Codex pane the
+  daemon's own inbox's `turn/steer` or `turn/start`, never a key, so it cannot answer a dialog, approve a permission or
+  touch a draft (the evidence docs/messaging.md recorded against `send-keys` delivery, and why C22 replaced the
+  owner's earlier "raw send-keys allowed"). The daemon is the sender, in the fixed `custodianRequest` wrapper
+  (`shared/src/messages.ts`), fenced as every message is; it cannot be replied to. It is refused for a pane that is
+  marked, the round's, not `ours`, untasked (messaging addresses tasks only, its D3), waiting on its owner (C7: the
+  same screens and states `close` leaves to the owner), past `maxNudges`, already nudged this round, or sharing its
+  task id with another live pane (the counts hold one pid a task); its text is held to `MESSAGE_PUSH_MAX`, the request
+  cap, since a request is always pushed. **`no_listener`** (audited `nolistener`) means the exclave lacks the `inbox`
+  mod, which `doctor` warns about, or its listener did not come back in time. **The pane is read again after the count
+  is written** (a durable write, a window): its pid and task must still be the ones counted, and it must not have become
+  marked, shared with a second pane, `needs-input` or a dialog; and `deliverAsCustodian` is handed the counted pid and
+  task and answers
+  `gone` for a pane carrying others now, so a nudge never lands on a different session than the one counted. A held
+  delivery **stays counted**: the hold may still deliver, and refunding it would let a later listener make `maxNudges`
+  plus one (after a daemon restart a round can spend a nudge on an exclave without the mod: accepted, `doctor` warns).
+  No rate limit applies beside the counts: the custodian is not a task, and the counts bound it tighter than
+  `MESSAGE_RATE` would.
+- **`interrupt` (C27)** sends a single Escape, the constant key `["Escape"]` and never a frame field, for a session
+  hung inside a command, where a message would wait for a turn that never ends: Escape on a busy turn ends it and a
+  turn-ended idle follows (the drain ask's verified key). A Codex pane gets `turn/interrupt` of the turn its server
+  named, over the daemon's connection (`CodexSessions.interruptTurn`), never a key, with the same verdict, counts and
+  audit and no draft check, since nothing touches the composer; unwired, it is `unsupported`. `interruptVerdict`, a
+  pure function of the daemon's facts, allows it only for an `ours`, unmarked, `live` pane that is not a round pane,
+  whose last state is `busy` (`needs-input` is `waiting`: an Escape there would dismiss the owner's question or deny a
+  permission), not interrupted before (once per session), and whose screen, **as sampled by a pass taken at the
+  act**, has stood still for `interruptAfterMinutes` (a failed capture or a stalled sampler is `too_soon`, since its
+  frozen `screenSince` would read as a still screen; judged on the tracker's own clock). **A typed draft, or an input
+  box that cannot be found or read, is `waiting`**: this build does not know that Escape on a busy turn leaves a draft alone, so
+  it refuses where it cannot show it does. **The count is written before the key**, so neither a failed key nor a
+  restart after it makes a second; the pane, its classification and the facts are then read again with nothing
+  awaited between that verdict and the key, so a session that answered, asked, ended or was re-tagged meanwhile gets
+  no key (and its count back); two live panes under one task id are `marked`, as for `nudge`. A key tmux refused is
+  `internal` and stays counted: at most once is the promise, and the
+  key may have landed. Not verified against the pinned Claude Code release (second review F2): where it draws a
+  message queued by an earlier `nudge`, and whether Escape moves queued messages back into the box as a draft; the
+  first case answers `waiting` and flags, the safe direction, and the second would leave a draft that `close` then
+  refuses (docs/custodian.md, "Open details"). The agent follows an interrupt with a nudge in the same round.
 - **The flags file (C30, `custodian-flags.ts`)** is `stateDir()/custodian/sessions.json`, 0600 under the 0700 dir,
-  through `writeDurable`, **not** `state.json`. C30's text names `state.json`, but that file is the owner CLI's alone
-  (its pause; one the daemon cannot read loads as paused indefinitely), and a daemon write racing the CLI's
-  read-modify-write could lose the owner's pause or leave an unreadable file that pauses the seat: one writer per file.
-  Entries are keyed by the pane's task id, or its pane id for an untasked pane (a `%`, which a task id never
-  starts with). A pane id means nothing after the tmux server restarts and reuses them, so **pane-keyed entries are
-  dropped at load**. A bad entry is dropped alone; an unreadable file reads as empty with a warning that holds none of
-  its content. Reads and writes share one chain per process and the daemon holds one store per file (a second
-  instance would cache a map of its own and write it over the first's). The round's sandbox is denied the file by the
-  `stateDir()` mask (4b), and its `Read` tool by a deny rule on both the file's path and its realpath'd form
-  (`roundReadDenies`' `flagsPaths`, `custodian-launch.ts`; the Read allow is held to the round dir anyway): a note
-  quotes pane text, and a later round must not read it back.
-- **The counts (C30, custodian 8)** are in the same file, a `counts` map beside `flags` (`{v: 1, flags, counts}`;
-  a file written before custodian 8 has none and reads as zero): per session, `{pid, nudges, interrupted, round}`,
-  keyed by its task id, or its pane id when untasked. **The orchestrator's decision (2026-11-14): the counts live in
-  `custodian/sessions.json`, the daemon's own file, not `custodian/state.json`**, for the same one-writer reason as
-  the flags. They are the daemon's alone: no frame sets or clears one, the round's `Read` and sandbox are denied the
-  file, and they survive a restart. They are **bound to the session's process**: an entry whose `pid` is not the
-  pane's current one reads as zero, so a continuation in a new pane, or a pane id reused after a tmux restart (which
-  is why pane-keyed counts, unlike pane-keyed flags, may be kept at load), starts fresh; and `sessions`, `nudge` and
-  `interrupt` drop every entry whose key and pid no live `ours` pane carries (`pruneCounts`): **dropped when the
-  session ends**. `round` is the pane id of the round that last nudged it, so once-per-round holds across a restart
-  that adopts the round. Counts are written ahead of the act and given back when nothing was delivered or sent.
-  They are not sent to the leader: the card shows a flag, not a count; `MachineStatus.cu.n[1]` is the last round's
-  accepted nudges (`nudge.ok`: delivered, or held for a listener that may never come), from the round log.
-- **When a flag lifts.** Never from a session event on the leader: the record's flag is removed only by the
-  daemon's `unflag` or by a re-assignment (`advance` to `ready`, Scheduler). The daemon sends `unflag` when (a) a
-  bound `busy` frame arrives for a pane whose retained state was `idle` (turn ended or not: a respawn's idle is
-  followed by a turn too): **a new turn** (the session-events `retain` hook, `isNewTurn`; `needs-input` to
-  `busy`, a permission answered, and `busy` to `busy` are the same turn and clear nothing; a pane with no state
-  retained is **not** a new turn, whether a restart, a config reload or a seat that never started left none: a stuck
-  session sends `busy` after every permission it is asked, so lifting on the first frame would let the next round flag
-  it again and push twice. The flag lifts at the next genuine new turn or a clean close instead. A turn the mod's
-  pending report folded into a `busy` after another `busy` is not seen either, and the next new turn, close or
-  re-assignment lifts that one). Only `stuck` and `look` lift here and in (c): `dirty` and `unpushed` are about the
-  worktree, not the turn or the session, whichever set them, so a round's own is sent again as `flag` until taken and
-  never lifted when its session ends, and a new turn leaves it. Only (b) lifts one, or a re-assignment; a round's
-  `dirty` on a session that ended some other way (a hand-off, a cancel) therefore stays until the re-assignment, like
-  the daemon's after reap removes the worktree, since the daemon cannot tell it from a flag for a worktree still kept
-  (accepted: the line was true when written); (b) a close finds nothing
-  kept: a removed worktree, none to decide on (a `here` task, or a worktree already gone), or an untasked pane; (c) a `sessions` or `flag` finds an entry whose
-  task is no live pane's, so a finished task's `stuck` does not outlive its session. The daemon's own
-  `dirty`/`unpushed` flag is the exception: it is sent as `flag` and the round's earlier local entry for that task is
-  cleared **without** an `unflag`, since a later prune would otherwise send one over the daemon's flag.
-  **An entry is cleared only after its event was taken** (`liftEntry`, `custodian-flags.ts`): the daemon's entry is
-  the source of truth for what the record holds, so an `unflag` nothing took keeps the entry, with a warning, and the
-  next new turn, `sessions` prune or close sends it again; a daemon `dirty`/`unpushed` flag nothing took is audited
-  `outcome=unsent` and left as the entry, which `sessions` resends as `flag` (the leader writes nothing for what the
-  record already holds) until taken; and `clear` after the send runs with `only`, so a flag the round set while the
-  send was out stands, a repeat of the same flag included (`CustodianFlags.revision`, a count of `set` calls that
-  `clear` compares, since a repeat leaves the entry byte for byte as it was yet its event may land after the `unflag`).
-  **Taken** means: in process, a running term took it and, for a flag or unflag, its write resolved
-  (`Leader.onCustodianEvent` answers `false` while a term is still taking over, before the registry's first push for a
-  `failing`, when a `failing`'s push had no room in the parked alerts, and when the write threw, so an event raised then is held or
-  kept); over the relay, the envelope
-  was written to the socket, and there is no ack, so a relay with no leader behind it still loses one. The resends are
-  what cover that gap; no outbox is built. The leader takes a `failing` only from a machine its registry lists (never
-  the archivist seat's id), and pushes at most one per sealer per 30 minutes, the time stamped only once the push was
-  sent or parked (one the parked list had no room for is answered `false`, so the seat sends it again).
+  **not** `state.json`. C30's text names `state.json`, but that file is the owner CLI's alone (its pause; one the
+  daemon cannot read loads as paused indefinitely), and a daemon write racing the CLI's read-modify-write could lose
+  the owner's pause or leave an unreadable file that pauses the seat: one writer per file. Entries are keyed by the
+  pane's task id, or its pane id for an untasked pane; a pane id means nothing after the tmux server restarts and
+  reuses them, so **pane-keyed entries are dropped at load**. One store per file per process (a second would cache a
+  map of its own and write it over the first's). The round's sandbox and its `Read` tool are denied the file by path
+  and realpath (`roundReadDenies`): a note quotes pane text, and a later round must not read it back.
+- **The counts (C30)** are in the same file, per session `{pid, nudges, interrupted, round}`, keyed like the flags.
+  **The orchestrator's decision: the counts live in `custodian/sessions.json`, the daemon's own file, not
+  `custodian/state.json`**, for the same one-writer reason. They are the daemon's alone: no frame sets or clears one,
+  the round cannot read them, and they survive a restart. They are **bound to the session's process**: an entry whose
+  `pid` is not the pane's current one reads as zero, so a continuation in a new pane, or a pane id reused after a tmux
+  restart (which is why pane-keyed counts, unlike pane-keyed flags, may be kept at load), starts fresh; every entry no
+  live `ours` pane carries is dropped (`pruneCounts`): **dropped when the session ends**. `round` is the round that
+  last nudged it, so once-per-round holds across a restart that adopts the round. Counts are written ahead of the act
+  and given back when nothing was delivered or sent. They are not sent to the leader: the card shows a flag, not a
+  count; `MachineStatus.cu.n[1]` is the last round's accepted nudges, from the round log.
+- **When a flag lifts.** Never from a session event on the leader: the record's flag is removed only by the daemon's
+  `unflag` or by a re-assignment. The daemon sends `unflag` for `stuck` and `look` when (a) a bound `busy` frame
+  arrives for a pane whose retained state was `idle`: **a new turn** (`isNewTurn`; `needs-input` to `busy`, a
+  permission answered, is the same turn, and a pane with no retained state is **not** a new turn, since a stuck
+  session sends `busy` after every permission and lifting on the first frame would let the next round flag it again
+  and push twice; a turn the mod's pending report folded into a `busy` after another `busy` is not seen either, and the
+  next new turn, close or re-assignment lifts that one); (b) a close finds nothing kept (a removed worktree, none to
+  decide on, or an untasked pane); or (c)
+  a `sessions` or `flag` finds an entry whose task is no live pane's, so a finished task's `stuck` does not outlive its
+  session. `dirty` and `unpushed` are about the worktree, not the turn or the session, so only (b) or a re-assignment
+  lifts one; a round's `dirty` on a session that ended some other way stays until the re-assignment, since the daemon
+  cannot tell it from a flag for a worktree still kept (accepted: the line was true when written). The daemon's own
+  `dirty`/`unpushed` flag clears the round's earlier local entry for that task
+  **without** an `unflag`, since a later prune would otherwise send one over the daemon's flag. **An entry is cleared
+  only after its event was taken** (`liftEntry`): the daemon's entry is the source of truth for what the record holds,
+  so an `unflag` or a daemon flag nothing took keeps the entry for the next new turn, prune or close to send again, and
+  `clear` after the send runs with `only`, so a flag the round set while the send was out stands
+  (`CustodianFlags.revision`). **Taken** means, in process, that a running term took it and its write resolved
+  (`Leader.onCustodianEvent` answers `false` otherwise, so the event is held or kept); over the relay, that the
+  envelope was written to the socket, with no ack, so a relay with no leader behind it still loses one. The resends
+  cover that gap; no outbox is built.
 - **The leader's side (`Scheduler.onFlag`, `daemon/src/leader.ts` `onCustodianEvent`).** The leader acts only while a
-  term runs (an event with none is dropped and logged: kind and sender only) and only on an event a daemon sealed,
-  never one sealed `from: "app"`. `flag` and `unflag` are written through `#update` and the one task sealer, **only
-  when the task's `assignment.deviceId` is the sealer, in any state**: no state gate, since a session outlives its
-  task's `done` and the daemon's own flag is sent after its session closed. A flag for the reason the record holds is
-  a no-op (a repeat writes and pushes nothing); a changed note under the same reason rewrites the note and keeps the
-  time. `Task.flag` goes with the assignment it was raised on: `advance` to `ready` (a re-queue) drops it, a
-  finish keeps it. A new `stuck` raises one `flag` push once the write has landed (so a new term never repeats it);
-  neither the log line (`flag: task reason from`) nor the push carries the note. `failing` is pushed as
-  `custodian-failing` with the sealer's id and logged. Everything is a fire-and-forget: a refusal is silent, the
-  sender is not told.
+  term runs and only on an event a daemon sealed, never one sealed `from: "app"`. `flag` and `unflag` are written
+  through the one task sealer **only when the task's `assignment.deviceId` is the sealer, in any state**: no state
+  gate, since a session outlives its task's `done` and the daemon's own flag is sent after its session closed. A flag
+  for the reason the record holds is a no-op; a changed note under the same reason rewrites the note. `Task.flag` goes
+  with the assignment it was raised on: a re-queue drops it, a finish keeps it. A new `stuck` raises one `flag` push
+  once the write has landed (so a new term never repeats it); neither the log line nor the push carries the note.
+  `failing` is taken only from a machine its registry lists (never the archivist's seat) and pushed as
+  `custodian-failing` with the sealer's id, at most one per sealer per 30 minutes, stamped only once the push was sent
+  or parked (one the parked list had no room for is answered `false`, so the seat sends it again). Everything is
+  fire-and-forget: the
+  sender is not told of a refusal.
 - **The daemon's own flags (C33).** A close that keeps a worktree as `dirty` or `unpushed` sends a `flag` with that
-  reason for the task (`by=daemon`, counted in `n[2]`): the work exists only in that worktree, and the owner is told
-  on the card. They stay on a finished task's record, which is the point (the card says a worktree was kept); nothing
-  lifts one later, and reap removing that worktree sends no `unflag`, so the card can say "kept" for one that has
-  since gone. Accepted: the line is true when written and a person reading it can look.
-- **`notes` (C37, C38, `pruneNotes`)** takes the text on stdin. Over `NOTES_MAX` (8 KiB) is `too_long`, and an empty
-  or blank text is `invalid` (a pipe that lost its text must not wipe the file; C38's "a round that writes none keeps the old
-  file"). The file is sections keyed `## <key>`; a section is kept when its key is `standing`, a task id some
-  current pane carries or a pane id that exists, **once per key**, and anything else is dropped and counted: an
-  unknown key, a repeat, text before the first heading. A heading with more words after the key is body text, not a
-  section. CRLF reads as LF. The kept text is written 0600 under a 0700 dir through `writeDurable`, in a module-level
-  chain since `writeDurable` is not serialized. The reply says the kept keys and the dropped count, never the text.
-  `seance custodian notes --clear` is **the owner's act and never the daemon's** (C39): the CLI truncates the file
-  itself, in the owner's own shell, with no frame sent, so no frame offers a round a way to wipe it (its sandbox
-  cannot write the state dir, and since 4b cannot read it either: the mask); a file that is not there stays absent.
-- **`done` (C40, `CustodianSeat.done`)** takes a summary of at most `SUMMARY_MAX` (1 KiB; `too_long`). It is `too_late`
-  at or past the round's deadline and `not_custodian` with no round. Accepted, it marks the seat record's round
-  `done: true` and then appends the round's **healthy** entry to the round log (code review F7: a `done` the seat could
-  not mark, because a stop landed, writes no healthy line for an end the audit calls failed; a log write that fails
-  after the mark is a warning, never an error reply); a second `done` answers `ok` and
-  writes nothing. The mark is what refuses `close` and `notes` thereafter (`round_done`; `sessions` still answers).
-  The seat **closes the pane at its next tick, never in the reply**, since the caller's `Bash` is waiting on it,
-  audits `kill reason=done` and `end outcome=healthy reason=done`, and a restart that finds a `done` round whose pane
-  is gone finishes it as `done`, not `lost`.
-- **The round log (C42, `custodian-rounds.ts`)** is `stateDir()/custodian/rounds.jsonl`, 0600 under a 0700 dir, the
-  last 20 rounds: start, end, exclave, outcome, reason, the daemon's own tally per verb (`ok` and `refused`; a line
-  from before custodian 6 or 8 has no `flag`, or `nudge` and `interrupt`, tally, read as zero) and of
-  worktrees removed and kept, and the summary for a healthy round. A line is read only through `parseRoundEntry`
-  (exact keys and types) and one it cannot read is not carried forward; a file that cannot be read at all (any error but
-  a missing file) rejects the write, so a transient fault never rewrites the history to one line (code review F8). A write is an **upsert on `start`**: a later
-  `failed` end replaces an earlier `failed` one (a deadline after an exit), a `healthy` entry is never replaced, and
-  writes run one at a time through a module-level chain. The summary may quote a pane, so it goes nowhere else: no
-  log, no audit line, and not the wire (`seance custodian log` reads it on the machine: custodian 5, below). The tally is in memory: a round a
-  restart adopted counts from the restart.
-- **The CLI (`custodian-cli.ts`)** imports only `local-client.ts`, `custodian-frame.ts`, `paths.ts`, `node:fs/promises`
-  and `@seance/shared`, so a round's many calls load none of the daemon, and **nothing it reaches may call
-  `log.ts`**: its stdout is the round's data channel (`daemon/test/message-layering.test.ts` walks the import
-  closure). Its socket is `SEANCE_CUSTODIAN_SOCKET`, set by the round's launch; unset is exit 2 (`not in a round`).
-  Timeouts: 180 s for `close` (a graceful despawn, a fetch and a `gh` read), 30 s for the rest, and a
-  restart grace on every verb, since the reload window drops the round's socket too: a repeat is safe for `done`
-  (answers `ok`), `notes` (rewrites the same text) and the reads (read again), which ride out a connection lost
-  mid-request as well, and for `flag` (re-sent by design). A `close`, `nudge` or `interrupt` waits out only a connect
-  that failed, where nothing was sent (`graceUnsentOnly`): one the daemon already did, whose reply was cut off, would
-  answer `gone`, `limit` or `once_per_round` to a repeat and read as an act that failed. `nudge` reads its text from
-  stdin, never argv (prompt text stays out of the process list). Exit 0 for
-  an `ok` reply, 1 for a refusal (`seance custodian: refused <code>` on stderr), 2 for a command line it refuses or a
-  daemon it cannot reach (`the daemon is not running`).
-- **The agent's checklist (`daemon/custodian/agent.md`)** is the real one: `sessions`, judge each pane from its
-  facts and, where it must, its screen through `seance custodian capture` and its PR through `pr` (it has no tmux,
-  no `gh` and no network), `close` the finished ones, for an idle session whose PR is open with a failed check and that is not on it
-  one `nudge` naming the failed checks and asking it to fix them and push to the same PR, never to merge it (that
-  session is not finished, so it is never closed while the check is red; a `CLOSED` or `MERGED` PR's failed checks
-  are never a nudge and never hold a close, by the owner's decision of 2026-11-24 after a round nudged a session about
-  a PR closed unmerged by design, one opened to fail: a closed PR was abandoned on purpose and its checks are the
-  owner's business), and for a `busy`
-  session that is stuck the stuck path (C26–C28): `nudge` it with what it observed, `interrupt` only one hung inside a
-  command and then nudge it in the same round, and once its nudges are spent (`limit`) `flag` it `stuck` and leave it;
-  write `notes` as `## <pane or task id>` sections plus `## standing`, `flag` a session it leaves that needs its owner
-  (`stuck` or `look`, with a one-line note), then `done` with a summary of at most 1 KiB. The text of `nudge`, `notes`
-  and `done` goes in on stdin through a pipe from `printf`, never a heredoc ("Writes: one directory" above says why);
-  `custodian-agent.test.ts` runs every such example in the checklist under a profile that denies all writes on macOS.
-  **Never killed for being stuck (C28):** no verb force-closes a busy session, and none ends, requeues or continues a task.
+  reason for the task: the work exists only in that worktree, and the owner is told on the card. They stay on a
+  finished task's record, which is the point; nothing lifts one later, and reap removing that worktree sends no
+  `unflag`, so the card can say "kept" for one that has since gone. Accepted: the line is true when written and a
+  person reading it can look.
+- **`notes` (C37, C38, `pruneNotes`)** takes the text on stdin, at most `NOTES_MAX`; an empty or blank text is
+  `invalid` (a pipe that lost its text must not wipe the file: C38's "a round that writes none keeps the old file").
+  The file is `## <key>` sections, each kept when its key is `standing`, a task id some current pane carries or a pane
+  id that exists, **once per key**, and anything else dropped and counted. The reply says the kept keys and the
+  dropped count, never the text. `seance custodian notes --clear` is **the owner's act and never the daemon's** (C39):
+  the CLI truncates the file in the owner's own shell, with no frame sent, so no frame offers a round a way to wipe it.
+- **`done` (C40, `CustodianSeat.done`)** takes a summary of at most `SUMMARY_MAX`, is `too_late` at or past the round's
+  deadline, and marks the seat record's round `done: true` before it appends the round's **healthy** entry to the
+  round log (code review F7: a `done` the seat could not mark, because a stop landed, writes no healthy line for an end
+  the audit calls failed). A second `done` answers `ok` and writes nothing; the mark refuses `close` and `notes`
+  thereafter. The seat **closes the pane at its next tick, never in the reply**, since the caller's `Bash` waits on it,
+  and a restart that finds a `done` round whose pane is gone finishes it as `done`, not `lost`.
+- **The round log (C42, `custodian-rounds.ts`)** is `stateDir()/custodian/rounds.jsonl`, 0600, the last 20 rounds:
+  start, end, exclave, outcome, reason, the daemon's own tally per verb and of worktrees, and the summary for a healthy
+  round. A line is read only through `parseRoundEntry`; a file that cannot be read at all rejects the write, so a
+  transient fault never rewrites the history to one line (code review F8). A write is an **upsert on `start`**: a
+  later `failed` end replaces an earlier one, a `healthy` entry is never replaced. The summary may quote a pane, so it
+  goes nowhere else: no log, no audit line, and not the wire. The tally is in memory: a round a restart adopted counts
+  from the restart.
+- **The CLI (`custodian-cli.ts`)** imports only `local-client.ts`, `custodian-frame.ts`, `paths.ts`,
+  `node:fs/promises` and `@seance/shared`, so a round's many calls load none of the daemon, and **nothing it reaches
+  may call `log.ts`**: its stdout is the round's data channel. A restart grace covers every verb, since the reload
+  window drops the round's socket too: a repeat is safe for `done`, `notes`, the reads and `flag`, while a `close`,
+  `nudge` or `interrupt` waits out only a connect that failed, where nothing was sent (`graceUnsentOnly`): one the
+  daemon already did would answer `gone`, `limit` or `once_per_round` to a repeat and read as an act that failed.
+  `nudge` reads its text from stdin, never argv (prompt text stays out of the process list).
+- **The agent's checklist (`daemon/custodian/agent.md`)** is the real one: `sessions`, judge each pane from its facts
+  and, where it must, its screen through `capture` and its PR through `pr`, `close` the finished ones; for an idle
+  session whose open PR has a failed check, one `nudge` naming the checks and asking it to fix them and push to the
+  same PR, never to merge it (a `CLOSED` or `MERGED` PR's checks are never a nudge and never hold a close, by the
+  owner's decision after a round nudged a session about a PR closed unmerged by design); for a stuck `busy` session
+  the stuck path (C26–C28): `nudge`, `interrupt` only one hung inside a command and nudge it in the same round, and
+  once its nudges are spent `flag` it `stuck` and leave it; `notes` as `## <pane or task id>` sections plus
+  `## standing`; `flag` a session it leaves that needs its owner; then `done`. Text goes in on stdin through a pipe
+  from `printf`, never a heredoc ("Writes: one directory"). **Never killed for being stuck (C28):** no verb
+  force-closes a busy session, and none ends, requeues or continues a task.
 - **Threat model.** The round reads untrusted text and may call any verb with any argument; these checks bound
   every act that goes through a verb, and **the round's sandbox bounds the rest** (4b, built and drilled on macOS and on Linux in both bwrap modes): see
   "The custodian's seat" for the masks, the built environment and the per-reach table. A wrong `close` costs a continuation of the task, never work: C32 keeps what exists only locally. The
@@ -10509,1419 +10075,847 @@ read a screen through `tmux capture-pane` and a PR through `gh`, both of which n
   escapes that): the round reaches one socket of its own that serves the verbs only. **Accepted, by decision:** the
   reads listed under "What gets through", and a prompt injection that talks the round into a wrong but permitted verb
   (a premature `close` of an at-rest session, a misleading note or summary).
-- **Rejected, and why:** going live before item 4b (owner, 2026-11-14: verbs that look like a bound while the
-  round has a wider reach would make `doctor`, the docs and this threat model say the round is contained when it is
-  not; 4b then built the containment and went live in the same change); refusing the round's descendants on the main
-  socket as 4b's bound (4b's first draft: refuse every
-  non-`custodian` frame from a peer whose ancestors include a `@seance-custodian` pane. It inverts the verbs' safe
-  direction: the verbs grant access only to a descendant, so escaping ancestry only loses access, while this refuses
-  only descendants, so escaping gains it. A round's `nohup … &`, `setsid -f` or double fork re-parents the sender to
-  init, or launchd on macOS, which has no pid namespace; its ancestor walk no longer reaches the pane, and a `Plain`
-  `despawn` with `force: true` is accepted. It may stay as defence in depth, never as the bound);
-  binding by `$TMUX_PANE` or any field of the frame (an env var and a claim, both the
-  sender's own); a `close` that takes a task id (a task's pane is not unique across a continuation, and the pane id
-  is what the daemon re-reads); `rm`/`git worktree remove` left to the agent, which C19 forbids and the fence
-  only advises; `--force` on the removal, or removing a dirty worktree after a warning; clearing the notes through
-  the daemon (an injected round could then wipe them); a verb per capability bit (one frame kind, and `custodian`
-  already says a seat is configured); serializing `writeDurable` itself (the notes and the round log each chain
-  their own writes, and no other caller needs it); and a capture of the screen in `sessions`' reply (a second copy
-  of untrusted text for the round to quote into its summary, with no check it needs: `capture` is its own verb, per
-  pane, asked for); a `pr` that takes a URL (the ledger's is the one authority, and `foreign_pr` bounds even that); a
-  `pr` that returns titles or review comments (text a stranger wrote, into a model that reads untrusted text); the
-  flags in the owner CLI's
-  `state.json` (see "The flags file"); the leader clearing a flag from a session event (a `busy` frame reaches the
-  daemon first, which owns the pane's retained state and so the only knowledge of a turn's end; the leader would
-  clear it on a permission answered); a state gate on the leader's flag write (a session often outlives its task's
-  `done`, and the daemon's own `dirty`/`unpushed` flag is sent after the session has closed); raw `tmux send-keys`
-  for nudges (C22, above); nudge, interrupt, then close and requeue (the one escalation that can burn quota in a loop
-  on a task stuck for a real reason, C28); closing at once (no time to reply to a report) or flagging only (keeps the
-  manual round this exists to remove); always removing the worktree (loses uncommitted or unpushed work for good);
-  the agent sweeping old worktrees (tokens for a decision reap's code already makes, C35); the counts in the owner's
-  `custodian/state.json` (one writer per file, as for the flags) or in memory (a restart would reset them, and C30
-  says the agent cannot); counts keyed by task id alone (a continuation is a new session with its own budget, and a
-  reused pane id after a tmux restart must not inherit one: the pid binds them); `nudge` detecting a missing `inbox`
-  mod by running `claude plugin list` per call (slow, spawns `claude`, and needs a pane-to-exclave mapping: messaging's
-  own `nolistener` is the evidence, and `doctor` warns ahead); and sending the counts to the leader (nothing there
-  reads them).
+- **Rejected, and why:** going live before item 4b (owner: verbs that look like a bound while the round has a wider
+  reach would make `doctor`, the docs and this threat model say the round is contained when it is not); refusing the
+  round's descendants on the main socket as 4b's bound (it inverts the verbs' safe direction: the verbs grant access
+  only to a descendant, so escaping ancestry only loses access, while this refuses only descendants, so escaping gains
+  it; a round's `nohup … &`, `setsid -f` or double fork re-parents the sender to init, or launchd on macOS, and a
+  `Plain` `despawn` with `force: true` is accepted; it may stay as defence in depth, never as the bound); binding by
+  `$TMUX_PANE` or any field of the frame (an env var and a claim, both the sender's own); a `close` that takes a task
+  id (a task's pane is not unique across a continuation, and the pane id is what the daemon re-reads);
+  `rm`/`git worktree remove` left to the agent (C19 forbids it and the fence only advises); `--force` on the removal,
+  or removing a dirty worktree after a warning; clearing the notes through the daemon (an injected round could then
+  wipe them); a verb per capability bit (one frame kind, and `custodian` already says a seat is configured);
+  serializing `writeDurable` itself (the notes and the round log each chain their own writes, and no other caller
+  needs it); a capture of the screen in `sessions`' reply (a second copy of untrusted text for the round to quote into
+  its summary: `capture` is its own verb, per pane, asked for); a `pr` that takes a URL (the ledger's is the one
+  authority, and `foreign_pr` bounds even that); a `pr` that returns titles or review comments (text a stranger wrote,
+  into a model that reads untrusted text); the flags in the owner CLI's `state.json` (see "The flags file"); the
+  leader clearing a flag from a session event (the daemon owns the pane's retained state and so the only knowledge of
+  a turn's end; the leader would clear it on a permission answered); a state gate on the leader's flag write (a
+  session often outlives its task's `done`, and the daemon's own flag is sent after the session has closed); raw
+  `tmux send-keys` for nudges (C22, above); nudge, interrupt, then close and requeue (the one escalation that can burn
+  quota in a loop on a task stuck for a real reason, C28); closing at once (no time to reply to a report) or flagging
+  only (keeps the manual round this exists to remove); always removing the worktree (loses uncommitted or unpushed
+  work for good); the agent sweeping old worktrees (tokens for a decision reap's code already makes, C35); the counts
+  in the owner's `custodian/state.json` (one writer per file) or in memory (a restart would reset them, and C30 says
+  the agent cannot); counts keyed by task id alone (a continuation is a new session with its own budget, and a reused
+  pane id must not inherit one: the pid binds them); `nudge` detecting a missing `inbox` mod by running
+  `claude plugin list` per call (slow, spawns `claude`, and needs a pane-to-exclave mapping: messaging's own
+  `nolistener` is the evidence, and `doctor` warns ahead); and sending the counts to the leader (nothing there reads
+  them).
 
 ### The custodian's status and the machine card (`custodian-control.ts`, `custodian-owner.ts`, `custodian-owner-cli.ts`, `custodian-remote.ts`)
 
-Built: `MachineStatus.cu`, the machine card's Custodian row, and the owner's shell commands `seance custodian status |
-log | round | pause [--for <n>m|h|d] | resume`. They went live with rounds in custodian 4b: a machine whose seat runs
-advertises `CAPABILITIES.custodian` and its card shows the row. Custodian 6 added the flagged count and the `failing`
-push (below); custodian 7 the `custodian` app op and the card's menu (C45, C47).
+`MachineStatus.cu`, the machine card's Custodian row and menu, and the owner's shell commands `seance custodian status
+| log | round | pause [--for <n>m|h|d] | resume`. A machine whose seat runs advertises `CAPABILITIES.custodian`, and
+its card shows the row (PWA, the machine card).
 
-- **`cu` on the wire** (`CustodianStatus`, `shared/src/types.ts`): `s` (`idle`, `running`, `paused`, `failing`), `e` (the last
-  round's end, unix seconds like `at`), `n` (`[closed, nudged, flagged]`, each capped at 999) and `rc`, the running
-  round's Remote Control id (only under the config's `remoteControl`, else never sent). It is display-only and is never trimmed by `fitStatus`, like `drn`, `cl` and `dr`. **A bad `cu` is
-  dropped alone** (`parseCustodianStatus`): the status around it stays, since a card row is not worth a status's
-  scheduling fields (`drn` and `cl` reject the whole status because they gate routing). `rc` is kept only beside
-  `running` and only as `isRemoteSessionId` passes it. `p` (`true` only, custodian 7) says a pause holds behind `running`
-  or `failing`, which outrank `paused` in `s`; it is kept only beside those two, so the menu can offer Resume while a
-  round runs. (`QuotaObservation.cu`, the credits, is an unrelated name.)
-- **State.** `paused` while `custodian/state.json` carries a pause; `failing` after `FAILING_AFTER` (3) failed rounds in a
-  row, where a failed log entry, a launch failure and a throwing pick each count and a healthy round resets
-  the count (an empty pick, with every exclave over quota or signed out, is not the seat's fault: it backs the pick off
-  for `everyMinutes` and counts nothing, so a busy afternoon never reads `failing`); `running` while a round's pane is recorded; else `idle`. The count is seeded at start from the log's
-  trailing failures, so a restart does not forget a failing seat. A host whose checks failed (`seatFailed`) is
-  `failing` too, with nothing to count, and so is one 4b refuses to run a round on: `sandbox_undrilled`, a
-  `toolchain` refusal, a sandbox or round-socket problem at start (`markFailed` beside each refusal's audit line), and
-  a seat whose launch was refused (`LaunchRefused`, which stops the seat's rounds for the process). A launch failure writes no log entry, which is why the in-memory count exists.
-  `n[1]` is the last logged round's accepted nudges (`nudge.ok`: delivered or held; custodian 8; zero for an older line), and
-  `n[2]` the last logged round's flagged count (the verb's new flags plus the daemon's own after a close), capped
-  at 999; older log lines have no such count and read as zero.
-- **The `failing` push (C41, custodian 6).** The seat hands a `custodian-event` `failing` to the leader **once, on the
-  move from two failures to three**: a longer run and a restart seeded past three send none. The leader pushes
-  `custodian-failing` with the sealer's device id (a daemon cannot name another machine's). The third failure is often
-  an `adopt` at daemon start, before the relay is registered or a term runs, so an event nothing could take is **held
-  in memory and retried on each tick**, until one lands or a healthy round ends the run. It is not persisted: a
-  restart seeded past three sends none, and an event dropped by a leader with no running term (logged there) is lost
-  for that run; the row still says `failing`. A host whose checks failed (`seatFailed`) sends **no push**: it ran no
-  three rounds, and its row already says `failing`. **Rejected:** a status-derived push (a leader watching
-  `cu.s`, re-armed on `idle`, deduped in the settings record): it would survive a term change at the moment of the
-  third failure and would also cover a failed host, at the price of a settings-record field and its parser. Revisit
-  if a missed `failing` push is ever seen.
-- **The row** shows the state, when the last round ended (`last round ended 3h ago`, or `no round yet`), the counts
-  (`closed 3 · nudged 1 · flagged 2`, `closed 0` reading `nothing closed`), `failing` in the warn colour, and, while
-  running with a valid `rc`, an `Open round` link. Each part is one unbreakable span, so a 390px card wraps between parts.
-  A connected machine advertising the capability whose status has no `cu` (not in yet, an older daemon) shows
-  `no report yet`. An asleep machine's card shows no custodian row at all, and no exclave list:
-  its last status is stale, and a row that can only say `no report yet` is noise on a card that already
-  says asleep.
-  2026-11-19: the owner took the exclave list (id, account, session count) off the machine card: it took vertical space
-  and the Accounts cards say the same. A connected card lists an exclave, by id, only while its login is lapsed or
-  expiring or a probe fails, the one place those warnings show. `ExclaveRow` keeps `account` and `sessions` for the
-  view-model tests; nothing renders them.
-- **The live link.** The round runs with `--setting-sources project`, so the session-events mod never runs in it, its pane
-  is skipped by every pane reader, and C24 keeps session ids off the custodian frame: no session event can carry the id
-  (the one "The remote session id" above describes). The daemon reads it instead (`roundRemoteId`): from
-  `<configDir>/sessions/<pid>.json` (`pid`, `startedAt` in ms, `bridgeSessionId`; undocumented Claude Code behaviour,
-  observed on 2.1.325, re-verify on upgrades), only for a file whose pid is the recorded round pane's pid (Linux `exec`s
-  `claude`) or its direct child (macOS's `caffeinate -is` wrapper), never any descendant, so a leftover file whose pid a
+- **`cu` on the wire** (`CustodianStatus`, `shared/src/types.ts`): the seat's state, the last round's end, the last
+  round's counts (`n`: closed, nudged, flagged) and `rc`, the running round's Remote Control id (only under the
+  config's `remoteControl`). It is display-only and never trimmed by `fitStatus`, like `drn`, `cl` and `dr`: a seat's
+  state is small and the card is its only reader. **A bad `cu` is dropped alone** (`parseCustodianStatus`): a card row
+  is not worth a status's scheduling fields (`drn` and `cl` reject the whole status because they gate routing). `rc`
+  is kept only beside `running` and only as `isRemoteSessionId` passes it. `p` says a pause holds behind `running` or
+  `failing`, which outrank `paused`, so the menu can offer Resume while a round runs.
+- **State.** `paused` while `custodian/state.json` carries a pause; `failing` after `FAILING_AFTER` failed rounds in a
+  row (a failed log entry, a launch failure or a throwing pick each count; a healthy round resets it), `running` while
+  a round's pane is recorded, else `idle`. An empty pick, with every exclave over quota or signed out, is not the
+  seat's fault: it backs off for `everyMinutes` and counts nothing, so a busy afternoon never reads `failing`. The
+  count is seeded at start from the log's trailing failures, so a restart does not forget a failing seat; a launch
+  failure writes no log entry, which is why the in-memory count exists. A host whose checks failed (`seatFailed`), or
+  that 4b refuses to run a round on, is `failing` too, with nothing to count; `seatFailed` is in memory and in
+  `seat.json` only, so `round` and `status` see it through `seat.json`, up to a tick old. The seat answers no `cu` until
+  `start`
+  has read the log and the control file, so a restarting paused or failing seat never shows a transient `idle`.
+- **The `failing` push (C41).** The seat hands a `custodian-event` `failing` to the leader **once, on the move from two
+  failures to three**: a longer run and a restart seeded past three send none. The leader pushes it with the sealer's
+  device id (a daemon cannot name another machine's). The third failure is often an `adopt`
+  at daemon start, before the relay is registered or a term runs, so an event nothing could take is **held in memory
+  and retried on each tick** until one lands or a healthy round ends the run. It is not persisted: a restart seeded past
+  three sends none, and an event dropped by a leader with no running term (logged there) is lost for that run; the row
+  still says `failing`. A host whose checks failed sends **no push**: it ran no three rounds, and its row
+  already says `failing`. **Rejected:** a status-derived push (a leader watching `cu.s`, re-armed on `idle`, deduped
+  in the settings record): it would survive a term change at the third failure and cover a failed host, at the price
+  of a settings-record field and its parser. Revisit if a missed `failing` push is ever seen.
+- **The row** shows the state, the last round's end and counts, and an `Open round` link while one runs; a connected
+  machine advertising the capability whose status has no `cu` yet shows `no report yet`; an asleep machine's card shows
+  none, since its last status is stale. The owner took the exclave list
+  off the card (vertical space; the Accounts cards say the same): a connected card lists an exclave only while its
+  login is lapsed or expiring or a probe fails, the one place those warnings show.
+- **The live link.** The round runs with `--setting-sources project`, so the session-events mod never runs in it, its
+  pane is skipped by every pane reader, and C24 keeps session ids off the custodian frame: no session event can carry
+  the id ("The remote session id"). The daemon reads it instead (`roundRemoteId`) from `<configDir>/sessions/<pid>.json`
+  (undocumented Claude Code behaviour, re-verify on upgrades), only for a file whose pid is the recorded round pane's
+  pid or its direct child (macOS's `caffeinate -is` wrapper), never any descendant, so a leftover file whose pid a
   round's child reuses cannot link another session; the file's own `pid` must match its name and its `startedAt` be no
-  earlier than the round's. Only `<digits>.json` names are opened (the directory also holds `.key` files), as untrusted: `O_NOFOLLOW|O_NONBLOCK`,
-  a regular file by `fstat` on the opened descriptor, at most 64 KiB read (a FIFO or a link to `/dev/zero` in the
-  round's place must not hang or exhaust the seat's serial chain), and neither the id nor a failure is logged. The origin of the link is the PWA's constant (`CLAUDE_CODE_URL`), the id re-checked there.
-  **Rejected:** carrying it in a reply to a card's own request (an app op with no other user until custodian 7); taking it
-  from a session event (the mod does not run); a map of every pane's id (a round has one pane).
-- **Control files** live in the 0700 `stateDir()/custodian/`, each 0600 and written with `writeDurable`: `state.json` (the
-  pause: `{"pause": {"at": <ms>, "until": <ms>|null}}`, indefinite when `until` is null, and no `pause` key for not
-  paused; `{"pause": null}` is not a valid clear and reads as unreadable, so `resume` deletes the key), `round-request`
-  (`{"at": <ms>}`) and `seat.json` (the seat's view without `rc`, plus `at`, `failed` and `version`, republished every
-  tick by a running seat as a heartbeat; a seat whose machine checks failed has no tick and writes it once). `status` and
-  `round` treat a view older than five minutes as no report, so neither a stopped daemon's leftover `failed` nor a
-  fixed host's old one is read as current. **An unreadable `state.json` loads as paused indefinitely** (the `closed`
-  precedent: a fault never starts a round the owner paused). `state.json` is deliberately not the daemon's `state.json`:
-  the shell and the app op are its writers, and sharing the daemon's would race the daemon's own writes. **The later
-  owner act wins:** the daemon runs the op's acts one at a time on one chain, and the shell's verbs, another process,
-  are not serialised with them. Each write is one whole-file atomic rename of the file (keeping any other key it holds), so a
-  pause and a resume from the two in the same instant leave one of them, whole, and the row says which within the
-  status floor. _Rejected:_ a lock file the shell and the daemon share (a stale lock after a crash holds the owner's
-  pause hostage, for two writers one person drives) and routing the shell through the daemon's socket (a stopped
-  daemon must still take a pause).
-- **Pause and `round`.** A pause stops the due check; it does not stop a round already running. `round` writes the request
-  and the seat honours it on its next tick, **even while paused (the pause stays)**: asking for a round is the owner
-  overriding their own pause for one round. A request is spaced by `ROUND_REQUEST_MIN_GAP_MS` (15 min) from the newest
-  of the last round's start, the last round's end and this process's last launch attempt, and honoured only within
-  `ROUND_REQUEST_TTL_MS` (10 min); a stale one is dropped, never run late. It is dropped before launch, kept across a
-  restart drain and dropped while a round runs. `round` checks what it can from files and refuses, with the reason and
-  exit 1, with no `custodian` config, when a fresh `seat.json` says the host
-  checks failed, while a round runs, and inside the spacing (naming when one can be asked for); nothing is requested
-  then. A launch attempt that failed is in the seat's memory only, so a request right after one can still be dropped
-  (the seat's log says so); the success line says "at its next tick", never that it will start.
-- **The `custodian` app op (custodian 7).** The card's four controls (round now, pause for one hour, pause until
-  resumed, resume) are one request op, `custodian { act, minutes? }`, answered only when sealed `from: "app"` on the
-  relay leg and parsed by `parseCustodianRequest` (an unknown act, `minutes` beside anything but `pause`, or outside 1
-  to 30 days is `invalid_request`). `LOCAL_OPS`, `BROKER_OPS` and MCP do not carry it: the shell has its own verbs, and
-  a keyless machine has no app role. It runs the shell verbs' one implementation, `custodian-owner.ts`'s `ownerAct` over
-  `ownerRound`, `ownerPause` and `ownerResume`, which `custodian-owner-cli.ts` calls too; the inputs differ only in
-  that the daemon reads the seat record and the seat's view from its memory (`custodianHost`: `starting` while the
-  seat's checks run, `failed` once they declined, else `ready`), never `seat.json`, which a failed seat stops writing and
-  so goes stale. **The op is wired only where this daemon runs a seat** (`seatEnabled`, the capability bit's predicate):
-  elsewhere it answers `unsupported` (no control), never an `ok` for a file nothing reads; a `round` while the seat is
-  still `starting` answers `unsupported` too, and `host_failed` once the checks failed, however long ago. A failed seat
-  still reports `p` in `cu` (it re-reads the pause when asked and at the failure), so the card offers Resume behind
-  `failing`. **No per-op rate limit beyond the round's spacing:** every act pokes the seat, but a poke is one tick, the
-  seat runs one pass at a time with at most one queued, and the due check's spacing bounds rounds, so an app-role holder
-  can only cost file reads and status refreshes (already floored by the relay), which the holder of the PSK could cost
-  through any op. A round meets the same checks and refusals as the shell's (`unconfigured`,
-  `host_failed`, `running`, `too_soon` with `after`, the time one can be asked for). A refusal before the act (not from
-  an app, unparsable, no control) is audited `audit custodian origin=relay op=<act|-> outcome=refused|invalid_request|
-  unsupported|internal_error`; an act audits the shell's lines under `origin=relay`. The reply carries the pause after
-  the act and nothing of the round log or the view. An act that wrote pokes the seat (`poke`), which publishes a fresh
-  `cu` now, or after the tick it is in, so the row follows within the relay's status floor.
-  **No new capability bit:** `CAPABILITIES.custodian` now also means the op is answered. No daemon ever advertised it
-  without the op: rounds were held (no bit advertised) on every build before custodian 4b, which already carried the
-  op. The `held` refusal those builds answered stays in `CUSTODIAN_ERROR_CODES` for a PWA reading an older daemon.
-- **The card's menu (C45, C47).** Offered only for a connected machine advertising `custodian` (`custodianControls`),
-  as a group under a "Custodian" heading, below the card's switches (a switch is worded as the state it turns on, a
-  command as a verb):
-  Run round now (disabled while a round runs), then Pause for 1 hour and Pause until resumed, or Resume while a pause holds
-  (`s` is `paused`, or `p`). A pause or resume shows as asked until the next `cu` agrees, as the open switch does
-  (`DeviceCustodian`, held up to 20 s); a round request shows `Round requested`. A refusal shows on the card as fixed
-  text by its code, never the daemon's message. Thresholds, the model and on/off stay in the machine's `config.json`
-  (C46): the card writes no config.
+  earlier than the round's. It is opened as untrusted (`O_NOFOLLOW|O_NONBLOCK`, a regular file by `fstat`, at most
+  64 KiB: a FIFO or a link to `/dev/zero` in the round's place must not hang the seat's serial chain), and neither the
+  id nor a failure is logged. The link's origin is the PWA's constant (`CLAUDE_CODE_URL`), the id re-checked there.
+  **Rejected:** carrying it in a reply to a
+  card's own request (an app op with no other user then); taking it from a session event (the mod does not run); a
+  map of every pane's id (a round has one pane).
+- **Control files** live in the 0700 `stateDir()/custodian/`, each 0600 and written with `writeDurable`: `state.json`
+  (the pause, indefinite or until a time; `resume` deletes the key), `round-request` and `seat.json` (the seat's view
+  without `rc`, republished every tick as a heartbeat). `status` and `round` treat a view older than five minutes as
+  no report, so neither a stopped daemon's leftover `failed` nor a fixed host's old one is read as current. **An
+  unreadable `state.json` loads as paused indefinitely** (the `closed` precedent: a fault never starts a round the
+  owner paused). It is deliberately not the daemon's `state.json`: the shell and the app op are its writers, and
+  sharing the daemon's would race the daemon's own writes. **The later owner act wins:** the daemon runs the op's
+  acts one at a time on one chain, and the shell's verbs, another process, are not serialised with them; each write is
+  one whole-file atomic rename, so a pause and a resume from the two in the same instant leave one of them, whole, and
+  the row says which within the status floor. _Rejected:_ a lock file the shell and the daemon share (a stale lock
+  after a crash holds the owner's pause hostage, for two writers one person drives) and routing the shell through the
+  daemon's socket (a stopped daemon must still take a pause).
+- **Pause and `round`.** A pause stops the due check, not a round already running. `round` writes a request the seat
+  honours on its next tick, **even while paused (the pause stays)**: asking for a round is the owner overriding their
+  own pause for one round. A request is spaced by `ROUND_REQUEST_MIN_GAP_MS` from the last round's start or end and
+  this process's last launch attempt, and honoured only within `ROUND_REQUEST_TTL_MS`; a stale one is dropped, never
+  run late. `round` refuses, from files, what it can see will not run (no config, failed host checks, a round running,
+  inside the spacing), and its success line says "at its next tick", never that a round will start.
+- **The `custodian` app op (C47).** The card's controls (round now, pause for one hour, pause until resumed, resume)
+  are one request op, `custodian { act, minutes? }`, the owner's sealed act (`from: "app"` on the relay leg alone,
+  parsed by `parseCustodianRequest`); `LOCAL_OPS`, `BROKER_OPS` and MCP do not carry it, since the shell has its own
+  verbs and a keyless machine has no app role. It runs the shell verbs' one implementation (`custodian-owner.ts`'s
+  `ownerAct`), with the seat's state read from the daemon's memory (`custodianHost`), never `seat.json`, which a failed
+  seat stops writing. **The op is wired only where this daemon runs a seat**: elsewhere it answers `unsupported`, never
+  an `ok` for a file nothing reads, and a `round` before the seat's checks end is `unsupported` too, `host_failed` once
+  they declined. A failed seat still reports `p`, so the card offers Resume behind `failing`. **No per-op rate limit
+  beyond the round's spacing:** every act pokes the seat, but a poke is one tick, the seat runs one pass at a time with
+  at most one queued, and the due check's spacing bounds rounds, so an app-role holder can only cost file reads and
+  status refreshes (already floored by the relay), which the holder of the PSK could cost through any op. The reply
+  carries the pause after the act and nothing of the round log or the view; an act that wrote pokes the seat, which
+  publishes a fresh `cu`. **No new capability bit:** `CAPABILITIES.custodian` also means the op is answered, since no
+  daemon ever advertised it without the op. The `held` refusal stays in `CUSTODIAN_ERROR_CODES` for a PWA reading an
+  older daemon.
+- **The card's menu (C45, C47).** Offered only for a connected machine advertising `custodian`: Run round now, then
+  Pause for 1 hour and Pause until resumed, or Resume while a pause holds. A pause or resume shows as asked until the
+  next `cu` agrees (held up to 20 s); a round request shows `Round requested`. A refusal shows as fixed text by its
+  code,
+  never the daemon's message. Thresholds, the model and on/off stay in the machine's `config.json` (C46): the card
+  writes no config.
 - **The CLI** is not `custodian-cli.ts` (the round's nine verbs). `main.ts` dispatches `CUSTODIAN_OWNER_VERBS` to
-  `custodian-owner-cli.ts` by dynamic import, outside the round CLI's import closure, because this one logs and audits and
-  that closure must never reach `log.ts` (`daemon/test/message-layering.test.ts`). Every verb works from files (the
-  round log, `seat.json`, `state.json`), never the socket, so `log` is machine-local by construction and a stopped
-  daemon still answers. `pause`, `resume` and `round` audit `custodian origin=cli op=pause|resume|round outcome=<…>`
-  with a duration or reason and no text. Everything read from a file reaches the terminal through `printable`, which
-  replaces control, formatting (bidi, zero-width), surrogate and line and paragraph separator characters with U+FFFD and
-  caps the length: a round's summary is model-written from untrusted pane text, and an escape sequence in it would
-  otherwise reach the owner's terminal. `log` prints a summary, never sends it anywhere.
-- **The fence.** The generated deny list refuses a round the owner verbs and `notes --clear` (`Bash(seance custodian
-  <verb>*)` per verb, from `CUSTODIAN_OWNER_VERBS`). Like the rest of the fence it is a mistake guard, not a boundary:
-  what keeps a round from pausing itself or requesting another is its sandbox (4b), which masks `stateDir()` (bar its
-  round dir) for reads and writes, and the tmux socket, so neither the control files nor a pane's keys are in its reach.
-  The app op goes through the relay, and the round has no network. A same-uid task session can still write the files,
-  as it could already type into any pane. Drilled 2026-11-14: the round's attempts at these files were refused on both hosts.
-- **Known gaps.** `seatFailed` is in memory and in `seat.json` only: `round` and `status` see it through `seat.json`
-  (up to a tick old), nothing else does. The seat answers no `cu` (the row reads `no report yet`) until `start` has read
-  the log and the control file (`ready`), so a restarting paused or failing seat never shows a transient `idle`.
-- **Rejected, and why:** `cu` as a pair of fields on a reply (a row must work from the push); trimming `cu` in `fitStatus`
-  (a seat's state is small and the card is its only reader); rejecting the whole status on a bad `cu` (see above); reading
-  the round's status from the log alone (a launch failure leaves none, so a seat that cannot start would read `idle`); and
-  a `round` that bypasses the min-gap (a loop at the shell would start a round a minute).
+  `custodian-owner-cli.ts` by dynamic import, outside the round CLI's import closure, because this one logs and audits
+  and that closure must never reach `log.ts`. Every verb works from files, never the socket, so `log` is machine-local
+  by construction and a stopped daemon still answers. Everything read from a file reaches the terminal through
+  `printable`, which replaces control, formatting, surrogate and separator characters with U+FFFD and caps the length:
+  a round's summary is model-written from untrusted pane text, and an escape sequence in it would otherwise reach the
+  owner's terminal.
+- **The fence.** The generated deny list refuses a round the owner verbs and `notes --clear`. Like the rest of the
+  fence it is a mistake guard, not a boundary: what keeps a round from pausing itself or requesting another is its
+  sandbox, which masks `stateDir()` (bar its round dir) and the tmux socket, so neither the control files nor a pane's
+  keys are in its reach (drilled), and the app op goes through the relay, which the round cannot reach. A same-uid task
+  session can still write the files, as it could already type into any pane.
+- **Rejected, and why:** `cu` as a pair of fields on a reply (a row must work from the push); trimming `cu` in
+  `fitStatus` (a seat's state is small and the card is its only reader); rejecting the whole status on a bad `cu` (see
+  above); reading the round's status from the log alone (a launch failure leaves none, so a seat that cannot start
+  would read `idle`); and a `round` that bypasses the min-gap (a loop at the shell would start a round a minute).
 
 ## Raycast extension (`raycast/`)
 
-A **fourth** relay participant and a **third app-role client**, structurally
-identical to `seance mcp`: it dials `/app?t=<token>`, seals with the PSK as
-`from="app"`, correlates on `re`, and takes registry pushes. Zero relay and zero
-daemon changes; every channel property applies unchanged. What it adds is a
-latency budget — one hotkey to a running session.
+A **fourth** relay participant and a **third app-role client**, structurally identical to `seance mcp`: it dials
+`/app?t=<token>`, seals with the PSK as `from="app"`, correlates on `re`, and takes registry pushes. Zero relay and zero
+daemon changes; every channel property applies unchanged. What it adds is a latency budget — one hotkey to a running
+session. Its layering, credentials, runtime shims and TypeScript pin are `.claude/rules/raycast.md`'s.
 
-- **Scope is spawn, and only spawn.** Ops are `spawn` and `rescan` (plus `auto`'s
-  task create, below); there is no `sessions` op and no session list. A spawn is either direct or queued (2026-11-09, below). Monitoring stays the PWA's job, which is
-  what keeps this surface a form rather than a second app. Rejected: a
-  `Detail`/`List` view of running sessions (duplicates the PWA at a fraction of
-  the fidelity, and the phone is where you actually watch a session).
-  One read beside them (2026-10-25): an "Accounts" line under the machine picker
-  names the selected machine's signed-in accounts by the shared rule (alias,
-  else email, else short id; `raycast/src/lib/accounts.ts`). The aliases come
-  from one `account:` listing per open, made once the socket is open and the
-  registry settled, and only when some machine reports an account — the list
-  bucket is shared with every app. Any answer (aliases, a refusal, a timeout) ends it for that
-  open: never again on a push or a `store-changed`, since the form lives seconds. Only a
-  listing lost to a disconnect (`disconnected` or `dropped`) is asked again, once the socket is
-  open and settled again (`shouldListAccounts`, `raycast/src/lib/accounts.ts`). The account key
-  is derived apart from the AES key: a derivation that throws leaves `Credentials.accountKey`
-  absent, so only aliases are lost and the prompt form still loads. `loadKey` derives the account
-  key from the same PSK (`importAccountKey`, as the daemon's
-  `importAppKeys`; `credentials.test.ts` asserts both find one account at one
-  store key). A refused, lost or failed listing leaves the names on email or
-  short id. The line reads the live registry only: the cached projection keeps
-  no exclaves, so it appears once the socket's registry lands.
-- **`Auto` queues; a named machine spawns directly**. The machine
-  picker's first entry is `Auto`: Start becomes Queue, the repo list becomes every
-  origin some machine reports (clones with none left out, as the PWA's), and the
-  submit is `RelayClient.createTask` of a task sealed with `client: "raycast"` —
-  the PWA's path, no leader needed, no daemon involved, so no audit line until
-  the leader's admit. It is not refused for asleep machines or a missing leader:
-  the store holds the task, and a Scheduler line (and the success toast) says
-  when it waits — shown only then: the form never names the leader, which
-  this surface has no use for. The prompt is held to `TASK_REQUEST_LIMITS.prompt` before the
-  send, naming a direct spawn as the way past it. A create whose answer was lost
-  or that stored keeps its task (a refused retry does not drop it), and Queue
-  again with an unchanged form re-sends the same id, so it reads `landedEarlier`
-  rather than queuing twice (`raycast/src/lib/queue.ts`).
-  A named machine stays the direct `spawn` op, not a pin as on the PWA: this
-  surface's premise is one hotkey to a running session, and a pin waits on the
-  leader's pass and caps. No `pin.account`, `avoid`, deps, `until` or attachments —
-  each needs leader-capability gating this form would carry for little use.
-- **Reach is every paired machine, through the relay.** Rejected: local-only
-  (talking to the daemon on this machine directly). It would need no PSK and no
-  socket, but "spawn on the machine I am sitting at" is the one case where a
-  terminal is already open and `seance spawn` already works; the value is
-  reaching the _other_ machines.
-- **Local install only, never the Raycast Store.** Publishing would push the
-  source into the `raycast/extensions` monorepo and — because the Store's
-  distribution model has no notion of reading another local app's secrets —
-  push users toward a preference field holding the PSK, i.e. a second copy at
-  rest. Refusing to publish is what keeps the credential story below possible.
-  The cost is that `ray lint` (eslint/prettier, which would fight oxfmt) is not
-  satisfied and CI cannot run `ray build` at all — it needs macOS and the
-  Raycast app. Accepted: `tsc` and `oxlint` cover the workspace in CI, and the
-  bundling gate is run by hand.
-- **Credentials come from the daemon's own config plus the macOS keychain, and
-  nowhere else** — the same decision as the MCP surface, and for the same
-  reason: no new copy of the PSK at rest. Raycast preferences hold defaults
-  only (machine name, model, effort) and are never a place a secret may go,
-  which `options.test.ts` asserts against the manifest. The keychain read goes
-  through `/usr/bin/security` by absolute path, because a Raycast-launched
-  process inherits the app's minimal environment rather than a login shell's
-  PATH, and it passes no `-a`, because the daemon sets the account only on
-  write. Verified on real hardware: reading from under Raycast raises **no** GUI
-  prompt, because the ACL entry `security` recorded on create is the one it
-  presents on read, exactly as for the daemon. The read is bounded at 10s all
-  the same, since a _locked_ login keychain does prompt and would otherwise
-  hang forever with no explanation.
-- **Cache-first rendering.** The last registry projection and the last-used form
-  values are persisted to Raycast's `LocalStorage`; the picker renders from them
-  before any socket exists, the client dials in the background, and the live
-  registry reconciles in when it lands — Toasting once if it had to move the
-  selection. A dial costs a TLS handshake plus a registry push, which is plainly
-  felt on a surface whose entire premise is speed. Rejected: blocking the form
-  on `open` + registry (correct, and slow enough to defeat the point).
-  Reconciliation trusts the cached list until the client's
-  `RelayState.registrySettled` bit marks the live one authoritative — set by the
-  first registry frame after `open`, or by a 1.5s bound if none ever comes, and
-  re-armed on every re-dial so a connection flap never reads as "every machine
-  vanished". The bit lives in `RelayClient` (and `LazyRelay` waits on the same
-  one) because only the client sees an empty registry frame arrive; a subscriber
-  cannot await a push that changes no state. An authoritative empty list is
-  written to the cache like any other, so a machine removed from the registry
-  does not resurrect from LocalStorage on the next launch. Rejected: each
-  consumer hand-rolling the non-empty-or-timeout wait (two copies of the same
-  1.5s constant, and the Raycast copy's timer once survived a disconnect and
-  wiped the cached list).
-- **Defaults: last-used wins**, persisted after each successful spawn;
-  preferences seed only the first run, or when the remembered machine is gone
-  from the registry. The prompt always starts empty. Repos are remembered _per
-  machine_, so switching machines restores what you last ran there; `auto` is a
-  key there like a deviceId, holding an origin, and the default-machine
-  preference may name it. The cached projection keeps each repo's `origin` so
-  `auto`'s list renders before the socket opens.
-- **Refuses rather than fires blind.** Offline machines stay selectable and are
-  marked in the dropdown, but submitting names the reason it cannot go (asleep,
-  no socket, empty registry, no repos) instead of disabling a button silently.
-  On failure the form stays open with state intact — the typed prompt is the
-  expensive part of the interaction. A success carrying a `note` also stays open
-  so the note is read; a clean success closes the window and shows a HUD.
-- **`SPAWN_CLIENTS` gains `"raycast"`**, so the audit line reads
-  `origin=relay client="raycast"`. Sender-side discipline only, as before — the
-  wire field stays free-text and no daemon changes.
-- **Layering: nothing under `raycast/src/lib/` may import `@raycast/api`.** It
-  throws outside the Raycast host, so any such module would be unloadable under
-  `bun test`. Views are `.tsx` at `src/`, logic is `.ts` at `src/lib/`, and
-  platform APIs arrive as injected seams. That is what lets the tests run under
-  Bun — and therefore import the daemon's _and_ the PWA's implementations
-  alongside the extension's and assert they agree on the keychain service name,
-  the config-dir resolution, the PSK precedence, and the offered model/effort
-  lists. Those four are duplicated by necessity (different runtimes, plus a
-  static manifest that cannot import), so they are guarded instead.
-- **`seance raycast install` drives Raycast's own CLI, exactly as `mcp
-  install` drives Claude's.** Two steps, in order. `ray build` first, because
-  it is the only typecheck in the loop: `ray develop` skips it entirely — its
-  output stops at "compiled entry points", where `ray build` also prints
-  "checked TypeScript" — so without this gate a `shared/` wire-type change
-  would import happily and fail at the user. Then `ray develop`, which is a
-  watcher that never exits, so "imported" has to be observed from outside the
-  process: poll the imported manifest for an appearance or an mtime change
-  (snapshotted first, so a _re_-install is detectable at all), give it a
-  moment, then SIGINT. `ray` answers SIGINT by removing `cli.pid` and
-  `dev.log`, leaving the bundle imported, and **exiting 1** — a failing exit
-  code that is this command's success, so it is not consulted. The stdout
-  marker `ready - built extension successfully` only shortens the wait; the
-  directory is the proof, and a marker with no directory warns and **exits
-  non-zero** rather than claiming success — the outcome carries the observed
-  import, so the command cannot print its success line off the marker alone.
-  The whole handshake is bounded, and on expiry `ray`'s own tail is what the
-  error carries.
-  Rejected: **writing Raycast's extensions directory ourselves.** Unsupported,
-  and it would not work: the import is recorded in Raycast's encrypted sqlite,
-  which would know nothing about a directory that appeared behind it. Rejected:
-  **a preflight-and-print-instructions command** — honest, and useless. The
-  checks are the cheap part; the sequence is what is worth automating.
-- **The import is name-keyed, and the name is read from the manifest.**
-  `ray develop` imports to `~/.config/raycast/extensions/<manifest name>/`;
-  UUID-named siblings there are Store installs, which this extension
-  deliberately never becomes. A constant in the CLI would let a manifest rename
-  leave install watching a directory that never appears and uninstall refusing
-  to remove the one that did, so the CLI reads `raycast/package.json` for it.
-  The workspace is located from `checkoutRoot()`, never from
-  `process.execPath` — which is the realpath'd bun binary, and so the wrong
-  directory as well as the forbidden one.
-- **`raycast uninstall` removes only what it can prove is ours, and names what
-  it cannot do.** There is no supported way to un-import a development
-  extension — the record is in that same encrypted sqlite — so Raycast keeps
-  listing Séance until it is removed in Manage Extensions, which the command
-  prints rather than implies. What it does remove: the imported directory, but
-  only after its `package.json` names this manifest (never `rm -rf` a path that
-  was not positively identified), and never while `cli.pid` names a pid that is
-  actually alive — the file is a claim, probed with signal 0, since a crash
-  leaves it behind and a trusted stale pid would wedge every uninstall after
-  it; plus this checkout's `dist/` and generated `raycast-env.d.ts`. Idempotent
-  like the service teardown — removing what is not there is not an error. A
-  manifest that is _there but unparseable_ is not "not there": that is a `ray`
-  killed mid-write, so it refuses loudly naming the path rather than reporting
-  nothing imported and leaving the directory behind forever.
-- **Doctor warns when the imported copy is older than `raycast/src` or
-  `shared/src`.** The direct analogue of the plist/MCP recorded-bun drift
-  warning, and it earns its place for the same reason: nothing rebuilds the
-  extension on a `git pull`, so a machine can sit indefinitely running a bundle
-  that speaks last week's wire types. Silent off macOS, the way the TPM checks
-  are silent off Linux.
-- **Node's version matters only as `@raycast/api`'s engine, and the floor is
-  read from the installed package's `engines.node`** (`>= 22.22.2` today) — a
-  literal in the daemon would go stale on the next dependency bump and quietly
-  defeat the fallback below; the literal survives only for a manifest that
-  cannot be read.
-  When PATH's node is older or missing, install prepends Raycast's own bundled
-  runtime (`~/Library/Application Support/com.raycast.macos/NodeJS/runtime/
-  <version>/bin`) to the child's PATH — resolved at use time and written
-  nowhere, since that directory is versioned and disappears on the next app
-  update. Dependencies, when the workspace has none, come from `bun install` at
-  the repo root and never npm: `workspace:*` is not an npm spec, and npm would
-  flatten the isolated linker tree the two-TypeScript arrangement depends on.
-  Since PR 1 the workspace also has a real runtime dependency (`ws`), so an
-  uninstalled workspace is not merely missing the build tool.
+- **Scope is spawn, and only spawn.** Ops are `spawn` and `rescan` (plus `auto`'s task create, below); there is no
+  `sessions` op and no session list. Monitoring stays the PWA's job, which is what keeps this surface a form rather
+  than a second app. Rejected: a `Detail`/`List` view of running sessions (duplicates the PWA at a fraction of the
+  fidelity, and the phone is where you actually watch a session). One read beside them: an "Accounts" line under the
+  machine picker names the selected machine's signed-in accounts by the shared rule (`raycast/src/lib/accounts.ts`),
+  from one `account:` listing per open, made once the registry settled and only when some machine reports an account
+  (the list bucket is shared with every app). Any answer ends it for that open, since the form lives seconds; only a
+  listing lost to a disconnect is asked again (`shouldListAccounts`). The account key is derived apart from the AES
+  key, so a derivation that throws loses only aliases and the form still loads.
+- **`Auto` queues; a named machine spawns directly**. The machine picker's first entry is `Auto`: Start becomes
+  Queue, the repo list becomes every origin some machine reports, and the submit is `RelayClient.createTask` of a task
+  sealed with `client: "raycast"`, the PWA's path, needing no leader and no daemon. It is not refused for asleep
+  machines or a missing leader: the store holds the task, and a Scheduler line says when it waits (the form never
+  names the leader, which this surface has no use for). The prompt is held to `TASK_REQUEST_LIMITS.prompt` before the
+  send. A create whose answer was lost keeps its task, and Queue again with an unchanged form re-sends the same id, so
+  it reads `landedEarlier` rather than queuing twice (`raycast/src/lib/queue.ts`). A named machine stays the direct
+  `spawn` op, not a pin as on the PWA: this surface's premise is one hotkey to a running session, and a pin waits on
+  the leader's pass and caps. No `pin.account`, `avoid`, deps, `until` or attachments: each needs leader-capability
+  gating this form would carry for little use.
+- **Reach is every paired machine, through the relay.** Rejected: local-only (talking to the daemon on this machine
+  directly). It would need no PSK and no socket, but "spawn on the machine I am sitting at" is the one case where a
+  terminal is already open and `seance spawn` already works; the value is reaching the _other_ machines.
+- **Local install only, never the Raycast Store.** Publishing would push the source into the `raycast/extensions`
+  monorepo and — because the Store's distribution model has no notion of reading another local app's secrets — push
+  users toward a preference field holding the PSK, i.e. a second copy at rest. Refusing to publish is what keeps the
+  credential story possible. The cost is that `ray lint` (eslint/prettier, which would fight oxfmt) is not satisfied
+  and CI cannot run `ray build` at all (it needs macOS and the Raycast app). Accepted: `tsc` and `oxlint` cover the
+  workspace in CI, and the bundling gate is run by hand.
+- **Credentials come from the daemon's own config plus the macOS keychain, and nowhere else** — the same decision as
+  the MCP surface, and for the same reason: no new copy of the PSK at rest (`.claude/rules/raycast.md`). The keychain
+  read goes through `/usr/bin/security` by absolute path, because a Raycast-launched process inherits the app's
+  minimal environment, and raises no GUI prompt (verified on real hardware: the ACL entry `security` recorded on create
+  is the one it presents on read). It is bounded at 10 s all the same, since a _locked_ login keychain does prompt and
+  would otherwise hang with no explanation.
+- **Cache-first rendering.** The last registry projection and the last-used form values are persisted to Raycast's
+  `LocalStorage`; the picker renders from them before any socket exists, and the live registry reconciles in when it
+  lands, toasting once if it had to move the selection. A dial costs a TLS handshake plus a registry push, plainly felt
+  on a surface whose premise is speed. Rejected: blocking the form on `open` + registry (correct, and slow enough to
+  defeat the point). Reconciliation trusts the cached list until `RelayState.registrySettled` marks the live one
+  authoritative (the first registry frame after `open`, or a 1.5 s bound), re-armed on every re-dial so a connection
+  flap never reads as "every machine vanished". The bit lives in `RelayClient` because only the client sees an empty
+  registry frame arrive. An authoritative empty list is cached like any other, so a removed machine does not resurrect
+  on the next launch. Rejected: each consumer hand-rolling the non-empty-or-timeout wait (two copies of one constant,
+  and the Raycast copy's timer once survived a disconnect and wiped the cached list).
+- **Defaults: last-used wins**, persisted after each successful spawn; preferences seed only the first run, or when
+  the remembered machine is gone. The prompt always starts empty. Repos are remembered _per machine_ (`auto` a key
+  there like a deviceId, holding an origin).
+- **Refuses rather than fires blind.** Offline machines stay selectable and are marked, but submitting names the
+  reason it cannot go instead of disabling a button silently. On failure the form stays open with state intact — the
+  typed prompt is the expensive part. A success carrying a `note` also stays open so the note is read.
+- **`SPAWN_CLIENTS` gains `"raycast"`**, so the audit line reads `origin=relay client="raycast"`. Sender-side
+  discipline only; the wire field stays free-text.
+- **Layering: nothing under `raycast/src/lib/` may import `@raycast/api`.** (`.claude/rules/raycast.md`.) That is what lets the tests run under Bun and import the daemon's and the PWA's implementations to assert they agree on the
+  keychain service name, the config-dir resolution, the PSK precedence and the offered model/effort lists, which are
+  duplicated by necessity (different runtimes, plus a static manifest that cannot import) and so guarded instead.
+- **`seance raycast install` drives Raycast's own CLI, exactly as `mcp install` drives Claude's.** `ray build` first,
+  since it is the only typecheck in the loop (`ray develop` skips it, so a `shared/` wire-type change would fail at
+  the user), then `ray develop`, a watcher stopped once the imported directory appears or changes, which is the proof
+  of the import (a success marker with no directory exits non-zero). `ray` answers the SIGINT that stops it by exiting
+  1, which is this command's success, so the exit code is not consulted. Rejected: **writing Raycast's extensions
+  directory ourselves.** Unsupported, and the import is recorded in Raycast's encrypted sqlite, which would know nothing
+  of it; **a preflight-and-print-instructions command** (honest, and useless: the sequence is what is worth
+  automating).
+- **The import is name-keyed, and the name is read from the manifest.** It is never a constant, so a manifest rename cannot
+  leave install and uninstall watching the wrong directory; UUID-named siblings are Store installs, which this
+  extension never becomes. The workspace is located from `checkoutRoot()`, never `process.execPath`.
+- **`raycast uninstall` removes only what it can prove is ours, and names what it cannot do.** there is no supported
+  un-import, so it prints that Séance stays listed until removed in Manage Extensions, and removes a directory only
+  after its `package.json` names this manifest and no live `ray` holds it (`cli.pid` probed with signal 0, since a crash
+  leaves it behind and a trusted stale pid would wedge every uninstall). A manifest there but unparseable is a `ray`
+  killed mid-write, so it refuses loudly naming the path rather than leaving the directory behind forever.
+- **Doctor warns when the imported copy is older than `raycast/src` or `shared/src`.** nothing rebuilds the extension
+  on a `git pull`, so a machine can sit running a bundle that speaks last week's wire types. Silent off macOS.
+- **Node's version matters only as `@raycast/api`'s engine, and the floor is read from the installed package's
+  `engines.node`**: a literal in the daemon would go stale on the next dependency bump. Where PATH's node is older or
+  missing, install prepends Raycast's own bundled runtime to the child's PATH, resolved at use time and written
+  nowhere, since that directory is versioned and goes on the next app update. Dependencies come from `bun install` at
+  the repo root, never npm (`.claude/rules/raycast.md`).
 
-**Runtime surprises, both verified by probing rather than by reading version
-numbers.** Raycast runs extensions on Node v22.22.2 but in a sandbox whose
-global object is not that Node's: `fetch`, `btoa` and `TextEncoder` are present
-while **`crypto` and `WebSocket` are both undefined**. `shared/` consumes both
-as globals, so without a shim the extension dies on `crypto is not defined` at
-the first `importPsk`. `raycast/src/lib/runtime.ts` installs `webcrypto` and
-`ws`'s `WebSocket` onto `globalThis` — `ws` being the one dependency this
-forces, since Node's global WebSocket is undici's and has no importable form.
-Rejected: widening `shared/` with injectable crypto and socket seams for a third
-consumer's sandbox, when the PWA and daemon both have the globals — the
-adaptation belongs at the boundary that needs it. Separately, `@types/node` must
-stay on `^26` even though the runtime is Node 22: the 22.x types declare
-`CryptoKey` only inside the `webcrypto` namespace, so matching the runtime
-version breaks the build.
+**Runtime surprises, both verified by probing rather than by reading version numbers.** In Raycast's sandbox **`crypto` and `WebSocket` are both undefined** (`.claude/rules/raycast.md`), so
+`raycast/src/lib/runtime.ts` installs `webcrypto` and `ws`'s `WebSocket` onto `globalThis`. Rejected: widening
+`shared/` with injectable crypto and socket seams for a third consumer's sandbox, when the PWA and daemon both have the
+globals — the adaptation belongs at the boundary that needs it. `@types/node` stays on `^26` though the runtime is
+Node 22: the 22.x types declare `CryptoKey` only inside the `webcrypto` namespace, so matching the runtime breaks the
+build.
 
 ## Claude Code mods (`claude-mods/`)
 
-Function-hook plugins ("mods") for the Claude Code sessions séance spawns. Three
-today: **tmux-rename**, which keeps a `/rename` tagged and renames the session's
-tmux window to the untagged name; **session-events** (scheduler M2), which
-reports the session's state and the PR it opened to the local
-daemon. Its design is under Local op socket, "Session events"; and **inbox**
-(built 2026-11-13), which delivers other sessions' messages into this one and adds `read_messages`. Its
-design is under Local op socket, "Session messages", and its bullets are at the end of this section.
-The bullets below are tmux-rename's, except where they say mods.
+Function-hook plugins ("mods") for the Claude Code sessions Séance spawns. Three: **tmux-rename**, which keeps a
+`/rename` tagged and renames the session's tmux window to the untagged name; **session-events**, which reports the
+session's state and the PR it opened to the local daemon (Local op socket, "Session events"); and **inbox**, which
+delivers other sessions' messages into this one and adds `read_messages` (Local op socket, "Session messages"; its
+bullets are at the end of this section). The bullets below are tmux-rename's, except where they say mods.
 
-- **Why it lives here, not in a user's config repo**: it extends a séance decision ("Session
-  name vs window name" above) — the session is named `slug (machineTag)`, the
-  window `slug`, and a `/rename` should keep both shapes: tagged for the
-  cross-machine lists, bare for the window. Kept in a user's config repo it would restate séance's name
-  format in a second repo with nothing tying them together, and the format has
-  already changed once (`@` → parens). Only séance knows the tag, so only here
-  can the mod add exactly it.
-- **`/rename abc` and `/rename abc (tag)` mean the same**: session `abc (tag)`,
-  window `abc`. The mod rewrites the command's args before Claude Code's own
-  `/rename` runs. Changed 2026-10-09: the first version only stripped the tag
-  for the window, so a `/rename` without it left the session untagged.
-- **The renamed window reaches the task, not the mod.** The leader's `sessions` sweep
-  (`settlePlaced`) writes the window each placed task's session lists now onto
-  `assignment.window`, and the PWA names a task by that window (`taskTitle`), so a `/rename`
-  shows on its card within one sweep (`sweepIntervalMs`, 2 min); a hand `rename-window` too.
-  Display-only: nothing routes, binds or places on the window, and an empty one or the same one
-  is no write. Bare `/rename` (Claude picks the name) and a rename on claude.ai move no window
-  and so reach no card: no hook sees either. Rejected: the mod reporting the name as a
-  session-event claim — a new frame field for a value the daemon already reads off the pane
-  itself, and racing tmux-rename's own `rename-window`, since mods' hook order is not fixed.
-- **The tag reaches the session as `SEANCE_MACHINE_TAG`**, from two places
-  (the value is the slugified tag, the same `machineTagSlug` the session name
-  uses, empty when untagged). Each daemon start — boot and every config reload —
-  sets it in the tmux server's global environment (`set-environment -g`), so a
-  `claude` run by hand in any later window carries it too: the mod has to work
-  in every session, not only spawned ones. The daemon creates the session group
-  first when no server is up, since it starts at login before any terminal and a
-  value set on no server is lost. A tmux server started later — the first one
-  killed, a reboot's terminal racing the daemon — begins with an empty global
-  environment, and tmux has no server-start hook to listen on, so the daemon
-  also re-sets it every minute (`republishMachineTag`); that one never creates a
-  server, since with none up there is nothing to tag. Each spawn also passes it
-  with `tmux new-window -e` (argv, never the shell string), so a spawn never
-  depends on the global one having been set.
-- **The mod reads the tag from the tmux server at rename time** (`tmux
-  show-environment -g`), falling back to its own process env only when the
-  server has none (another tmux server, a failed query). Claude copies its env
-  once at launch, so a process-env-only mod left any session started on an
-  untagged server untagged for good — even after the republish — and one open
-  across a tag edit kept the old tag. Changed 2026-10-09, after exactly that
-  happened: a tmux server restarted hours after the daemon. An empty value on
-  the server means untagged and wins over the process's. The mod counts only an exact ` (<tag>)` suffix as
-  the tag: one already present isn't doubled or kept in the window, while any
-  other trailing parenthetical (`fix login (urgent)`) is the user's and stays in
-  both. Empty or unset — an untagged machine, or a session outside séance's
-  tmux server — the name passes through whole. Rejected: the mod reading
-  `config.json` (restates the config path and slug rules in a second runtime);
-  a `seanced tag` command the mod runs (a new command and a process per rename
-  for what the tmux server's environment already holds — though, unlike it, it would reach
-  a `claude` outside tmux); exporting the tag from a shell profile (a second copy
-  that drifts from config); stripping any trailing parenthetical as the tag (the
-  first draft — eats user text).
-- **A background session renames the window it's attached from** (added
-  2026-10-14). A `claude --bg` session runs in a pty host its Claude daemon
-  starts without `TMUX_PANE` — dropped on purpose, since the daemon inherits
-  the pane of whoever first started it — and `claude attach` is only a client,
-  whose env never reaches the session; `session.attach` carries no env or tty
-  either, and doesn't fire for a terminal attach. So with no `TMUX_PANE` the
-  mod looks from outside: `ps -wwAo pid=,ppid=,args=` for each `claude attach
-  <prefix of its session id>`, walked up its parents to a pane's shell from
-  `tmux list-panes -a`. The prefix must be an id-shaped word of 4+ characters:
-  ps joins argv with spaces, so a prompt like `claude "attach a debugger"` would
-  otherwise match every id starting with `a`. Every window attached gets the name; none found (not
-  attached, or attached outside tmux) skips the window step as before. Its own
-  `TMUX_PANE`, when set, wins and the lookup never runs. Rejected: a shell
-  wrapper around `claude attach` recording the pane per session id (only
-  works when everyone attaches through it, and goes stale on re-attach).
-- **Fails open**: a tmux error (nonzero exit, or tmux failing to start) costs a
-  toast, never the rename; a `.catch` on the hook covers anything else. The name
-  goes after `--`, so one led by a dash isn't read as tmux flags. A bare `/rename` (Claude picks the name, which the hook can't see)
-  is passed through untouched; outside tmux the name is still tagged, only the
-  window step is skipped.
-- **Installed as a directory marketplace**: `.claude-plugin/marketplace.json` at
-  the repo root lists the mods; `seance mod install` runs `claude plugin
-  marketplace add <checkout>` then `claude plugin install <mod>@seance` for each.
-  A directory marketplace's plugins are read in place: Claude also records a copy
-  under `plugins/cache/<marketplace>/<mod>/<version>` and names it `installPath`, but
-  loads the folder (`readFromFolder` in `claude plugin list --json`; checked on
-  2.1.308, where `claude plugin update` on one says "read from its folder: nothing to
-  update"), so the copy goes stale harmlessly. A mod's version still moves with its
-  behaviour, so `list`'s `folderVersion` says which one a machine runs. So unlike the Raycast
-  import a `git pull` (or a self-update) reaches the next session with nothing
-  re-run. `marketplace add` is idempotent and repoints in place when the name is
-  registered from another folder, carrying installed plugins along — so no
-  remove-first, unlike `mcp install`: removing a marketplace cascade-uninstalls
-  its plugins and deletes their saved options and data. `mod uninstall` is that
-  removal, deliberately. The marketplace is named `seance`, not `Séance`: plugin ids
-  (`<mod>@<marketplace>`) are ASCII-only, and Claude refuses to install from a
-  marketplace whose name breaks that; lowercase matches the repo, the CLI and
-  the MCP server name. `doctor` warns when a mod is missing, disabled, read
-  from a different checkout, or enabled but unloadable (`list`'s `errors`, e.g. "not found in
-  marketplace"). Since the marketplace is one per exclave, an install repoints every exclave at the
-  clone it ran from, so `mod install` refuses, before touching any, while a live daemon runs from
-  another clone (runtime.json's `root`, realpath'd as doctor compares it): on 2026-11-17 a `--here`
-  task in a months-old second clone ran that clone's `mod install`, which listed no `inbox`, and
-  `inbox@seance` stayed enabled in each exclave yet loaded in no session started after it (no listener, so
-  every message to those tasks ended `nolistener`), with nothing anywhere saying so. The refusal guards
-  only from clones that carry it; doctor's `errors` line catches the rest. Rejected: refusing an
-  install that would drop an installed mod (one more `plugin list` per exclave, and it blocks a mod's
-  deliberate removal; the daemon's clone is the stated invariant, `daemonMain` above). Rejected: `CLAUDE_CODE_PLUGIN_DIRS` in
-  `~/.claude/settings.json` (Claude's development path — hot-reloads on every
-  save), installing from GitHub (`<owner>/<repo>`; a copy that only `claude plugin
-  update` refreshes, and the checkout already on the machine is the version the
-  daemon runs).
-- **Per exclave**: plugins live per config dir (`<configDir>/plugins/`, enabled in
-  that dir's `settings.json`), so `mod install`, `mod uninstall` and doctor's mod
-  lines run once per exclave over the same targets as `mcp install`
-  (`userScopeTargets`): each Claude invocation gets the target's
-  `CLAUDE_CONFIG_DIR` (unset for `default`), a dir never set up is skipped rather
-  than created, and every line names the exclave. Serialized, since each call
-  rewrites its dir's settings file; a failing exclave doesn't stop the rest, and
-  the run fails with all of them listed. Rejected: the invoking shell's config dir
-  only — what it did first, which left every named exclave without
-  session-events, so their sessions sent the leader no events and no rate limits.
-- **Tested by `claude plugin test`, not `bun:test`** — the one exception to the
-  runner rule: a mod's tests import `claude-code/testing`, which only Claude
-  Code provides. `scripts/test.ts` runs each mod as a shard of its own —
-  `claude plugin test` takes one folder and silently ignores any after it, which
-  once left session-events' tests unrun behind tmux-rename's — (the summary
-  format matches bun's), and skips those shards, visibly, where `claude` isn't on
-  PATH — which today includes CI.
+- **Why it lives here, not in a user's config repo**: it extends a Séance decision ("Session name vs window name"
+  above) — the session is named `slug (machineTag)`, the window `slug`, and a `/rename` should keep both shapes. Kept
+  in a user's config repo it would restate Séance's name format in a second repo with nothing tying them together, and
+  the format has already changed once (`@` → parens). Only Séance knows the tag, so only here can the mod add exactly
+  it.
+- **`/rename abc` and `/rename abc (tag)` mean the same**: session `abc (tag)`, window `abc`. The mod rewrites the
+  command's args before Claude Code's own `/rename` runs.
+- **The renamed window reaches the task, not the mod.** The leader's `sessions` sweep (`settlePlaced`) writes the
+  window each placed task's session lists onto `assignment.window`, and the PWA names a task by that window, so a
+  `/rename` shows on its card within one sweep; a hand `rename-window` too. Display-only: nothing routes, binds or
+  places on the window. Bare `/rename` and a rename on claude.ai move no window and so reach no card. Rejected: the mod
+  reporting the name as a session-event claim — a new frame field for a value the daemon already reads off the pane,
+  and racing tmux-rename's own `rename-window`, since mods' hook order is not fixed.
+- **The tag reaches the session as `SEANCE_MACHINE_TAG`** (the slugified tag, `machineTagSlug`, empty when untagged),
+  from two places. Each daemon start (boot and every config reload) sets it in the tmux server's global environment
+  (`set-environment -g`), so a
+  `claude` run by hand in any later window carries it too: the mod has to work in every session, not only spawned
+  ones. The daemon creates the session group first when no server is up, since it starts at login before any terminal
+  and a value set on no server is lost. A tmux server started later begins with an empty global environment, and tmux
+  has no server-start hook, so the daemon also re-sets it every minute (`republishMachineTag`), never creating a
+  server. Each spawn also passes it with `tmux new-window -e` (argv, never the shell string), so a spawn never depends
+  on the global one.
+- **The mod reads the tag from the tmux server at rename time** (`tmux show-environment -g`), falling back to its own
+  process env only when the server has none. Claude copies its env once at launch, so a process-env-only mod left any
+  session started on an untagged server untagged for good, even after the republish, and one open across a tag edit
+  kept the old tag. An empty value on the server means untagged and wins over the process's. The mod counts only an
+  exact ` (<tag>)` suffix as the tag: one already present isn't doubled or kept in the window, while any other
+  trailing parenthetical (`fix login (urgent)`) is the user's and stays in both. Rejected: the mod reading
+  `config.json` (restates the config path and slug rules in a second runtime); a `seanced tag` command the mod runs (a
+  new command and a process per rename for what the tmux server's environment already holds, though, unlike it, it
+  would reach a `claude` outside tmux); exporting the tag from a shell profile (a second copy that drifts from
+  config); stripping any trailing parenthetical as the tag (eats user text).
+- **A background session renames the window it's attached from**. A `claude --bg` session runs in a pty host started
+  without `TMUX_PANE`, and `claude attach` is only a client whose env never reaches the session. So with no
+  `TMUX_PANE` the mod looks from outside: `ps -wwAo pid=,ppid=,args=` for each `claude attach <prefix of its session
+  id>`, walked up its parents to a pane's shell from `tmux list-panes -a`. The prefix must be an id-shaped word of 4+
+  characters: ps joins argv with spaces, so a prompt like `claude "attach a debugger"` would otherwise match every id
+  starting with `a`. Every window attached gets the name. Its own `TMUX_PANE`, when set, wins. Rejected: a shell
+  wrapper around `claude attach` recording the pane per session id (only works when everyone attaches through it, and
+  goes stale on re-attach).
+- **Fails open**: a tmux error costs a toast, never the rename; a `.catch` on the hook covers anything else. The name
+  goes after `--`, so one led by a dash isn't read as tmux flags. A bare `/rename` passes through untouched; outside
+  tmux the name is still tagged, only the window step is skipped.
+- **Installed as a directory marketplace**: `.claude-plugin/marketplace.json` at the repo root lists the mods; `seance
+  mod install` runs `claude plugin marketplace add <checkout>` then `claude plugin install <mod>@seance` for each. A
+  directory marketplace's plugins are read in place (`readFromFolder`; Claude's cached copy goes stale harmlessly),
+  and a mod's version still moves with its behaviour, so `list`'s `folderVersion` says which one a machine runs. So
+  unlike the Raycast import a `git pull` (or a self-update) reaches the next session with nothing re-run.
+  `marketplace add` is idempotent and repoints in place, carrying installed plugins along, so no remove-first, unlike
+  `mcp install`: removing a marketplace cascade-uninstalls its plugins and deletes their saved options and data, and
+  `mod uninstall` is that removal, deliberately. The marketplace is named `seance`: plugin ids are ASCII-only, and
+  lowercase matches the repo, the CLI and the MCP server name. `doctor` warns when a mod is missing, disabled, read
+  from a different checkout, or enabled but unloadable (`list`'s `errors`). Since the marketplace is one per exclave,
+  an install repoints every exclave at the clone it ran from, so **`mod install` refuses, before touching any, while a
+  live daemon runs from another clone** (runtime.json's `root`, realpath'd): a stale second clone's install once
+  dropped `inbox` from every session started after it, silently. The refusal guards only from clones that carry it;
+  doctor's `errors` line catches the rest. Rejected: refusing an install that would drop an installed mod (one more
+  `plugin list` per exclave, and it blocks a mod's deliberate removal; the daemon's clone is the stated invariant).
+  Rejected: `CLAUDE_CODE_PLUGIN_DIRS` in `~/.claude/settings.json` (Claude's development path, hot-reloads on every
+  save); installing from GitHub (a copy only `claude plugin update` refreshes, and the checkout already on the machine
+  is the version the daemon runs).
+- **Per exclave**: plugins live per config dir, so `mod install`, `mod uninstall` and doctor's mod lines run once per
+  exclave over the same targets as `mcp install` (`userScopeTargets`), a dir never set up skipped rather than created,
+  every line naming the exclave. Serialized, since each call rewrites its dir's settings file; a failing exclave
+  doesn't stop the rest, and the run fails with all of them listed. Rejected: the invoking shell's config dir only,
+  which left every named exclave without session-events, so their sessions sent the leader no events.
+- **Tested by `claude plugin test`, not `bun:test`** — the one exception to the runner rule: a mod's tests import
+  `claude-code/testing`, which only Claude Code provides. `scripts/test.ts` runs each mod as a shard of its own, since
+  `claude plugin test` takes one folder and silently ignores any after it, and skips those shards, visibly, where
+  `claude` isn't on PATH, which includes CI.
 
-**inbox** (`claude-mods/inbox/`; the frames, the daemon's side and the audit are under
-Local op socket, "Session messages"):
+**inbox** (`claude-mods/inbox/`; the frames, the daemon's side and the audit are under Local op socket, "Session
+messages"):
 
-- **A third mod, not a fold into session-events.** The model reads a push as "The `<plugin>` plugin sent a
-  message", and "inbox" is the label wanted. session-events is fire-and-forget by design ("a missing `bun`, a
-  stopped daemon or a slow one costs the session nothing"), and a delivery bug must not cost the scheduler its
-  events.
-- **The listener.** At `session.start`, only when `TMUX_PANE` is set (`claude --bg` gets none), one
-  `$.process.spawn` child, `bun <checkout>/daemon/src/main.ts inbox` (`daemonMain`, by path from the mod's own
-  folder, copied from session-events because a mod folder cannot import outside itself), restarted with
-  backoff: a second after an ack, five minutes after an explicit `unsupported` or `untasked`, a minute after
-  `unbound` (exit 5), else a second doubling to fifteen. The wait is `$.clock.sleep` with the loop's abort
-  signal, never a timer of the mod's own; a wait that is refused is tried once more, then logged to the debug log
-  and given up, and the next main `turn.start` of a live session begins a new loop. The mod reads each stdout line (a piece is not a line: it reassembles), takes the ack's
-  `keep`, and pushes each message's `push` text verbatim; it holds no wording of its own.
-- **Which call delivers.** A question or a request is `$.prompt.submit` (never awaited by the reader: it stays
-  pending until a running turn ends), which wakes an idle session, waits a dialog out and never answers it, and so
-  is a note whose line carries `wake` (the daemon's mark that it answers a question or request this session sent,
-  "Replies by handle"). Any other note is `$.session.append`, a row the model reads at its next turn without waking the session, mid-turn or
-  idle (the Evidence rows say neither wakes it), held in the mod only while a dialog is open and flushed when the
-  last one closes or the main loop's turn starts or completes. **Never `asUser`, never `$.prompt.fill`,
-  never tmux keys:** the person's draft is never touched and no delivery can answer a dialog. A request is
-  always pushed, never pulled: pulled text is read but not obeyed (macOS spike), so a request that went by
+- **A third mod, not a fold into session-events.** The model reads a push as "The `<plugin>` plugin sent a message",
+  and "inbox" is the label wanted. session-events is fire-and-forget by design, and a delivery bug must not cost the
+  scheduler its events.
+- **The listener.** At `session.start`, only when `TMUX_PANE` is set, one `$.process.spawn` child, `bun
+  <checkout>/daemon/src/main.ts inbox` (`daemonMain`, by path from the mod's own folder, copied from session-events
+  because a mod folder cannot import outside itself), restarted with backoff: a second after an ack, five minutes after
+  an explicit `unsupported` or `untasked`, a minute after `unbound`, else a second doubling to fifteen. The wait is
+  `$.clock.sleep` with the loop's abort signal, never a timer of the mod's own; a refused wait is tried once more, then
+  given up, and the next main `turn.start` of a live session begins a new loop. The mod reassembles stdout lines, takes
+  the ack's `keep`, and pushes each message's `push` text verbatim; it holds no wording of its own.
+- **Which call delivers.** A question or a request is `$.prompt.submit` (never awaited: it stays pending until a
+  running turn ends), which wakes an idle session, waits a dialog out and never answers it, and so is a note whose line
+  carries `wake` (it answers a question or request this session sent, "Replies by handle"). Any other note is
+  `$.session.append`, a row the model reads at its next turn without waking the session, held in the mod only while a
+  dialog is open and flushed when the last one closes or the main loop's turn starts or completes. **Never `asUser`,
+  never `$.prompt.fill`, never tmux keys:** the person's draft is never touched and no delivery can answer a dialog. A
+  request is always pushed, never pulled: pulled text is read but not obeyed (macOS spike), so a request that went by
   pull would silently become a note, hence its cap.
-- **`read_messages`** (`mcp__inbox__read_messages`, registered with `$.tool.register`, no permission prompt in
-  manual mode) returns every held message, oldest first, bodies of stubs in full, bounded by the ack's `keep`;
-  with none it says so, and that a lost one means the plugin reloaded. It also drops notes still waiting on a
-  dialog, which it has just shown. Held in the mod's memory only, so a hooks-worker respawn loses them (the
-  daemon keeps nothing after the write).
-- **The standing instruction** is the spawn's `--append-system-prompt` alone: the mod registers no
-  `prompt.compose` hook (dropped 2026-11-13, "Standing instruction", above: the managed plugin skips it, with a
-  notice per session). A pushed stub was heeded that way, idle and mid-turn. The constant sits in `shared/` with
-  the wrapper texts; the mod holds none.
-- **A parent that changes ends the child**, and `session.end` with reason `clear` or `resume` does not stop
-  the loop (the process carries on): "The orphaned child" and the `/clear` paragraph, above.
+- **`read_messages`** (`mcp__inbox__read_messages`, registered with `$.tool.register`, no permission prompt in manual
+  mode) returns every held message, oldest first, bodies of stubs in full, bounded by the ack's `keep`; with none it
+  says so, and that a lost one means the plugin reloaded. It also drops notes still waiting on a dialog, which it has
+  just shown. Held in the mod's memory only, so a hooks-worker respawn loses them (the daemon keeps nothing after the
+  write).
+- **The standing instruction** is the spawn's `--append-system-prompt` alone: the mod registers no `prompt.compose`
+  hook ("Standing instruction", above: the managed plugin skips it, with a notice per session). A pushed stub was
+  heeded that way, idle and mid-turn. The constant sits in `shared/` with the wrapper texts; the mod holds none.
+- **A parent that changes ends the child**, and `session.end` with reason `clear` or `resume` does not stop the loop
+  (the process carries on): "The orphaned child" and the `/clear` paragraph, above.
 - **Same rules as session-events:** engine events only (never `classic.*`), every hook fails open
-  (`.catch(($, e, next) => next(e))`), and `$` only inside top-level functions. Installed by the same
-  `seance mod install` (the marketplace lists it, so doctor warns per exclave where it is missing); nothing
-  runs it on a self-update. The tool is declared by hand in `types/mcp.d.ts` because the kit lays its MCP types
-  only from servers connected at a save.
+  (`.catch(($, e, next) => next(e))`), and `$` only inside top-level functions. Installed by the same `seance mod
+  install` (doctor warns per exclave where it is missing); nothing runs it on a self-update. The tool is declared by
+  hand in `types/mcp.d.ts` because the kit lays its MCP types only from servers connected at a save.
 
 ## Archivist (`archivist/`)
 
-The fleet's optional history service. Its decisions, A1–A38, and the alternatives rejected are at
-the end of this section ("Decisions", "Rejected alternatives"), where the spec it was built from
-was folded once the last item landed. Build order item 2 is the
-workspace and its two relay legs; item 3 (2026-11-12) is
-`archive.sqlite` and what it collects into it: finished tasks, accounts and fleet events; item 4
-(2026-11-12) is metrics, in `metrics.sqlite` beside it; token usage, in `usage.sqlite`, came after (2026-12-02, A38). Its trust entry is the Threat model, item 2 ("The archivist, a PSK holder
-that never acts"); its seat on the relay is Scheduler, "Leadership" ("The archivist's seat").
+The fleet's optional history service. Its decisions, A1–A38, and the alternatives rejected are at the end of this
+section ("Decisions", "Rejected alternatives"). It keeps finished tasks, accounts and fleet events in
+`archive.sqlite`, metrics in `metrics.sqlite` and token usage in `usage.sqlite` (A38). Its trust entry is the Threat
+model, item 2 ("The archivist, a PSK holder that never acts"); its seat on the relay is Scheduler, "Leadership" ("The
+archivist's seat"). The requirements (its key, its legs, the ops it answers, the layering test, the admin closure and
+what each file may hold) are `.claude/rules/archivist.md`'s; this section keeps their reasons.
 
-- **A workspace of its own, reusing the daemon by import.** `archivist/`, command
-  `seance-archivist` with `run` and `status` (and, at item 5, `install --system`,
-  `uninstall --system` and `update`, below). It imports the daemon's relay client, app-leg
-  factory, state, credential, paths, log and the relay-side config checks by relative path, as
-  `e2e/` does, and copies none. Where a module it needs sat beside one it must not load, the
-  module moved: `runnableProblems`, `bearerTokenWarnings` and `pskFingerprint` from `config.ts`
-  (which reaches the exclave scan and the broker's protocol) to `daemon/src/config-checks.ts`,
-  `CRED_NAME` from `tpmcreds.ts` (an exec path) to `credential.ts`, and `appRelayClient` now takes
-  the two fields it reads rather than the daemon's `Config`. Rejected: a copy of any of them (the
-  credential name or a check would drift), and moving them into `shared/` (bundled by the relay
-  and the PWA, and a change there deploys both).
-- **Its own config and state.** `~/.config/seance-archivist/config.json` holds `name`, `relayUrl`
-  and `bearerToken` only, checked by the daemon's own `runnableProblems`; a `psk` key is refused.
-  `~/.local/state/seance-archivist/` (0700, re-`chmod`ed at every start since `mkdir` honours the
-  umask and skips an existing dir) holds `state.json` — the identity seed, minted by the daemon's
-  `loadOrInitState` only when the file is absent, never leaving the file — and `runtime.json` for
-  `status`. Unlike the daemon, an unreadable, malformed or seed-mismatched `state.json` refuses
-  start (`loadSeatState`) rather than being replaced: the id must equal the relay's `ARCHIVIST`,
-  so a re-mint would be a squatter refused 4403 forever, and an overwrite destroys the seed. Never the daemon's
-  `seance` dirs: on a shared machine it is a different Unix user (A27a), and even
+- **A workspace of its own, reusing the daemon by import.** `archivist/`, command `seance-archivist` with `run`,
+  `status`, `install --system`, `uninstall --system` and `update`. It imports the daemon's relay client, app-leg
+  factory, state, credential, paths, log and the relay-side config checks by relative path, as `e2e/` does, and copies
+  none; where a module it needs sat beside one it must not load, the module moved (`config-checks.ts`, `CRED_NAME` to
+  `credential.ts`). Rejected: a copy of any of them (the credential name or a check would drift), and moving them into
+  `shared/` (bundled by the relay and the PWA, and a change there deploys both).
+- **Its own config and state.** `~/.config/seance-archivist/config.json` holds `name`, `relayUrl` and `bearerToken`
+  only, checked by the daemon's own `runnableProblems`; a `psk` key is refused. `~/.local/state/seance-archivist/`
+  (0700, re-`chmod`ed at every start) holds `state.json`, the identity seed, and `runtime.json`. Unlike the daemon, an
+  unreadable, malformed or seed-mismatched `state.json` refuses start (`loadSeatState`) rather than being replaced: the
+  id must equal the relay's `ARCHIVIST`, so a re-mint would be a squatter refused 4403 forever, and an overwrite
+  destroys the seed. Never the daemon's `seance` dirs: on a shared machine it is a different Unix user (A27a), and even
   as the same user it must not read or mint the daemon's identity.
-- **The key, from the unit only.** `readCredentialPsk` at `$CREDENTIALS_DIRECTORY/seance-psk`;
-  nothing found refuses start, naming the path and docs/psk.md. Root (uid or gid 0) is refused
-  first, before any file is read or written.
-- **The seat's leg.** The daemon's `RelayClient` on `/daemon` with `role: "archivist"`: the v2
-  register claims that role alone, never v1 (a roleless register would admit it as an ordinary
-  machine), and a `lead` frame is dropped unproven. A close with `CLOSE_ROLE_REFUSED` (4403) or
-  the reason `register role-refused` counts as a refusal, as `register unverified` does, so the
-  backoff keeps growing — a misconfigured archivist (its id not on `ARCHIVIST`) redials at the
-  ceiling, not the base interval — and unlike `unverified` it never flips the scheduler leg to
-  v1, since the relay read the v2 signature to refuse it. Its registry blob is sealed under op
-  `machine-info` from its own id, but carries `{archivist, name, platform}` — no `repos`, no
-  `scannedAt`, no exclaves — a shape `parseMachineInfo` refuses: a client that predates the
-  seat flag counts the entry `skewed` ("update", true of that client), never a `Machine` and
-  never `ignored` (which would send someone to rotate a correct key); one with the flag skips it.
-  Every op that reaches it is dropped with a warning and no reply, except the fleet's
-  `update-available` broadcast, which writes an update request and is answered by nothing
-  (item 5, below), and `archive-status` (item 6): answered only when sealed `from: "app"`
-  (anything else, or a frame carrying `re`, is dropped with a warning), parsed by
-  `parseArchiveStatusRequest`, through the leg's replay guard, with `{onlineSince, lastIngest,
-  tasks, samples, events, database, countedAt, refused}` — counts, byte sizes and timestamps, never a row.
-  `lastIngest` is per source (`store`, `registry`, `status`, `pull`) and per process: null until
-  that source's first success since the archivist started. `store` is noted only when a task
-  listing or a named task get lands, never an account listing or get (A36k). `refused` is
-  `{tasks, since}`: how many finished tasks' rows SQLite refused and have not archived since, and
-  when the oldest of them was first refused, this process only — never an id or SQLite's text. It is
-  optional on the wire: an older archivist sends none, and the parser drops a malformed one alone. Row counts of the sample tiers
-  (`WITHOUT ROWID`, tens of millions of rows) are never taken in the request path: a background
-  pass at start and every 5 minutes counts them in bounded `ts` ranges, yielding a macrotask
-  between chunks so the heartbeat and collectors keep running, and the answer reads the last
-  published value (`countedAt`; null until the first pass ends, and a failed pass keeps the
-  previous value). Database size is the files' `stat` (plus `-wal`). The build line comes from
-  `served-source.json` (0600), which the credential-less update unit writes before it signals the
-  restart, since the run process has no git; it first appears one update after this lands, with
-  no fallback. There is no capability gate: an archivist that predates the op never answers, and
-  the app's 10 s timeout leaves a card without rows. No `status`, no store frame.
-- **The query ops** (item 7, A31–A34). `archive-metrics` and `archive-tasks` pass the same gate
-  as `archive-status` (`answerApp` in `archivist/src/answer.ts`: sealed `from: "app"`, no `re`,
-  the op's own parser, `invalid_request` on a malformed one, `internal_error` naming only the op
-  on a throw), and the app sends both through `RelayClient` (`archiveMetrics()`,
-  `archiveTasks()`), resendable reads like `archive-status`, with no capability gate for the
-  same reason. Nothing of a request is logged: a task query may carry title text.
-  - `archive-metrics` is `MetricsRequest` naming exactly one of `machine` (a device id, the
-    series' observer label) or `account` (its `account:` store key), with two more steps, 6 h and
-    1 d (`ARCHIVE_METRICS_STEPS`), under the same `METRICS_MAX_POINTS` cap, so a year is
-    reachable at 1 d. The reply is a `MetricsReply`. A machine gets its own observed series as
-    stored at the step's tier, and at 6 h or 1 d the average of its hourly rows per bucket. An
-    account gets every series labelled with it, from any observer and exclave, each valued as a
-    machine's own series is (so a chart reads alike at every step: the same account at 1 h and
-    1 d no longer disagrees by taking a different statistic), merged at query time (A33): per
-    bucket the newest row wins, and rows at the same instant (every row of a rolled or averaged
-    tier sits at its bucket's start) take the larger value, since within a window usage only
-    rises; the merged series drop `machine` and `exclave`. Series are picked by label in the
-    `series` table first, bound as one JSON array; the tier is then read by `ts` range (its key
-    is `(ts, series)`, so every series in the range is scanned, then filtered to those ids,
-    synchronously) — a `(series, ts)` index would be a shared-schema migration, left until a
-    fleet's size makes it matter. A reply past `REPLY_JSON_BUDGET` is refused `too_large` by the
-    archivist itself, with a message: a year at 1 d with more than a handful of series is the
-    case, and the app asks per `names` or a shorter range.
-  - `archive-tasks` is a page, newest first by end time, filtered by `repo`, `outcome` (`done`,
-    `failed`, `cancelled`, `superseded`: `ARCHIVE_TASK_OUTCOMES`, held equal to the finished phase by a
-    test), `machine`, `account`, `since`/`until` and a `title` substring
-    (`LIKE` with `%`, `_` and `\` escaped, so case-insensitive for ASCII only: "øl" does not
-    find "Øl-oppsett"); every filter is a bound parameter. The archive has no
-    finish time, so end time is `first_archived_at`, the first time the archivist saw the task
-    finished (one clock reading per listing pass, so a first start's backfill, whose true finish
-    times are unknown, ties and falls to `created_at` then id); ties go to `created_at`, then
-    id, all descending, and `before` is a keyset cursor on those three. `limit` is 1–50 (`ARCHIVE_TASKS_PAGE` 20 by default), and a page is also
-    filled only to `REPLY_JSON_BUDGET`, keeping at least one row; `next` points past the last row
-    it consumed whenever one is left, so a page cut by size loses nothing, and `total` counts
-    every match. Each row carries the task record, its end time, the machine's last-known name
-    and the account's alias. The record is parsed and passed through `archivedTask` again on the
-    way out, so even a row an older build or a hand edit stored whole sends no prompt, no
-    attachment manifest and no raw account id; a record that no longer parses is skipped, counted
-    in one warning, and still consumed. A page asked without `before` also carries `machines`:
-    every machine the archive holds an assigned task for, whatever the filters, as its device id,
-    last-known name (the machines table's, else the newest row's) and newest end time, those off
-    the archivist's registry first (the only ones an app lacks), then newest first, at most
-    `ARCHIVE_MACHINES_MAX` (100) and cut to 8 000 bytes of the page's budget (machine names have no
-    length bound; one that does not fit is skipped, the rest still listed) and to what the
-    page's forced first row leaves, so the listing never turns a page that fitted into a
-    `too_large` one. An app reads it leniently: a `machines` that is not an array is absent, a
-    longer one cut to the cap, an unreadable entry dropped. It is one aggregate over `tasks`, which each page's `total`
-    already scans, with no index (one would be a migration on every existing archive); later pages
-    repeat none. An older archivist sends no `machines`, and an older app's parser ignores it.
-- **The PWA's charts** (item 8, A32, A35, A36d–A36f; 2026-11-13). The range picker is
-  `6h · 24h · 30d · 90d · 1y`; 90 days asks at 6 h and a year at 1 d, so neither crosses
-  `METRICS_MAX_POINTS`. Which side answers is the store's choice at ask time, from the registry
-  (`Store.showHistory`), never part of the chart's target: a connected machine's own daemon for
-  the three short ranges, as before; the archive (`archiveMetrics`) for 90d and 1y, for a machine
-  that is not connected, at any range, and for an account at any range, merged (A33) and asked by
-  its `account:` store key. The archive labels an account's series with that key, never the raw
-  id, so the reply is narrowed by it (`accountSeries`, which also drops the label from the legend).
-  One rule, `archiveCharts` in `pwa/src/state.ts`, says what the archive serves now — machines
-  while the archivist's registry entry is connected, accounts only then and while this install
-  holds the account key (an install saved before account records cannot derive the key, so its
-  account charts stay on a host) — and both the screen and the store read it, so a chart or range
-  is offered exactly when it can be asked for. That is what gives an asleep machine's card ⋯ ›
-  History, and an account whose every host is asleep a chart; with no archivist every chart reads
-  as before it. A registry push that stops the archive serving an open 90d or 1y chart re-asks it
-  at 24h; a short range already open stays as it is, its answer still true; an asleep machine's chart
-  has no daemon to fall back to and closes. No source shows in the UI (A36e) except a failure: a
-  timeout or the client's unsent `offline` reads "No answer — the archivist may be offline.", any
-  other transport failure, an unreadable reply or an error code names the archivist where the
-  daemon's lines name the machine. The remembered range is the one last wanted, so a chart the
-  archive can't serve opens at 24h without costing the next one its long range. An asleep machine's lines simply stop at its last beat (A36f):
-  the chart draws only the points it has.
-- **The PWA's task history** (item 9, A34, A35, A36g–A36j; 2026-11-13). Finished continues into
-  Older, a section after it with the Asleep section's toggle, closed by default and counted
-  nowhere. Its state and reads live in `pwa/src/older-store.ts`, its rows in
-  `pwa/src/older-view.ts`. Open, it shows a title search (the rename field's style) and five tiles
-  — Repo, Outcome, Machine, Account, Dates — that open the prompt form's sheets (`TileButton`,
-  `Sheet`, both in `pwa/src/components/sheet.tsx`), each a history layer as the form's are. Dates
-  is a preset (7, 30, 90 days, a year, any time), sent as `since` from the app's clock. Filters
-  apply to Older only. It reads `archiveTasks` 20 at a time, the search debounced 300 ms, and
-  pages on `next` with a quiet "Load older". A row whose id the leader's queue still lists is
-  dropped (dedup by id, against the whole live queue, whichever section lists it), and so is
-  its count: "Showing 20 of N" takes the duplicates already read off `total`. A page made only
-  of such rows reads on by itself rather than showing an empty page, at most six pages in a
-  row and never past a page that added nothing; "Load older" is offered whenever a cursor
-  remains, even with nothing shown. An archived card is a Queue card with every action off: no ⋯ menu, no Continue,
-  the PR chip in its last archived state with no checks icon. A passed-on card says "Passed to …"
-  (its `successor`) and a successor "Carries on …" with the live card's trigger suffix (its
-  `succeeds.task` and `trigger`; the archived `succeeds.account` placeholder is never read), the
-  other task titled from the live queue or the Older rows read, else its short id. A task that ran
-  stacked (`Task.stack`; Scheduler, "Stacking") reads "Stacked on …", or "Started from the default branch:
-  … had merged" / "… left nothing to stack on", titled the same way, on live and archived cards alike
-  (`stackedOnLine`, `pwa/src/work-view.ts`); a task not yet dispatched has no stack, and its "After …" line
-  says what it waits on. The line
-  reveals the other card on tap when it is an Older row shown or a live task, opening a collapsed
-  Asleep section first; live cards keep these lines as plain text, since their view cannot see
-  the Older rows. Its machine is the registry's
-  current name, else the archive's last-known one. Its account is the live account's display
-  name, matched by the `account:` store key this install derives, else the archived alias, else
-  a short key, never the raw id. The Machine sheet lists the registry's machines, then every
-  other machine the archive names, newest first, as "no longer listed · last seen 41d ago", where
-  "last seen" is the newest archived end among its tasks: page one's `machines` listing (above,
-  "The query ops"), kept while Load older pages on and across a re-read (a filter pick, a
-  refresh) until the new page one answers, merged with the rows read, the newer sighting
-  giving the name and age (a newer sighting with no name never hides an older one's). From an archivist too old to send the listing, only the rows
-  read name them. The Repo and
-  Account sheets likewise offer the registry's or the rows' values. The states are "Loading…"
-  under the filters, "No older tasks match." with "Clear search and filters", and the charts'
-  failure wording ("No answer — the archivist may be offline." for a timeout or an unsent ask;
-  a later page's failure keeps the rows). With no archivist connected nothing of Older shows
-  (A35): the registry push that drops it resets the section and closes an open sheet. Closing
-  the Queue screen resets it too, so it reopens closed and unread, and closing the section
-  drops its list, so a reopen reads afresh.
-- **The read leg.** A second, app-role socket from `appRelayClient` with the PSK's key and the
-  account key derived from it, as the leader's own app leg reads (A7); `archivist/src/collect.ts`
-  reads the store through it, `archivist/src/metrics-collect.ts` the registry's `status`
-  snapshots and each daemon's `metrics` op, and `archivist/src/usage-collect.ts` each daemon's `usage` op (below). A 4401 on it is
-  permanent for that client, so the seat leg's `/daemon` upgrade succeeding — proof the token works
-  now — redials it. The seat leg's `onConnect` fires when the register has left, not when it is
-  accepted (the relay sends no ack), so `runtime.json` and `status` can say "connected" for a seat
-  the relay is refusing 4403; the log's `register role-refused` line is the diagnosis.
-- **Held by a test, not a habit.** `archivist/test/layering.test.ts` walks the transitive import
-  closure from every file in `archivist/src`, counting type-only imports, and fails on any daemon
-  module that spawns, drives tmux, dispatches ops, brokers, leads or writes the queue or store,
-  on `daemon/src/config.ts`, `run.ts`, `cli.ts` and `mcp.ts`, on any path into `scheduler/`, and
-  on `@seance/scheduler`, `@seance/daemon` and `child_process`, and on `Bun.spawn`/`Bun.$` anywhere
-  in the closure. A second scan forbids every write method either
-  client offers (dotted, bracketed or destructured), and `execPath`, in the archivist's own source. Transitive because an allowed
-  module that later grows an edge to a forbidden one must fail here, not in review. A third holds
-  `bun:sqlite` to `archive.ts`, `metrics-archive.ts` and `usage-archive.ts`, and all three to no `DELETE`, `DROP`,
-  `TRUNCATE` or replacing insert (A23) but the one pinned `DROP TABLE tasks` of migration 2's
-  rebuild in `archive.ts`; a fourth holds the shared tiers'
-  (`daemon/src/metrics-tiers.ts`) removing statements to their two horizon prunes, the one way a
-  metrics row leaves (A22).
-- **`archive.sqlite`** (item 3), in the state dir beside `state.json`: created empty at 0600
-  before SQLite opens it, so the WAL and shared-memory files take that mode (as
-  `metrics-store.ts` does), `journal_mode = WAL`, and migrations keyed on `PRAGMA user_version`,
-  each run in the one transaction that opens the file. A file at a newer schema than the build
-  refuses start: an older archivist would write rows a newer schema reads differently. Migration
-  2 (2026-11-14) admits `superseded`, which schema 1's `CHECK` refused, so the first superseded
-  record failed every listing and nothing after it was archived. SQLite cannot alter a `CHECK`,
-  so it rebuilds `tasks`: a new table, every row copied, the copy's count checked against the old
-  (a mismatch throws and the open rolls back to schema 1), then the old table dropped, the new one
-  renamed and `tasks_created` recreated — the archive's one `DROP`, a move that removes nothing.
-  The same transaction rewrites a stored successor's `succeeds.account` to `-` and drops a stray `quotaExhausted` (A15); a migrating open runs with `secure_delete` on and checkpoints the WAL after, so the freed pages and the log no longer hold the raw ids either (only a migrating open pays for it). Entries are
-  frozen: each writes its schema as literals, never from a constant that later moves. Schema 2,
-  every time in ms:
-  - `tasks` — one row per finished task, `id` its key: `version` (the store version it was read
-    at), `state` (`done`, `failed`, `cancelled`, `superseded` only, by `CHECK`), `repo`, `title`, `created_at`,
-    `device_id` (its assignment's), `machine` (that machine's name when archived), `account` (the
-    `account:<hex>` store key, never the raw id), `pr_url`, `pr_state`, `done_by`, `failure` (its
-    code), `record` (the task as JSON, below), `first_archived_at`, `archived_at`. The record has
-    no finish time, so `first_archived_at` is the nearest the archive knows.
-  - `accounts` — `key` (the `account:<hex>` store key), `alias` (display only), `version` (the
-    record's store version, 0 for an account only seen signed in on a machine), `first_seen_at`,
-    `updated_at`.
-  - `machines` — `device_id`, the last known `name` and `platform`, `build` (`SourceInfo.sha`),
-    `connected`, `in_registry`, `first_seen_at`, `updated_at`. Never deleted: a retired machine
-    keeps its row and name (A24).
-  - `events` — append-only: `at`, `kind` (`first_seen`, `connected`, `gone`, `build_changed`,
-    `term_changed`), `device_id`, `name`, `build` and `previous_build` (for `first_seen` and
-    `build_changed`), `term` and `previous_term` (for `term_changed`, whose `device_id` is the
-    leader).
-  - `meta` — the last verified scheduler term (`scheduler_term`), the baseline for `term_changed`.
-- **Tasks** (A13, A14, A16). Read only through the app leg's own readers, `listTasks`
-  (`store-list task:`) and `getTask` (`store-get`), so every record is opened by `openTaskRecord`
-  then `bindTaskRecord`; one they cannot read is counted in a log line and skipped, never deleted
-  or written over. Only a `finished`-phase task gets a row, through `taskRow`: `forgetPrompt`
-  first (prompt and attachment manifest gone even if a record still carries them), then
-  `spec.pin.account`, `spillAlert` and `quotaExhausted` dropped and `spec.succeeds.account` set to `-` (kept, so
-  the record still parses as a successor), the four fields that hold a raw account id (`quotaExhausted` is already cleared by the scheduler on a finish; the archive drops it anyway), and
-  everything the daemon or the router derives from prompt text: `assignment.window` and `branch`
-  (a title-less task's window and worktree branch are slugged from the prompt's first words),
-  `failure.message` (a daemon's text, which may name the worktree; `failure.code` stays, in its
-  column too), every task tag but `creator.ref` and `creator.ref-url` (an owner's label is a person's own words, an
-  opaque creator key is a tool's; "Task tags") and `decision` (a `skill_absent` reason carries a `/skill` read off the prompt; the
-  placement stays in `assignment`). The store prunes these with the task; the archive would keep
-  them for good. A row is
-  written when the archive holds none or holds it at a lower store version (`ON CONFLICT … WHERE
-  excluded.version > tasks.version`), so a PR that merges after its task settled lands, and an
-  older blob put back never wins; a machine name the archivist cannot resolve this time keeps the
-  one held. A record that leaves the store leaves its row as it was. A row SQLite refuses (a
-  constraint, a datatype or a size: `isRowRefusal`) skips that task and the pass goes on,
-  counted in one warning per pass with SQLite's message (schema text, nothing of the record);
-  the store is still noted as ingested. The task's id is also held in memory until a later
-  write of it goes through (`RefusalTally`, `archivist/src/refusal-tally.ts`), which is what
-  `archive-status`'s `refused` counts (A36k). A refusal of that kind does not heal on a retry, and
-  before 2026-11-14 one such record kept every record after it out of the archive. Any other
-  write failure (busy, I/O, a full disk) ends the pass and the pacer retries, since every
-  later write would fail too and `busy_timeout` would block the thread on each. The account is resolved when
-  archived: the assignment's machine's exclave in the registry, else `pin.account`, HMAC'd with
-  the account key (`accountStoreKey`) — so it names the account that exclave held then, and the
-  **first** one resolved stays (`coalesce(tasks.account, excluded.account)`): a later PR reading
-  never moves a task to whatever the exclave signed into since. A named get waits for the settled
-  registry (before it no exclave resolves; the listing at ready covers what was missed). Pacing, against the relay's list floors (4 lists per minute per socket per prefix, and a
-  shared bucket of one per 8 s): a `queue-changed` naming tasks adds each id to a set one worker
-  drains, a batch at a time by `store-get` (no floor), so a burst of nudges or a slow relay reads
-  each task once per round, never once per nudge; one naming none, the leg's every (re)open, and
-  a 10-minute poll list, at most one list per prefix per 20 s, coalesced; a refused or failed
-  list retries after a minute, and a failed get (task or account) falls back to the paced list.
-  The app leg's log drops the shared client's send and recv lines for `store-get` (two per get
-  would swamp a burst); timeouts, refusals and drops still log.
-- **Accounts** (A15). `listAccounts`/`getAccountRecord`, so only through `openAccountRecord`,
-  on open, on the poll and on a `store-changed` nudge for an `account:` key (relay plaintext, a
-  hint only: the reader re-checks the key against the record's own HMAC), coalesced per key. An
-  alias moves only to a higher store version. Every account signed in on a registry machine is
-  noted by its store key, alias empty, so a removed account's tasks still name a key (A24). A key
-  is marked noted only after its write lands. **A PSK rotation splits an account's history**: the
-  key is an HMAC under a key derived from the PSK, so the same account files under a new key
-  afterwards, and rows from before name one no later row or `accounts` entry shares. Inherent to
-  A15 (a stable key without the PSK would be a raw account id) and accepted: nothing records the
-  epoch, and a per-account query across a rotation reads the account as two.
-- **Fleet events** (A18). Diffed from the app leg's settled registry (`registrySettled` on an
-  open socket, never before: an empty list then means no push yet) against the `machines` table,
-  not memory, so a restart repeats no `first_seen`. Machines are the client's decrypted
-  `Machine`s, the seat's own id skipped besides (A9). `first_seen` on a new id (then `connected`
-  if it is), `connected` when a machine not up is, `gone` when one that was up is not, whether it
-  disconnected or its entry left the registry (a machine already down when its entry leaves writes
-  no event: its row's `in_registry = 0` and `updated_at` say when), `build_changed` when its `SourceInfo.sha` moves (a daemon that stops saying is no
-  change), `term_changed` when a verified (`ready`) leader's term differs from the last recorded.
-  `at` is the archivist's clock: what changed while it was down is recorded when it returns, and a
-  machine whose blob this build cannot read is absent to it (after a PSK rotation that is every
-  machine, so each reads as `gone`, and `connected` again once its blob opens). The connection
-  waits up to 2 s on a lock (`busy_timeout`; a purge in `sqlite3` is expected, A23), and a write
-  that still fails is logged and tried again on the next registry change, never thrown into the
-  client's listener.
-- **Metrics** (item 4; A17, A19, A20, A22, A33). `metrics.sqlite` in the state dir, beside
-  `archive.sqlite` and opened like it (0600 before SQLite, WAL, `busy_timeout`, `user_version`, a
-  newer schema refuses start), on the daemon's own tiered store (`daemon/src/metrics-tiers.ts`,
-  Daemon, "Telemetry") at the archive's retention: raw 30 s for 48 h, 5-min for a year, hourly
-  forever, each tier the average of the one below. A file of its own, not tables in
-  `archive.sqlite`: retention prunes these tiers while that file is append-only (A23), and each
-  file's schema moves alone. `archivist/src/metrics-archive.ts` holds it, `metrics-collect.ts`
-  fills it.
-  - **Series per observer**, unmerged (A33): every series carries `machine`, the observing
-    machine's device id (its name would split a series at a rename; a daemon's own series name no
-    machine, its store being its own). An `account` label is the `account:<hex>` store key
-    (`accountStoreKey`, A15), never the raw id the daemon labels with; `exclave`, `model` and an agent
-    login's `login` are kept as the daemon writes them. A login's live reading (`lq`) is imported through the
-    same `quotaSamples`, labelled `login` and `account` and never `exclave` (Daemon, "Codex login"); an
-    unidentified one has no account and is skipped, as the daemon skips it.
-  - **Live.** Each `Machine.status` the app leg holds (already bound to the blob it indexes) with
-    an `at` newer than the last ingested from that machine (and no more than 5 minutes ahead of
-    the archivist's clock: a daemon with a wrong clock is not kept, and is not remembered, so
-    fixing it does not leave it silent until real time catches up) becomes raw samples the way the daemon
-    wrote its own: the six gauges at `at`, `sessions` per exclave, and each quota observation at
-    its own stamp through the daemon's `quotaSamples`. A live sample never replaces a row.
-  - **Pulled.** Every connected machine advertising `CAPABILITIES.metrics` (never the seat) is
-    pulled through `RelayClient.metrics`, one machine and one request at a time: every 5 minutes
-    (`METRICS_TIMINGS.pullMs`; live frames already arrive every 30 s, so the pull fills what they
-    missed and replaces their whole-percent values with the daemon's one-decimal ones, and one
-    small request a machine a round is the steady cost), at the leg's ready and when a machine
-    (re)connects. A pulled raw sample replaces a live one at the same `(series, ts)`; a pulled
-    5-min or hourly row is flagged (`pulled`, a column only the archive's rolled tiers carry) and
-    no rollup in the archive re-averages it — a re-roll crosses every series from its oldest new
-    sample, so a bound on where it starts could not protect one machine's imported bucket from
-    another's late sample. Buckets no pull supplied roll up as the daemon's do.
-  - **Watermarks.** `pull_marks` holds the newest pulled point per machine, tier and series. A
-    tier's next pull starts at the laggiest series' mark (a quota reading is stamped at its fetch
-    time, so lags the gauges), but never more than `lateS` (15 min, past the quota refresh's
-    default 10) behind the newest, so a series that stopped (an exclave removed) cannot drag
-    every round back to it. Raw is pulled each round from its mark (at most the daemon's 48 h
-    back). When that mark is older than the daemon's raw keep (less an hour for clock skew) —
-    never pulled (the first start, A19), asleep, or this archivist down (A20) — the 5-min tier is
-    pulled too, from the later of its own and raw's mark, at most the daemon's 30 d back; and when
-    that start is older than 30 d, the hourly tier, from `METRICS_HISTORY_START_S` (2026-10-15, the
-    daemon tiers' recreation) on a first start. Rolled tiers are pulled only to the last bucket
-    closed 15 minutes ago (`settleS` = `lateS`: a quota sample stamped that far back re-rolls
-    its bucket, and a flagged row is never re-averaged here), so a bucket the daemon may still
-    re-roll is never fixed. What a daemon
-    pruned or rolled past in between is lost (A20). A machine whose store answers empty keeps its
-    marks where they were, so the last whole pull's end (in memory, less `lateS`) floors the
-    next start: it is not caught up again every round.
-  - **Paging.** Contiguous pages of at most `METRICS_MAX_POINTS` steps, oldest first, each
-    starting a second past the last (a raw sample sits at its tick's second). A reply too large
-    for an envelope (`too_large`) is asked again one `METRIC_NAMES` name at a time, then halved by
-    the second; a name this build does not know is not split out. A page is written whole, its
-    pieces together and its marks with them, in one transaction (one re-roll a page): marks per
-    series moved piece by piece would let the `lateS` cap skip what a failed piece's series
-    missed. Points outside the page's requested range are dropped before the write, and a mark
-    is the newest in-range point, never the last one a reply lists. The first failure ends that
-    machine's round with its marks where the last whole page left them; it is warned once per
-    streak and its recovery logged. The relay's `store-list` floors do not apply: the op is an envelope
-    to a daemon, which the relay neither reads nor rate-limits.
-
-- **Usage** (A38). `usage.sqlite` in the state dir, beside `metrics.sqlite` and opened like it (0600
-  before SQLite, WAL, `busy_timeout`, `user_version`, a newer schema refuses start). A file of its own: its rows are
-  counters a pull replaces, unlike the archive's appended history or the metrics tiers' averages.
-  `archivist/src/usage-archive.ts` holds it, `usage-collect.ts` fills it.
-  - **Per machine and epoch.** `usage` holds each machine's rows (Daemon, "Token usage") as its daemon last sent
-    them, keyed by machine (device id), the daemon store's `epoch` and the row's own key (hour, agent, config dir,
-    account, harness, model, project). A row is replaced only by one carrying a higher `q` from the same epoch, so a
-    page sent again after a lost reply moves nothing back. The account is the `account:` store key
-    (`accountStoreKey`, A15), memoized per raw id; a row with no account keeps `""`. `usage_epochs` holds each
-    epoch's cursor (the newest `q` taken) and the order this archive first saw it in.
-  - **Read through `usage_hourly`.** A daemon whose `usage.sqlite` was lost starts a new epoch, and its backfill
-    reads only the transcripts still on disk: the old epoch's rows stay, and the view takes, per machine and hour,
-    the epoch holding the most tokens (a tie to the newest), whole. Never a sum across epochs, which would count an
-    hour twice, nor a merge of rows, since two builds may name a project or an account apart.
-  - **The pull.** Every connected machine advertising `CAPABILITIES.usage` (never the seat), one machine and one
-    request at a time, at the leg's ready, when a machine (re)connects and every 5 minutes (`USAGE_PULL_MS`): pages
-    of `{after}` from the machine's newest epoch's cursor, each page written with its cursor in one transaction, at
-    most 200 pages a machine a round, so a long first pull continues next round. A machine's first pull is its
-    backfill: every row its daemon counted, history included. A reply from another epoch than the one asked of
-    re-asks from that epoch's own cursor (its start, if unseen), once a round, and logs `usage: <id> has a new usage
-    store; reading it from the start`. A failure (a request's `RequestFailure` reason, an error reply's code,
-    `unreadable_reply`, `no_progress` for a page saying `more` that moves no cursor, `epoch_changing`, a local
-    write's error code) ends that machine's round with its cursor held, warns once per streak with the device id and
-    the code, never a message (a request's may name a repo or a path), and logs its recovery. A pull that wrote rows
-    notes the ingest clock's `pull`, the metrics pull's, so the health card's last ingest counts it; no new
-    `ArchiveIngestSource`.
+- **The key, from the unit only.** `readCredentialPsk` at `$CREDENTIALS_DIRECTORY/seance-psk`; nothing found refuses
+  start, naming docs/psk.md. Root is refused first, before any file is read or written.
+- **The seat's leg.** The daemon's `RelayClient` on `/daemon` with `role: "archivist"`: the v2 register claims that
+  role alone, never v1 (a roleless register would admit it as an ordinary machine), and a `lead` frame is dropped
+  unproven. A role refusal (4403) counts as a refusal for the backoff, so a misconfigured archivist redials at the
+  ceiling, and unlike `unverified` it never flips the scheduler leg to v1, since the relay read the v2 signature to
+  refuse it. Its registry blob carries `{archivist, name, platform}`, a shape `parseMachineInfo` refuses: a client that
+  predates the seat flag counts the entry `skewed` ("update", true of that client), never a `Machine` and never
+  `ignored` (which would send someone to rotate a correct key). Every op that reaches it is dropped with a warning and
+  no reply, except the fleet's `update-available` broadcast, which writes an update request, and the app's three
+  reads.
+- **`archive-status`** answers an app with counts, byte sizes and timestamps, never a row: when it came online, the
+  last ingest per source (`store`, `registry`, `status`, `pull`; per process, null until that source's first success),
+  row counts, database size and `refused` (below, "Tasks"; optional on the wire). `store` is noted only when a task
+  listing or a named task get lands, never an account read (A36k). Row counts of the sample tiers (tens of millions
+  of `WITHOUT ROWID` rows) are never taken in the request path: a background pass at start and every 5 minutes counts
+  them in bounded `ts` ranges, yielding between chunks so the heartbeat and collectors keep running, and the answer
+  reads the last published value (`countedAt`). The build line comes from `served-source.json`, which the
+  credential-less update unit writes, since the run process has no git. There is no capability gate: an archivist
+  that predates an op never answers, and the app's timeout leaves a card without rows.
+- **The query ops** (A31–A34). `archive-metrics` and `archive-tasks` pass the same gate as `archive-status`
+  (`answerApp`, `archivist/src/answer.ts`), resendable reads with no capability gate for the same reason. Nothing of a
+  request is logged: a task query may carry title text.
+  - `archive-metrics` names exactly one `machine` or `account` (its `account:` store key), with two more steps, 6 h
+    and 1 d, under the same `METRICS_MAX_POINTS` cap, so a year is reachable. A machine gets its own observed series
+    at the step's tier (at 6 h or 1 d the average of its hourly rows). An account gets every series labelled with it,
+    from any observer, each valued as a machine's own series is (so a chart reads alike at every step), merged at query
+    time (A33): per bucket the newest row wins, and rows at the same instant take the larger value, since within a
+    window usage only rises. The tier is read by `ts` range and filtered to the picked series; a `(series, ts)` index
+    would be a shared-schema migration, left until a fleet's size makes it matter. A reply past `REPLY_JSON_BUDGET` is
+    refused `too_large`, and the app asks per name or a shorter range.
+  - `archive-tasks` is a page, newest first by end time, filtered by repo, outcome, machine, account, dates and a
+    `title` substring (`LIKE`, escaped, case-insensitive for ASCII only); every filter is a bound parameter. The archive
+    has no finish time, so end time is `first_archived_at`, the first time the archivist saw the task finished (a first
+    start's backfill ties and falls to `created_at` then id), and `before` is a keyset cursor on those three. A page is
+    filled only to `REPLY_JSON_BUDGET`, keeping at least one row, and `next` points past the last row it consumed, so a
+    page cut by size loses nothing; `total` counts every match. Each record is passed through `archivedTask` again on
+    the way out, so even a row an older build or a hand edit stored whole sends no prompt, attachment manifest or raw
+    account id; one that no longer parses is skipped and counted. A first page also carries `machines`: every machine
+    the archive holds an assigned task for, those off the registry first (the only ones an app lacks), capped in count
+    and bytes so the listing never turns a page that fitted into a `too_large` one; it is one aggregate over `tasks`
+    with no index (one would be a migration on every existing archive), and an app reads it leniently.
+- **The PWA's charts** (A32, A35, A36d–A36f). The range picker is `6h · 24h · 30d · 90d · 1y`; 90 days asks at 6 h and
+  a year at 1 d, so neither crosses `METRICS_MAX_POINTS`. Which side answers is the store's choice at ask time, from
+  the registry, never part of the chart's target: a connected machine's own daemon for the three short ranges; the
+  archive for 90d and 1y, for a machine that is not connected, and for an account at any range (merged, A33), asked by
+  its `account:` store key, never the raw id. One rule, `archiveCharts` (`pwa/src/state.ts`), says what the archive
+  serves now (machines while the archivist is connected; accounts only then and while this install holds the account
+  key), and both the screen and the store read it, so a chart or range is offered exactly when it can be asked for.
+  With no archivist every chart reads as before it. A registry push that stops the archive serving an open long range
+  re-asks it at 24h; a short range already open stays as it is, its answer still true; an asleep machine's chart, with
+  no daemon to fall back to, closes. No source shows in the UI (A36e) except a failure: a timeout or the client's unsent
+  `offline` reads "No answer — the archivist may be offline.", any other failure names the archivist where the daemon's
+  lines name the machine. The remembered range is the one last wanted, so a chart the archive can't serve opens at 24h
+  without costing the next one its long range. An asleep machine's lines stop at its last beat (A36f).
+- **The PWA's task history** (A34, A35, A36g–A36j). Finished continues into Older, a closed, uncounted section read
+  through `archiveTasks` (`pwa/src/older-store.ts`, `older-view.ts`), with a title search and Repo, Outcome, Machine,
+  Account and Dates tiles on the prompt form's sheets; filters apply to Older only. A row whose id the leader's queue
+  still lists is dropped, and so is its count; a page made only of such rows reads on by itself, at most six pages and
+  never past a page that added nothing. An archived card is a Queue card with every action off. A passed-on card says
+  "Passed to …" and a successor "Carries on …" (the archived `succeeds.account` placeholder is never read); a task that
+  ran stacked reads "Stacked on …", or "Started from the default branch: … had merged" / "… left nothing to stack on"
+  (`stackedOnLine`), on live and archived cards alike. Names come from the
+  live side first: the registry's machine name, else the archive's last-known one; the live account's display name by
+  the `account:` key this install derives, else the archived alias, else a short key, never the raw id. The Machine
+  sheet adds every other machine the archive names as "no longer listed · last seen …", from page one's `machines`.
+  With no archivist connected nothing of Older shows (A35); closing the Queue screen or the section resets it, so a
+  reopen reads afresh.
+- **The read leg.** A second, app-role socket from `appRelayClient` with the PSK's key and the account key derived
+  from it, as the leader's own app leg reads (A7): `collect.ts` reads the store through it, `metrics-collect.ts` the
+  registry's `status` snapshots and each daemon's `metrics` op, `usage-collect.ts` each daemon's `usage` op. A 4401 on
+  it is permanent for that client, so the seat leg's `/daemon` upgrade succeeding (proof the token works now) redials
+  it. The seat leg's `onConnect` fires when the register has left, not when it is accepted (the relay sends no ack),
+  so `status` can say "connected" for a seat the relay refuses; the log's `register role-refused` line is the
+  diagnosis.
+- **Held by a test, not a habit.** `archivist/test/layering.test.ts` walks the transitive import closure from every
+  file in `archivist/src` (type-only imports too) and fails on any daemon module that spawns, drives tmux, dispatches
+  ops, brokers, leads or writes the queue or store (the list is the test's; `.claude/rules/archivist.md` states the
+  rule). Transitive because an
+  allowed module that later grows an edge to a forbidden one must fail here, not in review. It also forbids every
+  client write method and `execPath` in the archivist's own source, holds `bun:sqlite` to the three archive modules,
+  and holds those to no removing statement (A23) and the shared tiers to their two horizon prunes (A22).
+- **`archive.sqlite`**, in the state dir: created empty at 0600 before SQLite opens it, so the WAL and shared-memory
+  files take that mode, `journal_mode = WAL`, and migrations keyed on `PRAGMA user_version`, each in the transaction
+  that opens the file. A file at a newer schema refuses start: an older archivist would write rows a newer schema reads
+  differently. Migration 2 admits `superseded`, which schema 1's `CHECK` refused, so the first superseded record failed
+  every listing and nothing after it was archived. SQLite cannot alter a `CHECK`, so it rebuilds `tasks` (every row
+  copied, the count checked, else the open rolls back), the archive's one `DROP`, a move that removes nothing; it also
+  rewrites stored raw account ids away (A15), with `secure_delete` on and the WAL checkpointed after, so the freed
+  pages no longer hold them. Entries are frozen: each writes its schema as literals, never from a constant that later
+  moves. The tables (`tasks`, `accounts`, `machines`, `events`, `meta`) and example queries are the README's step 9;
+  every time is in ms.
+- **Tasks** (A13, A14, A16). Read only through the app leg's own readers (`listTasks`, `getTask`), so every record is
+  opened by `openTaskRecord` then `bindTaskRecord`; one they cannot read is counted and skipped, never deleted or
+  written over. Only a finished task gets a row, through `taskRow`: `forgetPrompt` first, the fields that hold a raw
+  account id dropped (`succeeds.account` replaced by a constant, so the record still parses as a successor), and
+  everything the daemon or the router derives from prompt text (a title-less task's window and branch are slugged
+  from the prompt's first words, `failure.message` may name the worktree, a `skill_absent` decision carries a `/skill`
+  read off the prompt, and of the tags only `creator.ref` and `creator.ref-url` stay: an owner's label is a person's
+  own words, an opaque creator key a tool's). The store prunes these with the task; the archive would keep them for
+  good. A row is written only over none or a lower store version, so a PR that merges after its task settled lands and
+  an older blob put back never wins; a record that leaves the store leaves its row as it was. A row SQLite refuses (a
+  constraint, a datatype or a size: `isRowRefusal`) skips
+  that task and the pass goes on, counted in one warning with SQLite's schema text and held in memory
+  (`RefusalTally`) until a later write of it goes through, which is `archive-status`'s `refused` (A36k): such a
+  refusal does not heal on a retry, and once kept every record after it out of the archive. Any other write failure
+  (busy, I/O, a full disk) ends the pass for the pacer to retry, since every later write would fail too. The account
+  is resolved when archived (the assignment's machine's exclave in the registry, else `pin.account`, HMAC'd with the
+  account key) and the **first** one resolved stays, so a later PR reading never moves a task to whatever the exclave
+  signed into since. Pacing, against the relay's list floors: a `queue-changed` naming tasks feeds a set one worker
+  drains by `store-get` (no floor), so a burst of nudges reads each task once; one naming none, each (re)open and a
+  10-minute poll list at most once per prefix per 20 s, coalesced; a failed get falls back to the paced list.
+- **Accounts** (A15). Only through `openAccountRecord`, on open, on the poll and on a `store-changed` nudge for an
+  `account:` key (a hint only: the reader re-checks the key against the record's own HMAC). An alias moves only to a
+  higher store version. Every account signed in on a registry machine is noted by its store key, so a removed
+  account's tasks still name a key (A24). **A PSK rotation splits an account's history**: the key is an HMAC under a
+  key derived from the PSK, so the same account files under a new key afterwards. Inherent to A15 (a stable key
+  without the PSK would be a raw account id) and accepted: a per-account query across a rotation reads the account as
+  two.
+- **Fleet events** (A18). Diffed from the app leg's settled registry (never before: an empty list then means no push
+  yet) against the `machines` table, not memory, so a restart repeats no `first_seen`; the seat's own id is skipped
+  (A9). `first_seen`, `connected`, `gone` (disconnected or left the registry), `build_changed` and `term_changed` (a
+  verified leader's term). `at` is the archivist's clock: what changed while it was down is recorded when it returns,
+  and a machine whose blob this build cannot read is absent to it (after a PSK rotation every machine reads `gone`,
+  then `connected` again once its blob opens). A write that fails is retried on the next registry change, never thrown
+  into the client's listener.
+- **Metrics** (A17, A19, A20, A22, A33). `metrics.sqlite` beside `archive.sqlite`, opened like it, on the daemon's own
+  tiered store (`daemon/src/metrics-tiers.ts`, Daemon, "Telemetry") at the archive's retention. A file of its own:
+  retention prunes these tiers while `archive.sqlite` is append-only (A23), and each file's schema moves alone.
+  - **Series per observer**, unmerged (A33): every series carries the observing machine's device id (a name would
+    split a series at a rename). An `account` label is the `account:` store key (A15), never the raw id the daemon
+    labels with. A login's live reading (`lq`) is imported labelled `login` and `account` (Daemon, "Codex login"); an
+    unidentified one is skipped, as the daemon skips it.
+  - **Live.** Each `Machine.status` the app leg holds, newer than the last ingested from that machine and no more than
+    5 minutes ahead of the archivist's clock (a daemon with a wrong clock is not kept, nor remembered, so fixing it does
+    not leave it silent), becomes raw samples the way the daemon wrote its own. A live sample never replaces a row.
+  - **Pulled.** Every connected machine advertising `CAPABILITIES.metrics` (never the seat), one at a time, every 5
+    minutes, at the leg's ready and when a machine (re)connects: the pull fills what the live frames missed and
+    replaces their whole-percent values with the daemon's one-decimal ones. A pulled raw sample replaces a live one; a
+    pulled rolled row is flagged (`pulled`) and never re-averaged here, since a re-roll crosses every series from its
+    oldest new sample and could not protect one machine's imported bucket from another's late sample.
+  - **Watermarks.** `pull_marks` holds the newest pulled point per machine, tier and series. A tier's next pull starts
+    at the laggiest series' mark, but never more than `lateS` behind the newest, so a series that stopped cannot drag
+    every round back. When raw's mark is older than the daemon's raw keep (never pulled, asleep, or this archivist
+    down) the 5-min tier is pulled too, and past 30 days the hourly tier. Rolled tiers are pulled only to the last
+    bucket closed `settleS` ago, so a bucket the daemon may still re-roll is never fixed. What a daemon pruned or
+    rolled past in between is lost (A20).
+  - **Paging.** Contiguous pages of at most `METRICS_MAX_POINTS` steps, oldest first; a `too_large` reply is asked
+    again one metric name at a time, then halved by time. A page is written whole, its marks with it, in one
+    transaction: marks moved piece by piece would let the `lateS` cap skip what a failed piece's series missed. A mark
+    is the newest in-range point, never the last one a reply lists. The first failure ends that machine's round, warned
+    once per streak. The relay's `store-list` floors do not apply: the op is an envelope to a daemon.
+- **Usage** (A38). `usage.sqlite` beside `metrics.sqlite`, opened like it. A file of its own: its rows are counters a
+  pull replaces, unlike the archive's appended history or the metrics tiers' averages.
+  - **Per machine and epoch.** Each machine's rows (Daemon, "Token usage") as its daemon last sent them, keyed by
+    machine, the daemon store's `epoch` and the row's own key. A row is replaced only by one carrying a higher `q` from
+    the same epoch, so a page sent again after a lost reply moves nothing back. The account is the `account:` store key
+    (A15).
+  - **Read through `usage_hourly`.** A daemon whose `usage.sqlite` was lost starts a new epoch, and its backfill reads
+    only the transcripts still on disk: the old epoch's rows stay, and the view takes, per machine and hour, the epoch
+    holding the most tokens, whole. Never a sum across epochs, which would count an hour twice, nor a merge of rows,
+    since two builds may name a project or an account apart.
+  - **The pull.** Every connected machine advertising `CAPABILITIES.usage` (never the seat), one at a time, at the
+    leg's ready, on (re)connect and every 5 minutes: pages from the machine's newest epoch's cursor, each written with
+    its cursor in one transaction, capped per round so a long first pull continues next round. A machine's first pull
+    is its backfill. A reply from another epoch re-asks from that epoch's own cursor, once a round. A failure ends that
+    machine's round with its cursor held and warns once per streak with the device id and a code, never a message (a
+    request's may name a repo or a path). A pull that wrote rows notes the ingest clock's `pull`.
   - **No query op yet.** The Fleet usage screen's `archive-usage` (docs/usage.md) is ahead; until then the file is
     read with `sqlite3` (A30).
-
-Item 5 (2026-11-12): installing, updating and the docs (A25–A30; setup, the
-move-the-seat runbook, the schema and example queries are the README's step 9).
-
-- **Three system units, written by `install --system`** (`archivist/src/units.ts`,
-  `install.ts`). `seance-archivist.service` runs `run` with `User=` the archivist's account,
-  `LoadCredentialEncrypted=seance-psk:<state dir>/psk.cred` (`CRED_NAME`, imported),
-  `Restart=always`, `RestartSec=5`, `WantedBy=multi-user.target`, and journald for its log (no
-  `append:` file for root to create under the wrong owner). `seance-archivist-update.path`
-  watches `<state dir>/update-requested` with `PathChanged=` and starts
-  `seance-archivist-update.service`, a oneshot with the same `User=`, no credential,
-  `update --requested`, `TimeoutStartSec=15min`, `StartLimitIntervalSec=0` (a crash-looping service
-  asks on every start and a skip exits fast; the default start limit would fail this unit and then
-  the path unit, which would stop watching). All three come from one set of values through
-  the daemon's `unitEscape` and `assertUnitFlag`, so they cannot disagree on user, checkout or
-  PATH. The target user is resolved as the daemon's `install --system` resolves it
-  (`daemon/src/target-user.ts`: `requireRoot`, `lookupUser`, `asTargetArgv`, `reachablePath`,
-  `missingUnitBinaries` over bun and git, `whichIn`), never from root's environment, and never
-  `process.execPath`; it never invokes `sudo`. `--user` is required (the sudo caller is usually
-  the daemon's user), and so is `--path`: nothing ambient reaches a unit, and the sudo form drops
-  `--preserve-env=PATH`. Refused before anything is written: root or uid/gid 0, the user
-  `/etc/systemd/system/seanced.service` names (`unitUser`, now exported) or one with a
-  `seanced` user unit (A27a), a checkout not owned by the target uid (`update` fast-forwards it
-  as that user, and the unit runs its code with the key), any code the units run that the target
-  and root alone do not control (`untrustedCode`: the checkout's tree and ancestors, the resolved
-  bun and git, every PATH entry — owned by root or the target uid, not world-writable, not
-  group-writable by a group but root's or the target's; `writeRisk` in `target-user.ts`; a
-  `root:staff` 2775 `/usr/local/bin`, Debian before trixie, fails on purpose, since membership is not
-  checked). The walk is by `lstat`, never `realpath` and never a recursive `readdir` (both follow
-  links: a cycle crashes it and a link out lists another's files): `untrustedChain` checks every
-  component as given, a symlink as a link (its owner) and the directory holding it before it
-  resolves the link, so a link in a directory the daemon's user can write is refused whatever it points
-  at, with a link-count bound; `untrustedTree` never descends a link, checks the chain of one that leaves
-  the checkout, skips what vanishes mid-walk (the update unit runs `bun install` as the same user) and is
-  bounded in entries. `--path` entries must be absolute. Two gaps are accepted and documented rather
-  than closed: mode bits only, so a POSIX ACL granting the daemon's user write is not seen, and the
-  target's own gid is trusted, which assumes a per-user group (a shared `users` group the daemon's user
-  is in would pass). The refusal's sudo form names the archivist's own bun by absolute path
-  (`~archivist/.bun/bin/bun`), never `$(command -v bun)`, which would run the daemon user's bun as
-  root. A config `loadArchivistConfig`
-  refuses, and a blob that is missing or that `blobLoadable` cannot decrypt — unlike the
-  daemon, the archivist has no keyless mode, so a unit without its key would fail and restart
-  every five seconds. Then `daemon-reload`, `enable --now` of the path unit and the service, and
-  a restart when the service's definition (or, for the path unit, its watch) changed, since
-  `enable --now` leaves a running unit on its old one. The daemon's `install --system` refuses the
-  user an installed `seance-archivist.service` runs as (`archivistUserRefusal`), the other half of
-  A27a, and so does a user-scope `seance install` for the invoking user. `uninstall --system` disables, stops and removes the three, leaving the state
-  dir.
-- **The key's blob is the archivist's own** (A27b, settled). Sealed under the same credential
-  id, `seance-psk`: the id is embedded in the blob and the archivist reads
-  `$CREDENTIALS_DIRECTORY/seance-psk` with the daemon's code, and two units' credentials never
-  collide (each gets a private tmpfs). A copy of the machine's `seanced` blob decrypts too (a TPM
-  blob is bound to the TPM, not its path), so copying it is a documented way to make one
-  (docs/psk.md). Rejected: the unit pointing at the daemon's file — the daemon's user owns it
-  and could swap or delete what the archivist runs with, which A27a's separate user exists to
-  prevent — and a name of its own, which would need a credential-name parameter through the
-  daemon's reader for nothing.
-- **Updating without exec in the key's process** (A26). The `run` process takes the
-  `update-available` broadcast the relay fans to every `/daemon` socket (the seat's included,
-  through `RelayClient`'s broadcast allowlist; no wire change) and, for a sha it has not asked
-  about, writes `update-requested` (0600, `archivist/src/update-request.ts`; written aside and
-  renamed in, since `PathChanged=` fires on the create and a plain write would let the update
-  read it empty). It also writes one when it takes its seat, at most every 30 minutes (counted
-  from the file's own mtime across processes, so a crash loop does not fetch on every start), to catch an announce it slept
-  through. systemd
-  starts the update unit, which runs the daemon's own `updateNow` (fetch, ff-only on the default
-  branch, `bun install --frozen-lockfile`) against the archivist's checkout, audited under the
-  request's origin, and restarts the service with `signalRestartUnit`. That is the daemon's
-  system-unit restart, now parameterised by unit: SIGTERM to the `MainPID` as the same user,
-  `Restart=always` relaunching it. The oneshot cannot know what the service runs, so `served-sha`
-  in the state dir stands for it: written only after a restart the update made, which follows a
-  successful install, so it never names a sha whose install failed. With none, what the service
-  runs is unknown, so the checkout is installed and the service restarted onto it once (a seed from
-  HEAD would hide a failed install and a hand pull). A checkout ahead of it (an install that failed after a fast-forward, or
-  a hand `git pull`) is installed again and restarted onto, the daemon's `servingSha` path. A
-  request landing while the oneshot runs merges into the running job and nothing re-fires it, so
-  the oneshot runs again while the request file changed during a run (at most three; the stamp is
-  mtime and ctime at full resolution plus the text, taken before anything slow runs). One update at
-  a time holds `update.lock` in the state dir (created `wx`, a dead or 20-minute-old holder's taken
-  over): a hand `update` and the oneshot would otherwise run two git and `bun install` pipelines in
-  one checkout, and a hand update's restart can start the oneshot. The loser exits (the unit
-  quietly, a hand run with a message); the holder's request loop covers what arrived since. A
-  residual window stays: a request landing between the last stamp and the process exiting merges
-  into the finishing job and is lost, until the next register's check (at most 30 minutes) or
-  announce; closing it would need a hook after the unit has ended. No unit is
-  ever rewritten by the service or the update (neither is root); the update warns when the
-  installed units differ from what the checkout would write (a change a pull brings in is seen
-  on the next run, since the running code is the old), and the change lands when root re-runs
-  `install --system`. Rejected: the daemon's in-process
-  `Updater` in `run` — it execs git and `bun install` from origin in the process holding the
-  key, which Threat model item 2 and the layering test forbid — and a timer polling origin,
-  which would update on a push the fleet has not announced.
-- **Two closures in the layering test.** `run`'s closure is held as before, with
-  `install.ts`, `self-update.ts` and `units.ts` excluded by name. Those three are reachable only
-  through `main.ts`'s `import()` in their own command branches, never a static import (checked
-  per specifier). Their own closure may load `daemon/src/exec.ts` and `tpmcreds.ts` (and, as
-  type-only imports through `audit.ts`, `backend.ts` and `broker-protocol.ts`, checked per edge),
-  and nothing else
-  the service closure forbids. Its only spawner is `exec.ts`.
-- **What moved in the daemon to allow it.** `isUpdateAvailable` from `handlers.ts` (an op
-  dispatcher) to `daemon/src/update-notice.ts`; `requireRoot` and `missingUnitBinaries` take the
-  sudo form and the binaries; `systemMainPid`, `signalRestartUnit`, `scopeArgv`, `unitEscape`
-  and `unitUser` take or name a unit; `updateNow` takes an audit origin. The daemon's own
-  behaviour is unchanged.
+- **Three system units, written by `install --system`** (`archivist/src/units.ts`, `install.ts`; setup and the
+  move-the-seat runbook are the README's step 9). `seance-archivist.service` runs `run` as the archivist's own user with
+  `LoadCredentialEncrypted=seance-psk:<state dir>/psk.cred`, `Restart=always` and journald for its log (no `append:`
+  file for root to create under the wrong owner); `seance-archivist-update.path` watches `update-requested` and starts
+  `seance-archivist-update.service`, a credential-less oneshot as the same user (`StartLimitIntervalSec=0`: a
+  crash-looping service asks on every start, and the default start limit would fail the unit and then stop the path
+  unit watching). All three come from one set of values, so they cannot disagree on user, checkout or PATH. The target
+  user is resolved as the daemon's `install --system` resolves it (`daemon/src/target-user.ts`), never from root's
+  environment or `process.execPath`, and it never invokes `sudo`; `--user` and `--path` are required, since nothing
+  ambient reaches a unit. Refused before anything is written: root, the daemon's user (A27a), a checkout not owned by
+  the target (`update` fast-forwards it as that user, and the unit runs its code with the key), any code the units run
+  that the target and root alone do not control (`untrustedCode`: the checkout's tree and ancestors, bun, git and every
+  PATH entry, walked by `lstat`, never following a link; a `root:staff` 2775 `/usr/local/bin` fails on purpose, since
+  membership is not checked), a config `loadArchivistConfig` refuses, and a blob that does not decrypt (the archivist
+  has no keyless mode, so a unit without its key would restart every five seconds). Two gaps are accepted and
+  documented: mode bits only, so a POSIX ACL granting the daemon's user write is not seen, and the target's own gid is
+  trusted, which assumes a per-user group. A changed definition restarts the unit, since `enable --now` leaves a running
+  unit on its old one. The daemon's installers refuse the user an installed archivist runs as, the other half of A27a.
+- **The key's blob is the archivist's own** (A27b). Sealed under the same credential id, `seance-psk`: the archivist
+  reads it with the daemon's code, and two units' credentials never collide (each gets a private tmpfs). A copy of the
+  machine's `seanced` blob decrypts too, so copying it is a documented way to make one (docs/psk.md). Rejected: the
+  unit pointing at the daemon's file (the daemon's user owns it and could swap or delete what the archivist runs with,
+  which A27a's separate user exists to prevent), and a name of its own (a credential-name parameter through the
+  daemon's reader for nothing).
+- **Updating without exec in the key's process** (A26). The `run` process takes the `update-available` broadcast the
+  relay fans to every `/daemon` socket and, for a sha it has not asked about, writes `update-requested` (0600, written
+  aside and renamed in, since `PathChanged=` fires on the create and a plain write would let the update read it empty);
+  it also writes one when it takes its seat, at most
+  every 30 minutes by the file's own mtime, to catch an announce it slept through. systemd starts the update unit,
+  which runs the daemon's own `updateNow` against the archivist's checkout and restarts the service with
+  `signalRestartUnit` (SIGTERM to the `MainPID` as the same user, `Restart=always` relaunching it). `served-sha` stands
+  for what the service runs, written only after a restart that followed a successful install, so it never names a sha
+  whose install failed; with none, or a checkout ahead of it, the checkout is installed and restarted onto (rejected: a
+  seed from HEAD, which would hide a failed install and a hand pull). A request
+  landing while the oneshot runs merges into the running job, so the oneshot loops while the request file changed
+  during a run (at most three), and one update at a time holds `update.lock` (a hand `update` and the oneshot would run
+  two git and `bun install` pipelines in one checkout). Residual: a request landing between the last check and the
+  process exiting is lost until the next register's check (at most 30 minutes) or announce; closing it would need a hook
+  after the unit has ended. No unit is ever rewritten by the service or the
+  update (neither is root); the update warns when the installed units differ from what the checkout would write.
+  Rejected: the daemon's in-process `Updater` in `run` (it execs git and `bun install` from origin in the process
+  holding the key, which Threat model item 2 and the layering test forbid), and a timer polling origin (it would
+  update on a push the fleet has not announced).
+- **Two closures in the layering test.** `run`'s closure is held as above; `install.ts`, `self-update.ts` and
+  `units.ts` are reachable only through `main.ts`'s `import()` in their own command branches, never a static import,
+  and their own closure may load the daemon's exec path and nothing else the service closure forbids
+  (`.claude/rules/archivist.md`).
+- **Accepted: root runs the archivist's code at install and uninstall.** `install --system` and `uninstall --system`
+  execute the archivist's own checkout and bun as root (the checkout must be the target's, since `update`
+  fast-forwards it), and the update unit pulls from origin unattended as that user. A compromise of that account
+  therefore reaches root the next time an operator runs either command, where for the daemon the account is the
+  operator. The runbook says to read what changed first. Rejected: refusing a non-root-owned `process.execPath`
+  (main.ts, the larger part of that code, is the archivist's whatever bun runs it) and a root-owned copy of the
+  checkout (a second tree to keep in step with the one `update` moves).
+- **Accepted: each archivist pull is one audit line on a daemon** (`origin=relay op=metrics`, like any app request:
+  the relay is blind and the archivist is an app-role client, so nothing tells its requests apart). That is about 300 a
+  day a machine in steady state and a few hundred at a first start or catch-up, a constant background to the
+  "something enumerated" trail. Accepted rather than exempting the op or the archivist from the audit, which would hide
+  a stolen key reading the same op; `METRICS_TIMINGS.pullMs` is the dial.
 
 ### Decisions (A1–A38)
 
-Decided with the owner on 2026-11-12 unless marked _derived_; numbered as code comments cite them.
-Built in ten items, 2026-11-12 to 2026-11-13: the seat (item 1), the workspace (2), tasks and fleet
-events (3), metrics (4), install, update and the docs (5), the status op and the health card (6),
-the query ops (7), the PWA's charts (8) and task history (9), and the silence alert (10).
+Decided with the owner unless marked _derived_; numbered as code comments cite them.
 
-Why it exists: machine and usage history lived only in each daemon's `metrics.sqlite` (unavailable
-while it sleeps, an account's split across the machines that observed it), task history only in the
-relay store, which prunes finished tasks (`pruneAt` 96 down to `keepFinished` 50), and fleet history
-nowhere. Scope: collecting, keeping and answering reads; **not** routing on history, an MCP surface,
-prompt text or any act on the fleet.
+Why it exists: machine and usage history lived only in each daemon's `metrics.sqlite` (unavailable while it sleeps, an
+account's split across the machines that observed it), task history only in the relay store, which prunes finished
+tasks (`pruneAt` 96 down to `keepFinished` 50), and fleet history nowhere. Scope: collecting, keeping and answering
+reads; **not** routing on history, an MCP surface, prompt text or any act on the fleet.
 
 **Optional, and never load-bearing.**
 
-- **A1.** A fleet with no archivist behaves exactly as without one. No task, spawn, scheduler pass,
-  prune or PWA screen waits on it.
-- **A2.** Pruning in the relay store is unchanged: the leader never waits for the archivist to have a
-  record. Raising `keepFinished`/`pruneAt` is the lever if the window proves short.
-- **A3.** Daemons are unchanged: their `metrics.sqlite`, retention and `metrics` op stay as they are.
-  The archivist is removable by stopping it.
-- **A4.** The scheduler library gets no dependency on the archivist. The one place the leader's host
-  learns it exists is the silence alert (A37), which affects no routing.
+- **A1.** A fleet with no archivist behaves exactly as without one. No task, spawn, scheduler pass, prune or PWA screen
+  waits on it.
+- **A2.** Pruning in the relay store is unchanged: the leader never waits for the archivist to have a record. Raising
+  `keepFinished`/`pruneAt` is the lever if the window proves short.
+- **A3.** Daemons are unchanged: their `metrics.sqlite`, retention and `metrics` op stay as they are. The archivist is
+  removable by stopping it.
+- **A4.** The scheduler library gets no dependency on the archivist. The one place the leader's host learns it exists
+  is the silence alert (A37), which affects no routing.
 
 **The seat.**
 
-- **A5, A6.** One archivist per fleet: the `archivist` role on the one id on the `ARCHIVIST` secret,
-  every other claim refused (Scheduler, "Leadership", "The archivist's seat").
+- **A5, A6.** One archivist per fleet: the `archivist` role on the one id on the `ARCHIVIST` secret, every other claim
+  refused (Scheduler, "Leadership", "The archivist's seat").
 - **A7, A8.** A second, app-role connection for reading, and read-only by its own code, held by
   `archivist/test/layering.test.ts` (above, "The read leg", "Held by a test, not a habit").
 - **A9.** `RelayClient` skips the seat's entry as a machine, for every reader at once.
-- **A10.** No endpoint of its own. The relay has one shared `BEARER_TOKEN`, and the machine holds the PSK
-  anyway, so a separate token would protect little.
+- **A10.** No endpoint of its own. The relay has one shared `BEARER_TOKEN`, and the machine holds the PSK anyway, so a
+  separate token would protect little.
 
 **Trust.**
 
-- **A11, A12.** A new kind of PSK holder that never acts, its key only from a systemd unit's
-  `LoadCredentialEncrypted` credential, never as root (Threat model, item 2).
+- **A11, A12.** A new kind of PSK holder that never acts, its key only from a systemd unit's `LoadCredentialEncrypted`
+  credential, never as root (Threat model, item 2).
 - **A13.** Records are opened only through the existing readers (`openAtRest`, `openTaskRecord` then
-  `bindTaskRecord`, `openAccountRecord`, `openFleetQuotaRecord`). The archivist deletes and overwrites
-  nothing it cannot read.
-- **A14.** No prompt text and no attachment is ever stored, logged or served. _Derived:_ `forgetPrompt`
-  (moved to `shared/src/task-phase.ts` so the archivist can load it) runs before a task row is
-  written, and everything derived from the prompt is dropped too (above, "Tasks").
-- **A15.** _Derived._ An account is keyed by the HMAC'd account id the store already uses, never a raw
-  account identifier or email; an alias is display only. A successor's `succeeds.account` (its
-  predecessor's raw id) is archived as the constant `-`; the predecessor's own row names its account
-  by key. A PSK rotation files the same account under
-  a new key: accepted (above, "Accounts").
+  `bindTaskRecord`, `openAccountRecord`, `openFleetQuotaRecord`). The archivist deletes and overwrites nothing it
+  cannot read.
+- **A14.** No prompt text and no attachment is ever stored, logged or served. _Derived:_ `forgetPrompt` (in
+  `shared/src/task-phase.ts` so the archivist can load it) runs before a task row is written, and everything derived
+  from the prompt is dropped too (above, "Tasks").
+- **A15.** _Derived._ An account is keyed by the HMAC'd account id the store already uses, never a raw account
+  identifier or email; an alias is display only. A successor's `succeeds.account` (its predecessor's raw id) is
+  archived as the constant `-`; the predecessor's own row names its account by key. A PSK rotation files the same
+  account under a new key: accepted (above, "Accounts").
 
 **What it collects.**
 
 - **A16. Tasks.** Finished tasks only (`done`, `failed`, `cancelled`, `superseded`), metadata only, upserted whenever
-  the finished record's store version changes while it is still in the store, so a PR that merges after
-  its task settled is captured. Once the record is pruned the row is final.
-- **A17. Metrics.** Live `status` frames and timed pulls of each daemon's `metrics` op with a watermark
-  per series; where both cover a timestamp the pulled sample wins. Rollups use the daemon's own
-  formula from one module both import (`daemon/src/metrics-tiers.ts`), not a copy.
-- **A18. Fleet events.** From registry pushes: a machine first seen, connected, gone, its build changed,
-  the scheduler leader's term changed.
-- **A19. First start.** Every machine's existing hourly and 5-minute history is pulled once, then
-  collection continues from the watermark. Task history starts from what the store holds that day.
-- **A20. Outages.** After its own downtime, or a machine's sleep, it backfills from the relay store and
-  the daemons' local history. What was pruned or rolled past in between is lost: accepted (A2, A3).
+  the finished record's store version changes while it is still in the store, so a PR that merges after its task
+  settled is captured. Once the record is pruned the row is final.
+- **A17. Metrics.** Live `status` frames and timed pulls of each daemon's `metrics` op with a watermark per series;
+  where both cover a timestamp the pulled sample wins. Rollups use the daemon's own formula from one module both import
+  (`daemon/src/metrics-tiers.ts`), not a copy.
+- **A18. Fleet events.** From registry pushes: a machine first seen, connected, gone, its build changed, the scheduler
+  leader's term changed.
+- **A19. First start.** Every machine's existing hourly and 5-minute history is pulled once, then collection continues
+  from the watermark. Task history starts from what the store holds that day.
+- **A20. Outages.** After its own downtime, or a machine's sleep, it backfills from the relay store and the daemons'
+  local history. What was pruned or rolled past in between is lost: accepted (A2, A3).
 
 **Retention.**
 
 - **A21.** Tasks and fleet events: forever.
 - **A22.** Metrics: 30 s for 48 h, 5 min for 1 year, hourly forever (`ARCHIVE_RETENTION`,
   `archivist/src/metrics-archive.ts`).
-- **A23.** Append-only. Nothing on the wire removes or changes history; a purge is SQL on the machine.
-  Held by the layering test (no removing statement in `archive.ts`, `metrics-archive.ts` or `usage-archive.ts` but migration
-  2's pinned `DROP TABLE tasks`, which moves every row into the rebuilt table first; A22's prunes are the
-  shared tiers' two horizon deletes).
-- **A24.** A retired machine's and a removed account's history stays, keyed by its stable id with the
-  last known name.
+- **A23.** Append-only. Nothing on the wire removes or changes history; a purge is SQL on the machine. Held by the
+  layering test (no removing statement in `archive.ts`, `metrics-archive.ts` or `usage-archive.ts` but migration 2's
+  pinned `DROP TABLE tasks`, which moves every row into the rebuilt table first; A22's prunes are the shared tiers' two
+  horizon deletes).
+- **A24.** A retired machine's and a removed account's history stays, keyed by its stable id with the last known name.
 
 **Hosting and packaging.**
 
-- **A25.** A workspace of its own, `archivist/`, command `seance-archivist`, unit
-  `seance-archivist.service`, `archive.sqlite` in its state dir (0600, WAL, migrations on
-  `PRAGMA user_version`). Bun and `bun:sqlite`; no other database, no Node. _Derived_ at item 4:
-  metrics live in a second file, `metrics.sqlite`, since retention prunes them while `archive.sqlite`
-  is append-only and each file's schema moves alone; A30's queries `ATTACH` it.
-- **A26.** It runs from the same git checkout layout as `seanced` and follows the fleet's update
-  announce: an archivist that cannot parse a newer task record would archive nothing, silently (above,
-  "Updating without exec in the key's process").
-- **A27.** It runs on any Linux machine or container a daemon can run on (an unprivileged LXC included),
-  alone or beside a `seanced`. Where is the operator's choice; Séance ships the service's installer,
-  never a container.
-- **A27a.** On a shared machine it runs as a Unix user of its own, never the daemon's: sessions run as the
-  daemon's user and must not be able to read or change `archive.sqlite`. Each installer refuses the
-  other's user. That user owns the state dir (0700) and its own checkout, shared with the daemon in
-  neither. A daemon's user who can `sudo` is outside what this protects against.
-- **A27b.** Its PSK is its own sealed blob under its own unit, under the same credential id
-  `seance-psk` (docs/psk.md, "A second service: the archivist").
-- **A28.** Backups are the host's (snapshots of the machine or container). The service ships no copies
-  anywhere.
-- **A29.** Moving the seat is manual and documented (the README's step 9, "Moving the seat"): stop the
-  service, copy both databases, seal the PSK on the new machine, put the new id on `ARCHIVIST`, forget the
-  old id.
+- **A25.** A workspace of its own, `archivist/`, command `seance-archivist`, unit `seance-archivist.service`,
+  `archive.sqlite` in its state dir (0600, WAL, migrations on `PRAGMA user_version`). Bun and `bun:sqlite`; no other
+  database, no Node. _Derived:_ metrics live in a second file, `metrics.sqlite`, since retention prunes them while
+  `archive.sqlite` is append-only and each file's schema moves alone; A30's queries `ATTACH` it.
+- **A26.** It runs from the same git checkout layout as `seanced` and follows the fleet's update announce: an
+  archivist that cannot parse a newer task record would archive nothing, silently (above, "Updating without exec in the
+  key's process").
+- **A27.** It runs on any Linux machine or container a daemon can run on (an unprivileged LXC included), alone or
+  beside a `seanced`. Where is the operator's choice; Séance ships the service's installer, never a container.
+- **A27a.** On a shared machine it runs as a Unix user of its own, never the daemon's: sessions run as the daemon's
+  user and must not be able to read or change `archive.sqlite`. Each installer refuses the other's user. That user owns
+  the state dir (0700) and its own checkout, shared with the daemon in neither. A daemon's user who can `sudo` is
+  outside what this protects against.
+- **A27b.** Its PSK is its own sealed blob under its own unit, under the same credential id `seance-psk` (docs/psk.md,
+  "A second service: the archivist").
+- **A28.** Backups are the host's (snapshots of the machine or container). The service ships no copies anywhere.
+- **A29.** Moving the seat is manual and documented (the README's step 9, "Moving the seat"): stop the service, copy
+  both databases, seal the PSK on the new machine, put the new id on `ARCHIVIST`, forget the old id.
 
 **Reading it.**
 
-- **A30. SQL.** `ssh` to the machine and `sqlite3`, the file opened read-only; schema and example queries
-  are in the README's step 9, "Reading it".
-- **A31. The PWA** reads through the relay only (its CSP allows nothing else): sealed requests to the
-  archivist's device id, answered sealed. Three ops: `archive-status`, `archive-metrics` and
-  `archive-tasks` (above).
-- **A32. Charts.** A machine's own daemon stays the source for the short ranges. The archivist is the
-  source for an account's chart (merged), for ranges past 30 days (90 days, 1 year) and for a machine
-  that is asleep.
-- **A33. Merging an account.** Series are stored per observer, unmerged; an account's value in a
-  bucket is the newest observation from any machine, computed at query time, each observer's bucket
-  first valued as a machine's own chart values it (above, "The query ops").
-- **A34. Task history.** Finished continues into the archive ("Older"), filtered by repo, outcome,
-  machine, account and date range, with a substring search on the title.
+- **A30. SQL.** `ssh` to the machine and `sqlite3`, the file opened read-only; schema and example queries are in the
+  README's step 9, "Reading it".
+- **A31. The PWA** reads through the relay only (its CSP allows nothing else): sealed requests to the archivist's
+  device id, answered sealed. Three ops: `archive-status`, `archive-metrics` and `archive-tasks` (above).
+- **A32. Charts.** A machine's own daemon stays the source for the short ranges. The archivist is the source for an
+  account's chart (merged), for ranges past 30 days (90 days, 1 year) and for a machine that is asleep.
+- **A33. Merging an account.** Series are stored per observer, unmerged; an account's value in a bucket is the newest
+  observation from any machine, computed at query time, each observer's bucket first valued as a machine's own chart
+  values it (above, "The query ops").
+- **A34. Task history.** Finished continues into the archive ("Older"), filtered by repo, outcome, machine, account and
+  date range, with a substring search on the title.
 - **A35.** With no archivist online, none of these controls is shown.
-- **A36. Health.** The Fleet screen shows the archivist as its own card: online, last ingest, row
-  counts, database size.
-- **A36a–A36j. The PWA's surfaces**, settled by the owner's review of a design canvas built from the
-  PWA's own tokens and markup; nothing adds a component or style but `.exclave-sessions-wide`. The
-  card sits last in the machine list, before Accounts, with no gauges, exclave rows, ⋯ menu or
-  Scheduler badge (A36a); its rows are Tasks, Samples, Events and Database with their oldest dates,
-  titled "Archivist" with no description line online (A36b); offline it shows
-  a grey dot, `offline · last seen <age>` and what is hidden until it is back, and a fleet whose
-  registry never held an archivist shows no card (A36c); one range control `6h · 24h · 30d · 90d · 1y`,
-  the last two only while it is online (A36d); no source marking but a failure's wording (A36e); an
-  account chart adds nothing and an asleep machine gains ⋯ › History (A36f); Older is a closed,
-  uncounted section after Finished (A36g) with a title search and Repo, Outcome, Machine, Account and
-  Dates tiles (A36h), archived cards carry no action (A36i), and it pages 20 at a time (A36j). As
-  built: PWA, "The archivist has a card, never a target", and above, "The PWA's charts" and "The PWA's
-  task history".
-- **A36k. The card says when tasks are not being archived**. On 2026-11-14 a CHECK
-  refused every `superseded` task for about a day and the card stayed green: its meta line is the
-  newest of every source's `lastIngest`, and `store` was also noted by account reads. Now only a
-  task listing or a named task get notes `store`, and the card adds a line in `.fleet-warn`
-  (no new style, per A36a) under its rows, online only, from a reply held for that device, for
-  each of two signals. _Stale reads:_ `store` more than an hour (`ARCHIVIST_STORE_STALE_MS`;
-  the listing polls every 10 minutes) before the reply's `countedAt`, or null an hour after
-  `onlineSince` by the same reference. The comparison stays on the archivist's clock (a skewed
-  phone, or a reply held while the tab was hidden, adds no line), and a reply with no `countedAt`
-  yet (first count pass pending) has none. It is "no task read at all": a named task get also
-  notes `store` (a real task read), so a listing failing while nudged gets land stays silent,
-  and `onlineSince` is the seat's last register, so a seat that re-registers more often than hourly
-  with no read ever landed hides the null line; both are accepted. A seat that reconnects after a
-  long outage can show the line for up to one 60 s refresh until its catch-up listing lands.
-  _Refused rows:_ the reply's `refused.tasks` above 0, worded "N finished tasks could not be
-  archived; the first was refused <age>, since the archivist last started" (no age clause when
-  `since` is null). The parser holds `since` null exactly when `tasks` is 0, else drops the field. `refused` counts distinct tasks, not attempts (a refused record is refused again
-  every pass), and `since` is the oldest first refusal, since that says how long records have
-  been at risk of A16's prune; ids stay in the archivist's memory and leave when a later write of
-  the task goes through. Both signals are process-only: a restart empties the tally, and a
-  record still in the store is refused again at the first listing, so the line returns within
-  minutes, but one the store pruned before the restart drops from the count. No push: A37's
-  alert is the leader watching registry presence, and the leader holds no `archive-status`
-  client while the archivist sends nothing, so a refusal push would make the leader poll the
-  archivist — a new surface. Nothing shows for an older archivist (no `refused`); an older app
-  ignores the field.
+- **A36. Health.** The Fleet screen shows the archivist as its own card: online, last ingest, row counts, database
+  size.
+- **A36a–A36j. The PWA's surfaces**, settled by the owner's review of a design canvas built from the PWA's own tokens
+  and markup; nothing adds a component or style but `.exclave-sessions-wide`. As built: PWA, "The archivist has a
+  card, never a target", and above, "The PWA's charts" and "The PWA's task history".
+  - **A36a.** The card sits last in the machine list, before Accounts, with no gauges, exclave rows, ⋯ menu or
+    Scheduler badge.
+  - **A36b.** Its rows are Tasks, Samples, Events and Database with their oldest dates, titled "Archivist" with no
+    description line online.
+  - **A36c.** Offline it shows a grey dot, `offline · last seen <age>` and what is hidden until it is back; a fleet
+    whose registry never held an archivist shows no card.
+  - **A36d.** One range control `6h · 24h · 30d · 90d · 1y`, the last two only while it is online.
+  - **A36e.** No source marking but a failure's wording.
+  - **A36f.** An account chart adds nothing; an asleep machine gains ⋯ › History.
+  - **A36g.** Older is a closed, uncounted section after Finished.
+  - **A36h.** A title search and Repo, Outcome, Machine, Account and Dates tiles.
+  - **A36i.** Archived cards carry no action.
+  - **A36j.** It pages 20 at a time.
+- **A36k. The card says when tasks are not being archived**. Cause: a CHECK refused every `superseded` task for about
+  a day and the card stayed green, since its meta line is the newest of every source's `lastIngest` and account reads
+  also noted `store`. Rule: only a task listing or a named task get notes `store`, and the card adds a `.fleet-warn`
+  line (no new style, per A36a) under its rows, online only, for each of two signals, judged on the archivist's clock
+  (the reply's `countedAt`), so a skewed phone or a reply held while the tab was hidden adds none. _Stale reads:_
+  `store` more than `ARCHIVIST_STORE_STALE_MS` (an hour; the listing polls every 10 minutes) old, or null an hour
+  after `onlineSince`. Accepted: a listing failing while named gets land stays silent, and a seat re-registering more
+  often than hourly with no read ever landed hides the null line. _Refused rows:_ `refused.tasks` above 0, counting
+  distinct tasks, not attempts (a refused record is refused again every pass), with `since` the oldest first refusal,
+  since that says how long records have been at risk of A16's prune. Both are process-only: a restart empties the
+  tally and a record still in the store is refused again at the first listing, but one the store pruned meanwhile drops
+  from the count. No push: the leader holds no `archive-status` client, so one would make it poll the archivist, a new
+  surface.
 
 **The silence alert.**
 
-- **A37.** The leader sends one push when the archivist's registry entry has been absent 24 h, and
-  again only after it has returned and gone absent again. A fleet whose registry has never held an
-  archivist is never alerted. The payload carries state only, with fixed text, like every push.
-  Built 2026-11-13: Scheduler, "Web Push", "Silence alert". The relay derives the seat flag per push,
-  so moving the seat turns the old id's kept entry into an ordinary offline one (never a `Machine`,
-  removed by `forget` per the runbook), and both the health card and this alert follow the seat.
+- **A37.** The leader sends one push when the archivist's registry entry has been absent 24 h, and again only after it
+  has returned and gone absent again. A fleet whose registry has never held an archivist is never alerted. The payload
+  carries state only, with fixed text, like every push (Scheduler, "Web Push", "Silence alert"). The relay derives the
+  seat flag per push, so moving the seat turns the old id's kept entry into an ordinary offline one (never a
+  `Machine`, removed by `forget` per the runbook), and both the health card and this alert follow the seat.
 
 **Token usage.**
 
-- **A38.** Each machine's token usage, as its daemon counted it from transcripts (Daemon, "Token usage"), is
-  pulled into `usage.sqlite` (2026-12-02, owner: "backfill into the archivist … + it collects data going forward").
-  The first pull of a machine is the backfill, so history reaches as far back as its transcripts did when its daemon
-  first read them. Rows are hourly UTC, by machine, agent, config dir, account store key (A15), harness, model and
-  project; the daemon's store keeps every row, so a day the archivist missed is pulled later, not lost (unlike A20's
-  metrics), unless the daemon's own file is lost first. Per machine and hour, the epoch counting the most tokens is
-  the reading (`usage_hourly`): a daemon that lost its store re-reads only what cleanup left, so its new epoch's
-  hours are equal or smaller where the old one had them. Append-only in A23's sense: no statement removes a row, and
-  a row changes only to a later version of itself from the same daemon store, as a pulled metric replaces a live
-  one. The decisions of the daemon's half are recorded there.
+- **A38.** Each machine's token usage, as its daemon counted it from transcripts (Daemon, "Token usage"), is pulled
+  into `usage.sqlite` (owner: "backfill into the archivist … + it collects data going forward"). The first pull of a
+  machine is the backfill, so history reaches as far back as its transcripts did when its daemon first read them. Rows
+  are hourly UTC, by machine, agent, config dir, account store key (A15), harness, model and project; the daemon's
+  store keeps every row, so a day the archivist missed is pulled later, not lost (unlike A20's metrics), unless the
+  daemon's own file is lost first. Per machine and hour, the epoch counting the most tokens is the reading
+  (`usage_hourly`): a daemon that lost its store re-reads only what cleanup left, so its new epoch's hours are equal or
+  smaller where the old one had them. Append-only in A23's sense: no statement removes a row, and a row changes only to
+  a later version of itself from the same daemon store, as a pulled metric replaces a live one. The decisions of the
+  daemon's half are recorded there.
 
 ### Rejected alternatives
 
-- **A relay endpoint of its own (`/archive`) with a read-only rule.** One shared token and a PSK on the
-  machine make the rule weak, and the future case (requesting a session) is an ordinary app-role enqueue
-  (A10).
-- **A plain app-role client with no seat.** Every app socket is the anonymous `"app"`: the relay could
-  not refuse a second archivist and the PWA could not address the one.
+- **A relay endpoint of its own (`/archive`) with a read-only rule.** One shared token and a PSK on the machine make
+  the rule weak, and the future case (requesting a session) is an ordinary app-role enqueue (A10).
+- **A plain app-role client with no seat.** Every app socket is the anonymous `"app"`: the relay could not refuse a
+  second archivist and the PWA could not address the one.
 - **Sealed blobs only, decrypted by the PWA.** No SQL, no aggregation, no downsampling.
-- **Pruning that waits for the archivist.** Makes an optional machine load-bearing for the store's size
-  (A2).
-- **A mode of `seanced`.** The archivist must not be able to spawn; a separate workspace with a
-  layering test is the stronger line (A8).
-- **Live frames only, or pulls only.** Live alone loses whatever was sent while the archivist was down;
-  pulls alone lag by the timer. Both, with the pull authoritative (A17).
-- **Archiving tasks from creation.** An unfinished record still carries its prompt, and the live queue
-  already shows it (A16).
-- **A standby or failover seat** (A6), **a purge op on the wire** (A23), **service-run backups** (A28),
-  **a provisioning script for a container** (A27).
-- **Requiring a machine of its own.** A machine that already runs a daemon has the TPM, the checkout and Bun,
-  and A29 moves the seat later; the separation that matters on a shared machine is the Unix user (A27a).
-- **Names.** `ledger` (the launch ledger), `codex` (an existing tool), `familiar` (acts for its
-  master). `archivist` says what it does, like `scheduler` and `relay`.
-- **For the refused-rows signal (A36k):** a raw count of refusals (every pass refuses the same
-  record again, so it climbs while nothing changes); the task ids or SQLite's message in the reply
-  (the reply carries counts, sizes and timestamps only; the journal has the message); a table of
-  refused ids in `archive.sqlite` to survive a restart (clearing one is a statement that removes a
-  row, which A23 forbids there, and a schema change for a diagnostic); a push through the leader
-  (it would poll the archivist); turning the card's dot grey or red (the dot is presence, which the
-  registry decides).
-- **For the silence alert:** a `since` taken from memory or the relay's `lastSeen` at every check (a new
-  leader would restart the clock, and an entry that vanished has no `lastSeen`), and a device id in the
-  payload (one seat per fleet; nothing for the worker to show or check).
+- **Pruning that waits for the archivist.** Makes an optional machine load-bearing for the store's size (A2).
+- **A mode of `seanced`.** The archivist must not be able to spawn; a separate workspace with a layering test is the
+  stronger line (A8).
+- **Live frames only, or pulls only.** Live alone loses whatever was sent while the archivist was down; pulls alone lag
+  by the timer. Both, with the pull authoritative (A17).
+- **Archiving tasks from creation.** An unfinished record still carries its prompt, and the live queue already shows
+  it (A16).
+- **A standby or failover seat** (A6), **a purge op on the wire** (A23), **service-run backups** (A28), **a
+  provisioning script for a container** (A27).
+- **Requiring a machine of its own.** A machine that already runs a daemon has the TPM, the checkout and Bun, and A29
+  moves the seat later; the separation that matters on a shared machine is the Unix user (A27a).
+- **Names.** `ledger` (the launch ledger), `codex` (an existing tool), `familiar` (acts for its master). `archivist`
+  says what it does, like `scheduler` and `relay`.
+- **For the refused-rows signal (A36k):** a raw count of refusals (every pass refuses the same record again, so it
+  climbs while nothing changes); the task ids or SQLite's message in the reply (the reply carries counts, sizes and
+  timestamps only; the journal has the message); a table of refused ids in `archive.sqlite` to survive a restart
+  (clearing one is a statement that removes a row, which A23 forbids there, and a schema change for a diagnostic); a
+  push through the leader (it would poll the archivist); turning the card's dot grey or red (the dot is presence,
+  which the registry decides).
+- **For the silence alert:** a `since` taken from memory or the relay's `lastSeen` at every check (a new leader would
+  restart the clock, and an entry that vanished has no `lastSeen`), and a device id in the payload (one seat per
+  fleet; nothing for the worker to show or check).
 
 ## Accepted trade-offs
 
-- Root runs the archivist's code at install and uninstall. `install --system` and `uninstall
-  --system` execute the archivist's own checkout and bun as root (the checkout must be the target's,
-  since `update` fast-forwards it), and the update unit pulls from origin unattended as that user. A
-  compromise of that account therefore reaches root the next time an operator runs either command,
-  where for the daemon the account is the operator. The runbook says to read what changed first.
-  Rejected: refusing a non-root-owned `process.execPath` (main.ts, the larger part of that code, is
-  the archivist's whatever bun runs it) and a root-owned copy of the checkout (a second tree to keep
-  in step with the one `update` moves).
-- Each archivist pull is one audit line on a daemon (`origin=relay op=metrics`, like any app
-  request: the relay is blind and the archivist is an app-role client, so nothing tells its
-  requests apart). That is about 300 a day a machine in steady state and a few hundred at a first
-  start or catch-up, a constant background to the "something enumerated" trail. Accepted rather
-  than exempting the op from the audit or the archivist from it, which would hide a stolen key
-  reading the same op; `METRICS_TIMINGS.pullMs` is the dial.
+The archivist's two (root at install, an audit line per pull) are at the end of Archivist.
 
-- A task with `requires` is invisible to an app or CLI older than traits (its leader-side record is
-  refused by an older leader, and an older app drops what it cannot read), as with `attachments`;
-  and the leader's "task held by trait" line repeats after a leader change, its memo being per term.
-  A leader older than the probes build words the line without `why=`, and routes to a machine whose
-  probe fails (it ignores `tf`).
-
-- `/spawn` and the daemon duplicate git/tmux logic — drift risk, owned, and on
-  its way out: `seance spawn --now` audits like the relay path, so the slash
-  command can become a thin wrapper over it and the duplication disappears.
-- Key rotation or a new phone touches 4 devices manually, with spawns failing
-  closed in between — no `keyId`, no rollover window.
+- A task with `requires` is invisible to an app or CLI older than traits (its leader-side record is refused by an older
+  leader, and an older app drops what it cannot read), as with `attachments`; and the leader's "task held by trait"
+  line repeats after a leader change, its memo being per term. A leader older than the probes build words the line
+  without `why=`, and routes to a machine whose probe fails (it ignores `tf`).
+- `/spawn` and the daemon duplicate git/tmux logic — drift risk, owned, and on its way out: `seance spawn --now` audits
+  like the relay path, so the slash command can become a thin wrapper over it and the duplication disappears.
+- Key rotation or a new phone touches 4 devices manually, with spawns failing closed in between — no `keyId`, no
+  rollover window.
 - Battery-powered Macs show offline when asleep.
-- No deep link from the spawn verdict into the _specific_ Claude app session. Even
-  the coarse `claude://code` (session list) link was removed from the verdict: it
-  added nothing over the notification the Claude app itself raises when a
+- No deep link from the spawn verdict into the _specific_ Claude app session. Even the coarse `claude://code` (session
+  list) link was removed from the verdict: it added nothing over the notification the Claude app itself raises when a
   remote-control session starts; see Problem & scope.
-- A `spawn` reply lost to a >45s background cannot be recovered exactly, only
-  reconciled from the session list (the daemon's op; the PWA no longer sends it, since a
-  task's lost create is re-put by id and cannot queue twice). Relay-side buffering of app-bound envelopes
-  would fix the short cases, but `ts` lives inside the ciphertext so a blind
-  relay cannot re-stamp one; anything flushed beyond `REPLAY_WINDOW_MS` is
-  rejected as stale. Deliberately not built — see below.
-- A PSK holder has arbitrary code execution on every machine; the spawn audit
-  log is local and rewritable, so detection assumes the machine is honest.
-- The daemon's own footprint is indistinguishable from a RAT — machines that
-  gain an EDR need it allowlisted by hand.
-- Relay tracing (`observability.traces`) and invocation logs are **off**
-  (2026-10-19, M3 review S7; threat-model item 3): every frame is an invocation,
-  so both kept the per-frame timeline the console refuses. The cost is the
-  retroactive view: an incident that happened while traces were off cannot be
-  replayed, only the next one caught by turning them on for a deploy. Still
-  **no OTLP destination**: Cloudflare can export traces and correlated logs to
-  Honeycomb, Grafana or Sentry, which would move that timeline off Cloudflare,
-  and the app still authenticates with `?t=<bearer>` (a browser cannot set a
-  header on a WebSocket). `redact_query_string` keeps the token out of the URLs
-  Cloudflare stores; an export would rest on that one flag.
-- True distributed tracing across daemon→relay→pwa is not available and was not
-  faked. Trace context rides `traceparent` on an HTTP request, but both tiers
-  hold one long-lived WebSocket whose only header exchange is the upgrade; every
-  frame after it is a separate hibernation-wake invocation with its own trace.
-  Cloudflare's external W3C context propagation is unreleased. `iv`-keyed logs
-  cover the cross-tier question traces could not answer.
-- The PWA now logs wire metadata to the browser console in production builds —
-  op name, `id`/`re`, `iv`, target deviceId, and timeouts. Never payloads or key
-  material. Accepted so a phone-only failure, the one case that cannot be
+- A `spawn` reply lost to a >45s background cannot be recovered exactly, only reconciled from the session list (the
+  daemon's op; the PWA no longer sends it, since a task's lost create is re-put by id and cannot queue twice).
+  Relay-side buffering of app-bound envelopes would fix the short cases, but `ts` lives inside the ciphertext so a
+  blind relay cannot re-stamp one; anything flushed beyond `REPLAY_WINDOW_MS` is rejected as stale. Deliberately not
+  built.
+- A PSK holder has arbitrary code execution on every machine; the spawn audit log is local and rewritable, so detection
+  assumes the machine is honest.
+- The daemon's own footprint is indistinguishable from a RAT — machines that gain an EDR need it allowlisted by hand.
+- Relay tracing (`observability.traces`) and invocation logs are **off** (threat-model item 3): every frame is an
+  invocation, so both kept the per-frame timeline the console refuses. The cost is the retroactive view: an incident
+  that happened while traces were off cannot be replayed, only the next one caught by turning them on for a deploy.
+  Still **no OTLP destination**: Cloudflare can export traces and correlated logs to Honeycomb, Grafana or Sentry,
+  which would move that timeline off Cloudflare, and the app still authenticates with `?t=<bearer>` (a browser cannot
+  set a header on a WebSocket). `redact_query_string` keeps the token out of the URLs Cloudflare stores; an export
+  would rest on that one flag.
+- True distributed tracing across daemon→relay→pwa is not available and was not faked. Trace context rides
+  `traceparent` on an HTTP request, but both tiers hold one long-lived WebSocket whose only header exchange is the
+  upgrade; every frame after it is a separate hibernation-wake invocation with its own trace. Cloudflare's external W3C
+  context propagation is unreleased. `iv`-keyed logs cover the cross-tier question traces could not answer.
+- The PWA logs wire metadata to the browser console in production builds — op name, `id`/`re`, `iv`, target deviceId,
+  and timeouts. Never payloads or key material. Accepted so a phone-only failure, the one case that cannot be
   reproduced at a desk, arrives with its join key already in hand.
-- A successor that cannot place waits, indefinitely, rather than spending credits (built
-  2026-11-12; Scheduler, "Passing to a successor"): it holds `ready` with `quota_over_line`
-  and the owner sees it on the Queue screen. Holding costs a wait, spilling costs money the owner did
-  not choose to spend. A forecast-only spill is a later option.
-- The self path pushes before the leader has checked the PR's head:
-  a session with no upstream and a PR it never reported to the daemon (so `no_upstream` cannot fire)
-  on another branch leaves a stray remote branch, which is harmless, before the leader refuses
-  `branch_mismatch`. The outside path has no such window.
+- A successor that cannot place waits, indefinitely, rather than spending credits (Scheduler, "Passing to a
+  successor"): it holds `ready` with `quota_over_line` and the owner sees it on the Queue screen. Holding costs a wait,
+  spilling costs money the owner did not choose to spend. A forecast-only spill is a later option.
+- The self path pushes before the leader has checked the PR's head: a session with no upstream and a PR it never
+  reported to the daemon (so `no_upstream` cannot fire) on another branch leaves a stray remote branch, which is
+  harmless, before the leader refuses `branch_mismatch`. The outside path has no such window.
 
-## Open design details (build time)
+## Open items
 
-- Optional: relay buffers app-bound envelopes (bounded, TTL ≤ ~45s to stay
-  inside the replay window) so a spawn reply survives a short background
-  instead of falling through to reconciliation. (Historical for the PWA since M4 PR 2: it
-  sends no `spawn`; a task's create is re-put by id.)
-
-Resolved 2026-07-28, at the WSL machine: WSL support — DPAPI PSK store
-(threat-model item 2) and the systemd-unit + linger + logon-task lifecycle
-(daemon section). Verified on the machine that day: the DPAPI round-trip
-through `powershell.exe`, and interop surviving a stripped environment (no
-`WSL_INTEROP`, detached session). The post-flip pass ran later the same day
-and settled both open claims. Interop from the lingering unit: confirmed —
-the daemon under `user@1000` (zero logind sessions registered; WSL shells
-never create one) decrypted the DPAPI blob and served an encrypted app
-request. Non-elevated `schtasks` registration: answered the other way —
-`/Create` through interop fails with `Access is denied`, and `install`
-falls back to printing the manual command as designed; registration from a
-Windows shell is the supported path. One sequencing discovery from the same
-pass: on a fresh machine `user@<uid>` does not exist until linger is enabled
-(no logind sessions means nothing else starts it), so `loginctl
-enable-linger` has to run before the first `install`. The preflight now
-tells the two apart via sd_booted's `/run/systemd/system` check and names
-the linger fix when system systemd is up.
-
-Resolved 2026-07-27: repo-scan caching/rescan triggers, replay window, and
-DO hibernation — decisions recorded in their sections above. Also resolved with
-the PWA: `/app` close codes, PSK at rest, session fan-out, and lost-reply
-reconciliation (replaced in M4 PR 2 by re-putting the same task id).
-
-The threat model is fully built out as of 2026-07-27: spawn audit logging on
-both paths with `origin`; keychain-backed PSK on macOS behind `loadPsk()` plus
-`seance psk-import`; PSK fingerprint in `doctor`; tests pinning the two spawn
-invariants; registry entry cap, wire-level id and ciphertext bounds, and
-per-socket register rate limiting in the DO. The PWA's non-extractable-key and
-CSP items landed with the app (see the PWA section).
-
-- Log rotation now has two writers to reconcile — the daemon holds the file
-  through launchd's redirect while the CLI opens it by path, so a
-  rename-and-recreate would strand the daemon on the old inode. Still no
-  rotation in v1; `doctor` warns past ~10 MB.
-- The keychain ACL path is unverified from CI: read and write both go through
-  `/usr/bin/security`, so the entry recorded on create should be the one
-  presented on read, but confirming the launchd agent is never prompted needs
-  one real `psk-import` + `restart` on a machine.
-- The TPM path stays unverified from CI (no TPM in test runners), but the
-  open questions were answered on hardware 2026-08-10 (Proxmox LXC, systemd 257) and folded into the threat-model item above: non-root seal/unseal is
-  refused on systemd ≥ 256 (`--user` is not a fix), `has-tpm2` does report
-  partial in an LXC guest with a working seal path, and the answer is
-  delivery via `LoadCredentialEncrypted=` rather than probe loosening. What
-  remained was tooling, not research, and `install --system` has since folded
-  the unit half of that runbook into the CLI (2026-08-11). `psk-import
-  --system` is still open: sealing is a root step by hand (docs/psk.md).
-  A delivered key is unreadable outside the unit, so every check that resolves
-  one first reported a healthy machine as broken and exited 1; `doctor` therefore
-  _reads_ the system unit (`systemUnitDeliversPsk`) purely to distinguish "the
-  manager holds the key" from "there is no key", and its three remaining
-  user-scope misreports (unit active, linger, the bun-path catch-up) are now
-  fixed rather than documented — `installedUnits()` picks the scope from which
-  unit file exists, linger is reported as irrelevant, and the bun path is
-  compared against the unit's _own_ recorded PATH rather than the shell's,
-  which would otherwise read two orderings of one PATH as drift.
-  Decisions worth keeping: scope is **detected, never persisted** (a recorded
-  scope goes stale against a hand-edited unit, which is the machine being served)
-  — from `/proc/self/cgroup` inside the daemon, where `selfRestart` needs it
-  and no flag reaches (the files would answer "system" for a user-manager
-  daemon on a machine carrying both, and that exit under `on-failure` stays down),
-  and from the unit files in the CLI, which asks `is-active` which of the two
-  is live rather than trusting file order; a system unit is never rewritten by
-  the daemon, so `selfRestart` exits 0 for `Restart=always` and `doctor`
-  reports definition drift instead — a reinstall is what applies a new
-  definition, and it restarts the unit, because `enable --now` leaves a
-  running one on the old one;
-  `LoadCredentialEncrypted=` is written only for a blob that decrypts as root,
-  since a credential systemd cannot load fails the unit at start, which is
-  worse than a unit that comes up keyless and says so; and installing both
-  scopes at once is refused in both directions rather than resolved — two
-  daemons would share one state dir, log and device id.
-  Rejected: shelling out to `sudo` from the CLI (a password prompt through
-  `Bun.spawn`, whose tty `exec.ts` deliberately withholds, and a half-root
-  command with no coherent recovery point) — `--system` refuses unless euid 0
-  and resolves the target from `SUDO_USER`, never from root's own
-  environment, since `homedir()`, `stateDir()`, `PATH` and `Bun.which` all
-  answer for the wrong user there and every one of those values is written
-  into a unit that outlives the install. A preserved PATH is not the user's
-  either: a mise or asdf shim running the `env bun` shebang under sudo prepends
-  root's install dir, and the unit recorded `/root/…/bun` and failed 203/EXEC
-  (2026-10-25). So PATH entries and the four resolved binaries are kept only
-  when a probe run _as the target user_ (`setpriv --init-groups`) can search or
-  exec them; root's `access()` answers yes to all of it. Rejected: dropping
-  entries under root's home by prefix, which misses every other dir only root
-  reaches and every group grant the user holds. Also rejected: keeping the runbook as
-  printed instructions, which is what the docs already were.
-  MCP on a credential-delivered machine reaches that machine over the local op
-  socket, and every other one through the daemon's fleet broker (docs/psk.md,
-  "Fleet broker" above), so the key never leaves the unit. Mediating at op level
-  is what makes that safe — a crypto oracle, which same-uid peers make
-  unpoliceable, would not have.
+- Log rotation: two writers to reconcile — the daemon holds the file through launchd's redirect while the CLI opens it
+  by path, so a rename-and-recreate would strand the daemon on the old inode. No rotation yet; `doctor` warns past ~10
+  MB.
+- The keychain ACL is unverified on a machine: read and write both go through `/usr/bin/security`, so the entry
+  recorded on create should be the one presented on read, but that the launchd agent is never prompted needs one real
+  `psk-import` + `restart`.
+- `psk-import --system` is not built: sealing a TPM blob is a root step by hand (docs/psk.md). The TPM path's
+  decisions (a system unit, `LoadCredentialEncrypted=` only for a blob that decrypts as root, scope detected, never
+  persisted) are in docs/psk.md and docs/platform-notes.md, "System unit with a delivered credential".
+- WSL: `loginctl enable-linger` must run before the first `install` on a fresh machine, and `schtasks` registration
+  from a non-elevated shell is refused, so `install` prints the command to run from a Windows shell (Daemon,
+  "Lifecycle"; docs/platform-notes.md).

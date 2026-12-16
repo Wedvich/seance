@@ -15,8 +15,23 @@ The PWA's per-namespace view of a session's tags and the session rename are buil
 2026-11-24 (docs/work.md), after leaving the machine card on 2026-11-19 ("Tags and session identity"). Not built: `self.*`, which
 waits on docs/doing.md's `set_self_tag`.
 
-What is left here: the open questions and the spikes' evidence that `agent.session`'s verification (the per-platform
-`procStart` read and the 500 ms settle window) rests on.
+What is left here: `conversations.json`'s shape and caps, the open questions and the spikes' evidence that
+`agent.session`'s verification (the per-platform `procStart` read and the 500 ms settle window) rests on.
+
+## `conversations.json`
+
+The owner's labels and the adapter subscriptions at rest (DESIGN.md, "The owner's label", "At rest", which holds the
+one-owner rule). `stateDir()/conversations.json`, 0600, written whole through `writeDurable` (temp, fsync, rename) on
+one chain: `{ v: 1, adapters, conversations }`, each conversation
+`{ ownerLabel?: { value, at }, subscriptions: [{ adapter, since }], lastLive }`.
+
+- At most `CONVERSATIONS_KEPT_MAX` (256) conversations, the least recently live dropped first; an entry not live for
+  `CONVERSATION_IDLE_MS` (30 days), or holding neither a label nor a subscription, is dropped.
+- `lastLive` is touched on every report and reaches the disk at most hourly, since only the prune reads it.
+- A file the daemon cannot read loads empty: labels are lost, never invented. A malformed label drops the label,
+  never the entry's subscriptions.
+- A label write awaits its own write and puts the label back when it fails. A subscription's end keeps the label, and
+  a label's clear keeps the subscriptions.
 
 ## Open questions
 
