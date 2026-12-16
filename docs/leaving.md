@@ -17,7 +17,7 @@ the sweep takes it after 90 s.
 
 What that costs, from the evidence:
 
-- **Restarts dominate.** Of 35 SIGTERMs in Thad's log, 32 were restarts (self-update,
+- **Restarts dominate.** Of 35 SIGTERMs in one Linux container's log, 32 were restarts (self-update,
   `seance restart`), 3 shutdowns. Each reads as an outage in the app for its few seconds.
 - **Tasks die unexplained.** Two orderly WSL power-offs lost three task windows; each settled
   `session_closed` ("vanished"), indistinguishable from a window someone closed by hand.
@@ -33,13 +33,13 @@ it.
 ## Evidence
 
 [V] verified, [I] inferred. Linux and WSL from logs on 2026-11-10; macOS from logs and spikes on
-an M4 Pro MacBook Pro (macOS 26.6.2, Bun 1.4.4) on 2026-11-11.
+an M4 Pro laptop (macOS 26.6.2, Bun 1.4.4) on 2026-11-11.
 
-| Platform                      | Supervisor                          | What arrives                                                                                                                                                                                                                                                                                                                           | Budget                                                  |
-| ----------------------------- | ----------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------- |
-| WSL (Ubuntu)                  | systemd **user** unit, `Linger=yes` | [V] Orderly: WSL runs `systemctl poweroff` in the distro, SIGTERM, then `reboot(RB_POWER_OFF)` 10 s later. Network up through it (resolved stops ~1 s after SIGTERM). Cause (a WSL MSI update, a host-side terminate) is not visible inside Linux; Windows logged the MSI start 51 s before.                                           | **10 s**, hard                                          |
-| Thad (Debian 13, Proxmox LXC) | systemd **system** unit             | [V] 32/35 SIGTERMs restarts. [I] Host-driven container stops bypass logind, so `PrepareForShutdown` won't fire; `systemctl is-system-running` = `stopping` and `systemctl list-jobs` (a reboot/poweroff/halt target) do work. logind is readable unprivileged. No `After=network-online.target`: 23 s of failed connects at one start. | 90 s (`TimeoutStopSec`)                                 |
-| macOS                         | launchd agent                       | [V] SIGTERM at reboot with the socket live. Nothing in `launchctl print` tells shutdown from `bootout`, but loginwindow's notify(3) names do (§2). **Sleep sends no signal**; IOKit's pre-sleep notification does, and works from Bun FFI (§5). powerd logs the sleep reason; `pmset -g log` has it afterwards (~690 ms to read).      | 30 s (`exit timeout = 30`); system shutdown allows 71 s |
+| Platform                 | Supervisor                          | What arrives                                                                                                                                                                                                                                                                                                                           | Budget                                                  |
+| ------------------------ | ----------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------- |
+| WSL (Ubuntu)             | systemd **user** unit, `Linger=yes` | [V] Orderly: WSL runs `systemctl poweroff` in the distro, SIGTERM, then `reboot(RB_POWER_OFF)` 10 s later. Network up through it (resolved stops ~1 s after SIGTERM). Cause (a WSL MSI update, a host-side terminate) is not visible inside Linux; Windows logged the MSI start 51 s before.                                           | **10 s**, hard                                          |
+| LXC (Debian 13, Proxmox) | systemd **system** unit             | [V] 32/35 SIGTERMs restarts. [I] Host-driven container stops bypass logind, so `PrepareForShutdown` won't fire; `systemctl is-system-running` = `stopping` and `systemctl list-jobs` (a reboot/poweroff/halt target) do work. logind is readable unprivileged. No `After=network-online.target`: 23 s of failed connects at one start. | 90 s (`TimeoutStopSec`)                                 |
+| macOS                    | launchd agent                       | [V] SIGTERM at reboot with the socket live. Nothing in `launchctl print` tells shutdown from `bootout`, but loginwindow's notify(3) names do (§2). **Sleep sends no signal**; IOKit's pre-sleep notification does, and works from Bun FFI (§5). powerd logs the sleep reason; `pmset -g log` has it afterwards (~690 ms to read).      | 30 s (`exit timeout = 30`); system shutdown allows 71 s |
 
 **Delivery to the real relay** (macOS → Cloudflare over wss, a SIGTERM 0.3 s after open, one frame,
 counted in `wrangler tail`) [V]:
@@ -217,7 +217,7 @@ matters is that `src: "none"` never claims a cause (Decision heuristic 3).
   `reboot`), and `unclean` when no note was written (power loss, panic, WSL's forced kill).
 - `TaskProgress.stoppedBy` is additive and only beside `vanished`. A leader that knows it settles
   the task **interrupted, not failed**: its dependents wait rather than fail, and the PWA headlines
-  "Interrupted: Thad rebooted" with Continue. Only `reboot`/`shutdown`/`unclean` get here:
+  "Interrupted: desktop rebooted" with Continue. Only `reboot`/`shutdown`/`unclean` get here:
   `update`/`restart` never stop sessions. Auto-continue is opt-in per task and bounded (the machine
   back within, say, 30 min): a long-gone machine's context goes stale, and half-done side effects
   (a push, a PR) make a blind resume risky. Whether "interrupted" is a new task state or a failure
@@ -274,7 +274,7 @@ register blob (`machine-info`). The app shows "Back from sleep (lid closed, 47 m
 ### 6. The drain shrinks when the machine is going down
 
 `SHUTDOWN_DRAIN_MS` stays 15 s for `update`/`restart`/`stop`/`unknown`, where sessions survive and
-a finishing spawn's reply is worth waiting for; it fits Thad's 90 s and launchd's 30 s. For
+a finishing spawn's reply is worth waiting for; it fits the LXC unit's 90 s and launchd's 30 s. For
 `shutdown`/`reboot` the cap drops to `SHUTDOWN_DRAIN_DOOMED_MS` (4 s): the session being launched
 dies with the machine anyway, and the whole handler (300 ms probe, ledger notes, drain, 500 ms close)
 must fit inside WSL's 10 s with room to spare. Not shrunk across the board: restarts are most
@@ -283,7 +283,7 @@ SIGTERMs, and their sessions survive.
 ### 7. Unit file: wait for the network (system scope)
 
 A **system** unit gains `Wants=network-online.target` and `After=network-online.target`
-(`unitContent` in `daemon/src/systemd.ts`). Two wins: start waits for the network (Thad's 23 s of
+(`unitContent` in `daemon/src/systemd.ts`). Two wins: start waits for the network (the LXC's 23 s of
 failed connects), and since systemd stops units in reverse order, the network stays up until
 seanced has exited, so the `leaving` frame and its close are not racing the interface. A **user**
 unit cannot order against a system target (the user manager does not see it), so it keeps the dial
@@ -326,4 +326,4 @@ nothing asks a daemon for it.
    rule that a failure fails them. Settle with the scheduler owner.
 5. **Are the 45 s `wifibt` DarkWakes caused by the relay itself?** They may be inbound relay traffic
    (status pushes, heartbeats) through the TCPKeepAlive offload. If so, the maintenance state treats
-   the symptom; worth checking whether the daemon socket wakes the Mac.
+   the symptom; worth checking whether the daemon socket wakes the machine.

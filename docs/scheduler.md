@@ -608,8 +608,8 @@ of M4 has landed.
     `continueSession`.
   - _As built:_ DESIGN.md, _Daemon_, "Continuing a session", records it and what was rejected.
 
-- **Asleep machines on the Work screen (new, 2026-10-26) — Done.** A task placed on a MacBook whose
-  lid closes keeps reading "It's waiting for input on MacBook M4 Pro · default" until
+- **Asleep machines on the Work screen (new, 2026-10-26) — Done.** A task placed on a laptop whose
+  lid closes keeps reading "It's waiting for input on laptop · default" until
   `lostAfterMs`, then "Lost on … — its machine went away 16m ago" under _Needs you_, though
   nothing is lost and nothing can be answered: the machine is asleep. Decided with the design
   session of 2026-10-26; lands as one PWA PR, and DESIGN.md _PWA_, "The Work screen", takes it
@@ -617,10 +617,10 @@ of M4 has landed.
   - _Decided, a derived view, not a state:_ the leader's states stay as they are (`lost` after
     15 min, Settled defaults 10). The PWA derives "asleep" per row from the task's machine: a
     `reserved`, `running`, `needs-input` or `lost` task whose assigned (or reserved) machine is
-    listed and not `connected` says so in its headline — "It's waiting for input on MacBook M4
+    listed and not `connected` says so in its headline — "It's waiting for input on laptop
     Pro · default — its machine went to sleep 14m ago" (`running`: "It's running …",
     `reserved`: "Starting …", each with the same clause; `formatSeen` words the age, as the
-    `lost` line does today). A `lost` task on such a machine is headlined "Asleep on MacBook M4
+    `lost` line does today). A `lost` task on such a machine is headlined "Asleep on laptop
     Pro · default — its machine went to sleep 22m ago", with the body "Settles when its machine
     wakes; cancel or mark done to give up on it" — the leader's `lost` is that very judgement,
     and its one remedy from the phone is giving up. "Lost" stays for a `lost` task whose machine
@@ -641,7 +641,7 @@ of M4 has landed.
     leader, the daemon's broker (`list_machines`) and the PWA can disagree for minutes (DESIGN.md
     _Presence & identity_, "Every app-role client holds its own marks"). The leader's
     `#connectedIds` is not on the wire, exporting it is a per-pass write, and the PWA's own view
-    is the one that agrees with the rest of its screen. Accepted: a dark wake — the Mac
+    is the one that agrees with the rest of its screen. Accepted: a dark wake — a laptop
     registering, or sending one `status` beat, and sleeping again; measured 2026-10-26 at
     14:04:48 and 14:21:45 UTC — clears every reader's mark, so the clause disappears for the
     moments until a delivery fails (the leader: ≤ 10 s) or the sweep closes the zombie socket
@@ -915,7 +915,7 @@ of M4 has landed.
   - _Not handled:_ an exclave on a `claude setup-token` token (`CLAUDE_CODE_OAUTH_TOKEN`) stores
     nothing and reads `unknown`; a session that dies on auth mid-run (no hook reports it).
 - **Traits** (new, 2026-11-12) — what a machine or exclave can do that the scheduler cannot see:
-  a CLI signed in on one machine only (Atlas, `az`), an MCP server configured there (ms365), the
+  a CLI signed in on one machine only (a cloud CLI, `az`), an MCP server configured there (ms365), the
   iOS simulator, tailnet reach. Today the owner routes around these by hand, and sessions placed
   elsewhere stall or ask for an OAuth callback (6 times on WSL in 30 days). A machine or exclave
   declares named **traits**, a task names the ones it **requires**, and placement considers only
@@ -974,26 +974,26 @@ of M4 has landed.
     exclave) and `trait_unhealthy { trait }` (its probe is failing). `get_queue` gives each task
     with `requires` a `requires: [{ trait, machines: [names that have it] }]`; the PWA's waiting
     text leaves trait-rejected candidates out of its list as it does pin mismatches, and adds one
-    line: "Needs atlas (on MacBook)", "Needs atlas (MacBook's probe is failing)", or "Needs atlas
+    line: "Needs registry (on laptop)", "Needs registry (laptop's probe is failing)", or "Needs registry
     — no machine has it". An unpinned task requiring a trait no machine has waits without a bound,
     as an unpinned `repo_absent` one does (_Settled defaults_ 21: out of scope on purpose); the
     enqueue check is what keeps that rare.
   - _Decided, "keep me free":_ a trait may say `keepFree: true` — "prefer not to place tasks here
     that don't need this". Built as a score component, never a filter: a candidate exclave with a
     `keepFree` trait the task does not require scores worse (a `keepFree` component of 1, weight 8,
-    beside machine load: its total rises by 8, and a lower total wins), so the Mac fills last
+    beside machine load: its total rises by 8, and a lower total wins), so a kept-free machine fills last
     instead of never. Binary: several kept-free traits still cost one. The trade-off, stated honestly:
-    8 is `globalMax`'s worth of `queuePressure` (the Mac loses to a machine carrying up to 7 in-flight
+    8 is `globalMax`'s worth of `queuePressure` (a kept-free machine loses to one carrying up to 7 in-flight
     tasks), a competitor near 74% memory (two fully loaded machines until 2026-12-16), or a competitor's account near 74%
     projected at the start of a window, a little more later in it (account pressure is scaled by the
     window still to run; 80% at the halfway point); ties go by deviceId. A weight of 4 was
-    rejected: another machine carrying four tasks is normal load, and the Mac would take work then,
-    so it would not keep the Mac free. `keepFree` covers only the standing "only when nothing better
+    rejected: another machine carrying four tasks is normal load, and the kept-free machine would take work then,
+    so it would not stay free. `keepFree` covers only the standing "only when nothing better
     is free"; `avoid` stays the owner's explicit "not here this time" for a batch (ahead of a reboot,
     before closing the lid for a commute), which no config preference can know.
     Advertised as `ExclaveInfo.keepFree` (names). An older leader drops `ExclaveInfo.keepFree`
     (`parseExclaveInfo`) and places as before; an older reader's `parseScore` drops the component. Rejected: a filter (a busy fleet would then refuse work the
-    Mac could take), and a per-task "prefer not" list (that is `avoid` again).
+    kept-free machine could take), and a per-task "prefer not" list (that is `avoid` again).
   - _PRs:_ (1) core — **built** (#406; DESIGN.md "Traits filter"); config, `ExclaveInfo.traits`, `TaskSpec.requires` with the sentinel, the
     filter and both reasons (`trait_unhealthy` parsed and worded, emitted by PR 2), MCP/CLI/PWA authoring, `get_queue`/PWA text, `CAPABILITIES.traits`;
     (2) probes — **built** (#409; DESIGN.md "Trait probes"): `tf`/`tu` in status, `trait_unhealthy`; (3) `keepFree` — **built** (#414; DESIGN.md "Traits filter", "Keep free"). Each with its DESIGN.md
@@ -1147,10 +1147,9 @@ of M4 has landed.
     when the top PR merges (seen on #302/#304 and #352–#358), so a child needs a restack only when a
     branch below it is force-pushed, never because its parent merged.
   - _Landing, decided 2026-11-12:_ no repo the fleet works in requires an up-to-date branch
-    (`strict_required_status_checks_policy` is false on Pengefix web, backend, ai, admin-ui, bin,
-    shared and evals, and on Wedvich/seance), so `behind` is not expected to fire. No ruleset change
-    and no merge queue: main-CI failure rates run 1–10%, mostly flakes. Pengefix's notes are in
-    Linear PEN-3465. `behind` stays a reason for a repo that turns strict on later.
+    (`strict_required_status_checks_policy` is false on every repo the owner checked,
+    this one included), so `behind` is not expected to fire. No ruleset change
+    and no merge queue: main-CI failure rates run 1–10%, mostly flakes. `behind` stays a reason for a repo that turns strict on later.
   - _Deferred:_ the leader writing to GitHub. `gh pr update-branch` is no longer wanted for `behind`
     (above); re-running a flaky job is the remaining reason. That is the leader's first write there,
     so a threat-model change. Should a repo turn strict, prefer a ruleset change (drop "require up to
@@ -1346,7 +1345,7 @@ of M4 has landed.
       local branch `<b>` to its **remote branch** `<r>` on `origin`: argv only, never forced, only
       `<b>`'s tip sha to `refs/heads/<r>`. `<r>` is the branch's configured upstream when
       `branch.<b>.remote` is exactly `origin` (daemon worktrees sit on `worktree-<name>` while
-      sessions push `HEAD:martin/…`, so `<b>` alone would leave a stray branch beside the PR's),
+      sessions push `HEAD:<user>/…`, so `<b>` alone would leave a stray branch beside the PR's),
       else, for a branch with no upstream (an upstream on another remote counts as none): the PR head
       the leader read, when origin's tip of it is an ancestor of the local tip and of no default
       branch's tip, the default fetched with it (else `branch_mismatch`, nothing pushed; the default
@@ -1870,8 +1869,8 @@ same PR, with the reason.
   leader, and every move to or from no leader, so a relay deploy — which drops every socket —
   costs about two terms, and each merge's self-update restarts every daemon, the leader among
   them. That day had seven relay deploys after 13:57Z (CI deploys the relay on any `shared/`
-  change, which most M2 PRs touched), and the MacBook's socket also dropped on sleep and network
-  changes (`pong deadline missed`, close 1006), handing the role to Thad or WSL by design
+  change, which most M2 PRs touched), and a laptop's socket also dropped on sleep and network
+  changes (`pong deadline missed`, close 1006), handing the role to another machine by design
   (stickiness holds only across a reconnect the relay sees before the old close). No nomination
   or socket bug found. It matters from M3: every change is a takeover — a full store list, plus
   one `sessions` read per machine with an in-flight task — so churn costs reads, never tasks.

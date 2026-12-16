@@ -32,17 +32,17 @@ threat model are recorded in DESIGN.md (index below); what stays here is the own
   link. It stays idle everywhere else but the custodian, which neither closes nor nudges it (DESIGN.md, "Session
   events", "A turn that ends asking").
 - **WS8. Cards read alike (2026-12-02).** An untasked session's card carries the green dot a placed task's does (it had
-  none). A running task's meta line names its machine and the account it bills with that agent's logo ("Thad · Claude
-  One"), not "It's running on Thad · Claude One": the section already says it runs. The account stays because its logo
+  none). A running task's meta line names its machine and the account it bills with that agent's logo ("laptop · Work"),
+  not "It's running on laptop · Work": the section already says it runs. The account stays because its logo
   is the card's only sign of a Codex task. A sleeping machine's running task keeps the sentence, which says it slept; the
   verdict and After sheets keep it too (`cardHeadline` vs `taskHeadline`, `pwa/src/decision-view.ts`).
 - **WS10. Every card names its agent and account, and every link its account (2026-12-07, docs/session-view.md D6).**
   An untasked session's meta line carries its agent's logo and account after its machine and repo
   (`SessionEntry.accountId`, from a machine advertising `CAPABILITIES.sessionAccount`): a Codex session the machine's
-  Codex login, a Claude session the login of the exclave its folder lies in, said "by folder" ("Thad · seance ·
-  Claude One, by folder"), and none while its agent is unknown. A link
+  Codex login, a Claude session the login of the exclave its folder lies in, said "by folder" ("laptop · seance ·
+  Work, by folder"), and none while its agent is unknown. A link
   reaches a Claude session only from an app signed into its account, which the PWA cannot see, so the links name it:
-  "Open in Claude · Claude One", "Answer in Claude · Claude One". No per-device "signed into" setting (the owner).
+  "Open in Claude · Work", "Answer in Claude · Work". No per-device "signed into" setting (the owner).
 - **WS11. Progress in a row's details, and the plan's `n/m` (2026-12-08, docs/session-view.md V1c).** A row whose
   session's machine advertises `CAPABILITIES.sessionDigest` folds a Progress block above its Tags: opening it reads the
   session digest once (never polled; each opening reads afresh, nothing kept after it closes) and shows the plan's
