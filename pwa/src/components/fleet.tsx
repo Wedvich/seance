@@ -349,9 +349,7 @@ function MachineCardView(props: {
       )}
       {card.drain !== null && closed && (
         <div className="fleet-note">
-          <p>
-            {card.drain.draining ? "Draining" : "Closed"}: {card.drain.summary}
-          </p>
+          {card.drain.summary !== null && <p>Draining: {card.drain.summary}</p>}
           {keyed(card.drain.stuck).map(({ key, line: { text, row } }) => (
             <p key={key} className="fleet-warn">
               {row === null ? (
@@ -368,15 +366,6 @@ function MachineCardView(props: {
               )}
             </p>
           ))}
-          {drainActions.length > 0 && (
-            <div className="fleet-drain-actions">
-              {drainActions.map((act) => (
-                <button key={act} type="button" disabled={sending} onClick={() => onDrain(act)}>
-                  {DRAIN_LABELS[act]}
-                </button>
-              ))}
-            </div>
-          )}
         </div>
       )}
       {asking?.kind === "failed" && (

@@ -145,7 +145,6 @@ describe("the drain row and the close sheet", () => {
 
   test("a closed machine's row says what is moving and lists what is stuck", () => {
     expect(draw(inputs())?.drain).toEqual({
-      draining: true,
       summary: "moving 1 · 2 stuck",
       stuck: [
         { text: "t2: Can't move: runs in the clone", row: "t2" },
@@ -313,11 +312,10 @@ describe("the soft close", () => {
     assignment: { deviceId: "dev-1", exclave: "default", clone: "seance" },
   });
   const pane = (taskId: string): SessionEntry => ({ window: "w", repo: "seance", path: "/x", taskId });
-  const inputs = (tasks: Task[], idle: string[] = []): DrainInputs => ({
+  const inputs = (tasks: Task[]): DrainInputs => ({
     passes: true,
     tasks,
     sessions: { "dev-1": { sessions: tasks.map((t) => pane(t.id)) } },
-    idle,
   });
   const cardOf = (m: Machine, others: readonly Machine[] = [leader], drains?: DrainInputs) =>
     deriveFleet([m, ...others], NOW, ready, {}, [], undefined, true, drains).cards[0];
@@ -347,19 +345,45 @@ describe("the soft close", () => {
     expect(deriveCloseSheet(open, inputs([running("t1")]), leads, true).at(-1)).toBe(note);
   });
 
-  test("a soft-closed machine's row says what still runs, and what is idle or waiting on you", () => {
+  test("a soft-closed machine counts nothing that runs there, as an open one does not; a draining one counts its drain", () => {
     const soft = machine({ capabilities: SOFT, status: { at: S - 5, scan: 1, cl: CL } });
     const tasks = [running("t1"), running("t2"), running("t3", "needs-input")];
-    expect(cardOf(soft, [leader], inputs(tasks, ["t2"]))?.drain).toEqual({
-      draining: false,
-      summary: "running 1 · 1 idle at its prompt · 1 waiting on you",
-      stuck: [],
-    });
+    expect(cardOf(soft, [leader], inputs(tasks))?.drain).toBeNull();
+    // Drain and Drain now stay in its menu with no row to stand under.
+    expect(cardOf(soft, [leader], inputs(tasks))?.drainActions).toEqual(["drain", "now"]);
+    // Not even while its sessions are unread or unreadable: no placeholder stands in for a count it never shows.
+    const unread: readonly DrainInputs["sessions"][] = [{}, { "dev-1": "unknown" }];
+    for (const sessions of unread) {
+      expect(cardOf(soft, [leader], { passes: true, tasks, sessions })?.drain).toBeNull();
+    }
     const draining = machine({ capabilities: SOFT, status: { at: S - 5, scan: 1, cl: CL, dr: CL } });
-    expect(cardOf(draining, [leader], inputs(tasks, ["t2"]))?.drain).toMatchObject({
-      draining: true,
-      summary: "moving 3",
-    });
+    expect(cardOf(draining, [leader], inputs(tasks))?.drain).toEqual({ summary: "moving 3", stuck: [] });
+    expect(cardOf(draining, [leader], { passes: true, tasks: [], sessions: {} })?.drain?.summary).toBe(
+      "reading sessions",
+    );
+  });
+
+  test("a soft-closed machine's row is its stuck tasks alone, each linking to its Work row", () => {
+    const soft = machine({ capabilities: SOFT, status: { at: S - 5, scan: 1, cl: CL } });
+    const refused: Task = { ...running("t1"), drained: { at: CL, tried: CL + 1, refused: "dirty_worktree" } };
+    const successor: Task = {
+      ...running("s1", "ready"),
+      createdAt: CL + 1,
+      spec: {
+        ...running("s1").spec,
+        succeeds: {
+          task: "t0",
+          account: ACCOUNT,
+          at: { deviceId: "dev-1", exclave: "default", clone: "seance" },
+          trigger: "drain",
+        },
+      },
+    };
+    const row = cardOf(soft, [leader], inputs([running("t2"), refused, successor]))?.drain;
+    expect(row?.summary).toBeNull();
+    expect(row?.stuck.map((line) => line.row)).toEqual(["t1", "s1"]);
+    expect(row?.stuck[0]?.text).toMatch(/^t1: .*uncommitted/u);
+    expect(row?.stuck[1]?.text).toBe("s1: Moved, waiting for a machine");
   });
 
   test("a soft-closed machine's row leaves out sessions that are not tasks; draining lists them as stuck", () => {
@@ -370,16 +394,10 @@ describe("the soft close", () => {
       tasks,
       sessions: { "dev-1": { sessions: [...tasks.map((t) => pane(t.id)), untasked] } },
     });
-    expect(cardOf(soft, [leader], withUntasked([running("t1")]))?.drain).toEqual({
-      draining: false,
-      summary: "running 1",
-      stuck: [],
-    });
-    // Only such sessions left: the soft close waits on nothing, so no row.
+    expect(cardOf(soft, [leader], withUntasked([running("t1")]))?.drain).toBeNull();
     expect(cardOf(soft, [leader], withUntasked([]))?.drain).toBeNull();
     const draining = machine({ capabilities: SOFT, status: { at: S - 5, scan: 1, cl: CL, dr: CL } });
     expect(cardOf(draining, [leader], withUntasked([running("t1")]))?.drain).toEqual({
-      draining: true,
       summary: "moving 1 · 1 stuck",
       stuck: [{ text: "notes (window): Not a task: close it yourself", row: null }],
     });

@@ -32,7 +32,7 @@ actually goes, and the two are complementary (§11).
 | Audit origin (typed prompt)          | `drain`                                                                                                                                                                                                               |
 | CLI                                  | `seance close [<machine>] [--drain] [--now] [--wait]` (soft unless `--drain`; `--now` implies it), `seance open [<machine>]`                                                                                          |
 | MCP                                  | `set_machine_open { machine, open, drain?, now? }` (`drain` and `now` `true` only; `now` implies `drain`)                                                                                                             |
-| PWA                                  | "Open for work" switch in the machine's menu; the close sheet's Close (soft), "Close and drain" and "Drain now"; "Drain" and "Drain now" in a closed machine's drain row and menu                                     |
+| PWA                                  | "Open for work" switch in the machine's menu; the close sheet's Close (soft), "Close and drain" and "Drain now"; "Drain" and "Drain now" in a closed machine's menu                                                   |
 
 Not "unavailable": offline and asleep machines already read as unavailable, and closed is a choice, not a
 condition. Not "draining" for the state: `drn` is the restart's launch gate (DESIGN.md, "Restart waits for task

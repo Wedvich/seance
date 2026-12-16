@@ -171,9 +171,9 @@ export function leaderCloseNote(name: string): string {
 }
 
 /**
- * One line for a row. Draining: "moving 3 · 1 stuck", "moving 1", "empty". Soft-closed, what it waits on: "running 2 ·
- * 1 idle at its prompt · 1 waiting on you". An idle or waiting session never finishes on its own, so that is the
- * owner's cue to drain.
+ * One line for a drain's progress. Draining: "moving 3 · 1 stuck", "moving 1", "empty". Soft-closed, what it waits on
+ * (`seance close --wait` only; the PWA's row shows no count on a soft close): "running 2 · 1 idle at its prompt · 1
+ * waiting on you". An idle or waiting session never finishes on its own, so that is the owner's cue to drain.
  */
 export function drainSummary(view: DrainView): string {
   if (view.empty === true) return "empty";
