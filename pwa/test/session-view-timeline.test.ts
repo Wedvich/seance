@@ -108,6 +108,15 @@ describe("applyEvents", () => {
     expect(waitingLine({ reason: "question", tool: null })).toBe("Waiting on a question");
   });
 
+  test("a needs-input after a gap starts the turn it waits in, rather than going unshown", () => {
+    const timeline = applyEvents(startTimeline(0), [
+      at({ kind: "turn-start", turn: "t1" }, { seq: 1 }),
+      at({ kind: "state", state: "needs-input", reason: "question" }, { seq: 5 }),
+    ]);
+    expect(timeline.items.map((item) => item.kind)).toEqual(["turn", "gap", "turn"]);
+    expect(turns(timeline.items)[1]).toMatchObject({ turn: null, status: "running", waiting: { reason: "question" } });
+  });
+
   test("keeps the newest turns past the cap", () => {
     next = 0;
     const events: SessionModelEvent[] = [];

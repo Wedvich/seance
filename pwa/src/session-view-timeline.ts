@@ -181,11 +181,17 @@ function apply(d: Draft, event: SessionModelEvent): void {
     }
     case "state": {
       d.state = event;
+      // A needs-input is always mid-turn: after a gap, or first after an opening, it starts the turn it waits in, as a
+      // tool does, or the wait would show nowhere.
+      if (event.state === "needs-input") {
+        const at = currentTurn(d);
+        const waiting: Waiting = { reason: event.reason ?? null, tool: event.tool ?? null };
+        patch(d, at, (turn) => ({ ...turn, waiting }));
+        return;
+      }
       const last = d.items.at(-1);
       if (last?.kind !== "turn" || last.status !== "running") return;
-      const waiting: Waiting | null =
-        event.state === "needs-input" ? { reason: event.reason ?? null, tool: event.tool ?? null } : null;
-      patch(d, d.items.length - 1, (turn) => ({ ...turn, waiting }));
+      patch(d, d.items.length - 1, (turn) => ({ ...turn, waiting: null }));
       break;
     }
     case "diff":

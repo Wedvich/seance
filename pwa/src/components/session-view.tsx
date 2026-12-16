@@ -84,7 +84,8 @@ export function SessionViewSheet(props: {
   useEffect(() => {
     const target: SessionDigestTarget = { deviceId, pane };
     const lease = newLease();
-    // Batches that land before the opening's answer, kept until it says where the stream picks up.
+    // Batches that land before an opening's answer, kept until it says where the stream picks up. Every opening, a
+    // reopening too: the daemon can flush a fresh lease's first batch before its answer to `open` arrives.
     let early: SessionViewEvent[] = [];
     let started = false;
     const stopListening = channel.listen(target, lease, (event) => {
@@ -96,7 +97,13 @@ export function SessionViewSheet(props: {
     });
     const control = new ViewLease({
       lease,
-      request: (op, id) => channel.request(target, op, id),
+      request: (op, id) => {
+        if (op === "open") {
+          started = false;
+          early = [];
+        }
+        return channel.request(target, op, id);
+      },
       every: (ms, fn) => {
         const timer = setInterval(fn, ms);
         return () => clearInterval(timer);
@@ -148,6 +155,7 @@ export function SessionViewSheet(props: {
         props.reply === null ? undefined : (
           <div className="session-view-footer">
             <ReplyComposer
+              key={props.reply.key}
               target={props.reply}
               replyOfTask={props.replyOfTask}
               onSend={props.onReply}
