@@ -1,4 +1,10 @@
-import { LAUNCH_LEDGER_MAX_AGE_MS, MEM_HIGH_PCT, MIN_FREE_MIB, STORE_TOMBSTONE_MS, type QuotaSpan } from "@seance/shared";
+import {
+  LAUNCH_LEDGER_MAX_AGE_MS,
+  MEM_HIGH_PCT,
+  MIN_FREE_MIB,
+  STORE_TOMBSTONE_MS,
+  type QuotaSpan,
+} from "@seance/shared";
 
 /** How long a quota window runs: the 5h session window, or any weekly (all-models or per-model). */
 export type WindowSpan = QuotaSpan;

@@ -444,7 +444,8 @@ function machineFilter(machine: Machine, now: number, config: SchedulerConfig): 
     if (status.free !== undefined && status.free < config.minFreeMib)
       reasons.push({ code: "disk_low", freeMib: status.free });
     if (status.cpu === undefined && status.mem === undefined) reasons.push({ code: "pressure_unknown" });
-    if (status.mem !== undefined && status.mem >= config.memHighPct) reasons.push({ code: "mem_high", memPct: status.mem });
+    if (status.mem !== undefined && status.mem >= config.memHighPct)
+      reasons.push({ code: "mem_high", memPct: status.mem });
   }
   if (machine.capabilities?.includes(CAPABILITIES.taskId) !== true) reasons.push({ code: "task_id_unsupported" });
   // A real daemon always lists `default`, so an empty list is a blob it did not write — as unknown as none.
