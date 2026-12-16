@@ -12,15 +12,15 @@ import {
   untrustedCode,
 } from "./install.ts";
 
-const SEANCED_UNIT = '[Service]\nUser=martin\nExecStart="/usr/bin/bun" "/home/martin/seance/daemon/src/main.ts"\n';
+const SEANCED_UNIT = '[Service]\nUser=owner\nExecStart="/usr/bin/bun" "/home/owner/seance/daemon/src/main.ts"\n';
 
 describe("install --system refusals", () => {
   test("the user a seanced system unit runs as is refused", () => {
-    expect(daemonUserRefusal("martin", SEANCED_UNIT, false)).toMatch(/seanced\.service runs seanced as .*A27a/u);
+    expect(daemonUserRefusal("owner", SEANCED_UNIT, false)).toMatch(/seanced\.service runs seanced as .*A27a/u);
   });
 
   test("a user with a seanced user unit is refused", () => {
-    expect(daemonUserRefusal("martin", null, true)).toMatch(/seanced user unit/u);
+    expect(daemonUserRefusal("owner", null, true)).toMatch(/seanced user unit/u);
   });
 
   test("a user of its own passes, beside a daemon or on a machine with none", () => {
@@ -30,7 +30,7 @@ describe("install --system refusals", () => {
 
   test("a checkout the archivist's user does not own is refused", () => {
     const user = { name: "archivist", uid: 1001 };
-    expect(checkoutRefusal("/home/martin/seance", 1000, user)).toMatch(/not archivist's \(owner uid 1000\)/u);
+    expect(checkoutRefusal("/home/owner/seance", 1000, user)).toMatch(/not archivist's \(owner uid 1000\)/u);
     expect(checkoutRefusal("/home/archivist/seance", 1001, user)).toBeNull();
   });
 

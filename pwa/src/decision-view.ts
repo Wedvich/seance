@@ -639,10 +639,10 @@ function cappedNames(names: readonly string[]): string {
 }
 
 /**
- * What a task requires, one clause per trait: "Needs atlas (on MacBook, Thad)" with the machines that declare it
+ * What a task requires, one clause per trait: "Needs atlas (on Desktop, Laptop)" with the machines that declare it
  * (capped like `waitingText`), or "Needs atlas — no machine has it" when none does. A machine whose probe for the
  * trait is failing (on every exclave that carries it: `traitHealthByMachine`, the one rule routing shares) is
- * named apart — "Needs atlas (MacBook's probe is failing)", "(on Thad; MacBook's probe is failing)", or "probe
+ * named apart — "Needs atlas (Laptop's probe is failing)", "(on Desktop; Laptop's probe is failing)", or "probe
  * failing on A, B" for several. Null for a task requiring nothing.
  */
 export function requiresLine(task: Task, machines: readonly Machine[], now: number): string | null {

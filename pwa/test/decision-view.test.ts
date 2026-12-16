@@ -142,7 +142,7 @@ describe("describeDecision", () => {
   });
 
   test("a near tie is a lean in a preview, naming the runner-up; a wider gap and a placed task stay plain", () => {
-    // Two accounts on one machine 0.02 apart, as Martin's Thad was on 2026-12-14.
+    // Two accounts on one machine 0.02 apart, as one fleet's desktop was on 2026-12-14.
     const close: Decision = {
       ...decision,
       candidates: [
@@ -647,7 +647,7 @@ describe("waitingText and pinLine", () => {
     const machines = [
       declaring("m1", "Mac", ["atlas"]),
       declaring("m2", "WSL", ["atlas", "gpu"]),
-      declaring("m3", "Thad", ["atlas"]),
+      declaring("m3", "Desktop", ["atlas"]),
       declaring("m4", "Pi", ["atlas"]),
       declaring("m5", "Box", ["atlas"]),
     ];
@@ -657,7 +657,7 @@ describe("waitingText and pinLine", () => {
     });
     expect(requiresLine(waiting([]), machines, NOW)).toBeNull();
     expect(requiresLine(needing(["gpu"]), machines, NOW)).toBe("Needs gpu (on WSL)");
-    expect(requiresLine(needing(["atlas"]), machines, NOW)).toBe("Needs atlas (on Box, Mac, Pi, +2 more)");
+    expect(requiresLine(needing(["atlas"]), machines, NOW)).toBe("Needs atlas (on Box, Desktop, Mac, +2 more)");
     expect(requiresLine(needing(["gpu", "nosuch"]), machines, NOW)).toBe(
       "Needs gpu (on WSL) · Needs nosuch — no machine has it",
     );
@@ -676,12 +676,14 @@ describe("waitingText and pinLine", () => {
       spec: { repo: "github.com/acme/app", mode: "worktree", requires: ["atlas"] },
     };
     const line = (...machines: Machine[]) => requiresLine(needing, machines, NOW);
-    expect(line(probed("a", "Mac", false), probed("b", "Thad", false))).toBe("Needs atlas (on Mac, Thad)");
+    expect(line(probed("a", "Mac", false), probed("b", "Desktop", false))).toBe("Needs atlas (on Desktop, Mac)");
     expect(line(probed("a", "Mac", true))).toBe("Needs atlas (Mac's probe is failing)");
-    expect(line(probed("a", "Mac", true), probed("b", "Thad", false))).toBe(
-      "Needs atlas (on Thad; Mac's probe is failing)",
+    expect(line(probed("a", "Mac", true), probed("b", "Desktop", false))).toBe(
+      "Needs atlas (on Desktop; Mac's probe is failing)",
     );
-    expect(line(probed("a", "Mac", true), probed("b", "Thad", true))).toBe("Needs atlas (probe failing on Mac, Thad)");
+    expect(line(probed("a", "Mac", true), probed("b", "Desktop", true))).toBe(
+      "Needs atlas (probe failing on Desktop, Mac)",
+    );
     // A stale status is no reading: the line falls back to the plain list.
     const stale: Machine = { ...probed("a", "Mac", false), status: { at: NOW_S - 3600, scan: 1, tf: [[0, 0]] } };
     expect(line(stale)).toBe("Needs atlas (on Mac)");

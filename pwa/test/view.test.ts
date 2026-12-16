@@ -46,15 +46,15 @@ const NOW = 1_800_000_000_000;
 function machine(overrides: Partial<Machine> = {}): Machine {
   return {
     deviceId: "dev-1",
-    name: "MacBook Pro",
+    name: "Laptop",
     platform: "darwin",
     repos: [
-      { name: "seance", path: "/Users/martin/repos/seance", defaultBranch: "main", origin: "github.com/acme/seance" },
+      { name: "seance", path: "/Users/owner/repos/seance", defaultBranch: "main", origin: "github.com/acme/seance" },
       {
-        name: "pengefix",
-        path: "/Users/martin/repos/pengefix",
+        name: "tool",
+        path: "/Users/owner/repos/tool",
         defaultBranch: "main",
-        origin: "github.com/acme/pengefix",
+        origin: "github.com/acme/tool",
       },
     ],
     scannedAt: NOW,
@@ -143,7 +143,7 @@ function sessions(count: number): SessionsView {
     sessions: Array.from({ length: count }, (_unused, index) => ({
       window: `w-${index}`,
       repo: "seance",
-      path: "/Users/martin/repos/seance",
+      path: "/Users/owner/repos/seance",
     })),
     at: NOW,
   };
@@ -392,7 +392,7 @@ describe("banner and button", () => {
     const closed = machine({ exclaves: [exclave("default")], status: { at: 1, scan: 1, cl: NOW - 1_000 } });
     const view = deriveView(state({ relay: relay({ machines: [closed] }) }, { machine: "dev-1" }), NOW);
     expect(view.button.enabled).toBe(true);
-    expect(view.formStatus).toBe("MacBook Pro is closed: this waits until it reopens");
+    expect(view.formStatus).toBe("Laptop is closed: this waits until it reopens");
     expect(view.machineAccountSheet.machines[1]?.sub).toBe("closed · 2 repos");
     expect(view.machineAccountSheet.machines[1]?.dot).toBe("closed");
     expect(view.machineAccountTile.dot).toBe("closed");
@@ -449,9 +449,9 @@ describe("banner and button", () => {
     const asleep = machine({ connected: false, lastSeen: NOW - 3 * 86_400_000, exclaves: [exclave("default")] });
     const view = deriveView(state({ relay: relay({ machines: [asleep] }) }, { machine: "dev-1" }), NOW);
     expect(view.banner).toBeNull();
-    expect(view.button).toEqual({ label: "Queue on MacBook Pro", enabled: true, busy: false });
+    expect(view.button).toEqual({ label: "Queue on Laptop", enabled: true, busy: false });
     expect(view.machineAccountTile.dot).toBe("off");
-    expect(view.formStatus).toBe("MacBook Pro is offline — the task waits for it");
+    expect(view.formStatus).toBe("Laptop is offline — the task waits for it");
   });
 
   // The registry is the last one heard while the relay is down, so its green would be a stale claim.
@@ -501,7 +501,7 @@ describe("banner and button", () => {
     expect(deriveView(state({}, { prompt: "port the pane" }), NOW).button.label).toBe("Queue");
     const pinned = machine({ exclaves: [exclave("default")] });
     expect(deriveView(state({ relay: relay({ machines: [pinned] }) }, { machine: "dev-1" }), NOW).button.label).toBe(
-      "Queue on MacBook Pro",
+      "Queue on Laptop",
     );
   });
 });

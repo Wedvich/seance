@@ -9,9 +9,9 @@ describe("matchesFilter", () => {
   });
 
   test("matches any field, ignoring case and surrounding spaces", () => {
-    expect(matchesFilter("SEANCE", ["wedvich/seance", "github.com/wedvich/seance"])).toBe(true);
-    expect(matchesFilter("  github ", ["seance", "github.com/wedvich/seance"])).toBe(true);
-    expect(matchesFilter("nope", ["seance", "github.com/wedvich/seance"])).toBe(false);
+    expect(matchesFilter("SEANCE", ["acme/seance", "github.com/acme/seance"])).toBe(true);
+    expect(matchesFilter("  github ", ["seance", "github.com/acme/seance"])).toBe(true);
+    expect(matchesFilter("nope", ["seance", "github.com/acme/seance"])).toBe(false);
   });
 
   test("regex metacharacters match literally", () => {
@@ -30,8 +30,8 @@ describe("splitMatch", () => {
   });
 
   test("keeps the original casing around the hit", () => {
-    expect(splitMatch("wedvich/seance", "SEANCE")).toEqual({ before: "wedvich/", hit: "seance", after: "" });
-    expect(splitMatch("wedvich/seance", " ed ")).toEqual({ before: "w", hit: "ed", after: "vich/seance" });
+    expect(splitMatch("acme/seance", "SEANCE")).toEqual({ before: "acme/", hit: "seance", after: "" });
+    expect(splitMatch("acme/seance", " me ")).toEqual({ before: "ac", hit: "me", after: "/seance" });
   });
 
   test("a match only in another field leaves the label untinted", () => {

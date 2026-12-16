@@ -286,7 +286,7 @@ describe("the MCP tools, direct and brokered", () => {
         ["spawn_session", { machine: "auto", repo: "seance", prompt: "fix it", title: "Fix it" }],
         ["spawn_session", { machine: "auto", repo: "seance", prompt: "pinned", pin: { machine: "Linux Box" } }],
         ["spawn_session", { machine: "auto", repo: "seance", prompt: "pinned", pin: { account: "me@x.no" } }],
-        ["spawn_session", { machine: "auto", repo: "seance", prompt: "avoiding", avoid: ["MacBook Pro"] }],
+        ["spawn_session", { machine: "auto", repo: "seance", prompt: "avoiding", avoid: ["Laptop"] }],
         ["spawn_session", { machine: "Linux Box", repo: "seance", prompt: "named", autonomy: "steer" }],
         [
           "queue_batch",
@@ -355,7 +355,7 @@ describe("the MCP tools, direct and brokered", () => {
       }),
     );
     localCalls.length = 0;
-    const listed = await brokered("get_sessions", { machine: "MacBook Pro" });
+    const listed = await brokered("get_sessions", { machine: "Laptop" });
     expect(listed).toContain('"window": "here"');
     // Another agent's context gets the allowlist (DESIGN.md, "Tags and session identity"): never a conversation or a bridge id.
     expect(listed).toContain('"agent.kind"');

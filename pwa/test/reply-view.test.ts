@@ -21,19 +21,22 @@ import {
   waitingSentence,
 } from "../src/reply-view.ts";
 
-const claude = { account: { text: "Claude One", agent: { kind: "claude" as const, name: "Claude" } }, machine: "Thad" };
-const codex = { account: { text: "Codex Two", agent: { kind: "codex" as const, name: "Codex" } }, machine: "Thad" };
+const claude = {
+  account: { text: "Personal", agent: { kind: "claude" as const, name: "Claude" } },
+  machine: "Desktop",
+};
+const codex = { account: { text: "Codex Two", agent: { kind: "codex" as const, name: "Codex" } }, machine: "Desktop" };
 
 describe("the Reply sheet's texts", () => {
   test("a dialog the session waits on names it and the account to answer it under; another agent its machine", () => {
     expect(waitingSentence(claude, "question")).toBe(
-      "Waiting on a question in the Claude app (account Claude One). A reply will be read after it is answered.",
+      "Waiting on a question in the Claude app (account Personal). A reply will be read after it is answered.",
     );
     expect(waitingSentence({ ...claude, account: null }, "permission")).toBe(
       "Waiting on a permission prompt in the Claude app. A reply will be read after it is answered.",
     );
     expect(waitingSentence(codex, "input")).toBe(
-      "Waiting on a dialog in Codex on Thad. A reply will be read after it is answered.",
+      "Waiting on a dialog in Codex on Desktop. A reply will be read after it is answered.",
     );
   });
 
@@ -62,13 +65,13 @@ describe("the Reply sheet's texts", () => {
   });
 
   test("no answer: a timeout may have landed, a send that never left could not", () => {
-    expect(replyUnanswered(true, "Thad")).toMatchObject({
+    expect(replyUnanswered(true, "Desktop")).toMatchObject({
       text: REPLY_MAY_HAVE_LANDED,
       mayHaveLanded: true,
       unsent: false,
     });
-    expect(replyUnanswered(false, "Thad")).toMatchObject({
-      text: "Couldn't reach Thad.",
+    expect(replyUnanswered(false, "Desktop")).toMatchObject({
+      text: "Couldn't reach Desktop.",
       mayHaveLanded: false,
       unsent: true,
     });

@@ -76,7 +76,7 @@ const failed = (text: string): AutoEnqueued => ({ ok: false, text });
  * matched exactly, since it is a directory name — whose clones all share one
  * origin. Failing any exact name, a bare basename matches the `parent/base`
  * form the scan gives colliding clones: a machine with a clone per exclave
- * lists only `pengefix/pengefix-backend`, while an agent reads the basename
+ * lists only `acme/backend`, while an agent reads the basename
  * off an origin or a path. Clone names are machine-local, so two unrelated
  * repos can share one — picking between them would run the task in the wrong
  * repo, so that is an error naming each. A pinned task passes only the pin's

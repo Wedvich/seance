@@ -24,7 +24,7 @@ beforeAll(async () => {
   home = await realpath(await mkdtemp(join(tmpdir(), "usage-projects-")));
   const repo = await makeClone(home, "code/repo");
   await withOrigin(repo, "git@github.com:o/repo.git");
-  const backend = await makeClone(home, "code/pengefix-backend");
+  const backend = await makeClone(home, "code/backend");
   await withOrigin(backend, "https://github.com/o/backend.git");
   // A worktree of a scan-set clone, away from it.
   await addWorktree(repo, join(home, "elsewhere", "task-wt"));
@@ -38,7 +38,7 @@ beforeAll(async () => {
   );
   repos = [
     { name: "repo", path: repo, defaultBranch: "main", origin: "github.com/o/repo" },
-    { name: "pengefix-backend", path: backend, defaultBranch: "main", origin: "github.com/o/backend" },
+    { name: "backend", path: backend, defaultBranch: "main", origin: "github.com/o/backend" },
   ];
 });
 

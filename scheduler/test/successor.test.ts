@@ -2171,10 +2171,10 @@ describe("the automatic quota trigger", () => {
 
     test("a skill the prompt names and the other account lacks is no room: the successor carries the prompt", async () => {
       const s = setup([
-        machine("a", { capabilities: CAPABLE, exclaves: [exclave("main", "org:a", { skills: ["ship"] })] }),
+        machine("a", { capabilities: CAPABLE, exclaves: [exclave("main", "org:a", { skills: ["triage"] })] }),
         machine("b", { capabilities: CAPABLE }),
       ]);
-      await running(s, true, { ...AUTO, prompt: "/ship PEN-123" });
+      await running(s, true, { ...AUTO, prompt: "/triage ENG-123" });
       exhaust(s);
       await tick(s.scheduler);
       expect(s.creates).toEqual([]);

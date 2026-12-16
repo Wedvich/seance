@@ -219,8 +219,8 @@ describe("the close's leader note", () => {
   });
 
   test("says the queue stops while it is down, and claims nothing about another machine", () => {
-    expect(leaderCloseNote("Thad")).toBe(
-      "Thad runs the queue: while it is down, the queue stops unless another machine can take over.",
+    expect(leaderCloseNote("Desktop")).toBe(
+      "Desktop runs the queue: while it is down, the queue stops unless another machine can take over.",
     );
   });
 });

@@ -324,7 +324,7 @@ describe("normaliseScreen", () => {
 
   test("a named session's labelled top edge still bounds the box", () => {
     const named = (footer: string, typed = ""): string =>
-      ["⏺ Ran the build", "", `${"─".repeat(50)} fix-the-thing (thad) ─`, `❯ ${typed}`, rule, footer].join("\n");
+      ["⏺ Ran the build", "", `${"─".repeat(50)} fix-the-thing (desktop) ─`, `❯ ${typed}`, rule, footer].join("\n");
     expect(normaliseScreen(named("  ctx 41% · 12:01"))).toBe("⏺ Ran the build");
     expect(normaliseScreen(named("  ctx 42% · 12:02", "half a"))).toBe("⏺ Ran the build");
   });

@@ -392,10 +392,10 @@ describe("filter", () => {
   });
 
   describe("skill_absent — only a name the inventory knows restricts", () => {
-    /** Machine `a`: exclave `main` with `ship`, `alt` without, each holding a clone. */
+    /** Machine `a`: exclave `main` with `triage`, `alt` without, each holding a clone. */
     function skilled(): Machine {
       return machine("a", {
-        exclaves: [exclave("main", "org:a", { skills: ["ship"] }), exclave("alt", "org:b")],
+        exclaves: [exclave("main", "org:a", { skills: ["triage"] }), exclave("alt", "org:b")],
         repos: [clone("app", "main"), clone("app2", "alt")],
         status: status({ quota: [obs(0), obs(1)] }),
       });
@@ -406,45 +406,45 @@ describe("filter", () => {
     }
 
     test("a declared skill restricts to the exclave that has it", () => {
-      const decision = decide([skilled()], { task: task({ spec: spec({ skill: "ship" }) }) });
+      const decision = decide([skilled()], { task: task({ spec: spec({ skill: "triage" }) }) });
       expect(decision.chosen?.exclave).toBe("main");
-      expect(byExclave(decision, "alt")?.rejected).toEqual([{ code: "skill_absent", skill: "ship" }]);
+      expect(byExclave(decision, "alt")?.rejected).toEqual([{ code: "skill_absent", skill: "triage" }]);
     });
 
     test("a prompt's /name is the declaration; declared wins over it", () => {
-      const prompted = decide([skilled()], { task: task({ spec: spec({ prompt: "/ship the fix" }) }) });
+      const prompted = decide([skilled()], { task: task({ spec: spec({ prompt: "/triage the fix" }) }) });
       expect(reasonsBy(prompted)).toEqual({ main: [], alt: ["skill_absent"] });
       const declared = machine("a", {
-        exclaves: [exclave("main", "org:a", { skills: ["ship"] }), exclave("alt", "org:b", { skills: ["plan"] })],
+        exclaves: [exclave("main", "org:a", { skills: ["triage"] }), exclave("alt", "org:b", { skills: ["plan"] })],
         repos: [clone("app", "main"), clone("app2", "alt")],
         status: status({ quota: [obs(0), obs(1)] }),
       });
-      const both = decide([declared], { task: task({ spec: spec({ skill: "plan", prompt: "/ship it" }) }) });
+      const both = decide([declared], { task: task({ spec: spec({ skill: "plan", prompt: "/triage it" }) }) });
       expect(reasonsBy(both)).toEqual({ main: ["skill_absent"], alt: [] });
     });
 
     test("a /name token anywhere restricts: after whitespace, trailing punctuation stripped", () => {
       for (const prompt of [
-        "please /ship this",
-        "/ship, then tag",
-        " /ship",
-        "(see /ship)",
-        "/ship\nmore",
-        "a\n/ship.",
-        "/ship: release 1.2",
-        "run `/ship`",
-        '"/ship"',
-        "(/ship)",
-        "[/ship]",
-        "'/ship'",
+        "please /triage this",
+        "/triage, then tag",
+        " /triage",
+        "(see /triage)",
+        "/triage\nmore",
+        "a\n/triage.",
+        "/triage: release 1.2",
+        "run `/triage`",
+        '"/triage"',
+        "(/triage)",
+        "[/triage]",
+        "'/triage'",
       ]) {
         expect(reasonsBy(decide([skilled()], { task: task({ spec: spec({ prompt }) }) }))).toEqual({
           main: [],
           alt: ["skill_absent"],
         });
       }
-      const decision = decide([skilled()], { task: task({ spec: spec({ prompt: "/ship, then tag" }) }) });
-      expect(byExclave(decision, "alt")?.rejected).toEqual([{ code: "skill_absent", skill: "ship" }]);
+      const decision = decide([skilled()], { task: task({ spec: spec({ prompt: "/triage, then tag" }) }) });
+      expect(byExclave(decision, "alt")?.rejected).toEqual([{ code: "skill_absent", skill: "triage" }]);
     });
 
     test("not tokens: a bare slash, a path, and/or, a URL, a second slash, or no slash restricts nothing", () => {
@@ -452,10 +452,10 @@ describe("filter", () => {
         "/",
         "/\n",
         "/tmp/x is broken",
-        "and/or ship",
-        "https://a/ship",
-        "/ship/x",
-        "ship",
+        "and/or triage",
+        "https://a/triage",
+        "/triage/x",
+        "triage",
         "/...",
       ]) {
         expect(reasonsBy(decide([skilled()], { task: task({ spec: spec({ prompt }) }) }))).toEqual({
@@ -467,19 +467,19 @@ describe("filter", () => {
 
     test("a plugin:name token keeps its colon mid-token", () => {
       const plugin = machine("a", {
-        exclaves: [exclave("main", "org:a", { skills: ["plug:ship"] }), exclave("alt", "org:b")],
+        exclaves: [exclave("main", "org:a", { skills: ["plug:triage"] }), exclave("alt", "org:b")],
         repos: [clone("app", "main"), clone("app2", "alt")],
         status: status({ quota: [obs(0), obs(1)] }),
       });
-      const decision = decide([plugin], { task: task({ spec: spec({ prompt: "run /plug:ship now" }) }) });
+      const decision = decide([plugin], { task: task({ spec: spec({ prompt: "run /plug:triage now" }) }) });
       expect(reasonsBy(decision)).toEqual({ main: [], alt: ["skill_absent"] });
     });
 
     test("every known token is required; skill_absent names the first one missing in prompt order", () => {
       const fleet = machine("a", {
         exclaves: [
-          exclave("a", "org:a", { skills: ["ship"] }),
-          exclave("b", "org:b", { skills: ["ship"] }),
+          exclave("a", "org:a", { skills: ["triage"] }),
+          exclave("b", "org:b", { skills: ["triage"] }),
           exclave("c", "org:c"),
         ],
         repos: [
@@ -489,34 +489,36 @@ describe("filter", () => {
         ],
         status: status({ quota: [obs(0), obs(1), obs(2)] }),
       });
-      const decision = decide([fleet], { task: task({ spec: spec({ prompt: "/ship then /deploy" }) }) });
+      const decision = decide([fleet], { task: task({ spec: spec({ prompt: "/triage then /deploy" }) }) });
       expect(byExclave(decision, "a")?.rejected).toEqual([]);
       expect(byExclave(decision, "b")?.rejected).toEqual([{ code: "skill_absent", skill: "deploy" }]);
-      expect(byExclave(decision, "c")?.rejected).toEqual([{ code: "skill_absent", skill: "ship" }]);
+      expect(byExclave(decision, "c")?.rejected).toEqual([{ code: "skill_absent", skill: "triage" }]);
     });
 
     test("the clone with every required skill is chosen over the first match", () => {
       const project = machine("a", {
-        exclaves: [exclave("main", "org:a", { skills: ["ship"] })],
+        exclaves: [exclave("main", "org:a", { skills: ["triage"] })],
         repos: [clone("app", "main"), { ...clone("app-2", "main"), skills: ["deploy"] }],
         status: status({ quota: [obs(0)] }),
       });
-      const decision = decide([project], { task: task({ spec: spec({ prompt: "/ship then /deploy" }) }) });
+      const decision = decide([project], { task: task({ spec: spec({ prompt: "/triage then /deploy" }) }) });
       expect(decision.chosen?.clone).toBe("app-2");
     });
 
     test("an earlier unknown token does not mask a later known one", () => {
-      const decision = decide([skilled()], { task: task({ spec: spec({ prompt: "/tmp then /review then /ship" }) }) });
+      const decision = decide([skilled()], {
+        task: task({ spec: spec({ prompt: "/tmp then /review then /triage" }) }),
+      });
       expect(reasonsBy(decision)).toEqual({ main: [], alt: ["skill_absent"] });
     });
 
     test("a declared skill the inventory does not know passes, and does not fall back to the prompt", () => {
-      const decision = decide([skilled()], { task: task({ spec: spec({ skill: "nope", prompt: "/ship it" }) }) });
+      const decision = decide([skilled()], { task: task({ spec: spec({ skill: "nope", prompt: "/triage it" }) }) });
       expect(reasonsBy(decision)).toEqual({ main: [], alt: [] });
     });
 
     test("an unknown name passes everywhere: a built-in, a plugin's, a typo", () => {
-      for (const prompt of ["/review", "/plugin:ship", "/shp"]) {
+      for (const prompt of ["/review", "/plugin:triage", "/shp"]) {
         expect(reasonsBy(decide([skilled()], { task: task({ spec: spec({ prompt }) }) }))).toEqual({
           main: [],
           alt: [],
@@ -525,8 +527,8 @@ describe("filter", () => {
     });
 
     test("an offline machine's inventory still makes the name known", () => {
-      const holder = machine("b", { connected: false, exclaves: [exclave("main", "org:b", { skills: ["ship"] })] });
-      const decision = decide([machine("a"), holder], { task: task({ spec: spec({ prompt: "/ship" }) }) });
+      const holder = machine("b", { connected: false, exclaves: [exclave("main", "org:b", { skills: ["triage"] })] });
+      const decision = decide([machine("a"), holder], { task: task({ spec: spec({ prompt: "/triage" }) }) });
       expect(decision.chosen).toBeNull();
       expect(codes(decision.candidates.find((c) => c.deviceId === "a") ?? only(decision))).toEqual(["skill_absent"]);
     });
@@ -555,11 +557,11 @@ describe("filter", () => {
 
     test("an exclave's own skill leaves the clone choice at the first match", () => {
       const project = machine("a", {
-        exclaves: [exclave("main", "org:a", { skills: ["ship"] })],
-        repos: [clone("app", "main"), { ...clone("app-2", "main"), skills: ["ship"] }],
+        exclaves: [exclave("main", "org:a", { skills: ["triage"] })],
+        repos: [clone("app", "main"), { ...clone("app-2", "main"), skills: ["triage"] }],
         status: status({ quota: [obs(0)] }),
       });
-      expect(decide([project], { task: task({ spec: spec({ skill: "ship" }) }) }).chosen?.clone).toBe("app");
+      expect(decide([project], { task: task({ spec: spec({ skill: "triage" }) }) }).chosen?.clone).toBe("app");
     });
 
     test("mixed versions: a clone without skills is rejected beside a newer clone that advertises the project skill", () => {
@@ -589,8 +591,8 @@ describe("filter", () => {
 
     test("an exclave without the repo's clone records both reasons", () => {
       const bare = machine("a", { repos: [], exclaves: [exclave("main", "org:a")] });
-      const decision = decide([bare, machine("b", { exclaves: [exclave("main", "org:b", { skills: ["ship"] })] })], {
-        task: task({ spec: spec({ skill: "ship" }) }),
+      const decision = decide([bare, machine("b", { exclaves: [exclave("main", "org:b", { skills: ["triage"] })] })], {
+        task: task({ spec: spec({ skill: "triage" }) }),
       });
       expect(decision.chosen?.deviceId).toBe("b");
       expect(codes(decision.candidates.find((c) => c.deviceId === "a") ?? only(decision))).toEqual([
@@ -1483,7 +1485,7 @@ describe("a continue task", () => {
   const fleet = (): Machine[] => [
     machine("a", {
       capabilities: capable,
-      exclaves: [exclave("main", "org:a"), exclave("work", "org:w", { skills: ["ship"] })],
+      exclaves: [exclave("main", "org:a"), exclave("work", "org:w", { skills: ["triage"] })],
       repos: [clone("app", "main"), clone("app-2", "main"), clone("app-w", "work")],
       status: status({ quota: [obs(0), obs(1)] }),
     }),
@@ -1507,13 +1509,13 @@ describe("a continue task", () => {
 
   test("the named clone is judged on its own skills: another clone's project skill does not stand in", () => {
     const at = { deviceId: "a", exclave: "main", clone: "app-2" };
-    const withSkill = [{ ...clone("app", "main"), skills: ["ship"] }, clone("app-2", "main")];
+    const withSkill = [{ ...clone("app", "main"), skills: ["triage"] }, clone("app-2", "main")];
     const decision = decide(
       [machine("a", { capabilities: capable, repos: withSkill, exclaves: [exclave("main", "org:a")] })],
-      { task: task({ spec: spec({ mode: "continue", prompt: "/ship it", continues: { task: "t-old", at } }) }) },
+      { task: task({ spec: spec({ mode: "continue", prompt: "/triage it", continues: { task: "t-old", at } }) }) },
     );
     expect(decision.chosen).toBeNull();
-    expect(only(decision).rejected).toEqual([{ code: "skill_absent", skill: "ship" }]);
+    expect(only(decision).rejected).toEqual([{ code: "skill_absent", skill: "triage" }]);
     expect(only(decision).clone).toBe("app-2");
   });
 
@@ -1735,8 +1737,8 @@ describe("a Codex task", () => {
 
   test("a Claude task's decision is unchanged by a machine's Codex login and capability", () => {
     const tasks = [held("x", "a"), codexHeld("c")];
-    const claude = task({ spec: spec({ skill: "ship" }) });
-    const fields = { exclaves: [exclave("main", "org:a", { skills: ["ship"], extraUsageEnabled: true })] };
+    const claude = task({ spec: spec({ skill: "triage" }) });
+    const fields = { exclaves: [exclave("main", "org:a", { skills: ["triage"], extraUsageEnabled: true })] };
     const before = decide([machine("a", fields)], { tasks, task: claude });
     const after = decide(
       [
@@ -1756,7 +1758,7 @@ describe("a Codex task", () => {
   test("routes on the Codex login: no skill, gated-model or Claude auth gate from the exclave", () => {
     const signedOut = codexMachine({ exclaves: [exclave("main", null)] });
     expect(only(decide([signedOut], { task: codexTask() })).rejected).toEqual([]);
-    const decision = decide([codexMachine()], { task: codexTask({ skill: "ship", model: "fable" }) });
+    const decision = decide([codexMachine()], { task: codexTask({ skill: "triage", model: "fable" }) });
     expect(decision.chosen).toEqual(target);
   });
 

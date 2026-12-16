@@ -110,7 +110,7 @@ export const SAVE_DELAY_MS = 2_000;
 
 /**
  * An edge of Claude's input box: a run of 8+ box-drawing rule characters alone on its line, or with one label cut
- * into it (a named session's top edge reads `──── fix-the-thing (thad) ─`, Claude Code 2.1.325). The drain ask and
+ * into it (a named session's top edge reads `──── fix-the-thing (desktop) ─`, Claude Code 2.1.325). The drain ask and
  * the custodian's `close` find the box by it too (`drain-ask.ts`).
  */
 export const INPUT_BOX_RULE = /^\s*(?:[─━]{8,}(?: [^─━]+ [─━]+)?|[─━]+ [^─━]+ [─━]{8,})\s*$/u;
