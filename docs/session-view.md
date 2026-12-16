@@ -2,7 +2,7 @@
 
 **Status: draft 2026-12-02; V1a built 2026-12-07 (the session digest's daemon side, DESIGN.md "Session events",
 "The session digest"); V1b (D6: account and agent on every card, account-aware links) built 2026-12-07; V1c (the Progress block
-and `n/m`, DESIGN.md PWA "Progress on a row, and its plan count") built 2026-12-08; V2 not built.** This spec covers an on-demand view of one session in the PWA, built on
+and `n/m`, DESIGN.md PWA "Progress on a row, and its plan count") built 2026-12-08; V2a built 2026-12-16 (the leases and the stream, DESIGN.md "Session events", "The live view"); V2b not built.** This spec covers an on-demand view of one session in the PWA, built on
 docs/session-events.md's event model. The target is the full view. The progress digest is its first step (v1).
 It follows the owner's steering of 2026-12-02. This file is the working record until the code lands; each part folds into DESIGN.md as it is built.
 
@@ -317,9 +317,9 @@ New ops are a threat-model change. They are recorded in DESIGN.md, Threat model,
    **Built 2026-12-07.** Not built with it: the Codex "In ChatGPT" marker (D6), left for the view's header.
 3. **V1c, PWA**: the Progress block in the row details (`<details>`, beside `session-tags` in
    `pwa/src/components/work.tsx`), and the `n/m` count. **Built 2026-12-08.**
-4. **V2a, daemon** (`sessionView`, with E4 and E5): the leases and the stream.
+4. **V2a, daemon** (`sessionView`, with E4 and E5): the leases and the stream. _Built 2026-12-16._
 5. **V2b, PWA**: the panel, the timeline and the composer slot.
-6. **V3** (if open question 5 says so) (`sessionBackfill`).
+6. **V3** (`sessionBackfill`; open question 5 decided both agents).
 
 ## Seams
 
@@ -335,23 +335,25 @@ New ops are a threat-model change. They are recorded in DESIGN.md, Threat model,
 1. **Turn Claude's plan tools on for tasked spawns** (`CLAUDE_CODE_ENABLE_TODO_TOOLS=1`)? Without it, the plan is
    empty for nearly every Claude row. _Decided 2026-12-07 by the owner:_ on for every Claude session through Claude settings `env`,
    set outside Séance. V1d is dropped: Séance sets nothing, and README's setup says the digest shows no plan without
-   it. This also settles docs/session-events.md open question 1._
+   it. This also settles docs/session-events.md open question 1. Settled in practice since 2026-12-11: the owner's
+   dotfiles setup writes `CLAUDE_CODE_ENABLE_TODO_TOOLS=1` into every exclave's settings._
 2. **Keep the last tool, and summarise Bash by its `description` first?** docs/doing.md rejected tool-derived status
    for `doing`. The digest never shows as `doing`, and a raw input never leaves the process tree.
    _Decided 2026-12-07 by the owner:_ keep it, with `description` first and the grammar as the fallback._
-3. **Show tool output in v2?** _Recommendation: no. Output is where secrets and bulk live, and it
-   is claude.ai/code's job._
+3. **Show tool output in v2?** _Decided 2026-12-16 by the owner:_ no, not in v2. Output is where secrets and bulk
+   live, and it is claude.ai/code's job. It may be wanted later, as its own gated step._
 4. **The custodian or peer sessions** (docs/doing.md §2): should they get plan counts? _Decided 2026-12-07 by the owner:_ not in
    v1. MCP's `get_sessions` strips `plan`._
 5. **v3 backfill.** Should opening the view backfill from the agent's own local history? For Codex that is
    `thread/turns/list` on the held connection, a documented call. For Claude it is the transcript JSONL, an
-   undocumented format. Neither keeps a copy. _Recommendation: Codex yes, behind `sessionBackfill`. Claude no,
-   until there is a documented reader._
+   undocumented format. Neither keeps a copy. _Decided 2026-12-16 by the owner:_ both, behind `sessionBackfill`:
+   Codex through `thread/turns/list`, Claude from its transcript JSONL, read on open and never kept. The reader of an
+   undocumented format is accepted as one that can break on a Claude Code update. V3 is its own step, after V2._
 6. **The per-device "signed into" setting**: keep it as a `localStorage` convenience? **Decided 2026-12-07
    (owner): no.** The PWA cannot know which account the phone's Claude app is signed into, so every link names its
    account instead, and D6 has no setting and nothing that reads one.
 7. **Lease length and caps** (60 s; 4 per pane; 16 per daemon; 32 KiB per batch, 2 batches a second).
-   _Recommendation: as written, measured on the WSL machine with three viewers._
+   _Decided 2026-12-16 by the owner:_ as written, then measured on the WSL machine with three viewers._
 8. **The name "digest"**, which also means a hash in code. _Decided 2026-12-07 by the owner:_ "session digest": `SessionDigest`,
    op `session-digest`, `CAPABILITIES.sessionDigest`. New code never uses a bare `digest` for it; TAXONOMY.md has
    the term._

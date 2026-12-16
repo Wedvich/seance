@@ -10,7 +10,13 @@ import type { Exclave } from "../src/exclaves.ts";
 import { createHandler, type HandlerContext } from "../src/handlers.ts";
 import { createSessionDigests } from "../src/session-digest.ts";
 import { SESSION_EVENT_KIND, SESSION_EVENT_VERSION } from "../src/session-event-frame.ts";
-import { createSessionEvents, EndedTasks, listPanePids, type SessionEvents } from "../src/session-events.ts";
+import {
+  createSessionEvents,
+  EndedTasks,
+  listPanePids,
+  type SessionEventDeps,
+  type SessionEvents,
+} from "../src/session-events.ts";
 import { tmuxOk } from "../src/tmux.ts";
 import { bunNamed, pollUntil, procStartOf, underClaude, usePrivateTmux, type PrivateTmux } from "./fixtures.ts";
 
@@ -39,7 +45,13 @@ function shq(value: string): string {
 }
 
 /** A fresh table and its ingest: what a daemon (re)start builds. */
-function boot(opts: { readonly hostNamesPeers?: boolean; readonly store?: string } = {}): {
+function boot(
+  opts: {
+    readonly hostNamesPeers?: boolean;
+    readonly store?: string;
+    readonly viewEvents?: SessionEventDeps["viewEvents"];
+  } = {},
+): {
   readonly table: Conversations;
   readonly events: SessionEvents;
 } {
@@ -57,6 +69,7 @@ function boot(opts: { readonly hostNamesPeers?: boolean; readonly store?: string
     coalesceMs: 0,
     conversations,
     ...(opts.hostNamesPeers === false ? { hostNamesPeers: () => false } : {}),
+    ...(opts.viewEvents === undefined ? {} : { viewEvents: opts.viewEvents }),
   });
   tables.push(conversations);
   ingests.push(ingest);
@@ -673,5 +686,54 @@ describe("the session digest", () => {
       ok: false,
       code: "not_found",
     });
+  });
+});
+
+describe("the live view's events", () => {
+  const batchOf = [
+    { kind: "turn-start", turn: "t1", seq: 7, at: 1 },
+    { kind: "message", role: "user", text: "secret prompt", turn: "t1", part: "final", seq: 8, at: 1 },
+  ];
+
+  test("a peer-bound frame's state and events reach the views; a fallback bind's events never do", async () => {
+    const seen: [string, unknown[], string][] = [];
+    const viewEvents: SessionEventDeps["viewEvents"] = (target, batch, source) =>
+      void seen.push([target, [...batch], source]);
+    const bound = boot({ viewEvents });
+    const { pane: viewed, pid } = await claudePane();
+    expect(await report(pid, { state: "busy", events: batchOf }, bound.events)).toEqual({ ok: true });
+    expect(seen).toEqual([
+      [viewed, [{ kind: "state", state: "busy" }], "daemon"],
+      [viewed, batchOf, "frame"],
+    ]);
+
+    seen.length = 0;
+    const fallback = boot({ hostNamesPeers: false, viewEvents });
+    expect(
+      await report(
+        null,
+        { state: "idle", turnEnded: true, asks: true, pane: viewed, events: batchOf },
+        fallback.events,
+      ),
+    ).toEqual({ ok: true });
+    expect(seen).toEqual([[viewed, [{ kind: "state", state: "idle", asks: true }], "daemon"]]);
+
+    // A task report is no state a view shows.
+    seen.length = 0;
+    await report(pid, { state: "done" }, bound.events);
+    expect(seen).toEqual([]);
+  });
+
+  test("a frame from a process in the pane with no claude on its chain shows its state, never its events", async () => {
+    const seen: [string, unknown[], string][] = [];
+    const viewEvents: SessionEventDeps["viewEvents"] = (target, batch, source) =>
+      void seen.push([target, [...batch], source]);
+    const bound = boot({ viewEvents });
+    const pidFile = join(base, "view-shell-child.pid");
+    const shell = await pane(`sleep 600 & echo $! > ${shq(pidFile)}; wait`);
+    const pid = await pidIn(pidFile);
+    expect(await report(pid, { state: "busy", events: batchOf }, bound.events)).toEqual({ ok: true });
+    // Published before the reply, so the reply is the signal.
+    expect(seen).toEqual([[shell, [{ kind: "state", state: "busy" }], "daemon"]]);
   });
 });

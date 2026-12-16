@@ -8,6 +8,7 @@
 import { commandHelp, CUSTODIAN_OWNER_VERBS, isCommandName, USAGE, usageLine, type CommandName } from "./commands.ts";
 import { cmdCustodian } from "./custodian-cli.ts";
 import { cmdInbox } from "./inbox-cli.ts";
+import { cmdSessionFeed } from "./session-feed-cli.ts";
 import { cmdSessionEvent } from "./session-event-cli.ts";
 
 /**
@@ -82,7 +83,7 @@ type Cli = typeof import("./cli.ts");
 
 /** Typed against `COMMANDS`: a command with no entry here, or one that is not a command, does not compile. */
 const RUN: Record<
-  Exclude<CommandName, "session-event" | "inbox" | "custodian" | "completion" | "help" | "run">,
+  Exclude<CommandName, "session-event" | "inbox" | "session-feed" | "custodian" | "completion" | "help" | "run">,
   (cli: Cli, rest: readonly string[]) => Promise<void>
 > = {
   init: (cli) => cli.cmdInit(),
@@ -137,6 +138,9 @@ try {
       break;
     case "inbox":
       await cmdInbox();
+      break;
+    case "session-feed":
+      await cmdSessionFeed();
       break;
     case "custodian":
       // The owner's verbs are loaded on demand: they log and audit, which the round's verbs (statically imported,

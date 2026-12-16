@@ -6,6 +6,7 @@ paths:
   - "daemon/src/owner-labels*.ts"
   - "daemon/src/codex/{sessions,events}.ts"
   - "daemon/src/{keep-open,keep-open-frame,keep-session-open}.ts"
+  - "daemon/src/{session-views,session-feed,session-feed-frame,session-feed-cli}.ts"
   - "shared/src/tags.ts"
 ---
 
@@ -130,6 +131,13 @@ adapter's `task.ref`, never logged and never used to bind, route or move anythin
   `SessionEntry.plan`) and the owner's `session-digest` op (relay leg, `from: "app"`, never local, broker or MCP).
   Display-only: it binds, routes, moves, settles and alerts nothing, and its text never reaches a log. A Codex pane's
   digest is its server's (below), never a frame's.
+- `events` (level 2, DESIGN.md "The live view"): taken only for a peer-pid bind to the innermost `claude` of a Claude
+  pane (dropped on a fallback bind, on a `stop`, `pass` or `handoff` frame, or as a whole when `parseSessionEvents`
+  refuses the batch), and never retained. `SessionViews.publish` re-stamps `seq` and `at` per pane and passes them only
+  to that pane's open leases, as a `session-view-event` sealed to the app; with no lease the batch is dropped unread.
+  Past `FRAME_BATCHES_PER_SECOND` a pane's batch, past a lease's buffer an event, and a failed send are each a `seq`
+  gap, never a retry. Display-only: it binds, routes, moves, settles and alerts nothing, and its text never reaches a
+  log. The daemon's own `state` event for the pane rides the same stream, Claude's and Codex's alike.
 - A `stop` note, sent alone by the settings `Stop`/`StopFailure` hooks (`seance session-event --hook`,
   DESIGN.md "Settings hooks"): counts by `BACKGROUND_KINDS` and a `STOP_ERRORS` value only, never a
   command, description or prompt; held in memory for the pane's own pid and task (an untasked pane's too,
@@ -191,6 +199,27 @@ the `codex app-server` of a pane it launched (or, on a restart, of a pane of our
   pane's; the pass's close waits for the turn end its server reports) only; a state is dropped, so nothing else
   running in the pane speaks for it. `sessionOf`'s session for a
   Codex pane is the innermost `codex` (`CODEX_PANES.process`), the pane's server.
+
+## `session-feed`: the viewer count, the only thing handed out
+
+DESIGN.md, "The live view". `session-feed.ts`, `session-feed-frame.ts`, `session-feed-cli.ts` (the session-events mod's
+child, silent: its stdout is the mod's data channel, `message-layering.test.ts`).
+
+- The frame is exactly `{v, kind}`, on neither `LOCAL_OPS` nor the broker, bound only by peer pid (`bindPeer`) to the
+  innermost `claude` of a live Claude pane: `unsupported` where the host names no peer, `unbound` when the pid came
+  back null, no live pane holds the peer, the pane is not Claude's, or the `claude` is nested. Never a field.
+- It hands out one thing: the count of open views of its own pane, on bind and at each change. One feed per pane, a
+  newer bind closing the older. Giving it any other output, or any act, is a threat-model change.
+
+## `session-view`: the owner's lease on a pane's live view
+
+- `session-view` is the owner's sealed act (CLAUDE.md): only sealed `from: "app"` on the relay leg, parsed by
+  `parseSessionViewRequest` into a fresh value, on none of `LOCAL_OPS`, `BROKER_OPS` or MCP, audited under origin
+  `session-view` with `op` and the outcome only (never a pane, lease id or event).
+- A lease names one live pane and lives `SESSION_VIEW_LEASE_MS` unless renewed; `SESSION_VIEW_LEASES_PER_PANE` and
+  `SESSION_VIEW_LEASES_MAX` bound them (`full` past either), held in memory only and dropped on restart. Opening one
+  answers the pane's `seq` now and its held digest, and moves nothing in the session but the mod's viewer count.
+- A client offers it only to a machine advertising `CAPABILITIES.sessionView`.
 
 ## `keep-open`: a session's hold on the custodian
 

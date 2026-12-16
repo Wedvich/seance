@@ -10,6 +10,8 @@ import type {
   MetricsSeries,
   PassCloseResponse,
   SessionDigestResponse,
+  SessionViewRequest,
+  SessionViewResponse,
   AvailabilityResponse,
   CustodianRequest,
   CustodianResponse,
@@ -51,6 +53,7 @@ import {
   parseCustodianRequest,
   parsePushBranchRequest,
   parseSessionDigestRequest,
+  parseSessionViewRequest,
   parseSessionTagRequest,
   parseOwnerReplyRequest,
   parseUsageRequest,
@@ -68,6 +71,8 @@ import {
   custodianOwnerAudit,
   pushAudit,
   ownerReplyAudit,
+  sessionViewAudit,
+  type SessionViewAudit,
   sessionTagAudit,
   spawnAudit,
   type AuditSink,
@@ -158,6 +163,11 @@ export interface HandlerContext {
    * answered `unsupported`. Session text: an app alone gets it.
    */
   readonly sessionDigest?: (pane: string) => Promise<SessionDigestResponse>;
+  /**
+   * The owner's live view's leases (`SessionViews.request`), for the `session-view` op; absent, answered
+   * `unsupported`. Its stream is session text and goes to an app alone.
+   */
+  readonly sessionView?: (request: SessionViewRequest) => Promise<SessionViewResponse>;
   /** Closed-to-new-work state (docs/drain.md); absent, `availability` answers `unsupported` and no spawn is gated. */
   readonly availability?: MachineAvailability;
   /**
@@ -1089,6 +1099,43 @@ async function handleSessionDigest(
 }
 
 /**
+ * The owner's live view (docs/session-view.md D4): open, renew or close one lease on a pane's level-2 stream. The
+ * owner's sealed act: honoured only sealed `from: "app"` on the relay leg, parsed fresh, audited without a pane or
+ * lease. It decides only whether a pane's events are sent to the app; it binds, routes, moves and settles nothing.
+ */
+async function handleSessionView(
+  ctx: HandlerContext,
+  audit: SessionViewAudit,
+  payload: unknown,
+  from: string | undefined,
+  origin: SpawnOrigin,
+): Promise<SessionViewResponse> {
+  if (origin !== "relay" || from !== APP_ID) {
+    await audit({ op: null, outcome: "refused" });
+    return { ok: false, code: "refused", message: "only an app may open a session's view" };
+  }
+  const request = parseSessionViewRequest(payload);
+  if (request === null) {
+    await audit({ op: null, outcome: "invalid_request" });
+    return { ok: false, code: "invalid_request", message: "malformed session-view request" };
+  }
+  if (ctx.sessionView === undefined) {
+    await audit({ op: request.op, outcome: "unsupported" });
+    return { ok: false, code: "unsupported", message: "this daemon streams no session views" };
+  }
+  let reply: SessionViewResponse;
+  try {
+    reply = await ctx.sessionView(request);
+  } catch (err) {
+    // Its class alone: a message could carry a pane's or tmux's text, and text never reaches a log.
+    log.error(`session-view: could not answer (${err instanceof Error ? err.name : typeof err})`);
+    reply = { ok: false, code: "internal_error", message: "could not answer the view request" };
+  }
+  if (request.op !== "renew" || !reply.ok) await audit({ op: request.op, outcome: reply.ok ? "ok" : reply.code });
+  return reply;
+}
+
+/**
  * One decimal: the units are whole percent, MiB and KiB/s, and a rollup's
  * average otherwise serializes to seventeen digits — a third of the reply.
  */
@@ -1306,6 +1353,7 @@ export function createHandler(
   const custodianTrail = custodianOwnerAudit(origin, ctx.auditSink);
   const sessionTagTrail = sessionTagAudit(origin, ctx.auditSink);
   const ownerReplyTrail = ownerReplyAudit(ctx.auditSink);
+  const sessionViewTrail = sessionViewAudit(ctx.auditSink);
   return async (plain: Plain, from?: string, replied?: Promise<unknown>): Promise<Plain | null> => {
     await auditRequest(ctx, origin, plain.op, plain.id);
 
@@ -1346,6 +1394,8 @@ export function createHandler(
           return { payload: await handleOwnerReply(ctx, ownerReplyTrail, plain.payload, from, origin) };
         case "session-digest":
           return { payload: await handleSessionDigest(ctx, plain.payload, from, origin) };
+        case "session-view":
+          return { payload: await handleSessionView(ctx, sessionViewTrail, plain.payload, from, origin) };
         case "metrics":
           return { payload: handleMetrics(ctx, plain.payload) };
         case "usage":

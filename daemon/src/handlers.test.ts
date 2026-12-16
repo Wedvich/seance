@@ -2319,3 +2319,62 @@ describe("the session-digest op", () => {
     expect(logged()).not.toContain("%3");
   });
 });
+
+describe("the session-view op", () => {
+  const LEASE = "0f6e1c2a-7b3d-4e5f-9a8b-1c2d3e4f5a6b";
+  const open = { pane: "%3", op: "open", lease: LEASE };
+  const ask = (payload: unknown = open): Plain => request("session-view", payload);
+  const AUDIT = /^audit session-view origin=session-view op=(?:open|renew|close|-) outcome=[a-z_]+$/u;
+
+  test("only an app on the relay leg opens one; each refusal and open audits its op and outcome alone", async () => {
+    const asked: unknown[] = [];
+    const sessionView = (viewRequest: unknown) => {
+      asked.push(viewRequest);
+      return Promise.resolve({ ok: true as const, seq: 4 });
+    };
+    const handle = createHandler({ ...ctx, sessionView });
+    expect((await handle(ask(), APP_ID))?.payload).toEqual({ ok: true, seq: 4 });
+    for (const from of [SCHEDULER_ID, undefined]) {
+      expect((await handle(ask(), from))?.payload).toMatchObject({ ok: false, code: "refused" });
+    }
+    const local = createHandler({ ...ctx, sessionView }, "local");
+    expect((await local(ask(), APP_ID))?.payload).toMatchObject({ ok: false, code: "refused" });
+    for (const bad of [{}, { ...open, op: "peek" }, { ...open, lease: "short" }, { ...open, extra: 1 }]) {
+      expect((await handle(ask(bad), APP_ID))?.payload).toMatchObject({ ok: false, code: "invalid_request" });
+    }
+    expect(asked).toEqual([open]);
+    expect((await createHandler(ctx)(ask(), APP_ID))?.payload).toMatchObject({ ok: false, code: "unsupported" });
+    const broken = createHandler({ ...ctx, sessionView: () => Promise.reject(new Error("tmux gone")) });
+    expect((await broken(ask(), APP_ID))?.payload).toMatchObject({ ok: false, code: "internal_error" });
+    const audit = lines.filter((line) => line.startsWith("audit session-view"));
+    expect(audit).toEqual([
+      "audit session-view origin=session-view op=open outcome=ok",
+      "audit session-view origin=session-view op=- outcome=refused",
+      "audit session-view origin=session-view op=- outcome=refused",
+      "audit session-view origin=session-view op=- outcome=refused",
+      "audit session-view origin=session-view op=- outcome=invalid_request",
+      "audit session-view origin=session-view op=- outcome=invalid_request",
+      "audit session-view origin=session-view op=- outcome=invalid_request",
+      "audit session-view origin=session-view op=- outcome=invalid_request",
+      "audit session-view origin=session-view op=open outcome=unsupported",
+      "audit session-view origin=session-view op=open outcome=internal_error",
+    ]);
+    for (const line of audit) expect(line).toMatch(AUDIT);
+    // Neither a pane nor a lease reaches a log or an audit line.
+    expect([...lines, logged()].join("\n")).not.toContain(LEASE);
+    expect(lines.join("\n")).not.toContain("%3");
+  });
+
+  test("a renewal that holds writes no audit line; one that fails does", async () => {
+    let reply: { ok: true } | { ok: false; code: "expired"; message: string } = { ok: true };
+    const handle = createHandler({ ...ctx, sessionView: () => Promise.resolve(reply) });
+    await handle(ask({ ...open, op: "renew" }), APP_ID);
+    reply = { ok: false, code: "expired", message: "gone" };
+    await handle(ask({ ...open, op: "renew" }), APP_ID);
+    await handle(ask({ ...open, op: "close" }), APP_ID);
+    expect(lines.filter((line) => line.startsWith("audit session-view"))).toEqual([
+      "audit session-view origin=session-view op=renew outcome=expired",
+      "audit session-view origin=session-view op=close outcome=expired",
+    ]);
+  });
+});

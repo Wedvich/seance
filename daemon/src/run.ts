@@ -57,6 +57,7 @@ import { createTraitProbes, hasProbe, type TraitProbesDeps } from "./trait-probe
 import { createLateDrainAsk } from "./drain-ask.ts";
 import { createDrainEmptyWatch, watchedSessions } from "./drain-empty.ts";
 import { createSessionDigests } from "./session-digest.ts";
+import { createSessionViews } from "./session-views.ts";
 import { appSessionView, createSessionGeneration, sessionAccountOf } from "./session-view.ts";
 import { createLeadFallback } from "./lead-fallback.ts";
 import {
@@ -488,6 +489,8 @@ export async function startDaemon(opts: RunOpts = {}): Promise<DaemonHandle> {
         CAPABILITIES.sessionLive,
         // As `sessionLive`: the digest and `SessionEntry.plan` read the same table; before it starts, `not_found`.
         CAPABILITIES.sessionDigest,
+        // As `sessionDigest`: the leases and the stream always run; a session's events come once session events do.
+        CAPABILITIES.sessionView,
         // Unconditional: every app `sessions` reply joins `accountId` from the scan this daemon always holds.
         CAPABILITIES.sessionAccount,
         ...(usageStore === null ? [] : [CAPABILITIES.usage]),
@@ -738,6 +741,24 @@ export async function startDaemon(opts: RunOpts = {}): Promise<DaemonHandle> {
     () => exclaveScan,
     () => codexAccount?.login() ?? null,
   );
+  const sessionDigests = createSessionDigests({
+    sessions: () => handlerCtx.backend.sessions(state.repos),
+    repos: () => state.repos,
+    sessionDigest: (pane) => sessionDigestSource.current?.sessionDigest(pane) ?? null,
+    sweep: () => sessionDigestSource.current?.sweep() ?? Promise.resolve(),
+    background: (pane, taskId) => sessionDigestSource.current?.background(pane, taskId),
+    stackedOn: (taskId) => {
+      const site = endedTasks.continuation(taskId);
+      return "refused" in site ? undefined : site.stackedOn;
+    },
+  });
+  // The owner's live view (docs/session-view.md D4): leases and the stream, memory only, fed by session events.
+  const sessionViews = createSessionViews({
+    livePane: async (pane) => (await handlerCtx.backend.sessions(state.repos)).some((entry) => entry.id === pane),
+    sessionDigest: sessionDigests.read,
+    send: (event) => client.sendViewEvent(event),
+    now,
+  });
   const handlerCtx: HandlerContext = {
     availability,
     // Only where this daemon runs a seat: elsewhere the op answers `unsupported`, never an act nothing reads.
@@ -776,17 +797,8 @@ export async function startDaemon(opts: RunOpts = {}): Promise<DaemonHandle> {
     metrics: (request) => metrics.query(request),
     ...(usageStore === null ? {} : { usage: (request: UsageRequest) => usageStore.page(request.after) }),
     tasks: endedTasks,
-    sessionDigest: createSessionDigests({
-      sessions: () => handlerCtx.backend.sessions(state.repos),
-      repos: () => state.repos,
-      sessionDigest: (pane) => sessionDigestSource.current?.sessionDigest(pane) ?? null,
-      sweep: () => sessionDigestSource.current?.sweep() ?? Promise.resolve(),
-      background: (pane, taskId) => sessionDigestSource.current?.background(pane, taskId),
-      stackedOn: (taskId) => {
-        const site = endedTasks.continuation(taskId);
-        return "refused" in site ? undefined : site.stackedOn;
-      },
-    }).read,
+    sessionDigest: sessionDigests.read,
+    sessionView: sessionViews.request,
     attachments: taskAttachments({
       relayUrl: config.relayUrl,
       bearerToken: config.bearerToken,
@@ -1004,6 +1016,7 @@ export async function startDaemon(opts: RunOpts = {}): Promise<DaemonHandle> {
     instance,
     client,
     leader,
+    sessionViews,
     backend: handlerCtx.backend,
     endedTasks,
     repos: () => state.repos,
@@ -1086,6 +1099,7 @@ export async function startDaemon(opts: RunOpts = {}): Promise<DaemonHandle> {
         // Messages into a session reach it as turns (DESIGN.md, "Session messages", "A Codex session").
         ...(capabilities.messages === undefined ? {} : { inbox: capabilities.messages.attachCodex }),
         paired: codexAccount.paired,
+        viewers: sessionViews.viewers,
       });
       void codexSessions.reconnectAll().catch((err: unknown) => log.warn(`codex: reconnect failed (${String(err)})`));
     }
@@ -1110,6 +1124,7 @@ export async function startDaemon(opts: RunOpts = {}): Promise<DaemonHandle> {
       fleetQuota.stop();
       handlerCtx.backend.stop?.();
       capabilities.stop();
+      sessionViews.stop();
       // Its leg, timer and loop go with the handle too, before the client it hears terms on.
       leader.stop();
       // Before the relay client, so a reload's stop→start sequence has the path

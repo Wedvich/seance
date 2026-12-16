@@ -1435,6 +1435,21 @@ nothing checked it. The last is the gap they leave.
   only into an app's `sessions` (never a scheduler-sealed one, and MCP's `get_sessions` strips it, WS6), and
   `MachineStatus.sg` is a counter of when that view changed. Neither is run, sent, routed or decided on, and neither
   reaches a log, an audit line, argv or a web push.
+- **The live view is display for the owner's open panel only** (2026-12-16, docs/session-view.md V2a; Daemon,
+  "Session events", "The live view"). Three new things, each acting on nothing. **`session-view`** is the owner's
+  sealed act: only sealed `from: "app"` on the relay leg, parsed by `parseSessionViewRequest` into a fresh value, on
+  none of `LOCAL_OPS`, `BROKER_OPS` or MCP, audited under origin `session-view` with `op` and outcome only; it holds a
+  lease in memory and moves nothing in the session but the viewer count below. **`session-feed`**, the op socket's
+  new frame kind, is bound only by peer pid to the innermost `claude` of a live Claude pane (`unsupported` where the
+  host names no peer, `unbound` otherwise) and hands out one integer, its own pane's open-view count: a same-uid
+  process learns at most whether the owner is watching a pane it can already bind to. **`events`** on a
+  `session-event` frame is taken only for that same peer-pid bind, parsed under `parseSessionEvents`' caps, never
+  retained and passed only to that pane's open leases; a forged event deceives only a viewer, as a forged state does,
+  and binds, routes, moves, settles and alerts nothing. Its text (a prompt, an answer, a plan step, a tool's summary)
+  is session text handed to the app, as `session-digest`'s is, and never reaches a log or audit line. The stream
+  rides sealed `msg` envelopes to `APP_ID`, so the relay sees one more fanout line (iv, to and from, no content) per
+  batch, at most two a second per lease, and nothing it can read: it stays blind. The residual is the digest's: a
+  process holding the PSK can seal `from: "app"` and open a lease.
 - **A session's digest is display for the owner's app only** (2026-12-07, docs/session-view.md V1; Daemon, "Session
   events", "The session digest"). The `sessionDigest` claim on a `session-event` frame is kept only for a peer-pid bind and
   binds, routes, moves, settles and alerts nothing; no scheduler, custodian, drain or alert reads it, and a same-uid
@@ -16171,6 +16186,38 @@ a third frame kind on the op socket, and a widening of what the socket takes in.
     `origin/HEAD`; none outside a scanned repo. Each run has 5 s, a worktree's stat is reused for 15 s, and any
     failure omits `git`. The reply is cut to `SESSION_DIGEST_MAX_BYTES` by `trimPlan`, `more` and `moreOpen` as in the mod.
   - **Threat model.** See Threat model, "A session's digest is display for the owner's app only".
+- **The live view** (built 2026-12-16, docs/session-events.md E4 and E5, docs/session-view.md V2a; mod 0.9.0;
+  `CAPABILITIES.sessionView`). What a session is doing as it does it, for the owner who has its panel open: level-2
+  events (`SessionModelEvent`, `shared/src/session-events.ts`: a turn's start and end, the person's prompt and the
+  final answer as text, each tool call's reading, the plan, the pane's state), sent only while a view is open and kept
+  nowhere.
+  - **The lease.** The app opens a view with `session-view { pane, op: "open", lease }`, a lease id of its own
+    (`LEASE_ID`), renews it every `SESSION_VIEW_RENEW_MS` (20 s) and closes it on hide; unrenewed it lapses after
+    `SESSION_VIEW_LEASE_MS` (60 s), so a closed tab costs a minute at most. At most `SESSION_VIEW_LEASES_PER_PANE` (4)
+    per pane and `SESSION_VIEW_LEASES_MAX` (16) per daemon (`full`). `open` answers the pane's `seq` now and its held
+    digest, so the panel starts from the digest and appends. A repeated `open` renews; `renew` of an unknown lease is
+    `expired`, and the app opens again. Leases are memory only (`session-views.ts`), dropped at a restart, where the
+    renew's `expired` reopens them.
+  - **The stream.** `SessionViews.publish` takes a pane's events from two sources: a bound frame's `events` (Claude,
+    below) and the daemon's own (each bound state as a `state` event, for Claude and Codex alike; a Codex pane's
+    turns, plan, tool items and final messages mapped from its server's notifications by `codexViewEvents`, only
+    while the pane is viewed). An unviewed pane's events are dropped unstamped. A viewed pane's are stamped with
+    the daemon's `seq` (per pane, per process) and `at`, buffered per lease and sent as `session-view-event
+    { lease, pane, events }` sealed to the app (`to: APP_ID`, fanned out to every app socket), the first at once and
+    then at least `SESSION_VIEW_BATCH_MS` (500 ms) apart, within `EVENT_BATCH_MAX` and `EVENT_BATCH_BYTES`. What
+    does not fit (an event past a buffer's caps, a frame batch past `FRAME_BATCHES_PER_SECOND`, a failed send) is
+    dropped, and the next `seq` shows the viewer a gap: the panel says "events skipped" and carries on (decided
+    2026-12-16). Never a retry, never a backlog.
+  - **In the mod.** A long-lived child, `seance session-feed` (`session-feed-cli.ts`, silent: its stdout is the mod's
+    data channel), binds by peer pid to the session's pane and prints `{"ok":true,"viewers":n}` and then
+    `{"viewers":n}` at each change; the mod restarts it as the inbox mod does its child (`feedRestartDelay`). While the
+    count is above zero, the main loop's `turn.start` (its `turnId` and prompt text), `turn.complete` (the answer at
+    the turn's end, and the end's status), each tool call's reading (by `toolSummary`, never the input) and each plan
+    change are held and sent every 500 ms as a `session-event` frame carrying only `events`; at zero what is held
+    is dropped. A subagent's turns are not the view's. Text is cut to `MESSAGE_TEXT_BYTES`; the full text stays in
+    claude.ai/code. No tool output and no reasoning (decided 2026-12-16), and no text mid-turn: the engine raises
+    no hook between a turn's start and end that carries it.
+  - **Threat model.** See Threat model, "The live view is display for the owner's open panel only".
 - **Forwarded only for task sessions, at most one per session per 5 s.** An event
   for a pane with no task id goes nowhere; like every bound event, it still pokes the refresh. The first event in a
   window leaves at once. A burst after it folds into one trailing send, carrying the

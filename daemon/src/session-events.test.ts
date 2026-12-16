@@ -48,6 +48,39 @@ describe("parseSessionEventFrame", () => {
     expect(parseSessionEventFrame({ v: 2, kind: "session-event", state: "busy" })).toBeNull();
   });
 
+  test("`events` is kept as `parseSessionEvents` passes it, may ride alone, and a batch past its caps drops the field", () => {
+    const events = [
+      { kind: "turn-start", turn: "t1", seq: 1, at: 5 },
+      { kind: "message", role: "user", text: "do it", turn: "t1", part: "final", seq: 2, at: 5 },
+    ] as const;
+    expect(parseSessionEventFrame(frame({ events, pane: "%1" }))).toEqual({
+      v: 1,
+      kind: "session-event",
+      pane: "%1",
+      events,
+    });
+    expect(parseSessionEventFrame(frame({ state: "busy", events }))).toEqual({
+      v: 1,
+      kind: "session-event",
+      state: "busy",
+      events,
+    });
+    const tooMany = Array.from({ length: 65 }, (_, i) => ({ kind: "turn-start", turn: "t", seq: i, at: 1 }));
+    expect(parseSessionEventFrame(frame({ state: "busy", events: tooMany }))).toEqual({
+      v: 1,
+      kind: "session-event",
+      state: "busy",
+    });
+    expect(parseSessionEventFrame(frame({ events: tooMany }))).toBeNull();
+    expect(parseSessionEventFrame(frame({ events: [] }))).toBeNull();
+    // A note, a hand-off and a pass carry nothing else: their events are not read.
+    expect(parseSessionEventFrame(frame({ handoff: true, events }))).toEqual({
+      v: 1,
+      kind: "session-event",
+      handoff: true,
+    });
+  });
+
   test("`digest` keeps each part its parser passes, may ride alone, and a malformed one drops the field, never the frame", () => {
     const plan = { steps: [{ text: "Write it", status: "active" }] } as const;
     const tool = { name: "Bash", class: "shell", summary: "Run the tests", status: "ok" } as const;

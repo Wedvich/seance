@@ -1,7 +1,7 @@
 import { describe, expect, mock, test } from "claude-code/testing";
-import type { Engine } from "claude-code/testing";
+import type { Engine, MockClock } from "claude-code/testing";
 import type { ModelCompleteInput, ModelCompleteResult, On, SessionEndReason, ToolCheckDecision } from "claude-code";
-import { daemonMain, prUrlFrom, readsAsAsking } from "./register.ts";
+import { daemonMain, feedRestartDelay, prUrlFrom, readsAsAsking } from "./register.ts";
 
 /**
  * `agent` and `digest` apart from the rest: every report carries the one and a tool call adds the other, and only the
@@ -1148,5 +1148,266 @@ describe("the session digest", () => {
     await settled(sent, 4);
     expect(sent.map((s) => s.report)).toEqual([{}, {}, { state: "ended" }]);
     expect(sent.at(-1)?.sessionDigest).toBeUndefined();
+  });
+});
+
+interface FeedChild {
+  readonly argvs: readonly (readonly string[])[];
+  /** Writes to the child's stdout, as one piece. */
+  readonly say: (text: string) => void;
+  readonly exit: (code: number | null) => void;
+  /** The stream was left, as the engine does when it kills a child. */
+  readonly killed: () => boolean;
+  /** Resolves once the mod has read every line said so far: it asked for the next piece. */
+  readonly heard: () => Promise<void>;
+}
+
+/** Stands in for the `seance session-feed` child: nothing is written until the test says, and it lives until it exits. */
+function feedChild(on: On): FeedChild {
+  const argvs: (readonly string[])[] = [];
+  const queue: ({ readonly text: string } | { readonly exit: number | null })[] = [];
+  let killed = false;
+  let said = 0;
+  let read = 0;
+  let wake = (): void => {};
+  const parked = (): Promise<void> =>
+    new Promise<void>((resolve) => {
+      wake = resolve;
+    });
+  on("process.spawn", async function* (_$, e) {
+    argvs.push([...e.argv]);
+    try {
+      for (;;) {
+        while (queue.length === 0) {
+          // oxlint-disable-next-line no-await-in-loop -- parked until the test speaks
+          await parked();
+        }
+        const item = queue.shift();
+        if (item === undefined) continue;
+        if ("exit" in item) return { value: { code: item.exit, signal: null } };
+        yield { stream: "stdout" as const, text: item.text };
+        // Resumed: the mod handled the piece (synchronously) before asking for the next.
+        read += 1;
+      }
+    } finally {
+      killed = true;
+    }
+  });
+  return {
+    argvs,
+    killed: () => killed,
+    heard: () => until(() => read >= said, "the mod to read the child's lines"),
+    say: (text) => {
+      said += 1;
+      queue.push({ text });
+      wake();
+    },
+    exit: (code) => {
+      queue.push({ exit: code });
+      wake();
+    },
+  };
+}
+
+async function until(done: () => boolean, what: string, ms = 3_000): Promise<void> {
+  const deadline = Date.now() + ms;
+  while (!done()) {
+    if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
+    // oxlint-disable-next-line no-await-in-loop -- a poll, one wait at a time
+    await new Promise<void>((resolve) => {
+      setTimeout(resolve, 5);
+    });
+  }
+}
+
+/** A non-event cannot be polled for: let anything that would follow get going. */
+async function quiet(): Promise<void> {
+  await new Promise<void>((resolve) => {
+    setTimeout(resolve, 50);
+  });
+}
+
+const BOUND = `${JSON.stringify({ ok: true, viewers: 0 })}\n`;
+const viewers = (n: number): string => `${JSON.stringify({ viewers: n })}\n`;
+
+/** The level-2 batches the mod sent, in order. */
+const batches = (sent: Sent): unknown[] =>
+  sent.flatMap((s) => {
+    const events: unknown =
+      typeof s.report === "object" && s.report !== null ? Reflect.get(s.report, "events") : undefined;
+    return events === undefined ? [] : [events];
+  });
+
+/** A session in a pane whose feed child is up, bound, and watched by `n` views. */
+async function watched(
+  $: Engine,
+  on: On,
+  n: number,
+): Promise<{ readonly sent: Sent; readonly child: FeedChild; readonly clock: MockClock }> {
+  const clock = mock.clock(on, { now: 1_000_000 });
+  const sent = record(on);
+  planTools(on);
+  const child = feedChild(on);
+  await $.session.start({ cwd: "/repo", surface: "terminal", isInteractive: true });
+  await until(() => child.argvs.length === 1, "the feed child to start");
+  child.say(BOUND);
+  if (n > 0) child.say(viewers(n));
+  await child.heard();
+  return { sent, child, clock };
+}
+
+describe("feedRestartDelay", () => {
+  test("restarts soon after a bind, waits out unsupported and unbound, and backs off after a failure", () => {
+    expect(feedRestartDelay(0, true, 8_000)).toEqual({ delayMs: 1_000, failureMs: 1_000 });
+    expect(feedRestartDelay(2, false, 1_000)).toEqual({ delayMs: 1_000, failureMs: 2_000 });
+    expect(feedRestartDelay(null, false, 8_000)).toEqual({ delayMs: 8_000, failureMs: 15_000 });
+    expect(feedRestartDelay(3, false, 2_000)).toEqual({ delayMs: 300_000, failureMs: 2_000 });
+    expect(feedRestartDelay(5, false, 2_000)).toEqual({ delayMs: 60_000, failureMs: 2_000 });
+  });
+});
+
+describe("the live view", () => {
+  test("in a pane, a start runs this checkout's `session-feed` command, once however often it starts", async ($, on) => {
+    const { child } = await watched($, on, 0);
+    await $.session.start({ cwd: "/repo", surface: "terminal", isInteractive: true });
+    await $.turn.start({ ...turn, text: "hi" });
+    await quiet();
+    expect(child.argvs).toHaveLength(1);
+    const [argv] = child.argvs;
+    expect(argv?.[0]).toBe("bun");
+    expect(argv?.[1]?.endsWith("/daemon/src/main.ts")).toBe(true);
+    expect(argv?.slice(2)).toEqual(["session-feed"]);
+  });
+
+  test("outside a tmux pane there is no feed child", async ($, on) => {
+    record(on, { env: {} });
+    const child = feedChild(on);
+    await $.session.start({ cwd: "/repo", surface: "terminal", isInteractive: true });
+    await $.turn.start({ ...turn, text: "hi" });
+    await quiet();
+    expect(child.argvs).toEqual([]);
+  });
+
+  test("unwatched, a turn sends no level-2 events", async ($, on) => {
+    const { sent, clock } = await watched($, on, 0);
+    await $.turn.start({ ...turn, text: "hi" });
+    await $.turn.complete(answered);
+    await settled(sent, 2);
+    await clock.advance(1_000);
+    await quiet();
+    expect(batches(sent)).toEqual([]);
+  });
+
+  test("watched, a turn goes out in batches: its start, the prompt, each tool, the plan, the answer and its end", async ($, on) => {
+    const { sent, clock } = await watched($, on, 1);
+    await $.turn.start({ ...turn, text: "fix the bug" });
+    await $.tool.call({ tool: "Read", file_path: "/repo/src/a.ts", tool_use_id: "toolu_1" });
+    await $.tool.call({ tool: "TaskCreate", subject: "Ship", description: "secret detail", tool_use_id: "toolu_2" });
+    await $.turn.complete({ ...answered, answer: "Fixed it." });
+    await quiet();
+    // Nothing goes before the batch interval.
+    expect(batches(sent)).toEqual([]);
+    await clock.advance(500);
+    await until(() => batches(sent).length === 1, "the batch");
+    expect(batches(sent)[0]).toEqual([
+      { kind: "turn-start", turn: "turn-1", seq: 0, at: 0 },
+      { kind: "message", role: "user", text: "fix the bug", turn: "turn-1", part: "final", seq: 0, at: 0 },
+      {
+        kind: "tool",
+        id: "toolu_1",
+        name: "Read",
+        class: "read",
+        summary: "src/a.ts",
+        status: "running",
+        seq: 0,
+        at: 0,
+      },
+      { kind: "tool", id: "toolu_1", name: "Read", class: "read", summary: "src/a.ts", status: "ok", seq: 0, at: 0 },
+      { kind: "plan", steps: [{ text: "Ship", status: "pending" }], seq: 0, at: 0 },
+      { kind: "message", role: "assistant", text: "Fixed it.", turn: "turn-1", part: "final", seq: 0, at: 0 },
+      { kind: "turn-end", turn: "turn-1", status: "completed", seq: 0, at: 0 },
+    ]);
+    // A batch rides a frame of its own: never a state, a digest or a task's description.
+    const frame = sent.find((s) => batches([s]).length === 1);
+    expect(Object.keys(frame?.report ?? {})).toEqual(["events"]);
+    expect(frame?.sessionDigest).toBeUndefined();
+    expect(JSON.stringify(sent)).not.toContain("secret detail");
+  });
+
+  test("an interrupted turn ends interrupted, a refused or failed one failed, and neither sends an answer", async ($, on) => {
+    const { sent, clock } = await watched($, on, 1);
+    await $.turn.start({ ...turn, text: "" });
+    await $.turn.complete({ turnId: "turn-1", answer: "half", durationMs: 1, isAborted: true, reason: "aborted" });
+    await $.turn.start({ turnId: "turn-2", text: "" });
+    await $.turn.complete({ turnId: "turn-2", answer: "", durationMs: 1, isAborted: false, reason: "error" });
+    await clock.advance(500);
+    await until(() => batches(sent).length === 1, "the batch");
+    expect(batches(sent)[0]).toEqual([
+      { kind: "turn-start", turn: "turn-1", seq: 0, at: 0 },
+      { kind: "turn-end", turn: "turn-1", status: "interrupted", seq: 0, at: 0 },
+      { kind: "turn-start", turn: "turn-2", seq: 0, at: 0 },
+      { kind: "turn-end", turn: "turn-2", status: "failed", seq: 0, at: 0 },
+    ]);
+  });
+
+  test("a subagent's turns are not the view's", async ($, on) => {
+    const { sent, clock } = await watched($, on, 1);
+    await $.turn.start({ ...turn, text: "sub", agentId: "a1" });
+    await $.turn.complete({ ...answered, answer: "sub answer", agentId: "a1" });
+    await clock.advance(500);
+    await quiet();
+    expect(batches(sent)).toEqual([]);
+  });
+
+  test("the last view closing drops what was held, and the next batch starts afresh", async ($, on) => {
+    const { sent, child, clock } = await watched($, on, 1);
+    await $.turn.start({ ...turn, text: "first" });
+    child.say(viewers(0));
+    await child.heard();
+    await clock.advance(500);
+    await quiet();
+    expect(batches(sent)).toEqual([]);
+    child.say(viewers(2));
+    await child.heard();
+    await $.turn.complete(answered);
+    await clock.advance(500);
+    await until(() => batches(sent).length === 1, "the batch");
+    expect(batches(sent)[0]).toEqual([
+      { kind: "message", role: "assistant", text: "done", turn: "turn-1", part: "final", seq: 0, at: 0 },
+      { kind: "turn-end", turn: "turn-1", status: "completed", seq: 0, at: 0 },
+    ]);
+  });
+
+  test("a child that exits counts as no views, and is started again after a second", async ($, on) => {
+    const { sent, child, clock } = await watched($, on, 1);
+    child.exit(0);
+    await until(() => child.killed(), "the child to finish");
+    await $.turn.start({ ...turn, text: "hi" });
+    await clock.advance(500);
+    await quiet();
+    expect(batches(sent)).toEqual([]);
+    // The backoff's own length is feedRestartDelay's; here only that one comes. Its sleep starts some time after
+    // the exit, so the clock is driven until it has.
+    const deadline = Date.now() + 3_000;
+    while (child.argvs.length < 2 && Date.now() < deadline) {
+      // oxlint-disable-next-line no-await-in-loop -- one step at a time
+      await clock.advance(1_000);
+      // oxlint-disable-next-line no-await-in-loop -- a poll, one wait at a time
+      await quiet();
+    }
+    expect(child.argvs).toHaveLength(2);
+  });
+
+  test("an end for good leaves the child, and nothing follows it", async ($, on) => {
+    const { sent, child, clock } = await watched($, on, 1);
+    await $.turn.start({ ...turn, text: "hi" });
+    await end($, "prompt_input_exit");
+    // The fake child is parked on the test: a line wakes it to see the stream was left.
+    child.say(viewers(1));
+    await until(() => child.killed(), "the child to be left");
+    await clock.advance(60_000);
+    await quiet();
+    expect(batches(sent)).toEqual([]);
+    expect(child.argvs).toHaveLength(1);
   });
 });
