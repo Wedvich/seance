@@ -60,6 +60,12 @@ describe("unitContent, user scope", () => {
     expect(unit).toContain("WantedBy=default.target");
   });
 
+  test("the daemon is no likelier an OOM pick than a session of its size", () => {
+    expect(userUnit()).toContain("OOMScoreAdjust=0");
+    // The system manager already starts units at 0: a line there would only read as drift.
+    expect(systemUnit()).not.toContain("OOMScoreAdjust=");
+  });
+
   test("carries nothing system-scoped: no User=, no delivered credential", () => {
     const unit = userUnit();
     expect(unit).not.toContain("User=");

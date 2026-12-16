@@ -11987,7 +11987,14 @@ relay state unnecessary).
   systemd-built tmux with the user bus moves them into scopes of their own), and the
   default `stop` turns a kernel OOM kill of any one of their processes into a
   stop-and-restart of the daemon (seen on an LXC machine at its memory limit). An
-  OOM-killed daemon still exits, so `Restart=` brings it back. Both systemd
+  OOM-killed daemon still exits, so `Restart=` brings it back. The user unit also
+  carries **`OOMScoreAdjust=0`** (2026-12-16): the user manager starts its units at
+  100, which made the daemon the kernel's pick over any session process under about
+  a tenth of memory; the system manager's default is already 0, so the system unit
+  omits it. It holds only where `user@<uid>.service` itself runs at 0, which `doctor`
+  checks: below that floor systemd keeps the inherited value and starts the unit
+  anyway. A tmux server the daemon cold-boots inherits it, and with it its panes,
+  which move from 100 to the 0 a login shell's panes already have. Both systemd
   steps check their exit codes and a failure is reported as `restart_failed`:
   the `ok` is already persisted by then, so a silent failure would leave the
   machine serving old code while every later check reads `current` — stranded
