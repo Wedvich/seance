@@ -1,192 +1,126 @@
 # Séance — Design
 
-Finalized 2026-07-26 after a decision-tree review. Each section records the
-decision, the alternatives considered, and why. Revised 2026-07-27 with
-daemon implementation decisions from a second grilling.
+Each section records the decision, the alternatives considered, and why.
 
 ## Problem & scope
 
-Claude Code Remote Control (shipped 2026-02) can continue existing sessions
-from the phone but cannot start new ones on a machine. Existing tools (Happy
-Coder, Omnara, VibeTunnel) solve this by replacing the client UI with their
-own. Decision: **build a spawner only** — sessions start in tmux with
-`--remote-control`, and the official Claude app remains the session UI.
-Happy Coder was evaluated and rejected because it wraps sessions in its own
-UI instead of tmux + Remote Control.
+Claude Code Remote Control can continue existing sessions from the phone but cannot start new ones on a machine.
+Existing tools (Happy Coder, Omnara, VibeTunnel) solve this by replacing the client UI with their own. Decision:
+**build a spawner only** — sessions start in tmux with `--remote-control`, and the official Claude app remains the
+session UI. Happy Coder was evaluated and rejected because it wraps sessions in its own UI instead of tmux + Remote
+Control.
 
-Out of scope for v1: killing sessions, deep-linking into
-the _specific_ session the spawn verdict just created. The success screen links to
-`claude://code` (opens the app's Code tab/session list — mobile-only, no desktop
-equivalent), because no Claude-assigned session ID ever reaches the daemon: Remote
-Control's session ID is only observable from inside the spawned `claude` process
-(`$CLAUDE_CODE_BRIDGE_SESSION_ID`, set once its own async connection to the Anthropic
-API completes), and the relay's blind request/response design has no channel to
-deliver a value that becomes known only after the spawn reply already went out.
-Handoff to the right session in the list is manual. That still holds for the spawn
-verdict. Scheduler tasks got the late channel on 2026-10-23: session events carry
-the id once the bridge connects, and the Queue screen links a task's title to
-`https://claude.ai/code/<id>` (Session events, "The remote session id").
+Out of scope for v1: killing sessions, deep-linking into the _specific_ session the spawn verdict just created. The
+success screen links to `claude://code` (the app's Code tab, mobile-only), because no Claude-assigned session ID ever
+reaches the daemon: Remote Control's session ID is only observable from inside the spawned `claude` process
+(`$CLAUDE_CODE_BRIDGE_SESSION_ID`, set once its own connection to the Anthropic API completes), and the relay's blind
+request/response design has no channel for a value known only after the spawn reply went out. Handoff to the right
+session in the list is manual for the spawn verdict. Scheduler tasks have the late channel: session events carry the id
+once the bridge connects, and the Queue screen links a task's title to `https://claude.ai/code/<id>` (Session events,
+"The remote session id").
 
-**Streaming output is back in scope (decided by the owner, 2026-12-02).** It was out of
-scope for v1, beside killing sessions. That leaves a gap (docs/roadmap.md): the official app reaches only the account it is signed
-into, so with three Claude accounts it misses most of the fleet's sessions. The
-decision is an on-demand session view in the PWA, not a transcript mirror:
-agent-neutral session events (docs/session-events.md), sealed, streamed only while
-a view is open, and stored nowhere central. Its first step is a progress digest
-(docs/session-view.md). Replying from the PWA is reopened alongside it (Autonomy
-level, "Every real choice goes through AskUserQuestion"; docs/pwa-reply.md), and is
-no longer out of scope either: its daemon side is built (2026-12-08, "Session
-messages", "The owner's reply"), and the PWA's Reply sheet on Work rows (2026-12-10, PWA, "Reply on a row"); the
-session view's composer waits for that view. The opening decision stands: sessions run in tmux
-with Remote Control, and the official apps stay the session UI wherever they reach.
+**Streaming output is back in scope (owner, 2026-12-02).** The official app reaches only the account it is signed into,
+so with several Claude accounts it misses most of the fleet's sessions (docs/roadmap.md). The decision is an on-demand
+session view in the PWA, not a transcript mirror: agent-neutral session events (docs/session-events.md), sealed,
+streamed only while a view is open, stored nowhere central; its first step is a progress digest
+(docs/session-view.md). Replying from the PWA is in scope beside it (Autonomy level, "Every real choice goes through
+AskUserQuestion"; docs/pwa-reply.md; "Session messages", "The owner's reply"; PWA, "Reply on a row"). The opening
+decision stands: sessions run in tmux with Remote Control, and the official apps stay the session UI wherever they
+reach.
 
 ## Topology: blind relay, daemons dial out
 
-Rejected: phone→device direct over Tailscale (requires Tailscale active on
-phone; discovery via tailnet), UniFi Teleport + LAN discovery (home-network
-only, mDNS doesn't traverse the VPN, PWA mixed-content pain).
+Rejected: phone→device direct over Tailscale (requires Tailscale active on phone; discovery via tailnet), UniFi
+Teleport + LAN discovery (home-network only, mDNS doesn't traverse the VPN, PWA mixed-content pain).
 
-Chosen: each daemon holds a persistent WebSocket **out** to one relay; the
-PWA talks HTTPS/WebSocket to the relay only. Discovery is free — connected
-daemons are the device list. Works from anywhere, no VPN on the phone, one
-TLS cert.
+Chosen: each daemon holds a persistent WebSocket **out** to one relay; the PWA talks HTTPS/WebSocket to the relay only.
+Discovery is free — connected daemons are the device list. Works from anywhere, no VPN on the phone, one TLS cert.
 
-**Relay host: Cloudflare Worker + Durable Object** (personal account, free
-tier, zero servers to patch; Pages hosts the PWA). Rejected: personal VPS
-(patching burden), a company-owned VPS (company infra for a personal tool, and
-its Tailscale lockdown defeats the relay's purpose).
+**Relay host: Cloudflare Worker + Durable Object** (personal account, free tier, zero servers to patch; Pages hosts the
+PWA). Rejected: personal VPS (patching burden), a company-owned VPS (company infra for a personal tool, and its
+Tailscale lockdown defeats the relay's purpose).
 
 ## Security model
 
-- **Pre-shared 256-bit symmetric key (PSK)**, manually placed in each
-  daemon's config and the phone (SSH + paste; no pairing flow to build).
-  Rejected: Ed25519 sign-only (prompts would transit Cloudflare in
-  plaintext), per-device asymmetric keypairs _for the payload_ (needless key
-  management when one human owns every device), QR pairing (requires being at
-  the machine). Each daemon does hold one asymmetric key, but it signs only
-  its own `register` and nobody manages it — see "Self-certifying ids" under
-  Presence & identity.
-- **AES-256-GCM via native WebCrypto** on both ends (built into browsers and
-  Bun — zero crypto dependencies). Encrypt-and-authenticate in one
-  primitive. Rejected: XSalsa20-Poly1305 secretbox (same properties, needs a
-  library).
-- **Envelope**: `{ v, to, from, iv, ct }`. The random 12-byte GCM IV doubles
-  as the replay nonce — a replayed frame is byte-identical, so receivers
-  dedup on the IV. Rejected: separate nonce inside the ciphertext (as
-  originally written here — redundant; catches nothing IV dedup misses).
-- **Routing fields bound as AAD** (`` `${v}|${to}|${from}` ``): one PSK
-  covers all devices, so without this a compromised relay could re-address
-  a captured spawn blob to a different machine and it would decrypt. AAD
-  makes "relay compromise cannot redirect a spawn" literally true. Both ends
-  build the AAD via one shared helper (byte-identical or nothing decrypts).
-  One exception, by design: the role address `scheduler` (Scheduler,
-  "Leadership") names whichever daemon the relay nominates, so the AAD binds
-  that envelope to the role, not to a machine — one envelope, more than one
-  possible recipient. Each daemon checks every `to: "scheduler"` envelope
-  against one guard that outlives its terms, so the relay cannot replay an
-  app's `cancel` into a second term on one daemon. It can still deliver it to
-  daemon A, move the role, and deliver it to daemon B inside the 60s window:
-  two guards, one request run twice. A `cancel` or `mark-done` whose second run
-  reads `finished` changes nothing; a `pause` or `resume` does not settle that
-  way, so a `resume` run again after a later `pause` lifts that pause. A prompt
-  no longer rides these ops at all: an enqueue is a `store-put` at `expect: 0`,
-  which the relay's version check makes happen once — under an honest relay. A
-  compromised one can serve an old version of a record back and have its task run
-  again (Threat model, item 4). Accepted residual for the role address: it needs
-  the relay itself, which can already make any daemon lead (Threat model, item 4),
-  and the duplicate is that app's own request, not a new one.
-- **Replay window**: plaintext carries `ts`; receivers reject frames outside
-  ±60s of local time and keep seen IVs for 120s (2× window, pruned lazily on
-  insert). All devices are NTP-synced; 60s is generous. Rejected: ±30s
-  (confusing false rejections after sleep/resume clock drift), ±300s
-  (5-minute replayability for no benefit).
-- **PSK is generated offline by the human** (a password manager) and pasted into each
-  config. `seanced` never generates key material — `init` writes a skeleton
-  with an empty `psk` field; `doctor` validates it decodes to 32 bytes.
-- **Post-quantum safe by construction**: symmetric crypto for everything
-  that carries a payload — no key exchange exists to attack (Grover only
-  halves a 256-bit key's strength; ML-KEM solves a problem this design
-  doesn't have). The one signature in the system, a daemon's register, is
-  ML-DSA-65 for the same reason: an Ed25519 identity would be the single
-  thing a quantum adversary could forge.
-- **The relay is blind**: it routes opaque blobs and stores what it cannot
-  read — each machine's sealed info and, since M3, the scheduler's sealed task
-  records, pause and settings (_Scheduler_, "The store"). Relay compromise cannot read
-  prompts or repo names, or spawn anything no PSK holder ever asked for. The
-  rollback M3 opened — re-running a task a PSK holder once enqueued, lifting a
-  pause — is closed by the leader's version floor and the launch ledger's
-  refusal, bar a narrow residual (Threat model, item 4). Tests cannot prove a
-  universal like this, so the structural half is enforced instead of
-  remembered: `relay/test/layering.test.ts` fails if `relay/src` imports
-  anything from shared beyond routing, bounds and the register verify, decodes
-  or decrypts anything, reads `ct` except to bound it, or grows a binding a key
-  could arrive in. The behavioural half is witnesses: the relay and store suites
-  grep a sentinel ciphertext out of every routing and store path's log line
-  (Workers Logs keeps those lines; a careless debug log is the realistic leak),
-  and the e2e suite sends a re-addressed and a byte-flipped envelope through
-  the shipped relay to the real daemon and watches both die there while an
-  honest frame is answered. "Blind" means payloads and forgery, not traffic
-  analysis: routing ids, IVs, timing, presence and the length of any blob not
-  padded as `status` is stay visible (Threat model, item 3).
-- **Structured payloads only**: daemons accept the `SpawnRequest` fields
-  (`shared/src/types.ts` is the schema of record) and build shell commands
-  themselves. Raw command strings never cross the wire.
-- **Relay-level bearer token** (shared, in daemon config + PWA) gates
-  registration and, since M3, the app leg of the store: a holder can list and
-  read every record and create a `task:` one (`STORE_PREFIXES`), never
-  overwrite or delete. Anti-junk hygiene only — the PSK is the trust boundary;
-  readers skip registry entries and records that don't decrypt or bind
-  (`bindTaskRecord`). Attachments give it two HTTP routes:
-  upload sealed objects within the Hub's allowance, and download one by id (Attachments).
+- **Pre-shared 256-bit symmetric key (PSK)**, manually placed in each daemon's config and the phone (SSH + paste; no
+  pairing flow to build). Rejected: Ed25519 sign-only (prompts would transit Cloudflare in plaintext), per-device
+  asymmetric keypairs _for the payload_ (needless key management when one human owns every device), QR pairing
+  (requires being at the machine). Each daemon does hold one asymmetric key, but it signs only its own `register` and
+  nobody manages it — see "Self-certifying ids" under Presence & identity.
+- **AES-256-GCM via native WebCrypto** on both ends (built into browsers and Bun — zero crypto dependencies).
+  Encrypt-and-authenticate in one primitive. Rejected: XSalsa20-Poly1305 secretbox (same properties, needs a library).
+- **Envelope**: `{ v, to, from, iv, ct }`. The random 12-byte GCM IV doubles as the replay nonce — a replayed frame is
+  byte-identical, so receivers dedup on the IV. Rejected: a separate nonce inside the ciphertext (redundant; catches
+  nothing IV dedup misses).
+- **Routing fields bound as AAD** (`` `${v}|${to}|${from}` ``): one PSK covers all devices, so without this a
+  compromised relay could re-address a captured spawn blob to a different machine and it would decrypt. AAD makes
+  "relay compromise cannot redirect a spawn" literally true. Both ends build the AAD via one shared helper
+  (byte-identical or nothing decrypts). One exception, by design: the role address `scheduler` (Scheduler,
+  "Leadership") binds an envelope to the role, not a machine, so it has more than one possible recipient; the guard
+  against running it twice and its accepted residual are Threat model, item 4.
+- **Replay window**: plaintext carries `ts`; receivers reject frames outside ±60s of local time and keep seen IVs for
+  120s (2× window, pruned lazily on insert). All devices are NTP-synced; 60s is generous. Rejected: ±30s (confusing
+  false rejections after sleep/resume clock drift), ±300s (5-minute replayability for no benefit).
+- **PSK is generated offline by the human** (a password manager) and pasted into each config. `seanced` never generates
+  key material — `init` writes a skeleton with an empty `psk` field; `doctor` validates it decodes to 32 bytes.
+- **Post-quantum safe by construction**: symmetric crypto for everything that carries a payload — no key exchange
+  exists to attack (Grover only halves a 256-bit key's strength; ML-KEM solves a problem this design doesn't have).
+  The one signature in the system, a daemon's register, is ML-DSA-65 for the same reason: an Ed25519 identity would be
+  the single thing a quantum adversary could forge.
+- **The relay is blind**: it routes opaque blobs and stores what it cannot read — each machine's sealed info and the
+  scheduler's sealed task records, pause and settings (_Scheduler_, "The store"). Relay compromise cannot read prompts
+  or repo names, or spawn anything no PSK holder ever asked for. The rollback the store opens — re-running a task a PSK
+  holder once enqueued, lifting a pause — is closed by the leader's version floor and the launch ledger's refusal, bar
+  a narrow residual (Threat model, item 4). Tests cannot prove a universal like this, so the structural half is
+  enforced: `relay/test/layering.test.ts` fails if `relay/src` imports anything from shared beyond routing, bounds and
+  the register verify, decodes or decrypts anything, reads `ct` except to bound it, or grows a binding a key could
+  arrive in. The behavioural half is witnesses: the relay and store suites grep a sentinel ciphertext out of every
+  routing and store path's log line (a careless debug log is the realistic leak), and the e2e suite sends a
+  re-addressed and a byte-flipped envelope through the shipped relay to the real daemon and watches both die there
+  while an honest frame is answered. "Blind" means payloads and forgery, not traffic analysis: routing ids, IVs,
+  timing, presence and the length of any blob not padded as `status` is stay visible (Threat model, item 3).
+- **Structured payloads only**: daemons accept the `SpawnRequest` fields (`shared/src/types.ts` is the schema of
+  record) and build shell commands themselves. Raw command strings never cross the wire.
+- **Relay-level bearer token** (shared, in daemon config + PWA) gates registration and the app leg of the store: a
+  holder can list and read every record and create a `task:` one (`STORE_PREFIXES`), never overwrite or delete one.
+  Anti-junk hygiene only — the PSK is the trust boundary; readers skip registry entries and records that don't decrypt
+  or bind (`bindTaskRecord`). Attachments give it two HTTP routes: upload sealed objects within the Hub's allowance,
+  and download one by id (Attachments).
 
 ## Threat model
 
-Mapped against MITRE ATT&CK v19 (released 2026-04-28) on 2026-07-27. ATT&CK
-catalogues observed adversary behaviour, not design flaws, so it is used two
-ways here: as an inventory of what Séance itself does that an attacker would
-inherit, and as a frame for the paths into it. What it doesn't cover is
-recorded as invariants below.
+Mapped against MITRE ATT&CK v19. ATT&CK catalogues observed adversary behaviour, not design flaws, so it is used two
+ways here: as an inventory of what Séance itself does that an attacker would inherit, and as a frame for the paths into
+it. What it doesn't cover is recorded as invariants below.
 
-**Assets, in order**: the PSK (it is the only trust boundary); code execution
-on four dev machines; prompts and repo names; presence and telemetry metadata —
-each machine's pressure, sessions per exclave and quota (the `status` beat), the
-hourly history in `metrics.sqlite` kept forever, the tokens spent per hour,
-account, model and project in `usage.sqlite` kept forever, account ids, skill names and
-repo origins, sealed in transit and plaintext at rest on the machine. Since M3,
-repo names and prompts also sit at rest in the relay's Durable Object, sealed in
-each `task:` record. A repo name stays for as long as the record does: the
-leader deletes only a finished task, and only once the store holds `pruneAt`
-(96) records, then down to `keepFinished` (50), so below `pruneAt` a finished
-record stays indefinitely. A prompt stays only while its task is unfinished
-(2026-10-18, owner): the leader drops it on the write that finishes the task
-(done, failed or cancelled), and the first passes of a leader on this build strip
-any finished record that still holds one, so a record finished earlier, or by an
-older leader, does not keep it. No clock bounds an unfinished task's prompt as a
-whole. `queued` is bounded by `queue_expired` (`STORE_TOMBSTONE_MS`), and `lost`
-and `awaiting-merge` by 7-day expiry (`lost_expired`, `merge_expired`). `ready`,
-`blocked`, `running` and `needs-input` have no clock, and `reserved` only the
-reservation TTL, which returns it to `ready`, never finishes it: the prompt
-stays while the task waits, or while its session lives. What a finished record
-may still carry is the prompt's slug (at most 40 characters) — the session
-window, branch and worktree names built from it (`<slug>-<n>`, `worktree-<slug>-<n>`),
-and a `failure.message` that names one (`too many worktrees named <slug>-*`) —
-as labels, not the prompt. A finished prompt is not kept anywhere by Séance:
-the Claude transcript on the machine is the copy from when the task ran, and a
-task that never ran (cancelled or marked done while waiting, `queue_expired`,
-`dependency_failed`, a spawn refused before launch) has no copy at all. A deleted
-record's tombstone keeps its key and version for `STORE_TOMBSTONE_MS` (30 days)
-but no envelope. Residual: Cloudflare's point-in-time recovery can restore an
-earlier store state for up to 30 days, so a stripped prompt stays recoverable
-that long — still sealed under the PSK. Attachments add three
-resting places, all for a file a PSK holder chose. The contents sit sealed in R2 for 30 days
-plus R2's lifecycle lag of about a day. The names, types and sizes sit in the task record's
-sealed manifest until the leader leans the finished task. The plaintext sits on the machine
-that ran the task, in a 0700 `stateDir()/attachments/<taskId>`, until reap finds its worktree
-gone or it is 30 days old. Claude's transcript keeps whatever the session read, as it keeps
-the prompt. The bearer token is not an asset in the same sense — see its blast radius above.
+**Assets, in order**: the PSK (it is the only trust boundary); code execution on four dev machines; prompts and repo
+names; presence and telemetry metadata — each machine's pressure, sessions per exclave and quota (the `status` beat),
+the hourly history in `metrics.sqlite` kept forever, the tokens spent per hour, account, model and project in
+`usage.sqlite` kept forever, account ids, skill names and repo origins, sealed in transit and plaintext at rest on the
+machine.
 
-**Séance's own footprint.** The daemon is structurally a remote access tool and
-reads as one to any EDR:
+Repo names and prompts also rest in the relay's Durable Object, sealed in each `task:` record. A repo name stays as long
+as the record: the leader deletes only a finished task, and only once the store holds `pruneAt` (96) records, then down
+to `keepFinished` (50), so below `pruneAt` a finished record stays indefinitely. A prompt stays only while its task is
+unfinished (owner): the leader drops it on the write that finishes the task (done, failed or cancelled), and a leader's
+first passes strip any finished record that still holds one. No clock bounds an unfinished task's prompt as a whole:
+`queued` is bounded by `queue_expired` (`STORE_TOMBSTONE_MS`), `lost` and `awaiting-merge` by 7-day expiry
+(`lost_expired`, `merge_expired`); `ready`, `blocked`, `running` and `needs-input` have no clock, and `reserved` only
+the reservation TTL, which returns it to `ready`. A finished record may still carry the prompt's slug (at most 40
+characters) — the session window, branch and worktree names built from it (`<slug>-<n>`, `worktree-<slug>-<n>`), and a
+`failure.message` that names one — as labels, not the prompt. Séance keeps no finished prompt: the Claude transcript on
+the machine is the copy from when the task ran, and a task that never ran has no copy at all. A deleted record's
+tombstone keeps its key and version for `STORE_TOMBSTONE_MS` (30 days) but no envelope. Residual: Cloudflare's
+point-in-time recovery can restore an earlier store state for up to 30 days, so a stripped prompt stays recoverable that
+long, still sealed under the PSK.
+
+Attachments add three resting places, all for a file a PSK holder chose: the contents sealed in R2 for 30 days plus R2's
+lifecycle lag (about a day); the names, types and sizes in the task record's sealed manifest until the leader leans the
+finished task; and the plaintext on the machine that ran the task, in a 0700 `stateDir()/attachments/<taskId>`, until
+reap finds its worktree gone or it is 30 days old. Claude's transcript keeps whatever the session read, as it keeps the
+prompt. The bearer token is not an asset in the same sense — see its blast radius above.
+
+**Séance's own footprint.** The daemon is structurally a remote access tool and reads as one to any EDR:
 
 | Behaviour                                                                                                                    | ATT&CK                                                                 |
 | ---------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
@@ -214,1223 +148,731 @@ reads as one to any EDR:
 | `push-branch`: `git push` of a task's clean branch                                                                           | T1567-adjacent (the user's own remote, no new credential)              |
 | `git pull` + service kickstart as the update path                                                                            | T1195.001                                                              |
 
-The credential-store read is the one row that touches a secret, and it is the only place the daemon
-reaches one of Claude Code's: auth health (Daemon, "Auth health") keeps the token out of the daemon
-process by running the read in a child that prints two derived values (a lapsed flag and an expiry
-time), with the file handed over as a descriptor, a bare env, a 5 s timeout and a 256-byte output
-cap, and never logging what the child printed. What still holds the token: that child for its
-lifetime and, on macOS, `security` for the length of its call. A same-user process could read the
+The credential-store read is the one row that touches a secret, and the only place the daemon reaches one of Claude
+Code's: auth health (Daemon, "Auth health") keeps the token out of the daemon process by running the read in a child
+that prints two derived values (a lapsed flag and an expiry time), with the file handed over as a descriptor, a bare
+env, a 5 s timeout and a 256-byte output cap, and never logging what the child printed. What still holds the token:
+that child for its lifetime and, on macOS, `security` for the length of its call. A same-user process could read the
 file directly either way; the row is what an EDR sees, not a new exposure.
 
-T1219.001 is the closest published match — ATT&CK added it for `code tunnel`
-and JetBrains Gateway, i.e. this exact shape. Consequence: those persistence
-and C2 techniques firing together is a RAT signature, so a machine that later
-gets an EDR needs Séance allowlisted deliberately — and once allowlisted,
-Séance's noise is cover for a real intruder.
+T1219.001 is the closest published match — ATT&CK added it for `code tunnel` and JetBrains Gateway, i.e. this exact
+shape. Consequence: those persistence and C2 techniques firing together is a RAT signature, so a machine that later gets
+an EDR needs Séance allowlisted deliberately — and once allowlisted, Séance's noise is cover for a real intruder.
 
 **Paths in, ranked.**
 
-1. **PSK theft from the browser** (T1189 → T1555.003-adjacent; localStorage has
-   no exact technique). The PWA holds the only copy of the key outside the four
-   configs, and is the only place reachable without touching a machine. Every
-   control in the security model above defends the _channel_ — AAD binding, IV
-   dedup, the ±60s window, relay blindness — and none of them touch this.
-   Decision: the PWA keeps the key as a non-extractable `CryptoKey`
-   (`importPsk` already imports with `extractable: false`) in IndexedDB, never
-   as base64 in local storage, under a strict CSP. XSS can then use the key
-   while a tab is open but cannot exfiltrate it — the difference between a
-   transient compromise and a permanent silent one.
-2. **Infostealer reading `config.json`** (T1552.001). 0600 stops other users,
-   not a process running as the user, and macOS commodity stealers already
-   sweep `~/.config`. The keychain rejection above optimised for parity with a
-   WSL machine that doesn't exist yet; revised — macOS reads the PSK from the
-   login keychain when present and falls back to the config field, behind one
-   `loadPsk()`. Revised again at the actual WSL machine (2026-07-28): WSL gets
-   its own store behind the same `loadPsk()` — a DPAPI blob
-   (`ProtectedData`, CurrentUser scope) at `~/.local/state/seance/psk.dpapi`,
-   encrypted and decrypted through `powershell.exe` interop, written by the
-   same `seance psk-import`. What it buys: a Linux-context sweep of
-   `~/.config` gets ciphertext, and the key never rests in plaintext inside
-   the ext4.vhdx, so at-rest theft (the vhdx itself, backups of it) is
-   covered. What it honestly does not: DPAPI has no ACL — any process in the
-   Windows user's session decrypts silently, where macOS records an ACL for
-   `/usr/bin/security` and prompts anything else. That principal could
-   already read the vhdx and `\\wsl.localhost`, so interop adds no new
-   trusted party; it just fails to subtract one. The PSK crosses the interop
-   boundary as stdin/stdout data only — never argv (visible in both OS
-   process lists), never script text (PowerShell script-block logging,
-   event 4104, captures script text but not `$input` data). Rejected:
-   Windows Credential Manager (DPAPI underneath plus a vault entry
-   enumerable by name — strictly more discoverable for no added
-   protection), secret-service/gnome-keyring (headless WSL has no login
-   ceremony to unlock a keyring; the unlock secret would itself need
-   storing — circular), systemd-creds (no TPM device in the WSL VM, so it
-   falls back to a host key on the same disk), kernel keyring (not
-   persistent across VM restart), DPAPI's optional entropy parameter (a
-   second secret with nowhere to live — the same circle). Reconsidered for
-   plain Linux (2026-07-30, adding LXC-friendly support): the rejections
-   transfer — a headless machine has the same no-login-ceremony circularity for
-   secret-service, and an unprivileged container has no TPM for
-   systemd-creds — so a plain Linux machine — neither darwin nor WSL — still
-   has only the config field. Revised once more (2026-07-30, same day) for
-   machines that do have a TPM: where `/dev/tpmrm0` exists — bare metal, or a
-   Proxmox LXC with the device passed through — `systemd-creds encrypt
-   --with-key=tpm2` seals the PSK at `~/.local/state/seance/psk.cred`,
-   behind the same `loadPsk()` and the same `seance psk-import`. Sealed to
-   the TPM alone, deliberately no PCR binding: a PCR-bound blob dies on the
-   next firmware update, and the threat here is at-rest exfiltration
-   (container backups, ZFS snapshots, stolen disks), not a tampered boot
-   chain. Machine-bound by design — a blob restored from backup onto other
-   hardware fails closed (daemon reports no psk, doctor names the cause).
-   Like DPAPI it does not subtract the user's own session: any process
-   running as the user on the same machine can drive the same unseal. Linux
-   without a usable TPM keeps only the config field, as decided above.
-   Revised again (2026-08-10, verified on hardware — Proxmox VE host,
-   unprivileged Debian 13 LXC, systemd 257): systemd ≥ 256 refuses
-   unprivileged seal/unseal outright — `systemd-creds` delegates the crypto
-   to PID 1 over varlink and system-scope TPM operations are root-only
-   (`org.varlink.service.PermissionDenied`), on bare metal as much as in a
-   container — and `--user` scope is no way out: it cannot express TPM-only
-   keys, and its default key degrades to a host key file inside the rootfs,
-   which travels with backups — the very exposure sealing exists to prevent.
-   So on modern systemd the key is _delivered_, not unsealed: seanced runs as
-   a system unit with `User=` plus `LoadCredentialEncrypted=seance-psk:<blob>`
-   (`install --system` writes it; the daemon still never runs as root, and a
-   target user that resolves to root is refused), PID 1 unseals at service
-   start, and the daemon reads the plaintext from the service-private
-   `$CREDENTIALS_DIRECTORY` mount — a `credential` store ahead of every
-   platform store in `loadPsk` resolution. The daemon never touches the TPM
-   there; the plaintext exists only in that tmpfs and daemon memory, and the
-   sealing itself is a one-time root step (docs/psk.md). `install --system`
-   verifies a blob is loadable before recording it, decrypting to `/dev/null`
-   rather than through a pipe — the installer has no business holding the key
-   either.
-   Rejected: a sudoers NOPASSWD rule letting the user's processes call
-   `systemd-creds decrypt` — it hands the PSK to _anything_ running as the
-   user, i.e. to any prompt-injected command on exactly the machine built to run
-   semi-trusted sessions; at-rest protection with a runtime hole. Direct
-   unseal by the daemon remains supported for pre-256 systems. One more
-   verified wrinkle: `has-tpm2` reports partial support (non-zero exit)
-   inside an LXC guest whose seal path fully works — masked sysfs/ACPI
-   firmware info — so the strict probe gates only _import_, and reads never
-   consult it.
-   **The archivist, a PSK holder that never acts** ("Archivist" below,
-   A8, A11, A12). The fleet's optional history service holds the PSK — and,
-   in `archive.sqlite` (0600 in that 0700 dir), a plaintext history of finished tasks, accounts,
-   fleet events, and beside it metrics (`metrics.sqlite`) and every machine's token usage by hour,
-   model and project (`usage.sqlite`, added 2026-12-02) — on a machine of its choosing, so it is one more place the key
-   rests. The history holds no prompt text, no attachment manifest and no raw account id (only
-   the store's HMAC'd key), and of a task's tags only its ref, so a thief of the file alone learns titles, repos, PRs, refs and timings,
-   not what was asked. Its key is held only the way this item ends: delivered
-   by a systemd system unit (`LoadCredentialEncrypted=seance-psk:<blob>`, the name imported from
-   `daemon/src/credential.ts`, never restated), read from `$CREDENTIALS_DIRECTORY` and nowhere
-   else — no config field (a `psk` key in its config is refused at start, not ignored), no
-   keychain, DPAPI or direct unseal — so the plaintext is in that tmpfs and the process's memory
-   only. It never runs as root (uid or gid 0 is refused before it writes a file), and its state
-   dir is its own (`~/.local/state/seance-archivist`, 0700), never a daemon's. What a thief of
-   it gains is what a thief of any daemon's key gains — every envelope and record the fleet
-   seals — and nothing more: what it can _do_ is bounded by what it loads, not by what it holds
-   the key to. `archivist/test/layering.test.ts` walks the `run` process's whole import closure,
-   type-only imports counted, and fails on any module that spawns, drives tmux, dispatches ops,
-   brokers, leads, or writes the queue or the store, and its own code may call no write method of
-   either client — it never enqueues, cancels, writes the store, sends a request or a
-   `status`; it answers exactly three ops, `archive-status`, `archive-metrics` and
-   `archive-tasks`, only when sealed `from: "app"` to its own device id and past the seat leg's
-   replay guard, each through its own parser into a fresh value, with counts, sizes and
-   timestamps (added 2026-11-12, item 6), metric points, and task records stripped of prompt,
-   attachments and raw account ids, which the archive never stored (added 2026-11-13, item 7). Even its own update is not run by the process that holds the key (added 2026-11-12,
-   item 5): on the fleet's announce it writes one request file, and a separate unit, with the same
-   user and no credential, runs git and `bun install`. `install`, `uninstall` and `update` load
-   the daemon's exec path only through `import()` in their own command branches, never into
-   `run`'s closure, and their processes are never delivered the key.
-   That is what separates it from the standalone scheduler machine rejected in docs/scheduler.md
-   (the PSK holder that acts on its own). Its seat on the relay is the `ARCHIVIST` id alone
-   (item 3 below), so a stolen bearer token plus a minted identity squats nothing. Letting it
-   request sessions, or giving it any act on the fleet, is a change to this entry with an audit
-   origin of its own, not a tweak.
-3. **Bearer token disclosure** (T1654 Log Enumeration). The `?t=` reasoning
-   above holds for Cloudflare itself, but the token also reached Workers Trace
-   Events and would reach any Logpush sink — enabling Logpush to a third party
-   later moves the blast radius off Cloudflare, so that choice is not free. The
-   relay's `observability` sets `redact_query_string` (2026-10-18, M3 review S7),
-   so the upgrade's URL is stored without its query string. Checked 2026-10-19 over
-   the 7 days Cloudflare still held: every stored `/app` URL already read
-   `t=REDACTED` before the flag, and a daemon's `Authorization` header is stored as
-   `********`, so no rotation followed. The flag stays for the trace a latency hunt
-   turns on (item 3, further down). It also buys a
-   passive feed: every `/app` socket receives every machine's `status` every
-   30s. The payload is sealed, and padded to one length before sealing
-   (Presence & identity, "Encoding"): unpadded, its ciphertext length varied
-   with load, session counts and whether quota was present — a coarse activity
-   channel per machine. The relay logs no line for an accepted beat,
-   only its drops (`status-not-app`, `status-rate`) and failed fan-out sends:
-   a `wire status … apps=N` line per beat once made Workers logs a 30s
-   timeline of when an app was open, which a Logpush sink would have carried
-   off Cloudflare too. Daemon→scheduler traffic follows the same rule (M2
-   review, 2026-10-17): it is mostly `session-event`s, one per busy, idle or
-   needs-input turn, so a `wire deliver` line each was a per-machine timeline
-   of when every session worked. Only a failed send is logged; the drop with
-   no leader nominated is the steady state and is not logged either. The leader's
-   `queue-changed` nudge to apps (M3 item 6) follows the rule: an accepted
-   `from: "scheduler"` → `"app"` envelope logs no `wire fanout` line (a failed send
-   still does). A line per
-   nudge would be the queue's activity timeline, with the nudge's own timing. The
-   nudge is still a feed on the wire: every `/app` socket receives one when the queue
-   changes, so a token holder sees when the queue was worked, at most one per 500 ms,
-   and its sealed size is fixed by the ids it carries (at most `QUEUE_MAX_TASKS`) —
-   the metadata class `store-list` already gives, recorded so it is not mistaken for
-   something the seal hides. A nudge also makes every following app ask `queue`, and
-   the leader's dispatch to a machine is one envelope per task start or cancel, so a
-   line for either would be the same timeline: an app's delivered request to the
-   scheduler and the term leg's `from: "scheduler"` dispatch log no `wire deliver`
-   line (a failed send, and an app's `undeliverable` notice, still do). The leader's
-   reply is the hard part — sealed `to: "app"` on its daemon socket, it is
-   wire-identical to that machine's replies to its own `sessions` or `spawn`, and a
-   blind relay cannot read `re`. So the relay pairs each delivered app request with
-   one quiet reply from the leader's device, by count (a credit bank; Scheduler,
-   "Leadership", "Scheduler replies"), and every miss fails toward a line. These rules
-   govern the relay's own console lines. Cloudflare's invocation logs and traces
-   are **off** (`observability` in `relay/wrangler.jsonc`; M3 review S7, closed
-   2026-10-19), because every WebSocket message and alarm is an invocation and
-   both kept that same timeline for 7 days. What the stored entries held, read
-   through the Workers Observability API: a `webSocketMessage` entry carried the time, event
-   type, Durable Object, outcome, CPU and wall time and a request and trace id,
-   with no message content, size or socket id; a fetch entry added the client's
-   IP, city, postal code, coordinates, ASN and TLS fingerprint. Storage spans
-   carried no keys (no `cloudflare.durable_object.kv.query.keys` on any of them,
-   against what Cloudflare's span reference led us to expect), so traces were
-   the timeline without the task and device ids. Uncaught exceptions should
-   survive the switch: each one was a separate `cf-worker` line with the error,
-   while its invocation entry carried only the event type. Cloudflare does not
-   document it either way, so the first exception after the deploy is the
-   check. Sampling was rejected: a
-   sampled timeline is still one, and `logs.head_sampling_rate` would sample
-   these failure lines too. Rates and latency remain in Workers Metrics as
-   aggregates; to chase one slow op, turn traces on for one deploy, then off
-   again. Two more
-   things ride the same feed in plaintext. Every push carries the leader's
-   `deviceId` and `term` beside its sealed proof (Scheduler, "Leadership"): which
-   machine leads, and — since every leader reconnect bumps the term — a counter
-   of how often the leader's socket dropped, which tracks when that machine
-   slept and woke. And `store-list` hands a
-   holder every task key, its version and so its write count; polled, the
-   versions' movement is a timeline of when the queue was worked, and a
-   record's ciphertext length varies with its state and prompt unless it is
-   padded as `status` is. Both are the metadata class the relay already sees
-   (docs/scheduler.md, "Storing the queue"); recorded so neither is mistaken
-   for something the seal hides. The token also
-   bought slightly more than stated: `register` overwrote by `deviceId`, so a
-   holder could blank a real machine's entry until it re-registered
-   (T1565.001) — closed by self-certifying ids below, since a register for an
-   id now has to be signed by the key that id hashes — and nothing caps
-   registry growth (T1499.003). The store adds one act to the token: list the
-   queue's sealed records and create junk tasks, bounded by `MAX_TASKS`, the
-   per-socket create floor and `too_large`, never overwrite or delete one.
-   Bounded is not cleared on its own: junk never opens (`unopenable`), and the
-   leader never deletes a record it cannot read unasked. Until 2026-10-18 no
-   client could delete one either, so it stayed until someone edited the DO's
-   storage by hand; now a person clears it (M3 review S2): the Queue screen shows
-   the unreadable records a `queue` reply lists, and **Clear** sends `discard`
-   for each, at the version listed (`discard` in the op table). Until then, about
-   a minute of creates (60 per socket per minute, three sockets) fills `task:`
-   to `MAX_TASKS` (128), and every enqueue after that is `store_full`, naming the
-   unreadable records. Pruning counts unreadable records toward `pruneAt` but
-   deletes only readable finished ones, so meanwhile it deletes real finished
-   tasks down to `keepFinished`, and the junk refills those slots. Rotating the
-   token stops new junk and removes none; Clear removes it. A PSK rotation does
-   the same with no attacker: every record sealed under the old key reads
-   `unopenable` and holds its slot (up to about 96, below `pruneAt`) until
-   cleared. The per-socket create floor bounds one connection's rate, not the
-   total. Listing cost the holder nothing until 2026-10-18 (M3 review S4): one
-   full listing reads 128 rows, and past the free plan's 5M rows read a day every
-   storage op fails until 00:00 UTC, registers and routing included — minutes of
-   looping (an estimate from Cloudflare's published limits). Lists now meet a
-   per-socket window and a DO-wide bucket that hold a day's listings to about
-   half that limit, and only the term holder's socket is exempt (Scheduler, "The
-   store", _List floors_). Rotating the token is still the remedy; the floors
-   keep a holder from taking the relay down before it. `store-get` is unrated,
-   one row a request, so a holder looping it fast enough still reaches the limit
-   — a residual. The
-   relay also refuses every delete under `queue:`, the leader's included (why:
-   Scheduler, "The store", "Who may write"). A term holder can still overwrite the
-   pause with junk, which readers handle as an unreadable record (the
-   scheduler's concern, not the relay's): the leader reads it as the whole
-   queue held until a resume, so junk can stop dispatch — which a term holder
-   could do anyway — but never lift a pause (Scheduler, "Pause"). Store rules v2
-   (2026-10-20, M4) add two prefixes the token reaches. `account:` is app-writable,
-   create and overwrite by `expect`, and so is every registered `/daemon` socket
-   (owner decision #14): a register needs a signature on top of the token, so that
-   leg is harder to open than the app leg that already has the rights. `quota:` is
-   every registered daemon's and no app's. Neither is term-fenced, so creates there
-   meet the write floor on either leg (overwrites too, where the term fence does not
-   bound them), and nobody deletes under either (#8): their
-   keys are deterministic (an HMAC, a singleton), where a tombstone would block the
-   one key that names the thing for 30 days, so they are cleared by overwrite. A
-   holder can therefore overwrite an alias or the quota record with junk readers
-   skip — never read or forge one, and never roll one back, provided no delete, purge or store
-   wipe resets a key's versions (an alias's reader binds its sealed version to the relay's, so an
-   old blob put back lands higher and is refused; after a reset the key restarts at version 1,
-   where an old version-1 blob reads as genuine, which is why #22's purge would reopen it, and
-   why resetting `account:` storage is an operator act with a rule: Account records, "Rollback")
-   — and, the residual, create junk keys
-   under `account:` up to its cap of 64, which nothing in the product removes, since
-   deletes are refused. It is an accepted residual (owner decision #22, 2026-11-12:
-   rotate the token, no purge; docs/scheduler.md, M4 "Account records"), revisited
-   when unreadable `account:` records take a meaningful share of the cap or a token
-   is known to have leaked. The singleton prefixes take one key (`StorePrefixRule.key`:
-   `queue:pause`, `quota:fleet`) and refuse any other `invalid_request`, so a holder
-   cannot squat their only slot; what it can still do is overwrite the real key with
-   junk, which an honest writer replaces (the readers skip what does not open): the
-   pause by the next resume, the quota record by the fleet quota writer once the junk
-   has stood unchanged for `FLEET_QUOTA_STALL_MS` (24 h awake; Scheduler, "Fleet quota
-   record" — why it waits). The residual: a holder that rewrites junk faster than that
-   keeps the record unread, and readers fall back to the statuses alone, as before
-   the record existed. Store rules v3 (2026-12-10) add `stars:`, one singleton
-   (`stars:repos`) holding the owner's starred repos: app-writable (create and overwrite by
-   `expect`, under the write floor), never a daemon's — `StorePrefixRule.daemonWrite` is false,
-   so a daemon socket's create or overwrite there is `forbidden`, the leader's included — and
-   never deleted. A holder can overwrite it with junk (the PWA then shows no stars and a note
-   until the owner's next toggle replaces it), cannot roll it back (the reader binds the sealed
-   version to the relay's) and cannot read or forge an origin; it learns when the owner stars
-   and roughly how many repos from the blob's length. The record is display order only and
-   routes, places and pins nothing, so a forged one reorders a picker at worst. Rotating the token stops more and clears none. Registry growth is bounded in the DO by a
-   32-entry cap that turns away only _unknown_ ids — so a full registry locks
-   out machines you have not added yet and never knocks a known one offline —
-   plus a per-socket register rate limit, which bounds write rate as the entry
-   cap does not: re-registering one id is otherwise unbounded puts and a
-   registry push to every app each time. Neither cap defends _against_ a token
-   holder; rotating the token does. They keep the cost finite. The rate limit
-   is per socket, so it bounds one connection's spend, not an attacker's total.
-   Wire-level bounds back both, measured in UTF-8 bytes rather than string
-   units (2026-10-19; counted as units, a ciphertext at a cap could encode to
-   three times it, and a `status` at its cap past the 2 KiB socket attachment
-   that holds it): ids are ≤64 safe bytes and ciphertext ≤64 KiB, so a register
-   can never reach the DO's value limit as an unhandled throw (2 MB per value on the SQLite backend this DO is declared with —
-   `new_sqlite_classes`; this was first written against the KV backend's 128
-   KiB). `deviceId` has no shape of its own beyond those bounds — it is the
-   base64url SHA-256 of the daemon's public key (43 characters), and the hub
-   checks that, not the parser.
-   Two sharper reads of the same verb, closed 2026-08-16. **Blob-swap
-   misdirection** (T1036): an `/app` socket is handed every machine's `info`
-   blob on its first push, and `register` pairs a blob with an id of the
-   caller's choosing — so a holder can re-file machine A's blob under machine
-   B's id. The picker then renders A's name and A's repos on an entry that
-   routes to B, and the tap seals the spawn to B. AAD binding still holds, so
-   a spawn still reaches only the machine it was sealed to; "you know which
-   machine you are spawning on" does not. Closed by an invariant the daemon has always
-   satisfied and nothing verified: `info.from` is AAD-bound to the machine that
-   sealed it, so an entry whose blob does not name its own `deviceId` never
-   becomes a `Machine`. Checked in `#decryptInfo`, which is what populates the
-   only cache `#rebuildMachines` reads, so an unverified entry can miss but
-   never render half-built — and that cache is keyed by id _and_ iv, because
-   one blob arriving under two ids must not be served from one slot. Such an
-   entry is counted as `unbound`, apart from `ignored`: it is not a key
-   problem, no PSK rotation clears it, and the UI names the bearer token as
-   the thing to rotate rather than sending anyone to check a correct key.
-   App-side,
-   not relay-side: the relay is blind and untrusted, so a check there is a
-   courtesy the app would have to repeat anyway, and a second copy is a second
-   thing that can drift. **Socket eviction and squatting** (T1499, T1565.001):
-   `register` also moved the route, closing an incumbent socket with
-   `superseded` for an id the caller never had to prove — after which
-   app→machine envelopes went to the newcomer, undecryptable and so
-   blackholed, while the registry still read `connected: true`; and the same
-   verb let a holder squat the id of a machine that was offline. Both are the
-   same hole: a register proved the bearer token and nothing about which
-   machine sent it, so no positional rule (incumbent wins, newest wins, a
-   silence threshold between them) could refuse the eviction without making
-   the squat sticky or vice versa — the interim threshold rule, kept for one
-   release, did exactly that. Closed by making ids self-certifying (Presence &
-   identity, below): the hub verifies every register, a verified one always
-   takes the route — whatever else holds the id is a zombie this same machine
-   left behind, never a stranger — and an unverified one is closed with
-   `register unverified`, which the daemon logs and backs off on, since the
-   open it got was not an accepted register. Reconnect after a clean drop is
-   untouched; a redial that races its own zombie now displaces it at once
-   rather than after any silence. What the token still buys here is the two
-   things it always did: junk entries under ids nobody will ever sign for,
-   bounded by the entry cap, and `forget`.
-   **Leader capture** (scheduler M2; closed 2026-10-16, M3
-   gate). `roles` is plaintext but signed (v2), so a holder cannot add the role
-   to a real machine's register — but it can mint an id of its own, sign
-   `roles`, and hold one socket open; a real leader's socket resets its
-   `connectedAt` on every sleep or network change, the squatter's never does,
-   so under M2 it became leader as a matter of routine. The relay now nominates
-   only ids on `SCHEDULER_LEADERS`, a deploy-time allowlist (Scheduler,
-   "Leadership"), so a self-minted id is never nominated however long it holds
-   its socket, and M3's term-fenced store cannot be reached through the term.
-   What remains is the allowlist's own trust: anyone who can deploy to the
-   Cloudflare account or put a Worker secret on it can list an id of their
-   choosing — the same party who could already replace the relay outright, so
-   no new principal — and a seed copied out of a listed machine's `state.json`
-   signs as that machine. Neither yields the PSK. The lead proof is the
-   tripwire for that case (Scheduler, "Leadership"): apps believe a nominee only
-   when its entry opens and it sealed a `lead-proof` for the pushed term, so a
-   stolen seed without the PSK reads "leader unverified", the PWA greys `auto`,
-   and the app-role client refuses to send it anything. Until 2026-10-17 the
-   check was only that the entry opened, and the thief could pass it by
-   registering the machine's own `info` blob, read off any push. What the thief
-   still holds is the term, so it can keep `auto` unavailable — and act on the
-   queue as the leader may: the relay fences the store's writes on the term and
-   the socket it was issued to, not on the proof it cannot read. Decided (owner,
-   2026-10-17): a listed machine's seed copied without the PSK holds the term, so
-   it can delete or overwrite tasks — in any state, not only queued ones. A
-   delete's tombstone keeps no env, so the task cannot be put back. An overwrite
-   with junk fails `openTaskRecord` (`unopenable`: the thief holds no PSK), and only
-   a replayed authentic blob even reaches `bindTaskRecord`, which refuses it under
-   another key or version; either way the record is held apart and never read,
-   which loses the task the same way — and, as junk, holds its slot (item 3).
-   Until 2026-10-18 it could also grow storage: tombstones counted toward no cap
-   and the daemon leg met no create floor, so a create-and-delete loop left two
-   rows for 30 days a cycle, about 2,800 cycles a second measured locally, against
-   the free plan's 100,000 rows written a day. Now the daemon leg creates no task,
-   and `MAX_TOMBSTONES` (4,096) refuses the delete past it (M3 review S4;
-   Scheduler, "The store"), so the thief's deletes stop at 4,096 tombstones and its
-   creates at none. Its overwrites stay unrated, a row each — the term's to spend,
-   like dispatch, and ended the same way. **Accepted:** what is lost is a
-   pointer to work, never the work or the repo. Remedy: take the id off
-   `SCHEDULER_LEADERS` and re-init that machine's identity (a new seed and
-   deviceId, list the new one); rotate the bearer token and the PSK too if the
-   config went with the seed. Why no env in the tombstone: an overwrite destroys
-   the env anyway; restoring one would need shape changes; and 4,096 tombstones
-   holding 28–40 KiB envs would be 160 MB of DO storage. It lasts until the thief's socket goes or its id leaves the list. The same
-   registration also re-files the machine's own older `status` beats, which
-   open and bind as the machine's (item 4). Daemons cannot check the proof — they never
-   see the registry — but all they send the scheduler is fire-and-forget
-   `session-event`s, sealed under the PSK, so such a leader learns their timing
-   and nothing else. A token holder can also `store-get` `settings:main`, which only a PSK
-   holder opens, and every PSK holder can (decided #9): the VAPID private key, and later the
-   push subscriptions and the Linear key, are as readable as a prompt is. `push-subscribe` is
-   an app request like the queue's, sealed under the PSK: a token holder without it cannot add a
-   subscription, and a PSK holder can add or replace one (accepted, as #9 does for the rest of
-   the record), but only one that `pushEndpoint` accepts, so a forged subscription can aim the
-   leader's sends only at a push service on the allowlist. `push-unsubscribe` is sealed and
-   guarded the same way and removes only the one endpoint it names. That adds nothing a PSK
-   holder could not already do: every PSK holder reads every endpoint from `settings:main`
-   (above), so removing one hands over no new power, and an endpoint is no secret from them. Its audit line, like
-   push-subscribe's, carries no endpoint. What such a send carries is encrypted
-   to the browser's own key and holds ids and state only; the push service sees its size and
-   timing. The Notifications card lists every entry and removes any one with `push-unsubscribe`:
-   a UI over a power every PSK holder always had, since it reads every endpoint. A removed device
-   that holds the PSK can subscribe again, as it always could. An entry's `label` is
-   client-chosen, sealed in the record and display-only: never logged or audited, never in a
-   `PushAlert`, never used to route or bind; `addedAt` is the leader's clock. The send never follows a redirect, and its answer is never read. A thief leader
-   (above) can overwrite the record inside its term — the other leaders' floor stops only a
-   rollback — which would orphan every subscription; the same class as its queue writes,
-   accepted, and the remedy is the one above. It can also write a junk `settings:main` (one no
-   build opens): every later leader reads it as unusable and never replaces it, and settings
-   deletes are refused, so push stays off for good. The remedy above removes the thief but not
-   the record, so it does not bring push back; recorded under the Settings record's residual, as
-   a gap with no repair path yet. The page's service worker holds no PSK: it opens
-   nothing it receives, and a notification's text is fixed per kind with only a task id (or a
-   device id, or nothing for the archivist's silence) from the payload, and a blocked PR's per reason from a fixed set of four (an `auth` alert's per state, and for the one agent-login key `login.codex` its own fixed sentence), so a forged push (a thief leader's, with a subscription it
-   read) can make the browser show one of a few fixed sentences, a spill's with at worst a known window
-   label (`5h` or `7d`) and a number, and nothing else. A click opens a
-   same-origin path the worker itself built from an id that passed `isTaskId`
-   (`/?task=<id>` or `/?screen=machines`), re-checked when the click lands; the app reads the
-   same two shapes through the same rule, so neither a hostile payload nor a hostile query
-   string can steer the page to another origin or put markup in a notification.
-   **Attachments** (Attachments). A holder
-   can `PUT` junk objects and `GET` any object whose id it knows. The junk is bounded by the
-   Hub's upload allowance: 9.5 GB in any trailing 30 days, 1 GB and 300 uploads an hour, so
-   R2 stays inside its free tier and the DO's row writes stay well under the day's. Rotating
-   the token stops more junk, and R2's lifecycle rule removes it within 30 days. The same
-   allowance is the owner's too, so a holder spending it denies uploads until the window
-   rolls: availability, as `store_full` is. A download is ciphertext under the PSK. Ids
-   are random UUIDs and no route lists them; the relay's failure lines name an id, as its
-   store refusals name a key. There is no line for an accepted upload or download, which
-   would be the timeline this item refuses. What stays visible is the store's metadata
-   class: each object's length (its plaintext length plus 28, unpadded) and, by timing,
-   how many files one task carried.
-   **The archivist's seat** (Scheduler, "Leadership"). A holder can mint an id
-   and sign the `archivist` role, but the relay closes any register claiming it from an id other
-   than the one on `ARCHIVIST` (`register role-refused`) and writes nothing, so it cannot take the
-   seat or hide an entry of its own as one. A seed copied out of the seat's `state.json` registers
-   as the seat, which today buys nothing: the relay answers no op for it and apps make no
-   `Machine` of it (an app does ask the archivist itself three read ops, `archive-status`,
-   `archive-metrics` and `archive-tasks`, below; they are sealed under the PSK, so a seed without
-   it can take them only to leave them unanswered). Remedy as for a leader's seed: a new identity, its id on `ARCHIVIST`.
-4. **Relay compromise** (T1557 — the relay _is_ the AiTM position). Handled:
-   AAD binding makes re-addressing fail closed. Residual is availability and
-   traffic analysis, both accepted — the accepted kind is a relay that stops
-   relaying, not one that reaches into the app. So the app-role client parses
-   every relay→app frame — and the rescan reply, the other payload that lands
-   on the render path — before handling it, and never half-applies what it
-   cannot handle: a half-applied frame used to leave the client throwing on
-   every later rebuild, an availability loss that outlived the connection and
-   ended only at a reload. Two deliberate softenings keep skew from becoming
-   its own availability loss: a registry entry that does not parse is skipped
-   and counted (every push carries the full stored registry, so dropping the
-   push whole would let one bad entry suppress every machine indefinitely),
-   and an `undeliverable` code minted after the build still fails its request
-   fast as `refused` instead of riding the timeout. What cannot be read is
-   counted as `skewed`, apart from `ignored` (didn't decrypt) — version skew
-   must never tell an operator to rotate a correct key. `#infoCache` is
-   rebuilt from each push's own IVs for the same reason — keyed by envelope
-   iv, it otherwise grows for as long as a peer cares to mint them. One
-   unstated dependency: the ±60s window trusts local
-   time and NTP is unauthenticated, so an attacker who can skew a daemon's
-   clock widens the window. A relay can also replay or withhold a `status`: the
-   app binds one to its register blob through `scan`, and that stamp can stay
-   fixed for hours (it moves only on a re-register), so an old beat replays
-   cleanly within one register period. For a machine that is offline that
-   period has no end — the relay keeps its last beat until the next register
-   (Presence & identity), days for a laptop left shut — so any beat it ever
-   sent under its current blob replays as its kept status indefinitely. Its
-   freshness rests on the daemon's `at` — the age the Fleet screen shows —
-   and so on the same clock.
-   The scheduler adds three things a compromised relay can do that a token
-   holder cannot (added 2026-10-17, M2 review). **It can make any daemon
-   lead**: `SCHEDULER_LEADERS` is enforced only by the relay, so a relay that
-   ignores it can nominate any connected daemon, and the lead proof — which
-   binds a term to a PSK holder, not to the list — then verifies. Every daemon
-   holds the PSK and runs the same code, so what it buys is a choice of which
-   machine dispatches, not a new principal. **It decides which daemon an
-   envelope `to: "scheduler"` reaches**, so it can hand one app request to two
-   leaders in turn, inside the replay window, and each runs it once (Security
-   model, "Routing fields bound as AAD"). **It can roll back or resurrect M3's
-   store records**: the sealed version binding and the tombstones stop a token
-   holder writing through the relay's own checks, not the relay, which holds
-   every version it ever stored and decides what `store-list` and `store-get`
-   return. A reader binds a record's sealed `version` to the one the relay
-   reports, so a relay that serves an old blob with its old version passes;
-   and a relay that ignores its tombstones can re-create a deleted task from
-   its own authentic version-1 blob, which the 30-day admit rule bounds only
-   by age. The first two are availability and integrity of the queue's
-   _order_, inside the accepted "replay or withhold" class. Rollback alone
-   would not be: a task settled `done` at version 5, served back as its
-   version-1 create, reads `queued` and is dispatched again, and a pause
-   served older or missing reads as no holds, and a settings record served older or missing
-   would have a leader regenerate the VAPID key and orphan every subscription. Two checks close it (M3 review
-   S1, 2026-10-18). **The leader's version floor** (`daemon/src/version-floor.ts`;
-   Scheduler, "The queue store"): the highest version this process has seen
-   or written at each key, kept across terms and restarts, below which a task
-   record reads `version_regressed` and is never admitted or dispatched, a
-   pause below it or missing holds the whole queue, a settings record below it or
-   missing once seen reads `version_regressed` and push stays off (nothing is
-   regenerated or written), and a task record that
-   vanishes without the leader's delete is kept as held. **The ledger
-   refusal**: a daemon refuses a scheduler spawn for a task id its launch
-   ledger holds as launched with `task_launched`, audited (Session events), so
-   a task that ran on a machine does not run there again. **Residual,
-   accepted:** a leader that never saw the task's later versions — a daemon
-   leading for the first time, or one whose floor forgot the key (30 days
-   unseen) or lost its file — routing it to a machine whose ledger never ran
-   it or no longer holds it (a week, 128 launches). It needs the relay
-   itself, the task is one a PSK holder once enqueued, and nothing here forges
-   a task or reads a prompt.
-   Attachments add nothing the relay can read or forge. Each
-   object is AES-GCM under the PSK with its id in the AAD, and its SHA-256 sits in the
-   manifest, sealed inside the task record. A relay serving other bytes, an old object, or
-   one re-filed under another id is refused by the hash before decryption, and the spawn is
-   refused `attachment_unavailable`. That is availability, the residual this item already
-   accepts. Rolling a task record back to an older version carries that version's manifest,
-   whose objects still match their hashes. That is the rollback above, closed by the same
-   floor and ledger refusal.
-   The archivist's seat is the relay's word alone: `ARCHIVIST` is
-   enforced only by the relay, and apps skip an entry it flags as the seat, so it can
-   hide any machine from every spawn target. That is availability, as dropping the entry
-   from the push already is.
-5. **Supply chain** (T1195.001). `git pull` + `launchctl kickstart -k` is
-   unsigned; a compromised repo is RCE on every machine, onto machines that
-   already carry launchd persistence. Bounded by 2FA and branch protection
-   rather than an update daemon — proportionate to four machines.
-6. **Prompt injection into the spawned agent.** Outside ATT&CK Enterprise;
-   v19's AI additions (T1682, T1683) model adversaries _using_ AI, not
-   compromising an agent — MITRE ATLAS is the companion frame. Two parts: a PSK
-   holder's `prompt` reaches Claude under the machine's configured permission
-   mode, and the spawned agent then reads repo content Séance does not control.
-   A spawned session also runs as the daemon's user and can write what telemetry
-   reads — `.claude.json`, `~/.exclaves`, the skills dirs (its clone's
-   `.claude/skills/` included) — so it can spoof its own exclave's account and
-   quota view, and which skills route to it. Through the session-events mod it can
-   also report its own state and PR. That too is a claim about itself, bound to
-   its own pane (Local op socket, "Session events"); its only other effect is
-   asking for its exclave's `/usage` refresh, which runs only on a stale reading
-   (Daemon, "Usage refresh"), and, while the owner has closed the machine, timing
-   the constant keys the daemon types into that pane (The drain's session ask). It can also report its
-   own task `done` (#21, built 2026-10-23), which settles an `until: "reported"` task, or one holding
-   no PR, and releases
-   `after: "done"` dependents. A session that lies about being done can do no more than one
-   that exits. Through the inbox mod's listener it also reads only messages sent to the task its own
-   pane carries, and through `send_message` it can send as that task and no other (Local op socket,
-   "Session messages"). The
-   scheduler routes on the quota figures, so a session that lies about its
-   account's usage steers where the next task lands. It cannot reach past what
+1. **PSK theft from the browser** (T1189 → T1555.003-adjacent; localStorage has no exact technique). The PWA holds the
+   only copy of the key outside the four configs, and is the only place reachable without touching a machine.
+   Every control in the security model above defends the _channel_ — AAD binding, IV dedup, the ±60s window, relay
+   blindness — and none of them touch this. Decision: the PWA keeps the key as a non-extractable `CryptoKey`
+   (`importPsk` imports with `extractable: false`) in IndexedDB, never as base64 in local storage, under a strict CSP.
+   XSS can then use the key while a tab is open but cannot exfiltrate it — the difference between a transient
+   compromise and a permanent silent one.
+2. **Infostealer reading `config.json`** (T1552.001). 0600 stops other users, not a process running as the user, and
+   macOS commodity stealers already sweep `~/.config`. So each platform keeps the PSK in its own store behind one
+   `loadPsk()`, all written by `seance psk-import` (mechanics and the per-platform runbook: docs/psk.md):
+   - **macOS**: the login keychain when present, else the config field. The keychain records an ACL for
+     `/usr/bin/security` and prompts anything else.
+   - **WSL**: a DPAPI blob (`ProtectedData`, CurrentUser scope) at `~/.local/state/seance/psk.dpapi`, through
+     `powershell.exe` interop. A Linux-context sweep of `~/.config` gets ciphertext, and the key never rests in
+     plaintext inside the ext4.vhdx, so at-rest theft (the vhdx, its backups) is covered. DPAPI has no ACL: any process
+     in the Windows user's session decrypts silently. That principal could already read the vhdx and
+     `\\wsl.localhost`, so interop adds no trusted party; it just fails to subtract one. The PSK crosses interop as
+     stdin/stdout data only — never argv (visible in both OS process lists), never script text (PowerShell script-block
+     logging, event 4104, captures script text but not `$input` data).
+   - **Linux with a TPM** (`/dev/tpmrm0`: bare metal, or an LXC with the device passed through): sealed to the TPM alone,
+     deliberately no PCR binding — a PCR-bound blob dies on the next firmware update, and the threat here is at-rest
+     exfiltration (container backups, snapshots, stolen disks), not a tampered boot chain. Machine-bound: a blob
+     restored onto other hardware fails closed (no psk; doctor names the cause). On systemd ≥ 256 the key is
+     _delivered_, not unsealed: unprivileged seal and unseal are refused (PID 1 does the crypto, and system-scope TPM
+     operations are root-only), so seanced runs as a system unit with `User=` plus
+     `LoadCredentialEncrypted=seance-psk:<blob>` (`install --system`; the daemon never runs as root, and a target user
+     resolving to root is refused), PID 1 unseals at service start, and the daemon reads the plaintext from the
+     service-private `$CREDENTIALS_DIRECTORY` — the `credential` store, ahead of every platform store in `loadPsk`. The
+     plaintext exists only in that tmpfs and daemon memory; sealing is a one-time root step, and `install --system`
+     verifies a blob loads by decrypting to `/dev/null`, so the installer never holds the key either. Before systemd
+     256 the daemon unseals `~/.local/state/seance/psk.cred` itself. `has-tpm2` misreports inside an LXC guest whose
+     seal path works, so the strict probe gates only _import_; reads never consult it. Like DPAPI, this does not
+     subtract the user's own session.
+   - **Linux without a usable TPM**: the config field only.
+
+   Rejected: Windows Credential Manager (DPAPI underneath plus a vault entry enumerable by name — more discoverable for
+   no added protection); secret-service/gnome-keyring (a headless machine has no login ceremony to unlock it, so the
+   unlock secret would need storing — circular); systemd-creds on WSL (no TPM in the VM, so it falls back to a host key
+   on the same disk); the kernel keyring (not persistent across restart); DPAPI's optional entropy (a second secret with
+   nowhere to live); systemd-creds `--user` scope (cannot express TPM-only keys, and its default key is a host key file
+   inside the rootfs that travels with backups); a sudoers NOPASSWD rule for `systemd-creds decrypt` (hands the PSK to
+   anything running as the user, i.e. any prompt-injected command on the machine built to run semi-trusted sessions).
+
+   **The archivist, a PSK holder that never acts** ("Archivist" below, A8, A11, A12; requirements in
+   `.claude/rules/archivist.md`). The fleet's optional history service holds the PSK on a machine of its choosing,
+   and beside it plaintext history in 0600 files in a 0700 dir: finished tasks, accounts and fleet events
+   (`archive.sqlite`), metrics (`metrics.sqlite`) and token usage by hour, model and project (`usage.sqlite`). The
+   history holds no prompt text, no attachment manifest and no raw account id (only the store's HMAC'd key), and of a
+   task's tags only its ref, so a thief of the file learns titles, repos, PRs, refs and timings, not what was asked.
+   Its key is only ever delivered by a systemd system unit (`LoadCredentialEncrypted`) and read from
+   `$CREDENTIALS_DIRECTORY`: a `psk` in its config is refused at start, and no keychain, DPAPI or direct unseal. It
+   never runs as root, and its state dir is its own. A thief of its key gains what a thief of any daemon's gains, and
+   nothing more: what it can _do_ is bounded by what it loads, which its layering test holds — no spawn, tmux, op
+   dispatch, broker, lead, queue or store write, no request or `status`; it answers only `archive-status`,
+   `archive-metrics` and `archive-tasks`, sealed `from: "app"` to its own id, past the replay guard, each through its
+   own parser, never with a prompt, attachments or raw account id. Even its update runs in a separate unit with no
+   credential. That is what separates it from the standalone scheduler machine rejected in docs/scheduler.md (a PSK
+   holder that acts on its own). Its relay seat is the `ARCHIVIST` id alone (item 3). Letting it request sessions, or
+   any act on the fleet, is a change to this entry with an audit origin of its own, not a tweak.
+
+3. **Bearer token disclosure** (T1654 Log Enumeration). The `?t=` reasoning above holds for Cloudflare itself, but the
+   token also reached Workers Trace Events and would reach any Logpush sink — enabling Logpush to a third party moves
+   the blast radius off Cloudflare, so that choice is not free. The relay's `observability` sets
+   `redact_query_string`, so the upgrade's URL is stored without its query string, and stays set for the trace a
+   latency hunt turns on (below).
+
+   **No log line per accepted frame.** Every `/app` socket receives every machine's `status` every 30s, a passive feed.
+   The payload is sealed and padded to one length (Presence & identity, "Encoding"): unpadded, its length varied with
+   load, session counts and quota presence. A relay line per accepted frame would turn Workers logs into a timeline,
+   which a Logpush sink would carry off Cloudflare, so the relay logs only drops and failed sends:
+   - an accepted `status` beat logs nothing (its drops `status-not-app`, `status-rate` and failed fan-out sends do);
+   - daemon→scheduler traffic, mostly one `session-event` per turn, logs only a failed send, and the drop with no leader
+     nominated (the steady state) not at all;
+   - the leader's `queue-changed` nudge to apps (`from: "scheduler"` → `"app"`) logs no `wire fanout` line;
+   - an app's delivered request to the scheduler and the term leg's dispatch log no `wire deliver` line (a failed send
+     and an app's `undeliverable` notice still do);
+   - the leader's reply is wire-identical to that machine's own replies, so the relay pairs each delivered app request
+     with one quiet reply from the leader's device, by count (a credit bank; Scheduler, "Leadership", "Scheduler
+     replies"), and every miss fails toward a line.
+
+   Cloudflare's invocation logs and traces are **off** (`observability` in `relay/wrangler.jsonc`; M3 review S7):
+   every WebSocket message and alarm is an invocation, both kept that same timeline for 7 days, and a fetch entry added
+   the client's IP, location, ASN and TLS fingerprint. Uncaught exceptions are expected to survive as their own
+   `cf-worker` lines (Cloudflare does not document it). Rejected: sampling (a sampled timeline is still one, and
+   `logs.head_sampling_rate` would sample the failure lines too). Rates and latency remain in Workers Metrics; to chase
+   one slow op, turn traces on for one deploy, then off.
+
+   **What the feed still shows**, the metadata class the relay already sees (docs/scheduler.md, "Storing the queue"),
+   recorded so none is mistaken for something the seal hides: the nudge, at most one per 500 ms, its sealed size fixed
+   by the ids it carries (at most `QUEUE_MAX_TASKS`); the leader's `deviceId` and `term` in plaintext on every push, a
+   counter of how often its socket dropped, which tracks when that machine slept; and `store-list`'s keys and versions,
+   whose movement is a timeline of when the queue was worked, with a record's ciphertext length varying unless padded.
+
+   **Registry acts.** `register` once overwrote by `deviceId`, so a holder could blank a real machine's entry
+   (T1565.001), closed by self-certifying ids (Presence & identity). Registry growth (T1499.003) is bounded by a
+   32-entry cap that turns away only _unknown_ ids — a full registry locks out machines not yet added and never knocks a
+   known one offline — plus a per-socket register rate limit, which bounds write rate as the cap does not
+   (re-registering one id is otherwise unbounded puts and a registry push to every app). Neither defends _against_ a
+   holder; rotating the token does, and they keep the cost finite per connection, not an attacker's total. Wire bounds
+   are measured in UTF-8 bytes, not string units (counted as units, a ciphertext at a cap could encode to three times
+   it): ids ≤64 safe bytes, ciphertext ≤64 KiB, so a register can never reach the DO's 2 MB value limit as an unhandled
+   throw. `deviceId` has no shape of its own beyond those bounds; the hub checks it hashes the key, not the parser.
+
+   **Store acts.** The store adds one act to the token: list the queue's sealed records and create junk tasks, bounded
+   by `MAX_TASKS`, the per-socket create floor and `too_large`, never overwrite or delete one. Bounded is not cleared:
+   junk never opens (`unopenable`), and the leader never deletes a record it cannot read unasked. A person clears it
+   (M3 review S2): the Queue screen shows the unreadable records a `queue` reply lists, and **Clear** sends `discard`
+   for each at the version listed. Until then about a minute of creates (60 per socket per minute, three sockets) fills
+   `task:` to `MAX_TASKS` (128), every enqueue after that is `store_full`, and since pruning counts unreadable records
+   toward `pruneAt` but deletes only readable finished ones, real finished tasks go down to `keepFinished` while the
+   junk refills their slots. Rotating the token stops new junk and removes none; Clear removes it. A PSK rotation does
+   the same with no attacker: every old record reads `unopenable` and holds its slot (up to about 96, below `pruneAt`) until
+   cleared. The per-socket create floor bounds one connection's rate, not the total. Listing has a cost:
+   one listing reads 128 rows, and past the free plan's 5M rows read a day every storage op fails until 00:00 UTC,
+   registers and routing included (M3 review S4). Lists meet a per-socket window and a DO-wide bucket that hold a day's
+   listings to about half that limit, the term holder's socket exempt (Scheduler, "The store", _List floors_). Residual:
+   `store-get` is unrated, one row a request, so a holder looping it fast enough still reaches the limit; rotating the
+   token is the remedy.
+
+   Per prefix:
+   - `queue:` refuses every delete, the leader's included (Scheduler, "The store", "Who may write"). A term holder can
+     overwrite the pause with junk, which the leader reads as the whole queue held until a resume: junk can stop
+     dispatch, which a term holder could do anyway, but never lift a pause (Scheduler, "Pause").
+   - `account:` is app-writable (create and overwrite by `expect`), and so is every registered `/daemon` socket (owner
+     decision #14: a register needs a signature on top of the token). `quota:` is every registered daemon's and no
+     app's. Neither is term-fenced, so writes there meet the write floor, and nobody deletes under either (#8): their
+     keys are deterministic (an HMAC, a singleton), where a tombstone would block the one key that names the thing for
+     30 days, so they are cleared by overwrite. A holder can overwrite one with junk readers skip, never read, forge or
+     roll one back — provided no delete, purge or wipe resets a key's versions (after a reset an old version-1 blob reads
+     as genuine, which is why #22's purge would reopen it, and why resetting `account:` storage is an operator act with
+     a rule: Account records, "Rollback"). **Accepted residual** (owner decision #22: rotate the token, no purge;
+     docs/scheduler.md, M4 "Account records"): junk keys under `account:` up to its cap of 64, which nothing removes,
+     revisited when unreadable `account:` records take a meaningful share of the cap or a token is known to have leaked.
+   - The singleton prefixes take one key (`StorePrefixRule.key`: `queue:pause`, `quota:fleet`, `stars:repos`) and
+     refuse any other `invalid_request`, so a holder cannot squat the slot; junk over the real key is replaced by an
+     honest writer: the pause by the next resume, the quota record by the fleet quota writer once the junk has stood
+     unchanged for `FLEET_QUOTA_STALL_MS` (24 h awake; Scheduler, "Fleet quota record"). Residual: a holder rewriting
+     junk faster keeps the record unread, and readers fall back to the statuses alone.
+   - `stars:repos` is app-writable under the write floor and never a daemon's (`StorePrefixRule.daemonWrite` false: a
+     daemon socket's write there is `forbidden`, the leader's included), and never deleted. Junk shows no stars and a
+     note until the owner's next toggle replaces it; the reader binds the sealed version, so no rollback; a holder
+     learns when the owner stars and roughly how many repos from the blob's length. It is display order only, so a
+     forged one reorders a picker at worst. Rotating the token stops more and clears none.
+
+   **Blob-swap misdirection** (T1036). An `/app` socket is handed every machine's `info` blob, and `register` pairs a
+   blob with an id of the caller's choosing — so a holder could re-file machine A's blob under machine B's id: the
+   picker renders A's name and repos on an entry that routes to B. AAD binding still holds, so a spawn reaches only the
+   machine it was sealed to; "you know which machine you are spawning on" did not. Closed app-side: `info.from` is
+   AAD-bound to the machine that sealed it, so an entry whose blob does not name its own `deviceId` never becomes a
+   `Machine`. Checked in `#decryptInfo`, which populates the only cache `#rebuildMachines` reads, so an unverified entry
+   can miss but never render half-built — and that cache is keyed by id _and_ iv, since one blob under two ids must not
+   be served from one slot. Such an entry counts as `unbound`, apart from `ignored`: no PSK rotation clears it, and the
+   UI names the bearer token as the thing to rotate. Rejected: the check relay-side (the relay is blind and untrusted,
+   so the app would repeat it anyway, and a second copy can drift).
+
+   **Socket eviction and squatting** (T1499, T1565.001). `register` moves the route, closing an incumbent socket with
+   `superseded`, so an unproven register could evict a live machine (app→machine envelopes then blackholed at the
+   newcomer while the registry read `connected: true`) or squat an offline machine's id. Both are one hole: a register
+   proved the token and nothing about which machine sent it. Rejected: any positional rule (incumbent wins, newest
+   wins, a silence threshold), which cannot refuse the eviction without making the squat sticky or vice versa. Closed
+   by self-certifying ids (Presence & identity): a verified register always takes the route — whatever else holds the
+   id is a zombie of the same machine — and an unverified one is closed `register unverified`, which the daemon logs
+   and backs off on. A redial racing its own zombie displaces it at once. What the token still buys here: junk entries
+   under ids nobody will sign for, bounded by the entry cap, and `forget`.
+
+   **Leader capture.** `roles` is plaintext but signed (v2), so a holder cannot add the role to a real machine's
+   register, but it can mint an id, sign `roles` and hold one socket open longer than any real leader's (whose
+   `connectedAt` resets on every sleep). The relay nominates only ids on `SCHEDULER_LEADERS`, a deploy-time allowlist
+   (Scheduler, "Leadership"), so a self-minted id is never nominated and the term-fenced store cannot be reached
+   through the term. What remains is the allowlist's own trust: whoever can deploy to the Cloudflare account or set a
+   Worker secret can list an id — the party who could already replace the relay, so no new principal — and a seed
+   copied out of a listed machine's `state.json` signs as that machine. Neither yields the PSK. The lead proof is the
+   tripwire (Scheduler, "Leadership"): apps believe a nominee only when its entry opens and it sealed a `lead-proof` for
+   the pushed term, so a stolen seed without the PSK reads "leader unverified", the PWA greys `auto`, and the app-role
+   client sends it nothing. (An entry opening alone was not enough: the thief could register the machine's own `info`
+   blob, read off any push.)
+   The thief still holds the term, so it can keep `auto` unavailable and act on the queue as a leader may: the relay
+   fences store writes on the term and the socket, not on the proof it cannot read. **Accepted** (owner): it can delete
+   or overwrite tasks in any state. A delete's tombstone keeps no env, so the task cannot be put back; junk fails
+   `openTaskRecord` (`unopenable`) and a replayed authentic blob fails `bindTaskRecord` under another key or version, so
+   either way the task is lost and, as junk, holds its slot. The daemon leg creates no task, and `MAX_TOMBSTONES`
+   (4,096) refuses deletes past it (M3 review S4; Scheduler, "The store"), because a create-and-delete loop otherwise
+   left two rows for 30 days a cycle, measured at about 2,800 cycles a second against the free plan's 100,000 rows
+   written a day. Overwrites stay unrated, a row each — the term's to spend, like dispatch. What is lost is a pointer to
+   work, never the work or the repo. Why no env in the tombstone: an overwrite destroys the env anyway, restoring one
+   needs shape changes, and 4,096 tombstones holding 28–40 KiB envs would be 160 MB of DO storage. It lasts until the
+   thief's socket goes or its id leaves the list. Remedy: take the id off `SCHEDULER_LEADERS` and re-init that
+   machine's identity (a new seed and deviceId, list the new one); rotate the bearer token and the PSK too if the config
+   went with the seed. The same registration also re-files the machine's own older `status` beats, which open and bind
+   as the machine's (item 4). Daemons cannot check the proof (they never see the registry), but all they send the
+   scheduler is fire-and-forget `session-event`s sealed under the PSK, so such a leader learns their timing and nothing
+   else.
+
+   **Settings and push.** `settings:main` is readable by every PSK holder (decided #9): the VAPID private key, the push
+   subscriptions and any tracker key are as readable as a prompt. `push-subscribe` and `push-unsubscribe` are sealed app
+   requests: a token holder without the PSK can do neither; a PSK holder can add, replace or remove one (accepted, as #9
+   does for the rest of the record; every endpoint is already readable to it), but only one `pushEndpoint` accepts, so a
+   forged subscription aims the leader's sends only at a push service on the allowlist. Neither audit line carries an
+   endpoint. An entry's `label` is client-chosen, sealed and display-only: never logged, audited, in a `PushAlert`, or
+   used to route or bind; `addedAt` is the leader's clock. A send carries ids and state only, encrypted to the browser's
+   key (the push service sees size and timing), never follows a redirect, and its answer is never read. A thief leader
+   can overwrite the record inside its term (the other leaders' floor stops only a rollback), orphaning every
+   subscription — the class of its queue writes, accepted, same remedy — or write a junk `settings:main` that every
+   later leader reads as unusable and never replaces (settings deletes are refused), so push stays off for good: a gap
+   with no repair path yet (Settings record's residual). The service worker holds no PSK and opens nothing it receives:
+   a notification's text is fixed per kind, taking only a task id (or a device id, or nothing) from the payload, a
+   blocked PR's reason from a fixed set of four, an `auth` alert's state, `login.codex`'s own fixed sentence, and a
+   spill's known window label and a number. A click opens a same-origin path the worker built from an id that passed
+   `isTaskId` (`/?task=<id>` or `/?screen=machines`), re-checked when the click lands, and the app reads those two
+   shapes through the same rule, so neither a hostile payload nor a hostile query string can steer the page to another
+   origin or put markup in a notification.
+
+   **Attachments** (Attachments). A holder can `PUT` junk objects and `GET` any object whose id it knows. Junk is
+   bounded by the Hub's upload allowance (9.5 GB in any trailing 30 days, 1 GB and 300 uploads an hour), so R2 stays in
+   its free tier and the DO's row writes well under the day's; rotating the token stops more, and R2's lifecycle rule
+   removes it within 30 days. The allowance is the owner's too, so spending it denies uploads until the window rolls:
+   availability, as `store_full` is. A download is ciphertext under the PSK. Ids are random UUIDs and no route lists
+   them; failure lines name an id, as store refusals name a key; no line for an accepted transfer, which would be the
+   timeline this item refuses. Visible: each object's length (plaintext plus 28, unpadded) and, by timing, how many
+   files one task carried.
+
+   **The archivist's seat** (Scheduler, "Leadership"). A holder can mint an id and sign the `archivist` role, but the
+   relay closes a register claiming it from any id but `ARCHIVIST`'s (`register role-refused`) and writes nothing, so
+   it cannot take the seat or hide an entry as one. A seed copied out of the seat's `state.json` registers as the seat,
+   which buys nothing: the relay answers no op for it, apps make no `Machine` of it, and the three read ops apps send it
+   are sealed under the PSK, so a seed without it only leaves them unanswered. Remedy as for a leader's seed.
+
+4. **Relay compromise** (T1557 — the relay _is_ the AiTM position). Handled: AAD binding makes re-addressing fail
+   closed. Residual is availability and traffic analysis, both accepted — the accepted kind is a relay that stops
+   relaying, not one that reaches into the app. So the app-role client parses every relay→app frame (and the rescan
+   reply, the other payload on the render path) before handling it, and never half-applies what it cannot handle: a
+   half-applied frame once left the client throwing on every rebuild until a reload. Two softenings keep skew from
+   becoming its own availability loss: a registry entry that does not parse is skipped and counted (every push carries
+   the full registry, so dropping it whole would let one bad entry hide every machine), and an `undeliverable` code
+   minted after the build fails its request fast as `refused` instead of riding the timeout. What cannot be read counts
+   as `skewed`, apart from `ignored` (didn't decrypt): version skew must never tell an operator to rotate a correct key.
+   `#infoCache` is rebuilt from each push's own IVs, since keyed by iv it would otherwise grow as long as a peer mints
+   them. The ±60s window trusts local time and NTP is unauthenticated, so an attacker who can skew a daemon's clock
+   widens it. A relay can also replay or withhold a `status`: the app binds one to its register blob through `scan`,
+   which moves only on a re-register, so an old beat replays within one register period — for an offline machine, any
+   beat under its current blob, indefinitely (the relay keeps its last beat; Presence & identity). Its freshness rests
+   on the daemon's `at`, and so on the same clock.
+
+   The scheduler adds three things a compromised relay can do that a token holder cannot (M2 review).
+   **It can make any daemon lead**: `SCHEDULER_LEADERS` is enforced only by the relay, and the lead proof binds a term
+   to a PSK holder, not to the list. Every daemon holds the PSK and runs the same code, so this buys a choice of which
+   machine dispatches, not a new principal.
+   **It decides which daemon an envelope `to: "scheduler"` reaches** (Security model, "Routing fields bound as AAD"):
+   the AAD binds that envelope to the role, so it may reach any daemon the relay nominates. Each daemon checks every
+   `to: "scheduler"` envelope against one guard that outlives its terms, so the relay cannot replay an app's request
+   into a second term on one daemon; it can deliver it to daemon A, move the role, and deliver it to daemon B inside the
+   60s window: two guards, one request run twice. A `cancel` or `mark-done` whose second run reads `finished` changes
+   nothing; a `pause` or `resume` does not settle that way, so a `resume` run again after a later `pause` lifts that
+   pause. No prompt rides these ops: an enqueue is a `store-put` at `expect: 0`, which the version check makes happen
+   once under an honest relay. **Accepted residual**: it needs the relay itself, which can already make any daemon lead,
+   and the duplicate is that app's own request, not a new one.
+   **It can roll back or resurrect store records**: the sealed version binding and the tombstones stop a token holder
+   writing through the relay's checks, not the relay, which holds every version it stored and decides what
+   `store-list` and `store-get` return. A reader binds a record's sealed `version` to the one the relay reports, so an
+   old blob served with its old version passes, and a relay ignoring its tombstones can re-create a deleted task from
+   its authentic version-1 blob, bounded only by the 30-day admit rule. The first two are availability and integrity of
+   the queue's _order_, inside the accepted "replay or withhold" class. Rollback alone would not be: a task settled
+   `done` at version 5, served back as its version-1 create, reads `queued` and is dispatched again; a pause served older
+   or missing reads as no holds; a settings record served older or missing would have a leader regenerate the VAPID key
+   and orphan every subscription. Two checks close it (M3 review S1). **The leader's version floor**
+   (`daemon/src/version-floor.ts`; Scheduler, "The queue store"): the highest version this process has seen or written
+   at each key, kept across terms and restarts; below it a task record reads `version_regressed` and is never admitted
+   or dispatched, a pause below it or missing holds the whole queue, a settings record below it or missing once seen
+   reads `version_regressed` and push stays off (nothing regenerated or written), and a task record that vanishes
+   without the leader's delete is kept as held. **The ledger refusal**: a daemon refuses a scheduler spawn for a task id
+   its launch ledger holds as launched with `task_launched`, audited (Session events), so a task that ran on a machine
+   does not run there again. **Residual, accepted:** a leader that never saw the task's later versions — leading for the
+   first time, or whose floor forgot the key (30 days unseen) or lost its file — routing it to a machine whose ledger
+   never ran it or no longer holds it (a week, 128 launches). It needs the relay itself, the task is one a PSK holder
+   once enqueued, and nothing here forges a task or reads a prompt.
+   Attachments add nothing the relay can read or forge: each object is AES-GCM under the PSK with its id in the AAD, and
+   its SHA-256 sits in the sealed manifest, so other bytes, an old object or one re-filed under another id is refused by
+   the hash before decryption, and the spawn `attachment_unavailable` (availability). A rolled-back record carries its
+   version's manifest, whose objects still match: the rollback above, closed by the same floor and ledger refusal.
+   The archivist's seat is the relay's word alone: `ARCHIVIST` is enforced only by the relay, and apps skip an entry it
+   flags as the seat, so it can hide any machine from every spawn target — availability, as dropping the entry already
+   is.
+
+5. **Supply chain** (T1195.001). `git pull` + `launchctl kickstart -k` is unsigned; a compromised repo is RCE on every
+   machine, onto machines that already carry launchd persistence. Bounded by 2FA and branch protection rather than an
+   update daemon — proportionate to four machines.
+
+6. **Prompt injection into the spawned agent.** Outside ATT&CK Enterprise; v19's AI additions (T1682, T1683) model
+   adversaries _using_ AI, not compromising an agent — MITRE ATLAS is the companion frame. Two parts: a PSK holder's
+   `prompt` reaches Claude under the machine's configured permission mode, and the spawned agent then reads repo
+   content Séance does not control.
+   A spawned session runs as the daemon's user and can write what telemetry reads — `.claude.json`, `~/.exclaves`, the
+   skills dirs (its clone's `.claude/skills/` included) — so it can spoof its own exclave's account and quota view, and
+   which skills route to it. Through the session-events mod it can report its own state and PR, a claim about itself
+   bound to its own pane (Local op socket, "Session events"); its only other effects are asking for its exclave's
+   `/usage` refresh, which runs only on a stale reading (Daemon, "Usage refresh"), and, while the owner has closed the
+   machine, timing the constant keys the daemon types into that pane (The drain's session ask). It can report its own
+   task `done` (#21), which settles an `until: "reported"` task or one holding no PR and releases `after: "done"`
+   dependents: no more than a session that exits. Through the inbox mod it reads only messages sent to its own pane's
+   task, and `send_message` sends as that task and no other (Local op socket, "Session messages"). The scheduler routes
+   on quota figures, so a session lying about its account's usage steers where the next task lands, never past what
    that one account's reading decides.
-   It can also write its clone's shared `.git/config` (`git config` in a
-   worktree) and `.git/info/attributes`, where the daemon runs git on its own:
-   reap, the base fetch before every later spawn, the branch-state emitter's
-   fetch and `merge-tree` every minute, self-update in its own checkout. A
-   `core.sshCommand`, credential helper, `uploadpack`, URL rewrite or merge
-   driver there would run in the daemon, outliving the session, outside any
-   transcript and any permission mode. So those calls refuse a repo whose local
-   or worktree config sets such a family, or whose `info/attributes` names a
-   merge driver, and name the family in their failure (Reap, "Repo-local
-   config"). The owner's global and system config still apply.
-   A passed task adds three things, none a new class: the daemon's push of the task's own branch is a
-   `git push` the session could already run itself, with no credential the daemon did not hold for
-   fetch (built 2026-11-12, the outside path; docs/platform-notes.md says whose credentials); and, not
-   built (the session's own path), the session's `record` is prompt text for a successor the same
-   person runs, bounded and never logged, and a session can claim to have passed, which does no
-   more than make the scheduler read the PR head and wait for a successor that fails
-   `pass_abandoned` if it never lands (Scheduler, "Passing to a successor").
-   A message request (built 2026-11-13, Local op socket, "Session messages") is a new path into a
-   running session, and no new reach: any session can already `spawn_session` or `queue_batch` any
-   prompt onto any machine and account ("anyone who can form a valid spawn frame has arbitrary code
-   execution, laundered through the agent"), and a request lands only in a session that already runs
-   there. What is new is the context it lands in: a session someone may be watching, mid work, with
-   state a fresh spawn lacks (uncommitted changes, the conversation). Session A, on one account, reads
-   hostile content and sends task B, on another, a request to run under B's permission mode. It is
-   bounded by construction: labelled as from a session, never the user; no way to answer a dialog; size-
-   and rate-capped; audited per message; and the sender's task bound by its own daemon to its own pane
-   and ledger, so B's wrapper names the real task, though a session can still lie in the text. One bound
+   It can also write its clone's shared `.git/config` (`git config` in a worktree) and `.git/info/attributes`, where the
+   daemon runs git on its own: reap, the base fetch before every later spawn, the branch-state fetch and `merge-tree`
+   every minute, self-update in its own checkout. A `core.sshCommand`, credential helper, `uploadpack`, URL rewrite or
+   merge driver there would run in the daemon, outliving the session, outside any transcript and permission mode. So
+   those calls refuse a repo whose local or worktree config sets such a family, or whose `info/attributes` names a merge
+   driver, and name the family in their failure (Reap, "Repo-local config"). The owner's global and system config still
+   apply.
+   A pass adds nothing of a new class: the daemon's push of the task's own branch is a `git push` the session could run
+   itself, with no credential the daemon did not hold for fetch (docs/platform-notes.md says whose); the session's
+   `record` is prompt text for a successor the same person runs, bounded and never logged; and a false claim to have
+   passed only makes the scheduler read the PR head and wait for a successor that fails `pass_abandoned` if it never
+   lands (Scheduler, "Passing to a successor").
+   A message request (Local op socket, "Session messages") is a new path into a running session, and no new reach: any
+   session can already `spawn_session` or `queue_batch` any prompt onto any machine and account, and a request lands
+   only in a session already running. What is new is the context it lands in: a session someone may be watching, mid
+   work, with uncommitted changes and a conversation. Session A, on one account, reads hostile content and sends task B,
+   on another, a request to run under B's permission mode. Bounded by construction: labelled as from a session, never
+   the user; no way to answer a dialog; size- and rate-capped; audited per message; and the sender's task bound by its
+   own daemon to its own pane and ledger, so B's wrapper names the real task, though the text can still lie. One bound
    rests on the model: the wrapper's "if it fits your user's instructions".
-   A message can now cross machines (built 2026-11-14, "Cross-machine"), and the new party is the leader, which
-   is already trusted with the queue and is not made a reader of anything it did not already hold: it opens the
-   `session-message` only because it is sealed to it, keeps the text nowhere (not at rest, not in a log, not in
-   `queue` or `status`) and drops it after the forward. It binds `fromTask` to the sealing daemon (a daemon
-   cannot speak for a task placed on another machine, and a `from: "app"` message is dropped, since any PSK
-   holder seals as `app`), resolves the target only through its own list, and forwards only to the machine
-   that list names; the target daemon acts only on a `deliver-message` sealed from the scheduler, delivers
-   only to a pane its own ledger holds, and de-duplicates by message id. The receipt carries ids, kind and
-   an outcome and is a fixed line per outcome, so a message's text never travels back. A compromised relay can
-   withhold or delay a message (the accepted availability class) or replay it inside the window to a second
-   leader (de-duplicated at the target for `REPLAY_RETAIN_MS`); it cannot read one (sealed) or forge a sender
-   (AAD-bound `from`). The relay sees one more envelope class and logs none per message.
-   A reply by handle (built 2026-11-14, "Replies by handle") adds one bearer: a message id, `crypto.randomUUID`, is the
-   only address a session with no task has. It is unguessable and appears in no audit line, log line or warning, and it
-   is bound twice: at the replier's daemon to the pane, pid, task and **`claude` process** the message was placed for
-   (not the pane and pid alone, which a hand-started session's shell outlives across a `claude` restart), and at the
-   asker's daemon to the pane, pid, task and process that sent it, while that process runs. A holder of the id who is
-   not that session gets `unknown`, in the sender's own rate bucket, and a cross-machine reply names only a device id
-   the leader forwards to (never a pane); the leader keeps no table of handles. The new party, a session that is
-   answered without being addressable, gets only the answer to what it sent, 1 h at most, and a `wake` only for a
-   question it asked itself.
-   The owner's reply (built 2026-12-08, "The owner's reply"; docs/pwa-reply.md) is the same path from the app, and
-   unlike a peer's request it is labelled as the user, with the user's full authority, approvals included. It adds
-   no reach (a PSK holder can already spawn any prompt as a user turn), but it lands in a live context as the user:
-   a session that reads the PSK (`seance mcp` on a keyed machine) and is prompt-injected can forge one that approves a
-   guardrail action in another session, on any account. The owner accepted that on 2026-12-08, since there is no value
-   without full authority and bypass-permissions mode already carries the risk. What stays bounded by construction is
-   who can claim to be the user: only the daemon renders the header, from the sealed op; no frame, adapter or
-   custodian can choose it; and every other sender's body sits in a fence it cannot close, under its own header, so a
-   forged owner header is visibly inside a peer's fence, which the wrapper and the standing instructions say is not
-   the user. It still cannot answer a dialog, and is size-, rate- (one `owner` bucket per daemon) and audit-bound as a
-   peer message is.
-   A task tag (built 2026-11-18, "Task tags") is display text a PSK holder writes beside a prompt and sealed like a title:
-   it reaches a session only as `get_queue`'s allowlisted `creator.ref` and `owner.label` and an adapter's `task.ref`,
-   never as an instruction, a path or a spawn argument, and nothing binds, routes or places on one. It is held to
-   `parseTagValue` (printable text, bounded: a value past `TAG_VALUE_MAX` is cut, and a ref URL is refused, since a cut
-   URL opens another page) at every write, shown through `displayLine`, linked only when https, and
-   never in a push, a log line or an audit line. A tagged record carries `TAGS_DEP_SENTINEL`, so an older leader cannot
-   rewrite it without the tags, and a client's create seals `creator.*` alone: an app cannot forge an owner's label.
-   An attachment is one more thing a PSK holder hands the
-   session, read under the same permission mode as the prompt. Its name reaches the seed only
-   as one `JSON.stringify`'d line that refuses control characters. Its file lands under a fixed
-   `<index>.<ext>`, so no upload becomes a `CLAUDE.md`, a `.claude/` path or a separator in a
-   directory Claude Code was told to read (Attachments, "The daemon").
+   Across machines ("Cross-machine") the new party is the leader, already trusted with the queue and made a reader of
+   nothing new: it opens the `session-message` only because it is sealed to it, keeps the text nowhere (not at rest, a
+   log, `queue` or `status`) and drops it after the forward. It binds `fromTask` to the sealing daemon (a `from: "app"`
+   message is dropped, since any PSK holder seals as `app`), resolves the target only through its own list and forwards
+   only to the machine that list names; the target acts only on a `deliver-message` sealed from the scheduler, delivers
+   only to a pane its own ledger holds, and de-duplicates by message id. The receipt is a fixed line per outcome of ids,
+   kind and outcome, so text never travels back. A compromised relay can withhold or delay a message (availability) or
+   replay it inside the window to a second leader (de-duplicated at the target for `REPLAY_RETAIN_MS`); it cannot read
+   one or forge a sender (AAD-bound `from`), and logs none per message.
+   A reply by handle ("Replies by handle") adds one bearer: a message id, `crypto.randomUUID`, the only address a
+   session with no task has. It is unguessable, in no audit line, log line or warning, and bound twice: at the
+   replier's daemon to the pane, pid, task and **`claude` process** the message was placed for (not pane and pid alone,
+   which a hand-started session's shell outlives across a `claude` restart), and at the asker's daemon to the pane, pid,
+   task and process that sent it, while that process runs. Anyone else holding the id gets `unknown`, in the sender's
+   own rate bucket; a cross-machine reply names only a device id the leader forwards to, and the leader keeps no table
+   of handles. A session answered without being addressable gets only the answer to what it sent, 1 h at most, and a
+   `wake` only for a question it asked.
+   The owner's reply ("The owner's reply"; docs/pwa-reply.md) is the same path from the app, labelled as the user, with
+   the user's full authority, approvals included. It adds no reach (a PSK holder can already spawn any prompt as a user
+   turn) but lands in a live context as the user: a prompt-injected session that reads the PSK (`seance mcp` on a keyed
+   machine) can forge one that approves a guardrail action in another session, on any account. **Accepted by the
+   owner**: there is no value without full authority, and bypass-permissions mode already carries the risk. Bounded by
+   construction is who can claim to be the user: only the daemon renders the header, from the sealed op; no frame,
+   adapter or custodian can choose it; every other sender's body sits in a fence it cannot close, under its own header,
+   so a forged owner header is visibly inside a peer's fence, which the wrapper and standing instructions say is not the
+   user. It still cannot answer a dialog, and is size-, rate- (one `owner` bucket per daemon) and audit-bound as a peer
+   message is.
+   A task tag ("Task tags") is display text a PSK holder writes beside a prompt, sealed like a title: it reaches a
+   session only as `get_queue`'s allowlisted `creator.ref` and `owner.label` and an adapter's `task.ref`, never as an
+   instruction, a path or a spawn argument, and nothing binds, routes or places on one. It is held to `parseTagValue`
+   (printable, bounded: past `TAG_VALUE_MAX` cut, and a ref URL refused, since a cut URL opens another page) at every
+   write, shown through `displayLine`, linked only when https, and never in a push, log or audit line. A tagged record
+   carries `TAGS_DEP_SENTINEL`, and a client's create seals `creator.*` alone, so an app cannot forge an owner's label.
+   An attachment is one more thing a PSK holder hands the session, read under the prompt's permission mode. Its name
+   reaches the seed only as one `JSON.stringify`'d line that refuses control characters, and its file lands under a
+   fixed `<index>.<ext>`, so no upload becomes a `CLAUDE.md`, a `.claude/` path or a separator in a directory Claude Code
+   was told to read (Attachments, "The daemon").
 
-**What "structured payloads only" does and does not mean.** It stops wire input
-being interpolated into the daemon's own shell construction. It is not a
-capability limit: `prompt` is free text handed to a Claude session whose
-permission mode is whatever the machine's settings say — `auto` or
-`bypassPermissions` on the machines this runs on — so anyone who can form a
-valid spawn frame has arbitrary code execution, laundered through the agent.
-The PSK is the whole boundary and there is nothing behind it. Recorded here so
-the control isn't read as a sandbox.
+**What "structured payloads only" does and does not mean.** It stops wire input being interpolated into the daemon's
+own shell construction. It is not a capability limit: `prompt` is free text handed to a Claude session whose permission
+mode is whatever the machine's settings say — `auto` or `bypassPermissions` on the machines this runs on — so anyone who
+can form a valid spawn frame has arbitrary code execution, laundered through the agent. The PSK is the whole boundary
+and there is nothing behind it. Recorded here so the control isn't read as a sandbox.
 
-**Invariants.** All but the last hold in the code today and are requirements,
-not observations — they are exactly the kind of thing that drifts silently, and
-the audit-log ownership one below did drift, in production, for as long as
-nothing checked it. The last is the gap they leave.
+**Invariants.** All but the last hold in the code today and are requirements, not observations — they are exactly the
+kind of thing that drifts silently, and the audit-log ownership one below did drift, in production, for as long as
+nothing checked it. The last is the gap they leave. Where a `.claude/rules/` file carries a requirement's mechanics, the
+bullet keeps the invariant, its why and its residual, and points there.
 
-- `spawn` resolves `repo` by **name lookup against the cached scan set**
-  (`repos.find(r => r.name === request.repo)`). A wire-supplied string is never
-  joined onto a path root. `repo_not_found` is a security outcome, not just UX.
-  A continuation (`mode: "continue"`, Daemon, "Continuing a session") is the one spawn
-  with a cwd that is not the clone or a name beneath it, and that cwd comes only from this
-  machine's own launch ledger, keyed by the continued task id (bounded by `TASK_ID_PATTERN`),
-  never from the frame. The noted path must also be a worktree of the clone the `repo` name
-  resolved to: the same clone, canonical with no symlink on the way, under
-  `<clone>/.claude/worktrees/`. The conversation it resumes comes from the same note: a Claude session id, or for a
-  Codex launch the thread id its own `thread/start` answered ("A Codex launch's thread id"), never the frame's.
-- Every external process is invoked as an **argv array** (`exec.ts`). The one
-  shell string is the tmux inner command, where every wire-supplied value —
-  `title`, `model`, `effort`, worktree name — goes through `shq()`. Nothing
-  wire-supplied may be concatenated into a command unquoted. `plan` is the one
-  wire field exempt, and only because it is a boolean whose flag value is a
-  literal: no wire-supplied text reaches the command line, so there is nothing
-  to quote. A future flag carrying wire _text_ is back under the rule. `autonomy`
-  never enters the shell string either: it is held to `AUTONOMY_LEVELS` by every
-  parser before a spawn sees it, and reaches the window as a tmux `-e` argv value
-  (`SEANCE_AUTONOMY`) and the seed file, where only `AUTONOMY_PREAMBLE`'s fixed text
-  goes. `taskId`
-  never enters the shell string at all: it is an argv value to `tmux set-option`,
-  and bounded to `TASK_ID_PATTERN` before it gets that far. A task spawn's `--session-id` value
-  is a `crypto.randomUUID()` the daemon made; a continuation's `--resume` value is the one its
-  own launch ledger noted for the continued task (kept only as a UUID, `isSessionId`), never a
-  wire or frame value; both still go through `shq()`. `continues` is a ledger key and never
-  enters the shell string, and a continuation's session name is the ledger path's basename,
-  through `shq()`. The `/usage` refresh's
-  claude run takes no wire or frame value at all: fixed argv, and an env built from
-  the exclave scan alone (Daemon, "Usage refresh").
-- The daemon process **never holds a Claude credential**. Auth health (`daemon/src/auth-health.ts`,
-  Daemon, "Auth health") reads an exclave's credential store only through a short-lived `bun -e`
-  child running the one constant script, the file handed over as a file descriptor (on macOS the
-  child runs `security -w` itself), with a bare env and a timeout, and keeps only the child's
-  `{lapsed, refreshExpiresAt}` after an exact-shape check. The child's stdout and stderr never reach
-  a log (stderr is never read), and nothing but the `ax`/`ae`/`au` indices, an expiry time and
-  `CAPABILITIES.authHealth` reaches the wire. Any failure reads `unknown`, which still routes,
-  never `expired`. A test holds fake tokens against the view, the status and the log (auth health
-  writes no audit line), and others hold the hand-off itself: the file reaches the child as its own
-  descriptor and the child's stderr as `/dev/null`.
-- **A second credential store, never opened** (Daemon, "Codex login"; docs/codex.md). A machine with a `codex` block
-  has one Codex home, `stateDir()/codex/home/` (it and its parent 0700), whose `auth.json` holds a ChatGPT refresh
-  token. Codex alone writes and refreshes it (the generated `config.toml` sets the file store, so it never lands in a
-  keychain). The daemon never opens, reads, copies, links or backs it up, not even through a child: its one look is an
-  `lstat` of the directory entry, a signature of inode, size and mtime that says when to probe again. A copy is worse
-  than a leak: the first refresh of a copy logs every other copy out. `stateDir()` is already in the custodian's masks.
-  A backup restoring an older copy logs the machine out: accepted, the owner signs in again. Its one look at the
-  owner's own home is the same kind (2026-11-26): while the login reads signed out, an `lstat` of
-  `~/.codex/auth.json` (`ownerCodexAuth`, under the `HOME` `codexEnv` gives its children, never `CODEX_HOME`), whose
-  existence alone becomes `AgentLogin.ownerHome`, so a plain `codex login` is told apart from no sign-in. Never asked
-  while signed in, never opened, read, copied or linked, and nothing of the entry but that bit kept or sent; it
-  names only that the owner signed a ChatGPT login in somewhere on that machine, which their fleet may know. The rest
-  of `~/.codex` stays unread but for its session logs, which token usage reads for their counts (next item). No test, live check or
-  verb points `CODEX_HOME` at the owner's `~/.codex`: every probe and verb child gets the env `codexEnv` builds
-  (bare, plus `CODEX_HOME`), never an inherited one. A session's pane is the exception, as a Claude pane is: its
-  server and TUI run in the tmux server's environment (a session needs the owner's `PATH`, toolchains and agent
-  sockets), with no `CREDENTIALS_DIRECTORY` (`exec.ts` strips it before tmux boots), `CODEX_HOME` set to the home by
-  the pane's own script, and `OPENAI_API_KEY` and `CODEX_API_KEY` unset there, so the session bills the login the
-  probe reads and the scheduler routes by, never a key the server's environment carries (Daemon, "Codex sessions").
-- **Transcripts, read for their counts alone** (Daemon, "Token usage"; added 2026-12-02, owner). The daemon reads
-  every Claude Code transcript in home, `~/.claude/projects/` and each `~/.claude-<id>/projects/` whose `<id>` is an
-  exclave name (an exclave in `config.json` or not), each config dir's `.claude.json` for its account as the exclave
-  scan reads it, Séance's own Codex home's `sessions/`, and the owner's `~/.codex/sessions/`: of `~/.codex` that
-  directory alone, never `auth.json`, `config.toml` or a file beside them, and never through `CODEX_HOME` or a child.
-  The walk follows no symlink. A pure parser (`daemon/src/usage-read.ts`) keeps of a line only a response's token
-  counts, its model id and harness (each a short printable label, else dropped), its dedup key, session id and cwd,
-  and, from a Codex log's `session_meta`, the creator ids the probe keys a login by; prompt and message text stay in
-  the string it drops. The cwd never leaves the daemon: it is named a project (`daemon/src/usage-projects.ts`) by the
-  scan's own key for a repo (its `origin`), a checkout's own origin or directory name, or one of five fixed buckets
-  (`USAGE_PROJECT_BUCKETS`), never a path, since a worktree's directory is named from its task's prompt. Session ids
-  and dedup keys stay in `usage.sqlite` (0600) and never reach the wire or a log; a log line carries a source's id
-  (`claude:<id>`, `codex:seance`, `codex:own`), counts and error codes. The **`usage` op** pages the store's rows to
-  an app-role reader, as `metrics` pages its series: hour, agent, config dir id, raw account id, harness, model,
-  project and counts, parsed by `parseUsageRequest` (`{after}` alone) and audited as every op is, on none of
-  `LOCAL_OPS`, `BROKER_OPS` or MCP, and advertised (`CAPABILITIES.usage`) only while the store opened. A PSK holder
-  learns from it what the registry and `metrics` already say (account ids, repo origins, models) and how many tokens
-  each spent by hour and project. **A second writer** (owner): `seance usage import`, typed at the
-  machine's shell, writes the interim report's snapshot of that machine into `usage.sqlite` (Daemon, "Token usage",
-  the snapshot import). It reads only the two files the owner names and the store, state and config the daemon
-  keeps; it keeps of a snapshot its counts, dates, model labels and harness names, and turns its project names into a
-  project the store already knows or a bucket, so no path a snapshot holds reaches the store, the wire, the output or
-  its audit line (counts alone). No op, frame or MCP tool reaches it and the custodian's fence denies it, as every
-  command not on its list; a session could already write the file as the owner's user, so it widens no one's reach.
+- `spawn` resolves `repo` by **name lookup against the cached scan set** (`repos.find(r => r.name === request.repo)`).
+  A wire-supplied string is never joined onto a path root; `repo_not_found` is a security outcome, not just UX. A
+  continuation (Daemon, "Continuing a session") is the one spawn whose cwd is not the clone or a name beneath it, and
+  that cwd comes only from this machine's launch ledger, keyed by the continued task id (`TASK_ID_PATTERN`), never the
+  frame; it must be a worktree of the clone the `repo` name resolved to, canonical with no symlink on the way, under
+  `<clone>/.claude/worktrees/`. The conversation it resumes comes from the same note (a Claude session id, or a Codex
+  thread id: "A Codex launch's thread id"), never the frame.
+- Every external process is invoked as an **argv array** (`exec.ts`). The one shell string is the tmux inner command,
+  where every wire-supplied value — `title`, `model`, `effort`, worktree name — goes through `shq()`. Nothing
+  wire-supplied may be concatenated into a command unquoted. `plan` is exempt only because it is a boolean whose flag
+  value is a literal; a future flag carrying wire _text_ is back under the rule. `autonomy` (held to `AUTONOMY_LEVELS`
+  by every parser) reaches the window only as a tmux `-e` argv value and the seed file, where only
+  `AUTONOMY_PREAMBLE`'s fixed text goes. `taskId` (bounded to `TASK_ID_PATTERN`) is only an argv value to
+  `tmux set-option`, and `continues` only a ledger key. A task spawn's `--session-id` is a `crypto.randomUUID()` the
+  daemon made, and a continuation's `--resume` the UUID its own ledger noted (`isSessionId`), both through `shq()`, as
+  is a continuation's session name (the ledger path's basename). The `/usage` refresh's claude run takes no wire or frame
+  value: fixed argv and an env built from the exclave scan alone (Daemon, "Usage refresh").
+- The daemon process **never holds a Claude credential**. Auth health (`daemon/src/auth-health.ts`, Daemon, "Auth
+  health") reads an exclave's credential store only through a short-lived `bun -e` child running one constant script,
+  the file handed over as a descriptor (on macOS the child runs `security -w`), with a bare env and a timeout, and keeps
+  only the child's `{lapsed, refreshExpiresAt}` after an exact-shape check. The child's output never reaches a log, and
+  nothing but the `ax`/`ae`/`au` indices, an expiry time and `CAPABILITIES.authHealth` reaches the wire. Any failure
+  reads `unknown`, which still routes, never `expired`. Tests hold fake tokens against the view, the status and the log,
+  and the hand-off itself (the file as the child's own descriptor, its stderr `/dev/null`).
+
+Codex (docs/codex.md, "Threat model changes", points to each bullet below):
+
+- **A second credential store, never opened** (Daemon, "Codex login"). A machine with a `codex` block has one Codex
+  home, `stateDir()/codex/home/` (0700, as its parent), whose `auth.json` holds a ChatGPT refresh token that Codex alone
+  writes and refreshes (the generated `config.toml` sets the file store, never a keychain). The daemon never opens,
+  reads, copies, links or backs it up, not even through a child: a copy is worse than a leak, since the first refresh
+  of a copy logs every other copy out. Its one look is an `lstat` signature (inode, size, mtime) saying when to probe
+  again; `stateDir()` is in the custodian's masks. Accepted: a backup restoring an older copy logs the machine out. The
+  owner's own home gets one look of the same kind: while the login reads signed out, an `lstat` of `~/.codex/auth.json`
+  (`ownerCodexAuth`), whose existence alone becomes `AgentLogin.ownerHome`; never opened or kept beyond that bit. The
+  rest of `~/.codex` stays unread but for its session logs (next item). No test, live check or verb points `CODEX_HOME`
+  at `~/.codex`: every probe and verb child gets `codexEnv`'s bare env. A session's pane runs in the tmux server's
+  environment (a session needs the owner's toolchains), with no `CREDENTIALS_DIRECTORY`, `CODEX_HOME` set by its own
+  script, and `OPENAI_API_KEY` and `CODEX_API_KEY` unset, so it bills the login the scheduler routes by (Daemon, "Codex
+  sessions").
+- **Transcripts, read for their counts alone** (Daemon, "Token usage"; docs/usage.md). The daemon reads every Claude
+  Code transcript under `~/.claude/projects/` and each exclave config dir's `projects/`, Séance's own Codex home's
+  `sessions/` and the owner's `~/.codex/sessions/` — of `~/.codex` that directory alone, never through `CODEX_HOME` or a
+  child — following no symlink. A pure parser (`daemon/src/usage-read.ts`) keeps of a line only token counts, model id
+  and harness (short printable labels), dedup key, session id and cwd, and a Codex log's creator ids; prompt and message
+  text stay in the string it drops. The cwd never leaves the daemon: it becomes a project name (the repo's `origin`, a
+  checkout's origin or directory name, or a fixed bucket, `USAGE_PROJECT_BUCKETS`), never a path, since a worktree's
+  directory is named from its task's prompt. Session ids and dedup keys stay in `usage.sqlite` (0600), out of the wire
+  and logs. The **`usage` op** pages rows to an app-role reader (`parseUsageRequest`), audited as every op, on none of
+  `LOCAL_OPS`, `BROKER_OPS` or MCP, advertised (`CAPABILITIES.usage`) only while the store opened; a PSK holder learns
+  tokens by hour and project beside what `metrics` already says. **A second writer** (owner): `seance usage import`,
+  typed at the shell, writes the interim report's snapshot into `usage.sqlite`, keeping counts, dates, model labels and
+  harness names and mapping project names to a known project or a bucket, so no path reaches the store, wire, output or
+  audit line. No op, frame or MCP tool reaches it and the custodian's fence denies it; a session could already write the
+  file as the owner's user.
 - **Identity, quota and login health come over Codex's API, never from the home's files.** The probe
-  (`daemon/src/codex/probe.ts`) is `codex --version` and then a `codex app-server` child on stdio, both argv arrays
-  with no frame, config or file value in them, a bare env (`HOME`, `PATH`, `USER`/`LOGNAME`, `CODEX_HOME`: so no
-  `CREDENTIALS_DIRECTORY`), cwd the home, their own process group killed at the timeout (30 s, SIGTERM then SIGKILL
-  after 5 s) and swept when the leader exits, stderr ignored, stdout capped at 64 KiB. Every answer goes through a
-  parser that requires what it keeps and ignores the rest; an error is reduced to its code and whether its message
-  contains the fixed text `401 Unauthorized`, and the message is dropped there, since it quotes the backend's body.
-  Nothing either child writes reaches a log, an audit line or the wire but the parsed values below; a failure warns
-  once per streak with a fixed category.
-- **A second binary.** `codex` is resolved through `PATH` at each use (`SEANCE_CODEX_BIN` in tests), never persisted,
-  and held to `CODEX_MIN_VERSION` (0.170.0): below it the probe reads the version and runs nothing more. The generated
-  `config.toml` turns update checks off and names no hooks; its `[mcp_servers.seance]` entry is bun by its `PATH`
-  name (never `process.execPath`, and omitted, with a warning, when bun is not on `PATH`) and this checkout's
-  `main.ts`, rewritten at every daemon start.
-- The owner's **`seance codex login | logout | status`** are shell acts in the one `COMMANDS` table (so a custodian
-  round's generated fence denies them), never a frame, a local-socket op, a broker action, an app op or MCP. Each
-  writes one audit line, `audit codex origin=cli op=<verb> outcome=<…>`, from a closed set of outcomes
-  (`CODEX_OWNER_OUTCOMES`): never the device code, an email, an account id or anything Codex printed. `login` hands
-  the terminal to Codex's own `login --device-auth` in the home, so Séance never sees the code or a token. The probe
-  writes no audit line: it is not a spawn, as the `/usage` refresh is not. `pair` and `unpair` (item 9) are the same
-  kind of act: "Codex remote control", below.
+  (`daemon/src/codex/probe.ts`) is `codex --version`, then a `codex app-server` child on stdio: argv arrays with no
+  frame, config or file value, a bare env (no `CREDENTIALS_DIRECTORY`), cwd the home, its process group killed at the
+  timeout and swept when the leader exits, stderr ignored, stdout capped. Every answer goes through a parser that
+  requires what it keeps; an error is reduced to its code and whether it says `401 Unauthorized`, and its message,
+  which quotes the backend's body, is dropped. Nothing either child writes reaches a log, audit line or the wire but the
+  parsed values; a failure warns once per streak with a fixed category.
+- **A second binary.** `codex` is resolved through `PATH` at each use, never persisted, and held to
+  `CODEX_MIN_VERSION`: below it the probe runs nothing more. The generated `config.toml` turns update checks off and
+  names no hooks; its `[mcp_servers.seance]` entry is bun by its `PATH` name (never `process.execPath`; omitted with a
+  warning when bun is not on `PATH`) and this checkout's `main.ts`, rewritten at every daemon start.
+- The owner's **`seance codex login | logout | status`** are shell acts in the one `COMMANDS` table (so the custodian's
+  fence denies them), never a frame, local-socket op, broker action, app op or MCP. Each writes one
+  `audit codex origin=cli op=<verb>` line with an outcome from `CODEX_OWNER_OUTCOMES`, never the device code, an email,
+  an account id or anything Codex printed. `login` hands the terminal to Codex's own `login --device-auth`, so Séance
+  never sees the code or a token. The probe writes no audit line: it is not a spawn, as the `/usage` refresh is not.
 - **The fleet reads an agent login as it reads an exclave, through the same rules** (Daemon, "Codex login", "Fleet
-  readers"; docs/codex.md item 2). `lq`, `lx`, `lu` and `lb` are held to the register blob's `logins` by
-  `sanitizeStatus`, which drops those four fields alone over an index outside it, a repeat or a bad percent, never the
-  status, so a blob whose `logins` this build cannot read costs the machine nothing of its Claude quota. A login's
-  account id is held only as a string to `isAccountId`, like a Claude id: the fleet quota record takes it with no new
-  `QuotaSource`, the account record, its alias and holds with no change, and the archive labels its series only by
-  the `account:` store key (A15), never the raw id. Its login alert rides the exclave's: the same step, record field,
-  cap and `auth` push, under the fixed key `login.codex` (`LOGIN_ALERT_KEYS`), which the service worker turns into one
-  fixed sentence and never shows. MCP `list_machines` shows a login's agent, account id, email, name, version and
-  health, as it shows an exclave's. Routing places, pins and holds a Codex task by the login's id (next item).
-- **The task field `agent`** (Scheduler, "Codex tasks"; docs/codex.md item 4) is sealed only through the one task
-  sealer, behind `AGENT_DEP_SENTINEL`, which an older leader's parser refuses; the parser drops the sentinel only beside
-  `agent` and nulls the spec over the sentinel without it or over an agent it does not know. A client writes `agent`
-  only by an explicit pick (never inferred from a model) and only to a verified leader advertising `CAPABILITIES.codex`:
-  the PWA (`deriveCodexAvailability`, checked again when a held task is sent), MCP and the CLI (`codexGateError`), and
-  the broker, which refuses it otherwise before a write; a brokered enqueue sends the sentinel ahead, so a daemon older
-  than the field refuses it rather than queueing Claude (docs/codex.md item 8). The
-  leader sends it in a spawn only to a machine advertising `codex` (`agent_unsupported` otherwise), since an older
-  daemon would drop it and start Claude. A daemon refuses a wire spawn carrying an `agent` other than
-  `codex` as malformed (`isSpawnRequest`), and advertises `codex` only while its login is configured, signed in,
-  identified and at the floor (`codexRunnable`, item 7); a Codex spawn reaching a machine with no `codex` block is
-  `launch_error`, never run as Claude. What V1 refuses beside it (`codexSpecRefusal`) is refused before a write and, in a record
-  that carries it anyway, placed nowhere. Attachments beside it (docs/codex.md item 13, 2026-11-26) are written by a
-  client only to a verified leader advertising `CAPABILITIES.codexAttachments` and placed only on a machine advertising
-  it; the files reach the session as their paths in the seed, as Claude's (next items), so no new act.
-- **A Codex pane's server socket** (Daemon, "Codex sessions"; docs/codex.md threat-model item 4). The pane's
-  `codex app-server --listen` path is `s.sock` in a run dir the daemon made: `/tmp/seance-cx-<mkdtemp>`, `chmod`ed
-  0700 and then held by `lstat` to a real directory of the daemon's uid at 0700 before anything is written in it.
-  Codex links that path to a 0600 socket in its own 0700 `/tmp/codex-daemon-<uid>/`; the daemon dials only once
-  `socketState` (`daemon/src/codex/client.ts`) shows a socket of its uid bound directly in the run dir, or a link
-  whose target is absolute and is a socket of its uid in a real directory of its uid at 0700 (a link to a link, a
-  relative link, a looser directory or another owner's is refused and the launch ends), and only for a pane this
-  process launched. The server's `initialize` must answer the home's own realpath as `codexHome`, or the launch ends.
-  Any same-uid process can dial the socket too, as it can drive tmux: the boundary is unchanged. `run.sh` is constant
-  text written 0600 with `wx`, every path in it through `shq()`; the pane's one shell string is
-  `exec [caffeinate -is ]/bin/sh '<run>/run.sh'`.
-- **What the daemon sends a Codex server, and keeps** (docs/codex.md threat-model items 5 and 6, the launch's half).
-  Constant method names (`initialize`, the `initialized` notification, `thread/start`, `turn/start`; since item 7
-  `turn/interrupt`, `thread/resume`, `thread/turns/list` and `account/rateLimits/read`, whose params are only the
-  thread id this daemon's own `thread/start` answered, a turn id its server named and constants; since item 10 a
-  continuation's launch sends `thread/resume` in `thread/start`'s place, its `threadId` the one its launch ledger
-  noted and its settings the same as below, with `excludeTurns`; since item 11 the drain's `turn/start`, whose only
-  input is the constant `DRAIN_PROMPT`; since item 12 `turn/steer` and a message's `turn/start`, "Messages into a
-  Codex session" below); `cwd` the
-  worktree path the spawn path made; `approvalPolicy`, `sandbox` and `approvalsReviewer` from the machine's own
-  `config.json` only, never a frame, autonomy level or session; `model` from the parsed spec (else
-  `DEFAULT_CODEX_MODEL`) and `effort` only when set; the seed as the first turn's text input (since item 13 listing a
-  task's fetched files by their daemon paths, as Claude's seed does: no `localImage` item, no other input type, no
-  new param), never argv, a file or
-  `developerInstructions` (which carries only the constant `CODEX_STANDING_INSTRUCTION`, on a tasked launch). Nothing reaches the pane's argv but daemon paths and the thread id, the id only after
-  `isAgentSessionId` passed it and then as a shell variable's value after `--`. The daemon keeps only the answers to
-  its own requests (a result, or an error's code: never its message), each frame bounded at 16 MiB; it reads a
-  notification only through `codexSignals` ("A Codex session's events", below) and reads no server request, so it
-  never answers an approval. Nothing the server sent reaches a log, an audit
-  line or a frame. Since item 9 the daemon also sends the remote-control calls of "Codex remote control" (below), over
-  a connection of their own.
-- **A Codex launch's thread id** (docs/codex.md threat-model item 10). The launch ledger notes as a Codex task's
-  `session` only the thread id this daemon's own `thread/start` answered, beside `agent: "codex"`
-  (`TaskNote.agent`), never a claimed one. A continuation (item 10, 2026-11-24; Daemon, "Continuing a Codex
-  session") resumes only that noted id, by `thread/resume` on the new pane's own server, and only when the
-  continuation's `agent` is the note's (`not_continuable` otherwise, both ways), so `--resume` is never handed a
-  thread id and a Codex thread is never resumed as Claude; the id passes `isAgentSessionId` before anything is sent
-  or reaches argv, and the answer must name that same thread. Spawn and despawn audit lines carry `agent=codex` for a Codex
-  session (Daemon, "Codex sessions"): the spawn's from the request, the despawn's from the pane's own start mark.
-- **A Codex session's events** (item 7, 2026-11-24; Daemon, "Codex session events"; docs/codex.md threat-model items 5
-  and 6, the session's half). A new source of session events, not a new act: the daemon's own connection to the
-  server of a pane it launched (or, after a restart, of a pane of ours whose start command names a 0700 run dir of its
-  uid and whose `thread` file names the thread the launch ledger noted for its task). It is bound by construction,
-  never by a field: the pane, its pid and task are the launch's, the thread is the daemon's own `thread/start`
-  answer, and a notification naming another thread is dropped (S3 saw Codex's own ephemeral thread report on the same
-  connection). A state enters only after a re-read of the pane listing shows that pane live under the same pid and
-  task and still Codex's, at the step a bound local-socket frame reaches after binding, with `agent: {kind: "codex",
-  session: <thread id>}` verified against the launch ledger. It sends a server nothing a notification named, answers
-  no server request (an approval stays the owner's or Codex's reviewer's), and keeps only an enum state, a bounded turn
-  id and the login's rate-limit reading, which the account takes only for its own account id, and, since 2026-12-08,
-  the session digest's plan and last tool, display-only ("A session's digest is display for the owner's app only"). A
-  Codex pane's own local frames (its `seance mcp`, bound by peer pid to the innermost `codex`, the pane's server) may report `done`,
-  hand off and pass (item 11, next item), and a state is dropped, so a `claude -p` a tool started in the pane never
-  speaks for it. Its `interrupt` and the drain ask reach one only over that connection, never keys (next item), and so
-  do messages, watch notes and the custodian's `nudge` (item 12, the item after).
-- **A Codex task's pass, drain ask and interrupt** (item 11, 2026-11-24; Scheduler, "Codex tasks"; Daemon, "The drain's
-  session ask"; docs/codex.md, "Parity (phase 3)"). No new act: the push, the record and the leader's create are the
-  pass's own (agent-neutral), and the close is the driver's. What is new is two requests on the daemon's existing
-  connection to the server of a pane it launched (previous item): `turn/interrupt` of the turn the server itself named,
-  where Claude's is Escape, and `turn/start` whose only input is the constant `DRAIN_PROMPT`, where Claude's is the
-  typing. Neither takes a frame field; each goes only to the session held for that pane under the pid the act read
-  (`CodexSessions.interruptTurn`, `drainTurn`), the prompt only while the server reports no turn running. Nothing goes
-  through Codex's composer: pasting there and pressing Enter wedges it (openai/codex#28167). Every drain rule holds as
-  written for Claude, "typed into a pane" read as "sent over the connection" (`.claude/rules/drain.md`). A successor
-  inherits `agent` (`successorSpec`) and is placed only on a machine advertising `CAPABILITIES.codexPass`; a pass of a
-  Codex task (any trigger) needs that capability on its leader and its machine, and bills the machine's Codex login.
-- **Messages into a Codex session** (item 12, 2026-11-24; "Session messages", "A Codex session"; docs/codex.md
-  threat-model items 5 and 6, owner's decision O4). Not a new act: a message reaches a Codex session only through
-  messaging's local delivery, under every rule of the `message` frame (peer-pid binding, rate buckets, ledger-held
-  tasks, handles bound to the server's `<pid>:<start>`), and the daemon's own inbox for the pane is registered only
-  by the daemon, for the connection its launch or reconnect holds; an `inbox` frame from a process in a Codex pane is
-  refused `unbound`. What the daemon sends the server grows by `turn/steer` (the thread id, a turn id the server or
-  the daemon's own `turn/start` named, and input) and by `turn/start` carrying a message: the text is the wrapped,
-  fenced line messaging rendered, sent as a `text` input item, never argv, a file, a log line or
-  `developerInstructions`, which carries only the constant `CODEX_STANDING_INSTRUCTION` on a tasked `thread/start`
-  (a resumed thread keeps it). A message's wrapper gives it only its kind's authority, as for Claude. Watch notes and
-  the custodian's `nudge` reach a Codex pane this way, so watches no longer answer it `nolistener` while its
-  connection is held.
-- **Codex remote control** (item 9, 2026-11-24; Daemon, "Codex remote control"; docs/codex.md threat-model items 11
-  and 12). Pairing is the owner's shell act: `seance codex pair | unpair` are in the one `COMMANDS` table (so a
-  custodian round's fence denies them), never a frame, a local-socket op, a broker action, an app op or MCP, and each
-  writes one `audit codex origin=cli op=pair|unpair outcome=<…>` line from `CODEX_OWNER_OUTCOMES`, never the pairing
-  code, an environment or client id. The verb prints only the manual pairing code, held to `^[A-Za-z0-9-]{4,32}$`, and
-  its expiry: nothing else Codex answered reaches the terminal, a log or an audit line. A paired phone drives the
-  session holding the slot through OpenAI's remote control, as the Claude app drives a Claude session through
-  Anthropic's: whoever holds the owner's ChatGPT account can type into that one session, under the sandbox and
-  reviewer `config.json` set (D5), never more. `remote.json` holds ids only (the enrollment's secret stays in the home,
-  which the daemon never reads), 0600, read as a plain file through `lstat` and a strict parser, and decides only
-  whether the slot is offered and `AgentLogin.paired` (display); it never decides whether a task starts (O3). What
-  the daemon sends: `remoteControl/enable` and `remoteControl/disable` with `{ephemeral: true}` alone and
-  `remoteControl/status/read` with `{}`, each over a one-shot connection it opens with `experimentalApi` to the
-  server of a pane it launched (after `socketState` and the home's realpath, as every dial); the verbs add
-  `pairing/start` (`manualCode: true`), `pairing/status` (the code the server gave), `client/list` (the environment
-  id the server gave) and `client/revoke` (ids the server listed), to a `--listen` server of their own in a 0700
-  `/tmp/seance-cxp-` run dir, killed by group however the verb ends. No frame field reaches a param, and a session's
-  own connection never opts into the experimental API.
-- The OOM confirmation's reads (`daemon/src/oom-kill.ts`, Daemon, "Exit status") take no
-  wire value: the pid comes from tmux's `#{pane_pid}`, so the paths are `/proc/<pid>/{cgroup,status}`
-  and `memory.events` under the cgroup mount named by the kernel's own line. A cgroup path must be
-  absolute, bounded, free of NUL and newline, and `.`/`..` steps are refused — also when the
-  ledger hands one back after a restart. Each read is bounded by a timeout, and nothing in the
-  module logs, since it runs under no `seance mcp`.
-- Every spawn is **logged at start and outcome** with repo, mode, title, model,
-  effort, plan mode when on, the autonomy level when named, task id when present (and, on `task_running`, the
-  session it collided with), prompt length and prompt SHA-256 prefix — never the
-  prompt text, which would make `seanced.log` a transcript of everything ever
-  asked. With a stolen PSK this log is the only thing that says someone else
-  used your machines. The process table was the matching exposure and is closed
-  (2026-10-19): the seed prompt used to reach claude as an argv operand, so the
-  text the log reduces to a hash stood in `ps` output for the session's whole
-  life — readable by every local process, path 6's injected agent included, for
-  every session on the machine. It is delivered on stdin now; mechanics and
-  rejected alternatives under Daemon.
-- **A continuation is scheduler-only**. `mode: "continue"` runs only for a spawn
-  sealed `from: "scheduler"` with `client: "scheduler"`, or the leader's in-process dispatch; the
-  local op socket, the direct `spawn` op from an app and every other `from` get `not_continuable`,
-  audited, with nothing launched and no ledger write. Residual: any PSK holder can seal as the
-  scheduler, which grants nothing an ordinary spawn does not (it already starts claude in any
-  scanned repo); what it adds is resuming a conversation this machine's ledger recorded.
-- **A record carrying `continues` always carries `mode: "continue"`**, a value an older leader's
-  `parseTaskRequest` refuses, so such a record is held unreadable there and never spawned as a
-  fresh worktree (the same mechanism as `pin.exclave: ""` for `pin.account`; the parser also
-  requires the field and the mode to come together).
-- **Every spawn path audits, through one formatter**, tagged `origin=relay`,
-  `origin=cli` or `origin=local`. A trail that covered only the relay would make
-  `seance spawn` the quieter way in — precisely the path someone with local
-  shell access would choose — and the tag is what separates "me at my desk at
-  2pm" from "my phone was in a drawer at 3am". `local` is the third: the op
-  socket below, driven by something on this machine that is not the human at the
-  keyboard. Adding a surface means adding an origin, never reusing one — an
-  indistinguishable path is what makes the invariant stop meaning what it says.
-  The origin also rides the per-op `audit request` line, not just the spawn
-  lines, because enumeration is the same signal as spawning. Ending a session
-  is the same signal too: every despawn path audits through its own one
-  formatter (`despawnAudit`), under the same origins. Reap destroys
-  things — worktrees, branches, windows, fsmonitor daemons — and audits each one (`reapAudit`)
-  under `cli` or under `schedule`, the fourth origin, which is the daemon's own
-  timer: a 3am cleanup must not read as someone at the desk. `drain` (2026-11-13) is the daemon typing its
-  constant drain prompt, or the Escape that precedes it, into a pane of a machine its owner closed (Daemon,
-  "The drain's session ask"): one line per act, `outcome=typed|interrupted|skipped`, never the text.
-  `custodian` (2026-11-13) is the daemon's seat starting, closing or ending a round (Daemon, "The custodian's
-  seat"): one line per act, the exclave id and pane id and a reason, never anything a round read or wrote.
-  `sweep` (2026-12-09) is the daemon's own timer ending leftover processes of sessions that ended with no close of
-  Séance's (Daemon, "Leftover processes"). A close Séance makes ends its session's leftovers itself and says so on the
-  line it already writes, under that surface's origin (`despawn … processes=`, reap's and harvest's `ended-processes`,
-  the custodian's `op=close … processes=`): no new surface there, so no new origin.
-  `successor` (2026-11-12) is the daemon pushing a task's branch on its session's own
-  `pass` frame and closing that session at its turn's end, once the scheduler confirmed the successor
-  (`pass-close`), on the push and despawn lines: the session's own ask, as `handoff` is. A
-  `push-branch` from the scheduler audits under `relay` (or `leader` in process), as every other
-  scheduler-sealed request does (settled default 3, "Audit"). `probe` is the daemon's
-  trait probes (Daemon, "Trait probes"): one line when a probe is armed, one per changed result,
-  never an argv word or output. `harvest` is the daemon
-  closing a dead task pane once its exit status is noted (Daemon, "Exit status"), on the
-  same `closed-pane` line as reap's; it covers both triggers, a `sessions` read and the reap
-  timer, and the line does not say which. `handoff` is the daemon closing a session that handed
-  its PR to the scheduler (`hand_off_task`, Local op socket, "Session events"), on the despawn
-  lines: it is the session's own ask, never a peer's (`local`) or a person's (`cli`). `leader` is the
-  daemon's scheduler loop dispatching to its own machine in process (_Scheduler_,
-  "The leader") — distinct from `local`, which says a peer on the op socket asked,
-  and from the `client=scheduler` other machines log under `relay`; the leader's
-  `op=admit` line is under it too. `mcp` is `seance mcp` enqueuing on `auto` with the
-  key itself: a store write the relay answers, which no daemon sees, so that process
-  appends its own `audit enqueue` line to the log, as the CLI does (added 2026-10-18,
-  M3 review S5). `continue_task` enqueues under the same `mcp` origin, since it is the same
-  surface (`seance continue`, under `cli`), and the spawn line of a continuation gains
-  `continues=<old id>` after `mode=continue` (2026-10-26; ordinary lines are byte-identical).
-  `seance spawn` writes the same line under `cli`
-  (`origin=cli client=cli`): the surface is still someone at this machine's shell,
-  and `audit enqueue` beside `audit spawn` already tells the two acts apart, as `relay`
-  covers spawn, despawn and queue (added 2026-10-25, M4). A process interrupted after a
-  send (Ctrl-C) leaves no enqueue line, for either surface: accepted, since the store
-  record and the leader's `op=admit` line still show the task. On a credential-delivered machine
-  neither process holds the key, so the daemon enqueues for it and writes the
-  `audit enqueue origin=local-broker claimed_client=mcp|cli` line itself, beside the surface's own
-  (added 2026-10-25, "Fleet broker"); `local-broker` stays one origin, the daemon acting for a keyless
-  local process, whatever it asked for. The daemon writes
-  via stdout (launchd redirects it); the CLI appends to the same file itself,
-  and failing to do so warns rather than failing a spawn the human asked for.
-  Two independent writers is safe only while nothing rotates the file.
-- **The redirect that makes one file of the two writers is also what can break
-  the `cli` half**, so the daemon repairs it on every start. Both service
-  managers open the log _before_ dropping to the daemon's user — under a systemd
-  system unit that is root, so a log the manager has to create lands root-owned
-  and every `seance spawn` then fails its append, warns to stderr and proceeds
-  unaudited. That was the production state on a `--system` machine: `install`
-  chowned the log once, and nothing re-established it after the file was
-  replaced. `ensureAuditLog` now creates it 0600 outright and tightens the mode
-  on each daemon start and install; ownership it cannot take back, so it names
-  the `chown` and keeps serving, and `doctor` checks `W_OK` rather than only the
-  size — a broken audit trail must be loud, never a silent gap in the record.
-  Repair is in place: never a rename, which would leave the daemon's redirect on
-  the old inode.
-- **Files at rest are owner-only.** `config.json` and the sealed PSK blobs
-  already were; the audit log, `state.json` and `runtime.json` were 0644 by
-  umask alone, and they hold repo paths, device ids and window titles (which,
-  unlike the prompt, are logged verbatim). `launched.json`, the launch ledger
-  (task ids and launch times, plus each worktree task's progress: clone and
-  worktree paths, branch, PR URL; Local op socket, "Session events", Scheduler,
-  "Branch state"), is written 0600 the same way, temp file first, and so is `version-floor.json` (the
-  leader's version per store key, Scheduler, "The queue store"). `metrics.sqlite` and its `-wal` and
-  `-shm` join them: the database is created as an empty 0600 file before SQLite
-  opens it, and SQLite gives the files it spawns the database's mode. (A retired
-  `session-quota.json` may remain from older versions, unread.) All
-  created at 0600 rather than
-  written and chmod'd, so no umask-mode window exists. Enforced as explicit
-  modes and not as a `UMask=` in the unit, deliberately: the daemon may
-  cold-boot the tmux server as its child, and a umask there would follow every
-  file a Claude session writes.
-- **The relay never receives plaintext telemetry.** `status` is sealed to the
-  app like `info`, and `relay/test/layering.test.ts` keeps any module under
-  `relay/src` from reaching the envelope crypto or a payload parser — the first
-  readable payload would make the relay's logs an activity timeline.
-- **A blob opened outside the replay guard is bound by its AAD `from` and
-  checked for its `op`.** `machine-info`, `status` and the leader's
-  `lead-proof` are data at rest — the relay re-sends the same envelope on every
-  push — so no guard sees them, and only `from` says which machine a blob
-  describes and only `op` which kind of blob it is: payload shape would let a
-  `status` (or a stored `task`) stand in for whatever its slot expects. All go
-  through `openAtRest`
-  (`shared/src/crypto.ts`), which throws unless `plain.op` is the one asked for
-  and takes only an `AT_REST_OPS` op. A `task` record is the store's, so its
-  `from` names a writer (an app or the leader), not a machine; what binds it is
-  its sealed `version` and `task.id` against the relay's (`openTaskRecord`,
-  then `bindTaskRecord`), and one that fails either is skipped and reported.
-  `pause-state` is the leader's alone: sealed `to` and `from` `"scheduler"`, opened
-  through `openAtRest` with its op, refused unless it came under `queue:pause` and
-  sealed `to: "scheduler"`, and bound by its sealed `version` against the relay's
-  (`getPause` in `daemon/src/queue-store.ts`); one that fails any of it fails
-  closed, as a whole-queue hold (Scheduler, "Pause"). `scheduler-settings`, the session limit under
-  `settings:scheduler`, is the leader's alone in the same way (`getLimits`), and one that fails any of
-  it places nothing (Scheduler, "Session limit"). Both bindings hold against a
-  token holder, not the relay, which can serve an older version at its own
-  version (Threat model, item 4). `settings` is the leader's alone too: sealed `to` and
-  `from` `"scheduler"`, opened through `openAtRest` with its op, refused unless it came under
-  `settings:main` and sealed `to: "scheduler"`, bound by its sealed `version` against the
-  relay's, and held to the version floor (`daemon/src/settings-store.ts`); one that fails
-  any of it leaves push off for the term and is never written over (Scheduler, "Settings
-  record"). M4's `account` and `quota` (the fleet quota record) are `AT_REST_OPS` ops too,
-  each with its own parser, so one cannot stand in for another, for `settings` or for a
-  `task`. An `account` record is sealed to `"app"` and read only through
-  `openAccountRecord` (`shared/src/account-record.ts`): its sealed version must be the relay's and
-  its `accountId`, HMAC'd under the PSK-derived account key, its own key (_Scheduler_, "Account
-  records"). `quota` is opened only through `openFleetQuotaRecord`
-  (`shared/src/fleet-quota.ts`): sealed `to: "app"`, its op, its parser, and its sealed
-  `version` the store's. Its `from` is not checked — any PSK holder may write it, and it
-  carries readings, never authority.
-- **A task record carrying `pin.account` or `avoid` always carries `pin.exclave: ""`.** Every
-  such record is sealed through the one task sealer (`sealTaskRecord`, via `taskRecordAtRest`
-  in `shared/src/task-record.ts`), which emits the sentinel (`PIN_SENTINEL`); an older leader's
-  `parsePin` refuses it, so one taking over holds the record unreadable instead of placing it
-  unrestricted. The parser never nulls a spec over `pin.exclave` (Scheduler, "Rollout: a gate
-  and a sentinel").
-- **A task record carrying `requires` always carries `REQUIRES_DEP_SENTINEL`, and a machine's traits
-  are its own.** Every such record is sealed through the one task sealer (`taskRecordAtRest`), which
-  appends `{ task: "", after: "opened" }` to its deps; an older parser refuses the dep and holds the
-  record unreadable instead of placing the task on a machine without the trait. The current parser
-  drops the sentinel only beside `requires` and nulls the spec over one without it (Scheduler, "Traits
-  filter"). A client writes `requires` only to a verified leader advertising `CAPABILITIES.traits`. A
-  machine's traits come only from its own `config.json`, ride its register blob as
-  `ExclaveInfo.traits`, and are believed only as that machine's own entry (`from` bound, as every
-  `info` blob); no frame, app or other machine sets one. An audit line carries the count of
-  names (`requires=<n>`), never a name.
-- **A task record carrying `tags` always carries `TAGS_DEP_SENTINEL`, and `owner.*` is the owner's.** Every such
-  record is sealed through the one task sealer, which appends `{ task: "", after: "tags" }` to its deps; an older
-  parser refuses it and holds the record unreadable instead of sealing it back without the label and the ref. A client
-  writes `tags` or `ownerTags` only to a verified leader advertising `CAPABILITIES.taskTags`; its create seals
-  `creator.*` alone (version 1: `bindTaskRecord` drops the rest) and `owner.*` changes only by the leader's write on an
-  `amend` from the PWA, in any state, never from `amend_task` or the broker. No tag is in a push, a log or an audit
-  line (Task tags).
-- **A trait probe runs only what the machine's own `config.json` names.** `traits.<name>.probe.argv`
-  is read from that file alone (`parseTraitProbe`; no frame, app or other machine sets one) and exec'd
-  as an argv array, never a shell string, with the environment a session gets (the daemon's, less
-  `CREDENTIALS_DIRECTORY`, which `exec` always strips) plus `CLAUDE_CONFIG_DIR` for an exclave-scoped
-  trait. Its stdio is ignored, so nothing it prints is read or logged, one probe runs at a time in the
-  whole process, and a run past its timeout is killed by process group, as is a run that exits on its
-  own (below, "Outcomes"). It audits under its own origin, `probe`, with a word count, a 12-hex hash
-  of the argv and `argv[0]`'s basename, never another argv word or any output
-  (`daemon/src/trait-probes.ts`). The basename is the one argv text that reaches a line, so it is
-  verbatim for a bare program name: a secret does not belong in `argv[0]`. What leaves the machine is `tf`/`tu` index pairs
-  in the `status`, nothing else. This is not a boundary against a same-uid session: such a session can
-  already write `config.json` and run anything the daemon can, so the invariant is what the daemon
-  does with a probe, not who may declare one. It was chosen over a bare environment because a probe has
-  to judge the context a session runs in, and a keyring-backed CLI fails in a bare one.
-- **A session event is bound by the daemon, never by the event.** On the local
-  socket's `session-event` frame, the pane is the one the kernel-reported peer pid
-  runs under; the frame's own `pane` decides only on a host that can name no peer
-  at all, never for one connection whose pid the kernel did not give. The session, task and exclave come from that pane, never from the
-  frame, and a PR URL survives only as `https:`. The handler stores and forwards
-  and nothing else: no spawn, despawn or command shaped by a frame. The residual,
-  one same-uid process mislabelling another session's state on its own machine, is
-  recorded under "Session events" (Local op socket). This frame kind widens the
-  socket. A new kind, or a new act for this one, is a threat-model change like the
-  broker's. The second act, built (#21, "Session events"): a `done` report finishing the sender's own
-  task, noted in the launch ledger and forwarded, and settled only by a leader and only
-  for an `until: "reported"` task or one holding no PR. The third (2026-11-11, "Session events", `handoff`): a hand-off
-  closing the sender's own pane at its turn's end (an `idle` with `turnEnded`), only for a task this machine's ledger holds a
-  launch and a PR URL of (for a continuation, the one that ledger noted on it at launch from the launch it
-  continues, `continuedPr`: still the ledger's word, never a session-event frame's; for a successor, the one
-  noted on it at launch from the scheduler-sealed spawn's `inheritedPr`, the same field), through the graceful despawn,
-  audited `origin=handoff`; no frame field names the pane, the task or anything run. The fourth (2026-11-12, "Session events", `pass`):
-  a pass, pushing the sender's own task's branch, forwarding a bounded `record` once, and marking the pane
-  for a close at its turn's end that only the scheduler's `pass-close` arms, audited `origin=successor`; no
-  frame field names the pane, the task, a branch or anything run.
-- **A PR status is read by the leader's own `gh`, never carried by a frame** (Scheduler,
-  "PR status"). `Scheduler.onPrStatus` is reachable from the leader's poller alone, never
-  from `onEvent` or a request handler, and nothing on the wire carries a reading. It is bound
-  to one of the PR URLs the record held when read (`taskPrs`: `prUrl` and `prs`), which only the
-  machine the task was placed on, or the app that created the queued record carrying it (a PSK
-  holder, trusted as for the rest of the record: `bindTaskRecord` checks only the state on a
-  create), can have set (`sessionChange`), and `prBound` drops it whenever a write moves `prUrl`. Owner,
-  repo and number reach `gh` as GraphQL variables under argv-array exec, the URL first held to
-  `github.com`'s pull-request shape. The residual: a session can make the leader read any PR
-  in any repo the operator's token can see, and the result lands only in a sealed record, so the worst
-  case is a session settling its own task early by naming a merged PR. `gh`'s stderr is never logged.
-  Every poll query also selects the constant `rateLimit{ cost remaining resetAt }`; a rate-limited answer
-  (`askGithub`'s `limited`, 2026-11-18) is never a reading: the run it answered writes nothing (the poll's earlier
-  readings stay, owed open PRs go out with their base reading), and the warning names the class and a reset time the
-  poller parsed itself, never `gh`'s words.
-- **A watch's target reaches GitHub only through the leader's poller, and its frames bind nothing** (Scheduler, "PR status"). A target reaches the leader only as a URL that
-  `parseWatchSet` (`shared/src/watch.ts`) holds to the PR or run pattern, parsed into owner, repo and number or id. It
-  reaches `gh` only as GraphQL variables in an argv array (`-f`, with `-F` only for the regex-held PR number), the
-  query text built from alias indices alone, through `askGithub` with `--hostname github.com`, read-only. A
-  `watch-set` is honoured only sealed from a registered machine's own device id advertising `CAPABILITIES.watches`
-  (never `from: "app"`, never the archivist, which holds the PSK and is no machine), parsed fresh, past the one
-  `schedulerGuard`; a `watch-event` is
-  acted on only sealed from the scheduler, or in process, parsed by `parseWatchEvent`. Neither frame names a pane, a
-  task or a session. A watch never changes a task's record, and a watch-only read never changes the poller's class.
-  The fleet caps (100 PRs, 100 runs), the sanity cap (64 a set) and the reserve for tasks' reads (under 500 points)
-  are the leader's, never a frame's, and no URL, head, check name or watch id is logged. The residual: any registered
-  machine can spend up to the caps of the fleet's GraphQL budget (about 840 points an hour) and learn the states and
-  check names of any repo the operator's token sees, which that session's own `gh` could read anyway (G1).
-  **Review activity** (2026-12-10 and 2026-12-11, docs/watch-comments.md, build steps 2 and 3; "PR status", "Review
-  activity"; "Watches", "Review activity, the daemon's half"): the `m<i>`
-  read of a watch whose set asked for it is read-only, bound to the watched PR's parsed parts as above, and selects no
-  body, path or id. Its authors' logins and the leader's own `viewer{ login }` are read only to compare in memory
-  within the run, never logged, stored, put in a frame or sent (`MachineStatus.gh`'s user id stays the fleet's only
-  carried identity); what leaves the poller is times and the review-state enum, and a `comments` event carries counts,
-  that enum and a time. This widens who can wake a session: with `comments` set, anyone who can comment on the
-  watched PR (on a public repo, anyone with an account), only through a fixed note of counts and enums, and only for
-  a session that opted in (the `watch` frame's `comments`, a PR's only). The daemon bounds it: after
-  `WATCH_COMMENT_RUN_MAX` (10) placed notes in a row that review activity alone woke, it places one fixed
-  `comments_muted` note and states the watch without `comments`, so the leader stops reading it; activity the leader
-  still sends for a muted watch is acknowledged and told to no one. The daemon sends `comments` and `since` only to a
-  verified leader advertising `CAPABILITIES.watchComments` (an older one's `parseWatchSet` would refuse the entry
-  `invalid` and end the watch). Activity by the fleet's own GitHub user never counts, so agent-to-agent review goes by
-  `send_message` (`watch_github`'s description says so).
+  readers"). `lq`, `lx`, `lu` and `lb` are held to the register blob's `logins` by `sanitizeStatus`, which drops those
+  four alone when they disagree, never the status, so an unreadable `logins` costs nothing of the Claude quota. A
+  login's account id is held as a string to `isAccountId`, like a Claude id, and takes the fleet quota record, account
+  record, alias and holds with no change; the archive labels it only by its `account:` key (A15). Its login alert rides
+  the exclave's under the fixed key `login.codex` (`LOGIN_ALERT_KEYS`), shown as one fixed sentence. Routing places,
+  pins and holds a Codex task by the login's id.
+- **The task field `agent`** (Scheduler, "Codex tasks"). Sealed only through the one task sealer, behind
+  `AGENT_DEP_SENTINEL` (mechanics: `.claude/rules/task-records.md`). A client writes it only by an explicit pick (never
+  inferred from a model) and only to a verified leader advertising `CAPABILITIES.codex`; a brokered enqueue sends the
+  sentinel ahead, so an older broker daemon refuses rather than queue Claude. The leader sends it in a spawn only to a
+  machine advertising `codex` (`agent_unsupported` otherwise), since an older daemon would start Claude. A daemon refuses
+  a spawn with any other `agent` as malformed, advertises `codex` only while its login is configured, signed in,
+  identified and at the floor (`codexRunnable`), and answers a Codex spawn with no `codex` block `launch_error`, never
+  running Claude. What `codexSpecRefusal` refuses is refused before a write and placed nowhere. Attachments beside it
+  go only through `CAPABILITIES.codexAttachments` on both leader and machine, and reach the session as seed paths, as
+  Claude's: no new act.
+- **A Codex pane's server socket** (Daemon, "Codex sessions"). The pane's `codex app-server --listen` path is `s.sock`
+  in a run dir the daemon made (`/tmp/seance-cx-<mkdtemp>`), held by `lstat` to a real directory of the daemon's uid at
+  0700 before anything is written. Codex links it to a 0600 socket in its own 0700 `/tmp/codex-daemon-<uid>/`; the daemon
+  dials only once `socketState` shows a socket of its uid bound in the run dir, or one absolute link to a socket of its
+  uid in a 0700 directory of its uid (anything else ends the launch), only for a pane this process launched, and only
+  while `initialize` answers the home's own realpath. Any same-uid process can dial it too, as it can drive tmux: the
+  boundary is unchanged. `run.sh` is constant text written 0600 with `wx`, every path through `shq()`.
+- **What the daemon sends a Codex server, and keeps.** Constant method names (`initialize`, `thread/start` or
+  `thread/resume`, `turn/start`, `turn/steer`, `turn/interrupt`, `thread/turns/list`, `account/rateLimits/read`, and
+  "Codex remote control"'s on a connection of their own), whose params are only ids the server or
+  the daemon's own `thread/start` named, constants, `cwd` the worktree path the spawn path made, `approvalPolicy`,
+  `sandbox` and `approvalsReviewer` from the machine's own `config.json` only (never a frame, autonomy level or
+  session), `model` and `effort` from the parsed spec, and the seed as the first turn's text input (a task's files by
+  their daemon paths in it), never argv, a file or `developerInstructions`, which carries only the constant
+  `CODEX_STANDING_INSTRUCTION`. A continuation sends `thread/resume` for its ledger's thread; the drain's `turn/start`
+  carries only `DRAIN_PROMPT`; a message's `turn/steer`/`turn/start` is the next items'. Nothing reaches the pane's argv
+  but daemon paths and the thread id, after `isAgentSessionId`, as a shell variable's value after `--`. The daemon keeps
+  only answers to its own requests (a result, or an error's code, never its message), each frame bounded at 16 MiB; it
+  reads notifications only through `codexSignals` and no server request, so it never answers an approval. Nothing the
+  server sent reaches a log, audit line or frame.
+- **A Codex launch's thread id.** The launch ledger notes as a Codex task's `session` only the thread id this daemon's
+  own `thread/start` answered, beside `agent: "codex"` (`TaskNote.agent`), never a claimed one. A continuation (Daemon,
+  "Continuing a Codex session") resumes only that id, by `thread/resume` on the new pane's own server, and only when its
+  `agent` is the note's (`not_continuable` otherwise), so `--resume` never gets a thread id and a Codex thread is never
+  resumed as Claude; the answer must name that same thread. Spawn and despawn audit lines carry `agent=codex`.
+- **A Codex session's events** (Daemon, "Codex session events"). A new source of session events, not a new act: the
+  daemon's own connection to the server of a pane it launched (or, after a restart, a pane of ours whose start command
+  names a 0700 run dir of its uid and whose `thread` file names the ledger's thread). Bound by construction, never a
+  field: pane, pid and task are the launch's, the thread is its own `thread/start` answer, and a notification naming
+  another thread is dropped (S3 saw Codex's own ephemeral thread report on the same connection). A state enters only after a re-read shows the pane live under the same pid and task and
+  still Codex's. It sends nothing a notification named, answers no server request (an approval stays the owner's or
+  Codex's reviewer's), and keeps only an enum state, a bounded turn id, the login's rate-limit reading (taken only for
+  its own account id) and the display-only digest ("A session's digest is display for the owner's app only"). The
+  pane's own `seance mcp`, bound by peer pid to the innermost `codex`, may report `done`, hand off and pass, and a state
+  from it is dropped, so a `claude -p` started in the pane never speaks for it.
+- **A Codex task's pass, drain ask and interrupt** (Scheduler, "Codex tasks"; Daemon, "The drain's session ask"). No new
+  act: the push, record and create are the pass's own, and the close is the driver's. New are two requests on the
+  existing connection: `turn/interrupt` of the turn the server named, where Claude's is Escape, and `turn/start` with
+  only `DRAIN_PROMPT`, where Claude's is the typing, sent only to the session held for that pane under the pid the act
+  read, the prompt only while no turn runs. Nothing goes through Codex's composer (pasting there and pressing Enter
+  wedges it). Every drain rule holds, "typed" read as "sent over the connection" (`.claude/rules/drain.md`). A successor
+  inherits `agent` and is placed only on a machine advertising `CAPABILITIES.codexPass`, which a Codex pass needs on its
+  leader and machine.
+- **Messages into a Codex session** ("Session messages", "A Codex session"; owner's decision O4). Not a new act: a
+  message reaches a Codex session only through messaging's local delivery, under every rule of the `message` frame, and
+  the pane's inbox is registered only by the daemon, for the connection its launch or reconnect holds; an `inbox` frame
+  from a process in a Codex pane is refused `unbound`. The server gets `turn/steer` or `turn/start` carrying the wrapped,
+  fenced line as a `text` input, never argv, a file, a log line or `developerInstructions`. A message's wrapper gives it
+  only its kind's authority, as for Claude. Watch notes and the custodian's `nudge` reach a Codex pane this way.
+- **Codex remote control** (Daemon, "Codex remote control"). Pairing is the owner's shell act: `seance codex pair |
+  unpair`, in the one `COMMANDS` table, never a frame, op, broker action or MCP, each auditing one
+  `audit codex origin=cli op=pair|unpair` line from `CODEX_OWNER_OUTCOMES`, never a code or id. The verb prints only the
+  manual pairing code (held to `^[A-Za-z0-9-]{4,32}$`) and its expiry. A paired phone drives the session holding the
+  slot through OpenAI's remote control, as the Claude app drives a Claude session: whoever holds the owner's ChatGPT
+  account can type into that one session, under the sandbox and reviewer `config.json` set (D5), never more.
+  `remote.json` holds ids only, 0600, read through `lstat` and a strict parser, and decides only whether the slot is
+  offered and `AgentLogin.paired`, never whether a task starts (O3). The daemon sends only the `remoteControl/*` calls
+  with constant params over a one-shot connection to a server of a pane it launched (after the same dial checks), and
+  the verbs their `pairing/*` and `client/*` calls to a server of their own in a 0700 run dir, killed by group however
+  the verb ends. No frame field reaches a param, and a session's own connection never opts into the experimental API.
+
+- The OOM confirmation's reads (`daemon/src/oom-kill.ts`, Daemon, "Exit status") take no wire value: the pid is tmux's
+  `#{pane_pid}`, so the paths are `/proc/<pid>/{cgroup,status}` and `memory.events` under the cgroup mount the kernel's
+  own line names. A cgroup path must be absolute, bounded, free of NUL and newline, with no `.`/`..` step — also when
+  the ledger hands one back after a restart. Each read is bounded by a timeout, and the module logs nothing.
+- Every spawn is **logged at start and outcome** with repo, mode, title, model, effort, plan mode when on, the autonomy
+  level when named, task id when present (and, on `task_running`, the colliding session), prompt length and prompt
+  SHA-256 prefix — never the prompt text, which would make `seanced.log` a transcript of everything ever asked. With a
+  stolen PSK this log is the only thing that says someone else used your machines. The process table is closed the
+  same way: the seed prompt goes to claude on stdin, never as an argv operand visible in `ps` to every local process
+  (mechanics and rejected alternatives under Daemon).
+- **A continuation is scheduler-only**. `mode: "continue"` runs only for a spawn sealed `from: "scheduler"` with
+  `client: "scheduler"`, or the leader's in-process dispatch; every other surface gets `not_continuable`, audited, with
+  nothing launched and no ledger write. Residual: any PSK holder can seal as the scheduler, which adds only resuming a
+  conversation this machine's ledger recorded.
+- **A record carrying `continues` always carries `mode: "continue"`**, a value an older leader's `parseTaskRequest`
+  refuses, so it is held unreadable there and never spawned as a fresh worktree (the parser requires both together).
+- **Every spawn path audits, through one formatter**, under an origin per surface (the list:
+  `.claude/rules/audit.md`). A trail that covered only the relay would make `seance spawn` the quieter way in —
+  precisely the path someone with local shell access would choose — and the origin is what separates "me at my desk at
+  2pm" from "my phone was in a drawer at 3am". Adding a surface adds an origin, never reuses one: an indistinguishable
+  path is what makes the invariant stop meaning what it says. The origin also rides the per-op `audit request` line,
+  since enumeration is the same signal as spawning. Ending a session is the same signal: every despawn path audits
+  through `despawnAudit`, and reap audits each thing it destroys (`reapAudit`), under `cli` or the daemon's own timer's
+  `schedule` — a 3am cleanup must not read as someone at the desk. A close Séance makes ends its session's leftovers
+  itself and says so on the line it already writes, so only the backstop timer (`sweep`) has an origin of its own. A
+  scheduler-sealed request audits under `relay` (or `leader` in process). `seance mcp` and `seance spawn` append their
+  own `audit enqueue` line (`mcp`, `cli`; M3 review S5), since a store write the relay answers is seen by no daemon; on a
+  credential-delivered machine the daemon enqueues for them and writes `origin=local-broker claimed_client=…` beside
+  it. Accepted: a process interrupted after a send leaves no enqueue line; the store record and the leader's
+  `op=admit` line still show the task. The daemon writes via stdout (the service manager redirects it), the CLI
+  appends to the same file itself and warns rather than failing a spawn the human asked for. Two independent writers
+  are safe only while nothing rotates the file.
+- **The redirect that makes one file of the two writers is also what can break the `cli` half**, so the daemon repairs
+  it on every start. Both service managers open the log _before_ dropping to the daemon's user — under a systemd system
+  unit that is root, so a log the manager creates lands root-owned and every `seance spawn` then warns and proceeds
+  unaudited (this was a production state). `ensureAuditLog` creates it 0600 and tightens the mode on each daemon start
+  and install; ownership it cannot take back, so it names the `chown` and keeps serving, and `doctor` checks `W_OK` —
+  a broken audit trail must be loud, never a silent gap. Repair is in place, never a rename, which would leave the
+  daemon's redirect on the old inode.
+- **Files at rest are owner-only.** `config.json`, the sealed PSK blobs, the audit log, `state.json`, `runtime.json`
+  (repo paths, device ids, window titles), `launched.json` (the launch ledger: task ids, launch times, worktree paths,
+  branch, PR URL), `version-floor.json`, and `metrics.sqlite` with its `-wal` and `-shm` (created as an empty 0600 file
+  before SQLite opens it; SQLite gives the files it spawns the database's mode). All created at 0600, never written and
+  chmod'd, so no umask window exists. Explicit modes, deliberately not a `UMask=` in the unit: the daemon may cold-boot
+  the tmux server as its child, and a umask there would follow every file a Claude session writes.
+- **The relay never receives plaintext telemetry.** `status` is sealed to the app like `info`, and
+  `relay/test/layering.test.ts` keeps any module under `relay/src` from reaching the envelope crypto or a payload parser
+  — the first readable payload would make the relay's logs an activity timeline.
+- **A blob opened outside the replay guard is bound by its AAD `from` and checked for its `op`.** Blobs at rest —
+  `machine-info`, `status`, `lead-proof`, and the store's records — are re-sent unchanged on every push, so no guard
+  sees them; only `from` says which machine a blob describes and only `op` which kind it is, and payload shape alone
+  would let one stand in for another. All go through `openAtRest` (`shared/src/crypto.ts`), which throws unless
+  `plain.op` is the one asked for and an `AT_REST_OPS` op, and each record kind has its own parser, so none stands in
+  for another:
+  - `task`: the store's, so its `from` names a writer (an app or the leader), not a machine; bound by its sealed
+    `version` and `task.id` against the relay's (`openTaskRecord`, then `bindTaskRecord`), skipped and reported
+    otherwise.
+  - `pause-state`, `scheduler-settings` and `settings`: the leader's alone, sealed `to` and `from` `"scheduler"`, refused
+    unless under their own key (`queue:pause`, `settings:scheduler`, `settings:main`), bound by sealed `version`
+    (`getPause`, `getLimits`, `daemon/src/settings-store.ts`; settings also to the version floor). Each fails closed: the
+    pause as a whole-queue hold (Scheduler, "Pause"), the limits as placing nothing ("Session limit"), the settings as
+    push off for the term and never written over ("Settings record").
+  - `account`: sealed to `"app"`, opened only by `openAccountRecord`: its sealed version the relay's and its
+    `accountId`, HMAC'd under the PSK-derived account key, its own key (_Scheduler_, "Account records").
+  - `quota`: opened only by `openFleetQuotaRecord`, sealed `to: "app"`, its sealed `version` the store's. Its `from` is
+    not checked: any PSK holder may write it, and it carries readings, never authority.
+
+  These bindings hold against a token holder, not the relay, which can serve an older version at its own version
+  (item 4).
+
+- **A task record carrying `pin.account` or `avoid` always carries `pin.exclave: ""`** (`PIN_SENTINEL`), emitted by the
+  one task sealer; an older leader's `parsePin` refuses it and holds the record unreadable instead of placing it
+  unrestricted (Scheduler, "Rollout: a gate and a sentinel").
+- **A task record carrying `requires` always carries `REQUIRES_DEP_SENTINEL`, and a machine's traits are its own.** An
+  older parser refuses the sentinel and holds the record rather than place it on a machine without the trait (Scheduler,
+  "Traits filter"). A client writes `requires` only to a verified leader advertising `CAPABILITIES.traits`. A machine's
+  traits come only from its own `config.json`, ride its register blob as `ExclaveInfo.traits`, and are believed only as
+  that machine's own `from`-bound entry. An audit line carries the count of names, never a name.
+- **A task record carrying `tags` always carries `TAGS_DEP_SENTINEL`, and `owner.*` is the owner's.** An older parser
+  holds the record unreadable instead of sealing it back without the label and ref. A client writes `tags` or
+  `ownerTags` only to a verified leader advertising `CAPABILITIES.taskTags`; a create seals `creator.*` alone, and
+  `owner.*` changes only by the leader's write on an `amend` from the PWA, never from `amend_task` or the broker. No tag
+  is in a push, log or audit line (Task tags). Sentinel mechanics for all three: `.claude/rules/task-records.md`.
+- **A trait probe runs only what the machine's own `config.json` names** (`parseTraitProbe`; no frame, app or other
+  machine sets one), exec'd as an argv array with a session's environment (less `CREDENTIALS_DIRECTORY`) plus
+  `CLAUDE_CONFIG_DIR` for an exclave-scoped trait. Its stdio is ignored, one runs at a time, and a run is killed by
+  process group at its timeout or exit. It audits under `probe` with a word count, an argv hash and `argv[0]`'s basename
+  (so a secret does not belong in `argv[0]`), never other argv or output; only `tf`/`tu` pairs leave the machine. Not a
+  boundary against a same-uid session, which can already write `config.json`. Chosen over a bare environment because a
+  probe must judge the context a session runs in, and a keyring-backed CLI fails in a bare one.
+- **A session event is bound by the daemon, never by the event.** On the local socket's `session-event` frame the pane
+  is the one the kernel-reported peer pid runs under; the frame's own `pane` decides only on a host that names no peer
+  at all. Session, task and exclave come from that pane, and a PR URL survives only as `https:`. The handler stores and
+  forwards: no spawn, despawn or command shaped by a frame. Residual: one same-uid process mislabelling another
+  session's state on its own machine ("Session events", Local op socket). This kind widens the socket, so a new kind or
+  act is a threat-model change. Its acts beyond reporting state, each for the sender's own task alone: `done` (noted in
+  the ledger, settled only by a leader and only for an `until: "reported"` task or one holding no PR); `handoff`
+  (closing the sender's own pane at its turn's end, only for a task whose launch and PR this machine's ledger holds,
+  the PR from the ledger, never the frame; audited `origin=handoff`); and `pass` (pushing the task's branch, forwarding
+  a bounded `record` once, and marking the pane for a close only the scheduler's `pass-close` arms; audited
+  `origin=successor`). No frame field names the pane, task, branch or anything run.
+- **A PR status is read by the leader's own `gh`, never carried by a frame** (Scheduler, "PR status").
+  `Scheduler.onPrStatus` is reachable from the leader's poller alone, and nothing on the wire carries a reading. It is
+  bound to a PR URL the record held when read (`taskPrs`), which only the task's machine or the creating app (a PSK
+  holder) can have set, and `prBound` drops it when a write moves `prUrl`. Owner, repo and number reach `gh` as GraphQL
+  variables under argv-array exec, the URL first held to `github.com`'s pull-request shape; `gh`'s stderr is never
+  logged. A rate-limited answer is never a reading: that run writes nothing, and the warning names a class and a reset
+  the poller parsed itself. Residual: a session can make the leader read any PR its token can see; the result lands
+  only in a sealed record, so the worst case is a session settling its own task early by naming a merged PR.
+- **A watch's target reaches GitHub only through the leader's poller, and its frames bind nothing** (Scheduler, "PR
+  status"; mechanics: `.claude/rules/watches.md`, `.claude/rules/github.md`). A target is a URL `parseWatchSet` holds to
+  the PR or run pattern, and reaches `gh` only as GraphQL variables in an argv array, read-only. A `watch-set` is
+  honoured only sealed from a registered machine's own device id advertising `CAPABILITIES.watches` (never `from:
+  "app"`, never the archivist); a `watch-event` only sealed from the scheduler. Neither names a pane, task or session; a
+  watch never changes a task's record. The caps and reserve are the leader's, never a frame's, and no URL, head, check
+  name or watch id is logged. Residual: any registered machine can spend up to the caps of the fleet's GraphQL budget
+  and learn the states and check names of any repo the token sees, which its own `gh` could read anyway (G1).
+  **Review activity** (docs/watch-comments.md; "PR status", "Review activity"; "Watches", "Review activity, the daemon's
+  half"): read only for a watch that asked, bound as above, selecting no body, path or id; authors' logins and the
+  leader's `viewer{ login }` are compared in memory and never kept or sent, and what leaves the poller is times, counts
+  and the review-state enum. It widens who can wake a session — anyone who can comment on the watched PR — only through
+  a fixed note, only for a session that opted in, and the daemon mutes a watch after `WATCH_COMMENT_RUN_MAX` (10) notes
+  in a row woken by activity alone. Sent only to a leader advertising `CAPABILITIES.watchComments`. Activity by the
+  fleet's own GitHub user never counts, so agent-to-agent review goes by `send_message`.
 - **A daemon's watch table binds a watch to its session's `claude` process and notes it only through messaging's local
-  delivery** ("Watches"). A watch is made only by the local socket's
-  `watch` frame, bound by the kernel-reported peer pid to the pane, its pane process and the innermost `claude` process
-  on the peer's chain (`bindPeer`: `<pid>:<start time>`), refused `unbound` where the host names no peer or the pid
-  came back null, `nosession` for a peer with no `claude` on its chain and `nolistener` for a pane no inbox listener
-  serves (a Codex pane's listener is the daemon's own inbox while its server's connection is held, "Session
-  messages", "A Codex session"); the frame carries a URL, a head, an id and the `comments` flag, and nothing that names a pane, task or session. A `remove` is
-  honoured only from the bound session that made the watch, and a wrong id, another session's id and an unknown id all
-  answer `unknown`. The caps (8 a session, 64 a machine, equal to the leader's per-device cap) are the table's, refused
-  at the add and never an eviction. A `watch-event` is looked up in the table by watch id and delivered only to the
-  pane, pane pid, task and `claude` process that entry names, as a `wake` line or a plain note, rendered by the one
-  `watchNote` formatter from enums, hex, rebuilt URLs and `cleanName`-bounded check names; never `asUser`,
-  `$.prompt.fill` or tmux keys. `watches.json` (0600, atomic rename, one write chain per path per process) holds ids,
-  targets, heads, keys, process identity and the review-activity flag and count only, and an entry is reloaded only while its `claude` process still runs
-  with the saved start time and its pane carries the same task. The set goes to the leader only sealed from this
-  daemon's own device id, in process when it leads, never `from: "app"`: the app-role leg that reads who leads is held
-  lazily and sends nothing. A live watch holds its pane from the custodian's `close` (`awaitsWake`) and nothing else:
-  no hand-off, pass, drain or reap waits on it. The audit origin `watch` carries closed enums only (op, kind, event,
-  reason, outcome): never a URL, owner, repo, number, head, check name or watch id, and `watches.ts` imports neither a
-  scheduler module nor `audit.ts`'s other writers.
+  delivery** ("Watches"). A watch is made only by the local socket's `watch` frame, bound by peer pid to the pane, its
+  process and the innermost `claude` (`bindPeer`); the frame names no pane, task or session. Only the session that made
+  a watch removes it; caps refuse at the add, never evict. A `watch-event` is delivered only to the pane, pid, task and
+  process its entry names, as a note rendered by `watchNote` from enums, hex, rebuilt URLs and bounded check names,
+  never `asUser`, `$.prompt.fill` or tmux keys. `watches.json` is 0600 and reloads an entry only while its process
+  still runs with the saved start time. The set goes to the leader only sealed from this daemon's own id. A live watch
+  holds its pane from the custodian's `close` and nothing else. The `watch` origin carries closed enums only.
 - **A session's hold on the custodian binds its own `claude` process and holds nothing but the custodian's `close`**
-  (2026-11-24, "Keep open"). A hold is made only by the local socket's `keep-open` frame (`{v, kind, keep}`, exactly
-  those fields), bound by the kernel-reported peer pid to the innermost `claude` on the peer's chain (`bindPeer`),
-  refused `unbound` where the host names no peer or the pid came back null and `nosession` with no `claude` on the
-  chain; it names no pane, task or session. It ends with that process (`sessionAlive`: a restart or resume holds
-  nothing), lives in `keep-open.json` (0600, atomic rename, pane id and process identity only, at most 64 holds,
-  reloaded only while the process runs with the saved start time) and makes the custodian's `close` answer
-  `held_open` and the seat count no round due for that pane. Nothing else reads it: the owner's despawn, the drain's
-  ask, a hand-off, a pass, reap and the round's `nudge` and `interrupt` act as before. What a session gains is the
-  power to keep one window of its own open, which it already had (a cron or background work does the same); the
-  audit origin `keep-open` carries closed values only.
+  ("Keep open"; mechanics: `.claude/rules/local-socket.md`). The `keep-open` frame names no pane, task or session, is
+  bound by peer pid to the innermost `claude`, ends with that process, and makes only the custodian's `close` answer
+  `held_open`; nothing else reads it. A session gains the power to keep one window of its own open, which it already
+  had (a cron or background work does the same). The `keep-open` origin carries closed values only.
 - **A daemon reads a forge only for reap's nothing-lost rule, and its own GitHub budget** (Reap, "Nothing lost";
-  docs/custodian.md C36; `.claude/rules/github.md` carries the requirement). Until then only the leader read GitHub.
-  The read is this machine's own `gh` through `askGithub` (`daemon/src/gh.ts`), argv-array, one constant
-  query whose owner, name and head branch reach it only as GraphQL variables (`-f`, never `-F`, which
-  reads `@file`), bound to the worktree's own branch name and to `origin`'s URL as the clone's config
-  says, merged same-repository PRs only, its output and stderr never logged and nothing of it in the
-  report but a fixed reason code. It is read-only and decides one thing: whether a worktree on this
-  machine is removed, and only when the head it names contains the tip by local git ancestry, the
-  head's object fetched from that origin's `refs/pull/<n>/head`. The residual: a session that rewrites
-  `remote.origin.url` can bind the read to another repo, but a pass still needs a commit containing the
-  tip to exist there, and a session that can rewrite its clone's config can already lose its own work.
-  Since 2026-11-17 a daemon also reads **its own GitHub budget** (Daemon, "GitHub rate limits"), and nothing else
-  of GitHub, by two constant REST reads beside `askGithub`: `gh api --hostname github.com rate_limit`
-  (`readRateLimit`, free of any limit) on a timer, and `gh api --hostname github.com user --jq .id`
-  (`readGithubUserId`, one request, cached a day) for the user id that tells budgets apart. Argv arrays, constant
-  paths, no variable, nothing from a frame, a session or a config field, a timeout with the group killed, read-only.
-  Only the two budgets' four counts (each checked to its shape) and a 1–16 digit id are kept; stdout and stderr are
-  never logged, a failure is silent, and nothing but `MachineStatus.gh` (counts, reset times, the numeric id: sealed
-  like the rest of the status) leaves the process. The leader's `github` push carries the budget's name and reset
-  time, never the id. The residual: every PSK holder learns the fleet's GitHub user id, which GitHub's own API
-  publishes to anyone who knows the login.
-- **Closing is the owner's act, sealed, and never reachable without the app role** (Daemon,
-  "Closing a machine"). The daemon answers `availability` only when sealed `from: "app"` on the relay leg,
-  parsed by `parseAvailabilityRequest`, audited without a payload; neither `LOCAL_OPS` nor `BROKER_OPS`
-  carries it. A `closed` it cannot read in `state.json` loads as closed (fail closed, in
-  `loadOrInitState` only; `readState` never logs). `cl` is never trimmed from `status`, a closed
-  daemon's gate runs before any fetch or ledger write, and `routesClosed` is accepted only as `true`.
-  `now` is `true` only, honoured only by a daemon advertising `drainAsk`, offered only to such a target and never
-  persisted: it moves a deadline earlier and grants nothing else. `soft` is `true` only, never beside `now`
-  (`invalid_request`) and never persisted (it is `closed.drainAt`'s `null`); a `closed.drainAt` the daemon cannot
-  read loads as not draining; `MachineStatus.dr` is sent only beside `cl` and never trimmed by `fitStatus`; and the
-  leader drains a machine only from `drainStart` (`dr`, else `cl` for a daemon not advertising `softClose`, else
-  never).
-- **The custodian's controls are the owner's act, sealed, and never reachable without the app role** (Daemon, "The custodian's status and the machine card"). The daemon answers `custodian` (round now, pause, resume)
-  only when sealed `from: "app"` on the relay leg, parsed by `parseCustodianRequest`, audited without a payload
-  (`audit custodian origin=relay op=<act> …`, the shell's lines under its own origin); neither `LOCAL_OPS`, `BROKER_OPS`
-  nor MCP carries it. It acts only through the shell verbs' one implementation (`daemon/src/custodian-owner.ts`): it
-  writes the pause or a round request in the 0700 `custodian/` dir and nothing else, and never starts a round itself:
-  the seat honours a request on its next tick. A round's sandbox masks that dir, so the round cannot pause itself or
-  request another. A round request is spaced and expires as the
-  shell's is, so a holder of the PSK gains at most a round per 15 minutes it could not already ask for at a machine's
-  shell; thresholds, the model and on/off stay in `config.json` (C46), out of its reach.
-- **A session's name is the owner's display write, sealed, and never reachable without the app role** (Presence & identity, "Session identity", "The owner's label"; "Tags and session identity"). The daemon answers
-  `session-tag` only when sealed `from: "app"` on the relay leg, parsed by `parseSessionTagRequest`, audited without a
-  payload (`audit session-tag origin=relay key-count=<0|1> outcome=<…>`, never the label or an id); neither
-  `LOCAL_OPS`, `BROKER_OPS` nor MCP carries it, so a session cannot name itself as the owner (the residual is
-  `set-limits`' and `availability`'s: a process holding the PSK can seal `from: "app"`). It is one of the three things a
-  verified `agent.session` names, beside adapter delivery through a subscription ("Adapters") and the owner's reply
-  (below): re-checked with `atAct` at the act, refused
-  `moved`, `unverified`, `ambiguous`, `ended` or `tasked` otherwise, and binding, routing and authorizing nothing. The
-  label is the one text `conversations.json` holds (0600, the owner's own, under `displayLine` and the title's cap,
-  never logged; beside it the file holds only conversation ids, adapter names, adapter fingerprints and times), and it reaches a reader only while its conversation's one claimant is verified, so a session that
-  claims a labelled id shows its own name, never the owner's. MCP's `get_sessions` prints `owner.label` through
+  docs/custodian.md C36; `.claude/rules/github.md` carries the requirement). The read is this machine's own `gh`
+  through `askGithub`, argv-array, one constant query with owner, name and head branch as `-f` variables (never `-F`,
+  which reads `@file`), bound to the worktree's own branch and `origin`'s URL, merged same-repository PRs only, output
+  never logged. It decides one thing: whether a worktree here is removed, and only when the head it names contains the
+  tip by local git ancestry. Residual: a session that rewrites `remote.origin.url` can bind the read to another repo,
+  but a commit containing the tip must still exist there, and a session that can rewrite its clone's config can already
+  lose its own work. **Its own GitHub budget** (Daemon, "GitHub rate limits"): two constant REST reads, `rate_limit` on
+  a timer and `user --jq .id` cached a day, argv arrays with nothing from a frame, session or config; only four counts and
+  a 1–16 digit id are kept, and only `MachineStatus.gh` (sealed) leaves the process. Residual: every PSK holder learns
+  the fleet's GitHub user id, which GitHub's own API publishes to anyone who knows the login.
+- **Closing is the owner's act, sealed, and never reachable without the app role** (Daemon, "Closing a machine";
+  CLAUDE.md, "The owner's sealed act"). `availability` is answered only sealed `from: "app"` on the relay leg, parsed by
+  `parseAvailabilityRequest`, audited without a payload, on neither `LOCAL_OPS` nor `BROKER_OPS`. A `closed` it cannot
+  read loads as closed (fail closed); `cl` is never trimmed from `status`; a closed daemon's gate runs before any fetch
+  or ledger write; `routesClosed` is accepted only as `true`. `now` and `soft` are `true` only, never together, never
+  persisted, each sent only to a target advertising its capability; `now` only moves a deadline earlier. A
+  `closed.drainAt` the daemon cannot read loads as not draining; `dr` is sent only beside `cl` and never trimmed; the
+  leader drains a machine only from `drainStart`.
+- **The custodian's controls are the owner's act, sealed, and never reachable without the app role** (Daemon, "The
+  custodian's status and the machine card"). `custodian` is answered only sealed `from: "app"` on the relay leg,
+  parsed by `parseCustodianRequest`, audited without a payload, on none of `LOCAL_OPS`, `BROKER_OPS` or MCP. It acts
+  only through the shell verbs' implementation (`custodian-owner.ts`), writing a pause or a round request in the 0700
+  `custodian/` dir, which a round's sandbox masks so it cannot pause itself or request another; it never starts a round
+  itself. A request is spaced and expires as the shell's is, so a PSK holder gains at most a round per 15 minutes;
+  thresholds, the model and on/off stay in `config.json` (C46).
+- **A session's name is the owner's display write, sealed, and never reachable without the app role** (Presence &
+  identity, "Session identity", "The owner's label"; "Tags and session identity"). `session-tag` is answered only sealed
+  `from: "app"` on the relay leg, parsed by `parseSessionTagRequest`, audited without the label or an id, on none of
+  `LOCAL_OPS`, `BROKER_OPS` or MCP, so a session cannot name itself as the owner (residual: a process holding the PSK can
+  seal `from: "app"`). It is one of three things a verified `agent.session` names, beside adapter delivery through a
+  subscription and the owner's reply: re-checked with `atAct` at the act, and binding, routing and authorizing nothing.
+  The label is the one text `conversations.json` holds (0600, under `displayLine` and the title's cap, never logged),
+  shown only while its conversation's one claimant is verified. MCP's `get_sessions` prints it through
   `AGENT_VISIBLE_TAG_KEYS`; message wrappers, receipts and the custodian's `sessions` never carry it.
-- **The owner's reply is the owner's turn, sealed, and never reachable without the app role** (docs/pwa-reply.md; "Session messages", "The owner's reply"). The daemon answers `owner-reply` only when sealed
-  `from: "app"` on the relay leg, parsed by `parseOwnerReplyRequest` into a fresh value, audited without a payload
-  (`audit owner-reply origin=owner-reply to=<task|"untasked"> bytes=<n> waiting=<…> outcome=<…>`, never the text, the
-  app's id, a pane or a conversation id); neither `LOCAL_OPS`, `BROKER_OPS` nor MCP carries it, and the leader never
-  sees it. It acts only through `Messages.deliverAsOwner`: into a live pane carrying a task this machine's launch
-  ledger holds, or a verified `agent.session` re-checked at the act (`Conversations.untaskedAt`: `moved`,
-  `unverified`, `ambiguous`, `ended`, `tasked`), as one `request` line in the daemon-rendered owner wrapper
-  (`ownerMessage`), by the shared placement and the mod's `$.prompt.submit` (Codex: `turn/steer`/`turn/start`), never
-  keys, `asUser` or argv. It cannot answer a dialog (it waits one out), change permission mode, model, effort,
-  worktree or task, exceed `MESSAGE_PUSH_MAX` or the daemon's one `owner` bucket (20 a minute, 200 an hour).
-  **It carries the user's full authority, approvals of guardrail actions included (the owner's decision,
-  2026-12-08).** The residual is `session-tag`'s, and here it reaches further: on a keychain- or config-keyed machine a
-  session's `seance mcp` reads the PSK (docs/psk.md), so a prompt-injected session there can forge an owner reply that
-  approves a deploy in another session, on any account. **Accepted by the owner**: there is no value without full
-  authority, and bypass-permissions mode already carries this risk today. The forged-wrapper defences stay
-  requirements: only the daemon renders the header (`MESSAGE_KINDS` and `parseMessageFrame` gain nothing, and no frame,
-  adapter `deliver` or custodian verb can choose it), every peer, adapter and custodian body stays `fenced`, and the
-  wrapper and both standing instructions say that only an unfenced header is the user. The fence, not the header's
-  place in a turn, is the defence: a turn can begin with the drop notice, carried notes or a steered turn's own work,
-  and `fenced` picks a fence longer than any backtick run in the body, so no peer can close it.
-- **A session's live state is display for the owner's app only** (docs/work.md; "Tags and session
-  identity", "Live state and the session generation"). `SessionEntry.live` is a reading of what ingest bound, joined
-  only into an app's `sessions` (never a scheduler-sealed one, and MCP's `get_sessions` strips it, WS6), and
-  `MachineStatus.sg` is a counter of when that view changed. Neither is run, sent, routed or decided on, and neither
-  reaches a log, an audit line, argv or a web push.
+- **The owner's reply is the owner's turn, sealed, and never reachable without the app role** (docs/pwa-reply.md;
+  "Session messages", "The owner's reply"). `owner-reply` is answered only sealed `from: "app"` on the relay leg, parsed
+  by `parseOwnerReplyRequest` into a fresh value, audited without text, the app's id, a pane or a conversation id, on
+  none of `LOCAL_OPS`, `BROKER_OPS` or MCP; the leader never sees it. It acts only through `Messages.deliverAsOwner`:
+  into a live pane carrying a task this machine's ledger holds, or a verified `agent.session` re-checked at the act, as
+  one `request` line in the daemon-rendered owner wrapper, by the mod's `$.prompt.submit` (Codex: `turn/steer` or
+  `turn/start`), never keys, `asUser` or argv. It cannot answer a dialog, change permission mode, model, effort,
+  worktree or task, or exceed `MESSAGE_PUSH_MAX` or the one `owner` bucket (20 a minute, 200 an hour). **It carries the
+  user's full authority, approvals of guardrail actions included (the owner's decision, 2026-12-08).** The residual is
+  `session-tag`'s, and reaches further: a prompt-injected session on a keychain- or config-keyed machine can read the
+  PSK (docs/psk.md) and forge an owner reply approving a deploy in another session, on any account. **Accepted by the
+  owner**: there is no value without full authority, and bypass-permissions mode already carries this risk. The
+  forged-wrapper defences stay requirements: only the daemon renders the header (no frame, adapter `deliver` or
+  custodian verb can choose it), every peer, adapter and custodian body stays `fenced`, and the wrapper and both standing
+  instructions say only an unfenced header is the user. The fence, not the header's place in a turn, is the defence:
+  `fenced` picks a fence longer than any backtick run in the body, so no peer can close it.
+- **A session's live state is display for the owner's app only** (docs/work.md; "Tags and session identity", "Live state
+  and the session generation"). `SessionEntry.live` is joined only into an app's `sessions` (never a scheduler-sealed
+  one; MCP's `get_sessions` strips it, WS6), and `MachineStatus.sg` counts when that view changed. Neither is run, sent,
+  routed or decided on, nor reaches a log, audit line, argv or web push.
 - **The live view is display for the owner's open panel only** (docs/session-view.md V2a; Daemon,
   "Session events", "The live view"). Three new things, each acting on nothing. **`session-view`** is the owner's
   sealed act: only sealed `from: "app"` on the relay leg, parsed by `parseSessionViewRequest` into a fresh value, on
@@ -1452,211 +894,141 @@ nothing checked it. The last is the gap they leave.
   The PWA (V2b) hears a batch only sealed
   `to: APP_ID` by a machine, never `from` the app address or the scheduler's, and shows it only in the panel that
   opened that lease for that pane on that machine, as text, held in that panel's component state alone.
-- **A session's digest is display for the owner's app only** (docs/session-view.md V1; Daemon, "Session
-  events", "The session digest"). The `sessionDigest` claim on a `session-event` frame is kept only for a peer-pid bind and
-  binds, routes, moves, settles and alerts nothing; no scheduler, custodian, drain or alert reads it, and a same-uid
-  process that forges a pane's plan or tool deceives only a viewer, as a forged state does. A Codex session's digest
-  (2026-12-08, E3) is read from its own server's notifications, bound by construction as its states are ("A Codex
-  session's events"), and is held to the same caps and summaries: a command's grammar, a path, a tool's name, never
-  an input, a web query, a message or a reasoning; a digest-only report reaches no `ingest`. The new read,
-  `session-digest`, hands session text (plan steps, a tool's summary) to an app: answered only sealed `from: "app"`
-  on the relay leg, on none of `LOCAL_OPS`, `BROKER_OPS` or MCP, audited by the request line alone, its text never
-  in a log; the residual is `sessions`' tags', since a process holding the PSK can seal `from: "app"`. It gives an app
-  no more than `agent.remote` reaches, and no tool output or raw input. `SessionEntry.plan` is two counts, on an
-  app's `sessions` only. The read runs git in a session-writable worktree, and runs none at all where the
-  worktree's config is one `repoConfigRefusal` refuses: `hardenedGit` and `--no-textconv` stop an external diff and
-  a textconv, but not a `filter.*` clean or process driver, which `diff HEAD` runs on a changed file. Past that
-  check it is bounded by `hardenedGit`, no external diff or textconv, a base that is a ledger commit or a checked
-  branch name, the 5 s timeout and the 15 s cache, and only for a pane in a scanned repo. Untracked files are
-  listed (`ls-files --others`), never read.
-- **The drain's session ask is constant keys, into ledger-bound panes, while draining** (Daemon, "The
-  drain's session ask"; `.claude/rules/drain.md` carries the requirement). The only keys `daemon/src/drain-ask.ts` sends are
-  `DRAIN_PROMPT` (`send-keys -l`), Enter, Escape and Ctrl+C, never a field of any frame, a task or a record.
-  Only into a live pane whose launch ledger holds a worktree launch of its task (`EndedTasks.askable`: not
-  reported done, not being closed, no hand-off or pass mark), only while this machine is draining at the `cl` the
-  ask began under. The text goes in only after that pane's `idle` carrying `turnEnded` and never while its last
-  frame is `needs-input`, so the drain can deny a permission and never grant one; Ctrl+C is sent once, never
-  twice (a second exits Claude Code), and no Escape belongs to the draft clear. Enter goes in only after every
-  re-check, the screen's own input box showing exactly the prompt among them. A Codex pane gets no key at all: the same
-  rules over the daemon's connection to its server, `turn/interrupt` for Escape and `DRAIN_PROMPT` as a `turn/start`
-  for the typing, at the same turn-ended idle, never while `needs-input`, after the same re-checks under the pid the
-  ask enumerated (item 11; "typed" reads "sent over the connection"). A `session-pass` carries `drain`
-  only while its machine is closed, and the leader writes `trigger: "drain"` for it only while that machine's
-  status carries `cl`. Audited `origin=drain` with the task id and outcome, never the text.
-- **The custodian's round is a reader of untrusted text behind a fenced shell** (Daemon, "The
-  custodian's seat"; `.claude/rules/custodian.md` carries the requirement). A round reads other sessions' screens and PR text, so
-  it is injectable by construction. Nothing it does is trusted: its `Bash` is sandboxed to one scratch
-  directory and a short host list, its tools are `Bash` and `Read`, and `--permission-mode dontAsk` refuses what
-  no rule allows instead of asking. The deny list (`custodian-fence.ts`) is generated from constants and the
-  one `COMMANDS` table, so a new `seance` command is denied to it by default (under the CLI's old name too), and it is **for a cheap model's
-  mistakes, never a boundary**: `bash -c` and interpreters get around it. The daemon's verbs check every act that
-  goes through them (custodian 4, built: "The custodian frame kind"), and that is all they bound. What bounds the round is
-  its sandbox (custodian 4b, built and drilled 2026-11-14 on macOS and Linux, "The custodian's seat", "Contained"): it reads only
-  its own directories and the read-only toolchain (everything under `$HOME`, the state dir and the config dir, the repo
-  and exclave roots and the Data-volume aliases of them is masked, and the round has no Read tool, with secret denies
-  kept behind that), reaches **no network** (`allowedDomains: []`) and **one socket that acts, its
-  own**, which serves the verbs only (the tmux socket, the daemon's main socket and every other path socket are masked or
-  not listed), under a built environment with nothing inherited. A host where that cannot be shown (Linux on a
-  CPU the vsock filter has no table for, a checkout outside the allowed set) runs no round. What it still reads, by decision: the system tree, the toolchain,
-  whatever a pane shows (`capture`), macOS `launchctl print` and `defaults read`, and on the weaker nested Linux mode the
-  host `/proc`'s `cmdline` and `status`. The round's seed, notes and agent text never reach a
-  log or an audit line; the seat's lines name an exclave id, a pane id, a reason and an outcome.
-- **A custodian nudge is a path from one session's output into another's input, through a model** (custodian 8,
-  "The custodian frame kind"). It is bounded by count (`maxNudges` a session, one a round, the daemon's and kept
-  across restarts), cap (`MESSAGE_PUSH_MAX`), messaging's wrapper (a fenced request the receiver may decline, named
-  as the custodian's) and locality (this machine's own launched tasks only); it goes only through the `inbox` mod's
-  submit, never a key, so it cannot answer a dialog or touch a draft; and its text is never logged or audited. The
-  one key the custodian can cause is `interrupt`'s constant Escape, once per session, only on a `busy` session whose
-  screen has stood still for `interruptAfterMinutes`, re-read immediately before the key.
-- **A round is never a session**. It carries the tmux pane option `@seance-custodian`, and every
-  pane reader skips it through its format-field parse (`listClaudeSessions`, `listPanes`, `parsePanePids`,
-  `despawnSession`), so it is never in `sess`, the `sessions` op, a task's pane, a binding, a hand-off, a drain
-  ask, a message or the sampler. `despawnRound` is the only thing that closes one, takes a pane id and nothing
-  else, and no wire option reaches it. It starts only while the daemon is not draining.
-- **The daemon reads the custodian's trust and never writes it**. `isDirTrusted` reads an exclave's
-  `.claude.json` (`projects[<dir>].hasTrustDialogAccepted`, the dir's or an ancestor's) and nothing more; a
-  write would race every running session's own rewrite of the file. An untrusted exclave is skipped and
-  `seance doctor` names the owner's one-time step.
-- **A seat field in `state.json` is validated before the daemon acts on it**. `custodianSeatOf`
-  checks the recorded pane against `PANE_ID`, the tmp dir against `ROUND_TMP` and every number for finiteness
-  before the seat closes a pane or removes a path it names, and `removeRoundTmp` re-checks the pattern and
-  refuses a symlink. An unreadable record reads as none, and a round pane it no longer names is closed as a
-  stray.
+- **A session's digest is display for the owner's app only** (docs/session-view.md V1; Daemon, "Session events", "The
+  session digest"). The `sessionDigest` claim is kept only for a peer-pid bind and binds, routes, moves, settles and
+  alerts nothing, so a forged plan or tool deceives only a viewer. A Codex digest is read from its own server's
+  notifications, bound as its states are, under the same caps and summaries: a command's grammar, a path, a tool's name,
+  never an input, query, message or reasoning. The `session-digest` read hands session text to an app only sealed
+  `from: "app"` on the relay leg, on none of `LOCAL_OPS`, `BROKER_OPS` or MCP, its text never logged; residual as
+  `sessions`' tags'. It gives no more than `agent.remote` reaches. It runs git in a session-writable worktree, so none at
+  all where `repoConfigRefusal` refuses the config (`hardenedGit` and `--no-textconv` stop an external diff and textconv,
+  not a `filter.*` driver that `diff HEAD` runs); past that, `hardenedGit`, a ledger or checked base, a 5 s timeout, a
+  15 s cache, and only for a pane in a scanned repo. Untracked files are listed, never read.
+- **The drain's session ask is constant keys, into ledger-bound panes, while draining** (Daemon, "The drain's session
+  ask"; `.claude/rules/drain.md` carries the requirement). The only keys sent are `DRAIN_PROMPT`, Enter, Escape and
+  Ctrl+C, never a field of any frame, task or record; only into a live pane whose ledger holds a worktree launch of its
+  task (`EndedTasks.askable`), only while this machine drains at the `cl` the ask began under. The text goes in only
+  after a turn-ended `idle` and never while `needs-input`, so the drain can deny a permission and never grant one;
+  Ctrl+C is sent once, never twice (a second exits Claude Code); Enter only after every re-check, the input box showing
+  exactly the prompt among them. A Codex pane gets no key (its bullet above). A `session-pass` carries `drain` only
+  while its machine is closed, and the leader writes `trigger: "drain"` only while that machine's status carries `cl`.
+  Audited `origin=drain`, never the text.
+- **The custodian's round is a reader of untrusted text behind a fenced shell** (Daemon, "The custodian's seat";
+  `.claude/rules/custodian.md` carries the requirement). A round reads other sessions' screens and PR text, so it is
+  injectable by construction, and nothing it does is trusted: `Bash` and `Read` only, under `--permission-mode
+  dontAsk`. The deny list (`custodian-fence.ts`), generated from constants and the `COMMANDS` table so a new command is
+  denied by default, is **for a cheap model's mistakes, never a boundary**: `bash -c` and interpreters get around it.
+  The daemon's verbs check every act through them, and that is all they bound. What bounds the round is its sandbox
+  ("Contained"): it reads only its own directories and the read-only toolchain (home, state, config, repo and exclave
+  roots masked), reaches **no network** (`allowedDomains: []`) and **one socket that acts, its own**, under a built
+  environment with nothing inherited. A host where that cannot be shown runs no round. What it still reads, by decision:
+  the system tree, the toolchain, whatever a pane shows (`capture`), macOS `launchctl print` and `defaults read`, and on
+  nested Linux the host `/proc`'s `cmdline` and `status`. Its seed, notes and text never reach a log or audit line.
+- **A custodian nudge is a path from one session's output into another's input, through a model** ("The custodian
+  frame kind"). Bounded by count (`maxNudges` a session, one a round, kept across restarts), cap (`MESSAGE_PUSH_MAX`),
+  messaging's wrapper (a fenced request the receiver may decline, named as the custodian's) and locality (this machine's
+  launched tasks only); it goes only through the `inbox` mod's submit, never a key, so it cannot answer a dialog or
+  touch a draft, and is never logged. The one key the custodian can cause is `interrupt`'s constant Escape, once per
+  session, only on a `busy` session whose screen has stood still for `interruptAfterMinutes`, re-read just before.
+- **A round is never a session**. It carries the pane option `@seance-custodian`, and every pane reader skips it, so it
+  is never in `sess`, `sessions`, a task's pane, a binding, a hand-off, a drain ask, a message or the sampler.
+  `despawnRound` alone closes one, by pane id, with no wire option. It starts only while the daemon is not draining.
+- **The daemon reads the custodian's trust and never writes it**. `isDirTrusted` reads an exclave's `.claude.json`
+  trust flag and nothing more; a write would race every running session's rewrite of the file. An untrusted exclave is
+  skipped and `seance doctor` names the owner's one-time step.
+- **A seat field in `state.json` is validated before the daemon acts on it**. `custodianSeatOf` checks the pane against
+  `PANE_ID`, the tmp dir against `ROUND_TMP` and every number for finiteness before the seat closes or removes what it
+  names, and `removeRoundTmp` re-checks and refuses a symlink. An unreadable record reads as none, and a round pane it no
+  longer names is closed as a stray.
 - **The custodian's verbs are a frame on the round's own socket, bound to the round and to nothing a frame says**
-  (2026-11-14, Local op socket, "The custodian frame kind"; `.claude/rules/custodian.md` carries the requirement). The custodian frame kind
-  widens the local socket family, so any new verb or act for it is a threat-model change like the broker's, and the
-  daemon's **main** socket answers the kind `unsupported`: it is served only on the round's own socket
-  (`custodian-socket.ts`), which carries nothing else. Its sender is a
-  process of the one pane the seat record names as the running round, by the kernel-reported peer pid; any other
-  sender, a host that names no peer and a pid not given are `not_custodian`. Its acts are six: list sessions (facts
-  only, no screen text), close a pane the daemon's own facts show at rest (re-read at the act, never `foreign`,
-  marked, `needs-input`, `busy` or holding a draft), **return the visible screen of a pane of ours as text** (`capture`:
-  to the round only, never logged, audited or kept), **return the state of the PR the ledger holds for a pane's task**
-  (`pr`: the daemon's own `gh` through `askGithub`, a constant query with owner, name and number as variables,
-  cached 60 s, only for a PR in the GitHub repo the task's worktree's `origin` names, else `foreign_pr`, or `unreadable` where there is no origin to compare), store pruned
-  notes and report done. A close removes a worktree
-  only under the nothing-lost rule, through `git worktree remove` without `--force`, under the clone's
-  `.claude/worktrees/`, never touched since the turn ended (where a live session's turn end was observed: a dead or
-  exit-prompt pane has none), never locked by anyone but a dead Claude, never with a pane in it. A frame carries no path, branch, task or session id. Nothing read from a pane, the notes or the
-  summary is logged or audited; the summary goes only into `rounds.jsonl`, and the notes into their 0600 file.
-- **A custodian flag is display-only and bounded** (Local op socket, "The custodian frame kind"; `.claude/rules/custodian.md`
-  carries the requirement). The round's fifth verb and the daemon's own flag after a kept worktree travel as a
-  sealed `custodian-event` from the daemon to the leader, which honours one only from a daemon and only for a task
-  whose assignment is the machine that sealed it, never one sealed `from: "app"`. `Task.flag` is written only by the
-  leader, through `Scheduler.onFlag` and the one task sealer, and moves, routes, settles and binds nothing. The note
-  is model-written from untrusted pane text, so it is non-empty, at most 200 UTF-16 units and free of control,
-  format, surrogate and separator characters (`isFlagNote`, enforced at the verb, at `parseCustodianEvent`, which
-  refuses the event, and at `parseTask`, which drops a flag whose note fails), is shown as text on the card only, and is never logged,
-  audited, put in a push or an archive row, or returned by `get_queue` or the `sessions` verb. A push carries the
-  reason as one of four fixed texts, and a `custodian-failing` push names the sealer's own device id.
-- **A pass** (the outside path and the session's own, its `pass` frame,
-  `pass-close` and the `successor` origin; `.claude/rules/scheduler.md` carries those requirements; Scheduler,
-  "Passing to a successor"):
-  - The daemon's one write to a forge is `pushTaskBranch` (`daemon/src/push-branch.ts`): a `git push`
-    through `networkGit`, never forced, of `<tip sha>:refs/heads/<r>` to `origin` only, `<tip>` that of `<b>`. `<b>` is the
-    branch its own launch ledger's worktree has checked out; `<r>` is, in order: that branch's
-    configured upstream on `origin` (an upstream on any other remote counts as none); with no upstream
-    and a scheduler-sealed `push-branch`'s `expect`, that `expect`, only when origin's tip of it is an
-    ancestor of the local tip and of no default branch's tip, the default fetched with it (else nothing is
-    pushed, `branch_mismatch`; the default branch itself is `default_branch`); with neither, `<b>`, except
-    that the session's own `pass` frame for a task whose ledger holds a PR is refused `no_upstream`.
-    Never a path, never a branch from a session frame; only on a clean tree and never to the default branch; refusing repo-local
-    `remote.*.pushurl` and `url.*.pushinsteadof`; only on a `push-branch` sealed `from` the scheduler (or
-    the leader in process) or the session's own bound `pass` frame; audited with no branch name, and with
-    git's stderr never in a reply, a log or an audit line. A refusal as a non-fast-forward is `push_rejected`,
-    never forced, merged or rebased, except that a pushed sha already part of origin's refetched `<r>` is `ok`
-    with `pushed: false`, naming origin's tip.
-  - The leader reads a PR's head only with its own `gh`, bound to the task's `prUrl`, as GraphQL
-    variables, and never logs it.
-  - A task record's `successor` is written only by the leader and only after the successor's
-    create. Only that leader-written field (and the leader's own `pass-close`) ever closes a session
-    for a pass: a forged successor record closes nothing.
-  - A successor is created only by the leader's app-role leg (never the daemon leg), sealed through
-    the one task sealer, which appends `SUCCESSOR_DEP_SENTINEL` for an older leader to refuse. It is held
-    until its predecessor is `superseded` naming it and is never spilled into credits. A `superseded`
-    predecessor's dependents follow its `successor` chain, never fail on it.
-  - The daemon closes a session for a pass only after a `pass-close` sealed `from` the scheduler named
-    the task, and only for the pane its kernel-bound `pass` frame came from or, after a daemon
-    restart, the live pane carrying that task; at that pane's `turnEnded` idle of a turn begun after
-    the pass (a later non-idle state clears it), after re-reading that it still carries the task. A
-    mark a restart recreated has seen no turn end, so a session already idle is closed only by the
-    leader's backstop.
-- **An amend** (a threat-model change; Scheduler, "Amending a waiting task"): a
-  waiting task's prompt, title, model, effort and not-before time change only by the leader's own write, on an `amend`
-  sealed `from: "app"`, parsed by `parseAmendRequest` and checked against `schedulerGuard`, and only
-  while the task is `queued`, `blocked` or `ready` with no spawn out. A prompt change names the
-  `basis` it was read at and is refused `prompt_changed` against any other, so a replayed append
-  never lands twice. The amended record goes back through the one task sealer, sentinels and all; no
-  log or audit line carries prompt text, the amendment's included. Since 2026-11-26 it also changes what the task
-  waits on (`deps`, a whole list at its own basis, offered only under `amendDeps`): the leader refuses an unknown,
-  unreadable, ended or self edge, a loop and a successor's edge with nothing written, so no amend can fail a task,
-  and its audit line carries the edge count, never an edge's id.
-- **A repeat** (a threat-model change; Scheduler, "Repeating tasks"): **the leader creates a task
-  nobody asked for at that moment**, from a spec a person sealed earlier. It extends the successor's act (leader-made,
-  app-role leg, `expect: 0`, link after) to a clock. The mint copies only the sealed spec's own fields
-  (`repeatRunSpec`), never anything a session wrote since; `series` it takes only from the run it finishes, and a
-  record at the run's id not of that series ends the series, never overwritten. A record carrying a series field
-  always carries `REPEAT_DEP_SENTINEL`. No client but the owner's surfaces (`REPEAT_SURFACES`: the PWA and a keyed
-  `seance spawn`/`amend`) offers `repeat`; MCP and the broker refuse it at entry (B4). Three failures in a row end a
-  series and at most 16 stand live, so standing work is bounded; every mint, end and refused create is audited under
-  origin `repeat`, with no slot, zone or prompt.
-- **Ending a closed session's leftover processes** (a threat-model change; Daemon, "Leftover
-  processes"): **the daemon signals processes it did not start** — whatever a session left running (dev servers, MCP
-  servers, watchers, background shells). Bounded: this user's processes only; only one carrying a lineage of this
-  daemon's tmux server that no live pane's tree carries, one of a pane Séance started and is closing read as its
-  descendant before the close, or a reparented orphan sitting in a worktree reap just removed or one already gone under
-  a scanned clone's `.claude/worktrees`; never a process in a live pane's tree, the daemon, its ancestors or its
-  children. It kills processes and nothing else: no worktree, branch or transcript is touched, so a wrongly closed
-  session is exactly as findable and resumable as before. No frame, op, MCP tool or custodian verb names a process (the
-  round's `close` triggers it only through the graceful despawn or the pane kill it already ran, then sweeps by lineage
-  alone); every sweep that ends any is audited with counts and reason enums, never a pid's argv, cwd or environment.
-- **An adapter is the owner's code at the owner's uid, not contained** (Daemon, "Adapters").
-  It can read whatever the owner can, so these bound what Séance grants it, not what it can
-  do, and are no sandbox:
-  - It is declared only in the machine's own `config.json`, written by hand or by the owner's
-    `seance adapter add` from the checkout's manifest, and run only as that argv. Nothing about adapters crosses the
-    relay, and no frame, app op, MCP tool or local-socket op adds, removes or restarts one.
-  - It is reached only over its own stdin and stdout, never a socket a process could dial.
-  - It gets no prompt, attachment, session-to-session message, account id, absolute path or key, and no
-    `CREDENTIALS_DIRECTORY`; message text only when a session addressed it.
-  - It delivers only by the `inbox` mod's local delivery, under its own wrapper, `kinds` and rate buckets, to a task
-    this machine's launch ledger holds, by reply, or to a conversation subscribed to it and verified at the act.
-  - It writes nothing to the queue, the store, the leader or the relay, and nothing it sends or prints is logged.
-  - A re-added or removed adapter inherits no subscription, and `doctor` warns when its checkout moved since it was
-    added: the owner is told new code runs, never stopped.
-- **Attachments** carry invariants of their own, recorded under
-  Attachments and as requirements in `.claude/rules/attachments.md`. In short:
-  - A daemon fetches only from its own config's relay origin, by an id held to
-    `ATTACHMENT_ID_PATTERN`, and only for a spawn sealed by the scheduler.
-  - The hash is checked before decryption, and any failure refuses the spawn.
-  - Files land under fixed names, and the directory reaches the command line only
-    through `shq()`.
-  - The relay never reads a body and logs no accepted transfer.
-  - The audit holds counts and bytes, never names.
-  - An older leader holds an attachment record unreadable (`ATTACHMENTS_DEP_SENTINEL`).
-  - The leader dispatches a task carrying them only to a machine advertising
-    `CAPABILITIES.attachments`, with the manifest unchanged, and the write that finishes
-    the task drops it.
-- The log is local and rewritable by whoever compromised the machine, so it is
-  evidence for the honest-machine case only. There is no off-machine copy in v1.
+  (Local op socket, "The custodian frame kind"; `.claude/rules/custodian.md` carries the requirement and the verbs).
+  This kind widens the local socket family, so a new verb or act is a threat-model change; the main socket answers it
+  `unsupported`. Its sender must be a process of the one pane the seat record names as the running round, by peer pid,
+  else `not_custodian`. Its acts are six: list sessions (facts, no screen text), close a pane the daemon's own facts show
+  at rest, **return the visible screen of a pane of ours as text** (to the round only, never logged, audited or kept),
+  **return the state of the PR the ledger holds for a pane's task** (the daemon's own `gh`, a constant query, only for
+  the repo the worktree's `origin` names), store pruned notes and report done. A close removes a worktree only under the
+  nothing-lost rule, without `--force`, under the clone's `.claude/worktrees/`, never with a pane in it. A frame carries
+  no path, branch, task or session id; nothing read is logged or audited.
+- **A custodian flag is display-only and bounded** (`.claude/rules/custodian.md` carries the requirement). A flag
+  travels as a sealed `custodian-event` the leader honours only from a daemon, for a task assigned to the sealing
+  machine, never `from: "app"`. `Task.flag` is written only by the leader through the one task sealer, and moves,
+  routes, settles and binds nothing. The note is model-written from untrusted pane text, so `isFlagNote` holds it to one
+  line of at most 200 UTF-16 units at the verb, the event parser and `parseTask`; it is shown as text on the card only,
+  never logged, audited, pushed, archived, or returned by `get_queue` or `sessions`. A push carries one of four fixed
+  reasons.
+- **A pass** (Scheduler, "Passing to a successor"; `.claude/rules/github.md` and `.claude/rules/scheduler.md` carry the
+  requirements):
+  - The daemon's one write to a forge is `pushTaskBranch`: never forced, to `origin` only, of the branch its own ledger's
+    worktree has checked out, to a remote branch chosen only from that branch's upstream on origin, the leader's
+    `expect` (when origin's tip of it is an ancestor of the local tip and of no default branch), or its own name; never
+    a path or a branch from a session frame, only on a clean tree, never to the default branch, refusing repo-local push
+    URL rewrites, only on a scheduler-sealed `push-branch` or the session's own bound `pass` frame, audited with no
+    branch name, git's stderr never surfaced. A non-fast-forward is `push_rejected`, never forced, merged or rebased.
+  - The leader reads a PR's head only with its own `gh`, bound to the task's `prUrl`, as GraphQL variables, unlogged.
+  - A record's `successor` is written only by the leader, only after the successor's create; only that field and the
+    leader's `pass-close` ever close a session for a pass, so a forged successor record closes nothing.
+  - A successor is created only by the leader's app-role leg, through the one task sealer (`SUCCESSOR_DEP_SENTINEL`),
+    held until its predecessor is `superseded` naming it, never spilled into credits; a `superseded` predecessor's
+    dependents follow its `successor` chain.
+  - The daemon closes a session for a pass only after a scheduler-sealed `pass-close` named the task, only for the pane
+    its bound `pass` frame came from (or, after a restart, the live pane carrying the task), at a turn-ended idle of a
+    turn begun after the pass, re-reading that it still carries the task. A restart-recreated mark has seen no turn end,
+    so an already idle session is closed only by the leader's backstop.
+- **An amend** (Scheduler, "Amending a waiting task"): a waiting task's prompt, title, model, effort, not-before time
+  and `deps` change only by the leader's own write, on an `amend` sealed `from: "app"`, parsed by `parseAmendRequest`,
+  past `schedulerGuard`, and only while `queued`, `blocked` or `ready` with no spawn out. A prompt change names the
+  `basis` it read and is refused `prompt_changed` against any other, so a replayed append never lands twice. The record
+  goes back through the one task sealer; no log or audit line carries prompt text. `deps` (a whole list at its own
+  basis, only under `amendDeps`) refuses an unknown, unreadable, ended or self edge, a loop and a successor's edge with
+  nothing written, so no amend can fail a task; its audit line carries the edge count only.
+- **A repeat** (Scheduler, "Repeating tasks"): **the leader creates a task nobody asked for at that moment**, from a spec
+  a person sealed earlier — the successor's act (leader-made, app-role leg, `expect: 0`, link after) on a clock. The mint
+  copies only the sealed spec's own fields (`repeatRunSpec`), never what a session wrote since; `series` comes only from
+  the run it finishes, and a record at the run's id not of that series ends the series, never overwritten. A series
+  record always carries `REPEAT_DEP_SENTINEL`. Only the owner's surfaces (`REPEAT_SURFACES`) offer `repeat`; MCP and the
+  broker refuse it (B4). Three failures in a row end a series and at most 16 stand live; every mint, end and refused
+  create audits under `repeat`, with no slot, zone or prompt.
+- **Ending a closed session's leftover processes** (Daemon, "Leftover processes"): **the daemon signals processes it
+  did not start** — whatever a session left running. Bounded: this user's processes only; only one carrying a lineage of
+  this daemon's tmux server that no live pane's tree carries, a descendant of a pane Séance is closing read before the
+  close, or a reparented orphan in a worktree reap just removed or one already gone under a scanned clone's
+  `.claude/worktrees`; never a live pane's tree, the daemon, its ancestors or children. It kills processes only: no
+  worktree, branch or transcript is touched, so a wrongly closed session is as findable and resumable as before. No
+  frame, op, MCP tool or custodian verb names a process; every sweep that ends any audits counts and reason enums.
+- **An adapter is the owner's code at the owner's uid, not contained** (Daemon, "Adapters";
+  `.claude/rules/adapters.md`). These bound what Séance grants it, not what it can do: it is declared only in the
+  machine's own `config.json` and run only as that argv, with nothing about adapters crossing the relay and no frame, op
+  or tool adding or restarting one; it is reached only over its own stdin and stdout; it gets no prompt, attachment,
+  session-to-session message, account id, absolute path, key or `CREDENTIALS_DIRECTORY`, and message text only when a
+  session addressed it; it delivers only by the `inbox` mod's local delivery, under its own wrapper, kinds and buckets,
+  to a ledger-held task, by reply, or to a subscribed conversation verified at the act; it writes nothing to the queue,
+  store, leader or relay, and nothing it prints is logged; a re-added adapter inherits no subscription, and `doctor`
+  warns when its checkout moved: the owner is told new code runs, never stopped.
+- **Attachments** carry invariants of their own (Attachments; `.claude/rules/attachments.md`). In short: a daemon
+  fetches only from its own config's relay origin, by an id held to `ATTACHMENT_ID_PATTERN`, only for a scheduler-sealed
+  spawn; the hash is checked before decryption and any failure refuses the spawn; files land under fixed names and the
+  directory reaches the command line only through `shq()`; the relay never reads a body and logs no accepted transfer;
+  the audit holds counts and bytes, never names; an older leader holds an attachment record unreadable
+  (`ATTACHMENTS_DEP_SENTINEL`); the leader dispatches one only to a machine advertising `CAPABILITIES.attachments`, the
+  manifest unchanged, and the finishing write drops it.
+- The log is local and rewritable by whoever compromised the machine, so it is evidence for the honest-machine case
+  only. There is no off-machine copy in v1.
 
-**Non-goals**: multi-user access control (one human owns every device); relay
-availability (an outage is no spawns, not a breach); defending a dev machine
-that is already compromised (it holds the PSK, so it _is_ the boundary);
+**Non-goals**: multi-user access control (one human owns every device); relay availability (an outage is no spawns,
+not a breach); defending a dev machine that is already compromised (it holds the PSK, so it _is_ the boundary);
 zero-downtime key rotation.
 
-**Key rotation runbook.** Rotation and revocation are one operation: generate
-32 bytes in a password manager, paste into all four configs and the PWA, `seance
-restart` on each. Spawns fail closed in between. No `keyId` in the envelope —
-considered and rejected, because a rollover window buys nothing for four
-devices owned by one person and costs a wire-format change. `seance doctor`
-prints a PSK fingerprint (SHA-256 prefix of the raw key) so agreement across
-devices is checkable without comparing secrets.
+**Key rotation runbook.** Rotation and revocation are one operation: generate 32 bytes in a password manager, paste
+into all four configs and the PWA, `seance restart` on each. Spawns fail closed in between. No `keyId` in the envelope —
+considered and rejected, because a rollover window buys nothing for four devices owned by one person and costs a
+wire-format change. `seance doctor` prints a PSK fingerprint (SHA-256 prefix of the raw key) so agreement across devices
+is checkable without comparing secrets.
 
 ## Presence & identity
 
-Presence is a daemon being online at the relay (2026-12-02, TAXONOMY.md). What a session says it is doing is
-`self.doing` (docs/doing.md, docs/presence.md until then), never presence.
+Presence is a daemon being online at the relay (TAXONOMY.md). What a session says it is doing is `self.doing`
+(docs/doing.md), never presence.
 
 The Durable Object persists a machine registry:
 
@@ -1664,273 +1036,153 @@ The Durable Object persists a machine registry:
 { deviceId, info, lastSeen, status? }
 ```
 
-- `deviceId`: the base64url SHA-256 of the daemon's ML-DSA-65 public key
-  (43 characters), derived from a 32-byte seed the daemon mints on first run
-  and keeps in `state.json`. Plaintext routing key, and the one thing a
-  register has to prove — see "Self-certifying ids" below.
-- `info`: name, platform, repo list — encrypted "hello" blob only the PWA can
-  decrypt. Re-sent on reconnect and repo rescan; DO overwrites. It also carries
-  the daemon checkout's git identity (`source {sha, commitTs, branch}`) and the
-  last self-update report (`lastUpdate`), both optional on the wire — older
-  blobs lack them. `source` is read once per daemon process, so it names the
-  build running, not the checkout on disk. Rendered on the Fleet screen and
-  in MCP `list_machines` since 2026-10-18 (each card's build, plus a note when
-  the last update attempt was a skip or failure, with its age — the first
-  `current` check after one replaces it, so a fixed machine stops showing it,
-  except that an install or restart failure clears only once a later process
-  finds itself current; `list_machines` omits its raw
-  `detail`, and the parser caps it), reversing an earlier "not
-  rendered — converged is the steady state" decision: a dev check found a
-  scheduler leader still on an older build, and nothing an app could see said
-  so. `seance doctor`/`status` print both too. No wire change was needed.
-- `connected` is **not persisted** — it's derived from `state.getWebSockets()`
-  when the registry is read, so an eviction or crash can never leave a stale
-  `true` on disk. Entries go out to the PWA as `RegistryEntry & { connected }`.
-- `lastSeen` is written on register, on `webSocketClose`, and by the sweep —
-  which stamps the last heartbeat rather than sweep time, since the machine
-  has been gone since then. So while a socket is listed, `lastSeen` is its
-  register's time, not its last heartbeat's: a machine up for three days
-  reads "last seen 3d ago" until the sweep closes its slept socket and
-  rewrites it. The kept `status.at` is the fresher stamp in that window, so every
-  displayed "last seen" (PWA, Raycast, `seance mcp`) reads `lastHeardAt`, the later of the two.
-- **Silent daemon sockets are swept.** An abruptly-slept laptop sends no close
-  frame, so its socket would read `connected: true` until Cloudflare noticed
-  the dead TCP peer — unbounded, hours in practice. A storage alarm runs
-  every 60s while daemon sockets exist and closes any socket silent past 90s
-  (three missed heartbeats), stamping `lastSeen` and pushing the registry.
-  Heartbeats still never wake the object: the sweep reads
-  `getWebSocketAutoResponseTimestamp()`, with the socket's accept time as the
-  floor before its first ping. Accepted cost: the hub wakes every 60s while
-  any daemon is connected (wake is milliseconds, ~1.4k alarms/day); the
-  alternative was presence that lies for hours. The `undeliverable` frame
-  below remains the backstop for the residual ≤ ~2.5 min window.
-- Offline machines stay listed with last-seen (an asleep PC is actionable;
-  a vanished one is confusing). An entry is overwritten by a later register and
-  removed only by an app's `forget` (see below); **there is no TTL** — nothing
+- `deviceId`: the base64url SHA-256 of the daemon's ML-DSA-65 public key (43 characters), derived from a 32-byte seed
+  the daemon mints on first run and keeps in `state.json`. Plaintext routing key, and the one thing a register has to
+  prove — see "Self-certifying ids" below.
+- `info`: name, platform, repo list — encrypted "hello" blob only the PWA can decrypt. Re-sent on reconnect and repo
+  rescan; DO overwrites. It also carries the daemon checkout's git identity (`source {sha, commitTs, branch}`, read once
+  per process, so it names the build running) and the last self-update report (`lastUpdate`), both optional on the wire.
+  Both are shown on the Fleet screen, in MCP `list_machines` and by `seance doctor`/`status` (an update skip or failure
+  with its age, until a later process finds itself current; `list_machines` omits its raw `detail`, which the parser
+  caps). Rejected: leaving them unrendered as "converged is the steady state" — a scheduler leader was found on an older
+  build, and nothing an app could see said so.
+- `connected` is **not persisted** — it's derived from `state.getWebSockets()` when the registry is read, so an eviction
+  or crash can never leave a stale `true` on disk. Entries go out to the PWA as `RegistryEntry & { connected }`.
+- `lastSeen` is written on register, on `webSocketClose`, and by the sweep — which stamps the last heartbeat rather than
+  sweep time. So while a socket is listed, `lastSeen` is its register's time, and every displayed "last seen" (PWA,
+  Raycast, `seance mcp`) reads `lastHeardAt`, the later of it and the kept `status.at`.
+- **Silent daemon sockets are swept.** An abruptly-slept laptop sends no close frame, so its socket would read
+  `connected: true` until Cloudflare noticed the dead TCP peer — hours in practice. A storage alarm runs every 60s while
+  daemon sockets exist and closes any socket silent past 90s (three missed heartbeats), stamping `lastSeen` and pushing
+  the registry. Heartbeats still never wake the object: the sweep reads `getWebSocketAutoResponseTimestamp()`, with the
+  accept time as the floor before the first ping. Accepted cost: the hub wakes every 60s while any daemon is connected
+  (~1.4k alarms/day, each milliseconds); the alternative was presence that lies for hours. `undeliverable` remains the
+  backstop for the residual ≤ ~2.5 min window.
+- Offline machines stay listed with last-seen (an asleep PC is actionable; a vanished one is confusing). An entry is
+  overwritten by a later register and removed only by an app's `forget` (see below); **there is no TTL** — nothing
   expires a machine you own just because it slept through a holiday.
-- **Self-certifying ids**. A `register` carries the daemon's
-  raw public key, a timestamp, and an ML-DSA-65 signature over
-  `seance-register|<deviceId>|<ts>` — or, when it carries `roles`, over
+- **Self-certifying ids**. A `register` carries the daemon's raw public key, a timestamp, and an ML-DSA-65 signature
+  over `seance-register|<deviceId>|<ts>` — or, when it carries `roles`, over
   `seance-register-v2|<deviceId>|<ts>|<roles>` (Scheduler, "Leadership"); the hub (`relay/src/hub.ts`, via
-  `shared/src/identity.ts`) accepts it only if the key hashes to the id, the
-  signature verifies, and `ts` is within ±60s. The id _is_ the key, so there
-  is nothing to enrol and no registry of keys to keep: the relay learns the
-  key from the frame it is verifying, and a stranger cannot name an id
-  without also holding its seed. Verification runs behind the per-socket rate
-  limit (at most ten verifies a minute per socket, ~1ms each in workerd) and
-  before the entry cap. A verified register always takes the route and
-  closes any other socket holding the id with `superseded`; an unverified one
-  closes the claimant with `register unverified`, and a frame whose key or
-  signature is not exactly the algorithm's size is malformed and dropped
-  before any crypto runs (`relay/src/wire.ts`). The seed lives in
-  `state.json` (0600) as `identitySeed`; a state without one is a pre-identity
-  install and is upgraded in place — the machine gets a new id, logged as
-  `deviceId X becomes Y`, and the app's old entry for it is junk to `forget`.
-  A seed that does not derive the stored id is corruption and reinitializes.
-  ML-DSA-65 over Ed25519 because the identity is the one asymmetric
-  primitive in the system and the only thing a quantum adversary could
-  otherwise forge; -65 over -44 for margin at a cost (1952-byte key,
-  3309-byte signature, one frame per connect) that is nothing on this wire.
-  The relay needs workerd's `webcrypto_modern_algorithms` compatibility flag
-  (`relay/wrangler.jsonc`), a draft API, so the shape is pinned by
-  `shared/src/identity.test.ts` and the relay suite rather than assumed;
-  Bun has it natively. Rejected: a per-register challenge from the relay
-  (a round trip on every connect, and a blind relay has no secret to make the
-  challenge worth more than a fresh timestamp); the PSK as the identity (one
-  key for every machine identifies none of them); keeping the UUID and
-  registering the key beside it (two things to keep consistent, and the
-  relay would need a first-come enrolment that is the squat all over again).
-- **The status bound is 1.5 KiB** (raised from 1 KiB). The 1 KiB came from
-  Cloudflare's 2 KiB attachment cap, shared with the identity; that cap is now 16 KiB.
-  What bounds it instead is cost: every status is padded to the bound, sent every 30s to
-  every app and carried once per live machine in the `registry` push. 1.5 KiB holds six
-  exclaves' quota with every field, seven without the per-model windows.
-  Rejected: 2 KiB (eight exclaves) — headroom no machine needs, paid on every frame. The
-  relay must deploy before any daemon built with the new bound, or that daemon's statuses
-  over 1 KiB are refused until it does.
-- **The latest `status` lives on the daemon socket's attachment** (added
-  2026-10-15, scheduler M1): the daemon seals its
-  telemetry snapshot to the app like the register blob and sends it as its own
-  frame every 30s and right after each register; the hub keeps it beside the
-  socket's identity (`serializeAttachment`, 16 KiB for both; 2 KiB when this landed), forwards it to
-  every open app as `status { deviceId, envelope }`, and includes each live
-  socket's in the `registry` push, so a freshly opened app renders pressure
-  from its first push. Never a write per sample. **The last one is kept** (added
-  2026-10-16, scheduler M2; M1 had it go with the socket): when a daemon socket
-  closes or is swept, the put that already writes the entry's `lastSeen` also
-  keeps that socket's last `status` envelope in the entry (`#leftBy` in
-  `relay/src/hub.ts`), and the registry push carries it for the offline machine
-  as for a live one. A socket a newer register superseded writes nothing back,
-  whichever closes first: the register marks it `superseded` on its attachment
-  and drops its snapshot, and from then on it keeps no status, sends none, and
-  is no route, presence or nomination candidate (M2 review, 2026-10-17). The
-  rule used to be "keep unless a newer socket for the id is listed", which a
-  zombie defeated — a slept machine never completes the supersede's close, so
-  its sweep can run after its successor has come and gone, and it wrote its
-  older snapshot over the one the successor kept. No new write, op or signature: the envelope is the one the
-  verified socket sent, sealed `from` its own id, so a bearer-token holder
-  cannot plant one. A `register` clears it, since it
-  indexes the blob that register replaces. Kept means quota, never pressure: an
-  observation carries its own `at` and describes an account other machines
-  share, so `newestQuotaByAccount` folds kept statuses like live ones and an
-  account last used on a laptop that has since slept keeps that reading; pressure
-  describes a machine now, so every pressure reader goes through `liveStatus`
-  (`shared/src/status-reader.ts`), which answers only for a `connected` machine
-  — a kept status reads as unknown pressure, whatever its age. `connected` is
-  the discriminator on the wire: a view carries the live socket's status while
-  connected and the entry's otherwise, so no extra field says which. Rejected:
-  keeping only the quota half (the relay is blind and cannot split a sealed
-  blob) and a separate per-account store (a new write, and an account record
-  is M4's). Bounded at `STATUS_MAX_CT_LENGTH` (1.5 KiB of ciphertext, checked in
-  `relay/src/wire.ts`; the daemon trims its blob to fit, `daemon/src/status.ts`,
-  per-model windows first) and floored per socket at `STATUS_MIN_INTERVAL_MS`
-  like `register`'s rate limit; under the floor is dropped, not closed. A
-  register clears the socket's snapshot — it indexes the blob just replaced —
-  and the floor with it, so the status the daemon sends right after every
-  register is let through (measured: without this the boot register's status
-  stood for the first beat while the rescan's re-register sent one into the
-  floor). Accepted only from a registered socket whose envelope's plaintext
-  routing names it — `from` its own id (`from-mismatch` otherwise) and `to` the
-  app (`status-not-app`); the relay cannot see the seal, so the app's AAD check
-  is what proves who sealed it. The relay stays
-  blind — ciphertext and routing only, as with `info`; plaintext numbers were
-  rejected because pressure over time is an activity timeline — and
-  `relay/test/layering.test.ts` keeps it so. The app opens it as it opens
-  `machine-info`: no replay guard (the registry re-sends the same envelope on
-  every push), bound to its `deviceId` through the AAD `from`, refused unless
-  sealed as `op: "status"`, and shown only
-  while its `scan` names the register blob this app decrypted — the relay
-  already drops a socket's snapshot at each register, so this is the app's own
-  guard against a sender stamping the wrong blob. "The register blob" means the
-  one last _registered_, not the merged `Machine`: a `rescan` reply moves
-  `Machine.scannedAt` without a register, and comparing against it would drop
-  every status until the repo set next changed. A status that opened is proof
-  of life and clears a timeout's offline mark, as a reply does.
-  **Reading** (`shared/src/status-reader.ts`): the parser checks types —
-  every wire integer a non-negative safe integer, since `Number.isInteger`
-  alone accepts `1e308` — and one set of rules checks ranges and relations, so
-  the PWA and the scheduler cannot disagree on one. `RelayClient` applies
-  `sanitizeStatus` against the register blob's exclave count before setting
-  `Machine.status`. It refuses the whole snapshot for a percent
-  over 100, a `sess` that is not one count per exclave, a quota index out of
-  range or repeated, or more entries kept plus trimmed (`tr`) than there are
-  exclaves. It drops one observation stamped further ahead than clock skew
-  (`STATUS_CLOCK_SKEW_MS`, the replay window), which would otherwise read as
-  the account's newest until the clock caught up. Freshness is the consumer's
-  call, never the client's: `isStatusStale` is true past three beats
-  (`STATUS_STALE_MS`, 90s) or for a stamp further ahead than skew. The PWA
-  shows a connected machine's snapshot with its age instead, and draws no
-  pressure or session counts on an asleep card (`liveStatus`): the status is
-  then the one the relay kept, or the app holds the machine asleep (a timed-out
-  request) while the relay still lists its socket, and either beat would read as
-  current load beside "last seen". Its quota still counts, since an observation
-  carries its own stamp. `isQuotaTrimmed` says a trim happened, and
-  then an exclave without an observation is unknown, not unobserved.
-  **Encoding** (`MachineStatus` in `shared/src/types.ts`): every status is padded
-  to the bound and base64 costs a third, so every number is an integer
-  (whole percent, unix seconds, MiB), keys are short, an unknown field is
-  absent rather than `null`, and quota entries name their account by index
-  into the register blob's `exclaves` rather than by the 73-char account id —
-  which is why `scan` must match. Rejected: a positional tuple or bit-packed
-  body (saves ~100 bytes and loses the optional-field skew tolerance every
-  other blob relies on). After trimming, the daemon pads the JSON to exactly
-  the payload budget with a trailing `_` of spaces, a field the parser drops,
-  so every status seals to one `ct` length: every bearer-token holder receives
-  every status, and an unpadded length tracked load, session counts and
-  whether quota was present (measured 260–384 characters). A trim leaves
-  `tr`, the count of quota entries dropped (0 when only detail went, absent
-  when nothing did), because a trimmed-away exclave otherwise reads as one
-  with no quota observed — and a scheduler filtering on quota would let an
-  over-threshold account through. `ax`, `ae` and `au` (auth health; Daemon, "Auth health") list the
-  exclave indices whose login has expired, those expiring within `AUTH_EXPIRING_MS` (3 days) with their
-  expiry (`[index, unix seconds]`) and those the daemon could not read, or has not yet: disjoint, and at
-  most `STATUS_MAX_AUTH_EXPIRED` (16) between them. The trim
-  never touches them — it touches only quota detail, quota and `sess` — since an exclave whose
-  expired login went unreported would read as signed in; the worst case (16 `ae` entries beside
-  twelve exclaves' quota) still fits the budget, which `status.test.ts` holds. An exclave in none of
-  the three is `ok` only when its daemon advertises `CAPABILITIES.authHealth`, and an older daemon's is
-  `unknown`: `exclaveAuth` (`shared/src/status-reader.ts`) is the one reader rule, so routing, the PWA,
-  MCP and the alert step cannot disagree. `tf` and `tu` (trait probes; Daemon, "Trait probes") are
-  `[exclave index, trait index]` pairs, the trait index into that exclave's advertised `traits` list:
-  the probes failing, and the probes with no reading yet or a run that could not say (timeout, spawn
-  failure). Disjoint, at most `STATUS_MAX_TRAIT_PAIRS` (16) between them, `tf` first, never trimmed (a
-  trimmed failing probe would read as healthy and let a task through); a reader nulls the whole status
-  over a pair repeated within or across the two, or past the cap. The worst case measured, `ae` and
-  `tf` both at 16, is 560 bytes against the 1047 budget. `exclaveTraitHealth` (`status-reader.ts`) is
-  the one reader rule: `failing` only from a live status's `tf`, `unknown` for `tu` and for a stale or
-  disconnected status, `null` where the exclave does not carry the trait, so routing, MCP and the PWA
-  cannot disagree. `drn: true` says the daemon's task-launch
-  gate is closed ("Restart waits for task launches"), absent otherwise; never trimmed either, and the
-  parser takes `true` alone. `gh` is this machine's own `gh`'s GitHub budget (Daemon, "GitHub rate limits"),
-  never trimmed and dropped alone when malformed. `sg` is the session generation ("Tags and session identity",
-  "Live state and the session generation"): one integer, display-only, never trimmed, dropped alone when malformed,
-  compared by a reader for inequality only. `lq`, `lx`, `lu` and `lb` are an agent login's (Daemon,
-  "Codex login"): indices into the register blob's `logins`, never `exclaves`, so an index may sit in both `ax` and
-  `lx`. `lq` holds each login's quota reading, at most `STATUS_MAX_LOGINS` (4) entries; `lx` lists the logins the
-  backend refused (expired), `lu` those unread or unreadable, `lb` those whose included usage the backend blocks
-  (`ordinaryUsageAllowed: false`): disjoint, at most `STATUS_MAX_LOGINS` between them, and a reader nulls the status
-  over a repeat or past the cap, as for `ax`. Past the parser, `sanitizeStatus` range-checks them against the blob's
-  `logins` and drops the four fields alone when they disagree (an `lq` reading stamped past clock skew alone). The trim takes quota detail from `lq` with the exclaves' (scoped weeklies,
-  then resets), then `lq`'s entries, last first, before any Claude quota entry, since a machine's Claude exclaves are
-  what places today's tasks; `tr` still counts Claude quota entries only, so a status carrying `tr` may have dropped
-  `lq` whole. `lx`, `lu` and `lb` are never trimmed, as `ax` is not. Measured (`status.test.ts`): five exclaves' quota
-  beside a Codex reading shaped like S6's Business login (both windows and `c`) fits untrimmed, and so do four beside
-  one with every field set; a sixth exclave trims detail, never an entry. Sent every 30s whether or not an app is watching:
-  one DO wake per machine per beat (the sweep alarm already wakes it every
-  60s while daemons are connected), and a fresh app never waits for one.
-- Online = WebSocket open. Heartbeats catch silent drops from both ends: a
-  missed pong makes the daemon close and redial; a daemon socket that stops
-  pinging is swept by the relay's alarm.
-- **The app socket heartbeats too**, same 30s ping / 10s pong, answered by the
-  same DO auto-response. It is the app leg's liveness signal while the page runs
-  (a resume adds its own probe, below, under "Sessions are fanned out"): presence is
-  pushed, not polled, so a silently dead app socket (network switch, mobile
-  doze with the screen on) would otherwise freeze the machine list with no
-  symptom until a spawn failed into it. A missed pong re-dials, and the fresh
-  socket gets a fresh registry. The relay does not sweep app sockets — nothing
-  server-side depends on their liveness.
-- **Status beats and app pings share wall-clock slots** (`startSlotTimer` in
-  `shared/src/slot-timer.ts`). Each daemon beats at `k × STATUS_INTERVAL_MS` since the
-  epoch, and each app pings a second into the same slot (`SLOT_OFFSET_MS` in
-  `app-client.ts`). The PWA's fleet quota read lands on that slot too. Before this, every
-  daemon beat on its own phase, and each register re-phased it. On cellular each push wakes
-  the phone's radio into its high-power state for a tail of several seconds. N machines out
-  of phase, plus the app's own ping, kept it up almost continuously while the PWA was open,
-  and the phone ran hot. Aligned, the fleet costs one wake per interval, whatever its size.
-  A register or a drain refresh still samples at once. The slot is not re-phased: a slot
-  beat within the relay's floor of a recent sample is skipped, since the relay would drop
-  it as `status-rate`. The first slot is at least one interval away, as `setInterval`'s
-  was. Alignment is an optimisation only: a skewed clock costs an extra wake, never
-  correctness, and the fan-out is unchanged, so the leader still hears `drn` the moment it
-  is sent.
-  Rejected: the relay batching app-bound statuses on its alarm. The flush is still out of
-  phase with each app's ping, which the edge answers without waking the DO, so that is two
-  wakes. It also delays `drn` to the leader, whose term leg the relay cannot tell from
-  other app sockets. Rejected: an app frame asking for the latest statuses beside its ping.
-  It needs a new frame, a rate floor and a DO wake per app per beat, and a status read just
-  before the next request is up to 60 s old against `STATUS_STALE_MS`'s 90. Rejected:
-  live status only while a screen subscribes. Every screen that reads status (spawn sheet
-  quota, Fleet) would have to declare it, and would show stale data on entry.
-- Daemon sockets use DO WebSocket hibernation. No connection state in class
-  fields (`state.getWebSockets()` + DO storage are truth), heartbeats via
-  `setWebSocketAutoResponse()` so pings don't wake the DO. Wake is
-  milliseconds — no cold-start hang.
-- Human names live in daemon config (`name: "laptop"`), never visible
-  to Cloudflare.
+  `shared/src/identity.ts`) accepts it only if the key hashes to the id, the signature verifies, and `ts` is within
+  ±60s. The id _is_ the key, so there is nothing to enrol and no registry of keys: the relay learns the key from the
+  frame it verifies, and a stranger cannot name an id without its seed. Verification runs behind the per-socket rate
+  limit (at most ten a minute per socket, ~1ms each) and before the entry cap. A verified register always takes the
+  route and closes any other socket holding the id with `superseded`; an unverified one closes the claimant with
+  `register unverified`; a key or signature not exactly the algorithm's size is malformed and dropped before any crypto
+  (`relay/src/wire.ts`). The seed lives in `state.json` (0600) as `identitySeed`; a state without one is upgraded in
+  place to a new id (`deviceId X becomes Y`, the old entry junk to `forget`), and a seed that does not derive the stored
+  id is corruption and reinitializes. ML-DSA-65 over Ed25519 because the identity is the one asymmetric primitive and
+  the only thing a quantum adversary could otherwise forge; -65 over -44 for margin at a cost (1952-byte key, 3309-byte
+  signature, one frame per connect) that is nothing here. The relay needs workerd's `webcrypto_modern_algorithms` flag,
+  a draft API, so the shape is pinned by `shared/src/identity.test.ts` and the relay suite. Rejected: a per-register
+  challenge from the relay (a round trip on every connect, and a blind relay has no secret to make it worth more than a
+  fresh timestamp); the PSK as the identity (one key for every machine identifies none); keeping a UUID and registering
+  the key beside it (two things to keep consistent, and a first-come enrolment that is the squat all over again).
+- **The status bound is 1.5 KiB**, bounded by cost, not by Cloudflare's attachment cap (16 KiB): every status is padded
+  to the bound, sent every 30s to every app and carried once per live machine in the `registry` push. 1.5 KiB holds six
+  exclaves' quota with every field, seven without the per-model windows. Rejected: 2 KiB (eight exclaves) — headroom no
+  machine needs, paid on every frame. The relay must deploy before any daemon built with a raised bound, or that
+  daemon's larger statuses are refused until it does.
+- **The latest `status` lives on the daemon socket's attachment**: the daemon seals its telemetry snapshot to the app
+  like the register blob and sends it as its own frame every 30s and right after each register; the hub keeps it beside
+  the socket's identity (`serializeAttachment`), forwards it to every open app as `status { deviceId, envelope }`, and
+  includes each live socket's in the `registry` push, so a fresh app renders pressure from its first push. Never a write
+  per sample. **The last one is kept**: when a daemon socket closes or is swept, the put that writes `lastSeen` also
+  keeps its last `status` envelope in the entry (`#leftBy`), and the registry push carries it for the offline machine.
+  A socket a newer register superseded writes nothing back, whichever closes first: the register marks it `superseded`
+  and drops its snapshot, and from then on it keeps no status, sends none, and is no route, presence or nomination
+  candidate. Rejected: "keep unless a newer socket for the id is listed", which a zombie defeats — a slept machine's
+  sweep can run after its successor came and went, writing its older snapshot over the successor's. No new write, op
+  or signature: the envelope is the verified socket's own, sealed `from` its id, so a bearer-token holder cannot plant
+  one. A `register` clears it (it indexes the blob that register replaces), and the rate floor with it, so the status
+  sent right after every register is let through (measured: otherwise a rescan's re-register sent its status into the
+  floor). Kept means quota, never pressure: an observation carries its own `at`
+  and describes an account other machines share, so `newestQuotaByAccount` folds kept statuses like live ones; pressure
+  describes a machine now, so every pressure reader goes through `liveStatus` (`shared/src/status-reader.ts`), which
+  answers only for a `connected` machine. `connected` is the discriminator on the wire. Rejected: keeping only the
+  quota half (the blind relay cannot split a sealed blob), a separate per-account store (a new write; account records
+  are the store's). Bounded at `STATUS_MAX_CT_LENGTH` (checked in `relay/src/wire.ts`; the daemon trims to fit) and
+  floored per socket at `STATUS_MIN_INTERVAL_MS` (under the floor is dropped, not closed). Accepted only from a
+  registered socket whose plaintext routing names it — `from` its own id (`from-mismatch`) and `to` the app
+  (`status-not-app`); the app's AAD check proves who sealed it. The relay stays blind — rejected: plaintext numbers,
+  since pressure over time is an activity timeline — and `relay/test/layering.test.ts` keeps it so. The app opens it as
+  it opens `machine-info`: no replay guard, bound to its `deviceId` through the AAD `from`, refused unless sealed as
+  `op: "status"`, and shown only while its `scan` names the register blob this app decrypted (the one last
+  _registered_, not the merged `Machine`, whose `scannedAt` a `rescan` reply moves without a register). A status that
+  opened is proof of life and clears a timeout's offline mark, as a reply does.
+  **Reading** (`shared/src/status-reader.ts`): the parser checks types — every wire integer a non-negative safe
+  integer, since `Number.isInteger` alone accepts `1e308` — and one set of rules checks ranges and relations, so the
+  PWA and the scheduler cannot disagree. `RelayClient` applies `sanitizeStatus` against the register blob's exclave
+  count; it refuses the whole snapshot for an out-of-range or inconsistent value and drops one observation stamped
+  further ahead than clock skew (`STATUS_CLOCK_SKEW_MS`), which would otherwise read as the account's newest. Freshness
+  is the consumer's call: `isStatusStale` is true past three beats (`STATUS_STALE_MS`, 90s) or ahead of skew. The PWA
+  draws no pressure or session counts on an asleep card (`liveStatus`), since a kept or timed-out beat would read as
+  current load; its quota still counts. `isQuotaTrimmed` says a trim happened, and then an exclave without an
+  observation is unknown, not unobserved.
+  **Encoding** (`MachineStatus` in `shared/src/types.ts` is the field list): every status is padded to the bound and
+  base64 costs a third, so every number is an integer (whole percent, unix seconds, MiB), keys are short, an unknown
+  field is absent rather than `null`, and entries name an exclave or login by index into the register blob's lists
+  rather than by the 73-char account id — which is why `scan` must match. Rejected: a positional tuple or bit-packed
+  body (saves ~100 bytes and loses the optional-field skew tolerance every other blob relies on). After trimming, the
+  daemon pads the JSON to exactly the payload budget with a trailing `_` of spaces, a field the parser drops, so every
+  status seals to one `ct` length: every bearer-token holder receives every status, and an unpadded length tracked
+  load, session counts and whether quota was present (measured 260–384 characters). The trim rule:
+  - **Never trimmed**: pressure, and the fields whose absence would read as healthy or open — auth health (`ax`, `ae`,
+    `au`), trait probe health (`tf`, `tu`), the agent logins' refused, unread and blocked lists (`lx`, `lu`, `lb`), the
+    launch gate (`drn`), closing (`cl`, `dr`), the custodian seat's view (`cu`), the GitHub budget (`gh`) and the
+    session generation (`sg`). An expired login gone unreported would read as signed in, a trimmed failing probe as
+    healthy, a trimmed `cl` as open. Each family is disjoint and capped (`STATUS_MAX_AUTH_EXPIRED`,
+    `STATUS_MAX_TRAIT_PAIRS`, `STATUS_MAX_LOGINS`), and a reader nulls the status over a repeat or past a cap; `gh`,
+    `sg` and the login fields are dropped alone when malformed.
+  - **Trim order** (`fitStatus`, `daemon/src/status.ts`): the per-model windows, then the reset stamps (Claude's and
+    the logins' `lq` alike), then `lq` entries from the last login down, then Claude quota entries from the last
+    exclave down; `sess` only past any real exclave count. A login goes before any Claude entry, since a machine's
+    Claude exclaves place today's tasks. `tr` counts the Claude quota entries dropped (0 when only detail or `lq` went,
+    absent when nothing did), because a trimmed-away exclave otherwise reads as one with no quota observed and a
+    scheduler filtering on quota would let an over-threshold account through.
+
+  The worst never-trimmed case (16 `ae` and 16 `tf` entries) measured 560 bytes against the 1047-byte budget, and five
+  exclaves' quota beside a Codex reading shaped like S6's Business login fit untrimmed (`status.test.ts` holds both). One reader rule per field
+  family — `exclaveAuth`, `exclaveTraitHealth` — keeps routing, the PWA, MCP and alerts from disagreeing: an older
+  daemon's auth reads `unknown`, a failing probe only from a live status's `tf`. Sent every 30s whether or not an app
+  watches: one DO wake per machine per beat (the sweep alarm already wakes it every 60s), and a fresh app never waits.
+
+- Online = WebSocket open. Heartbeats catch silent drops from both ends: a missed pong makes the daemon close and
+  redial; a daemon socket that stops pinging is swept by the relay's alarm.
+- **The app socket heartbeats too**, same 30s ping / 10s pong, answered by the same DO auto-response. It is the app
+  leg's liveness signal while the page runs (a resume adds its own probe: PWA, "Sessions are fanned out"): presence is
+  pushed, not polled, so a silently dead app socket (network switch, mobile doze) would freeze the machine list with no
+  symptom until a spawn failed into it. A missed pong re-dials, and the fresh socket gets a fresh registry. The relay
+  does not sweep app sockets — nothing server-side depends on their liveness.
+- **Status beats and app pings share wall-clock slots** (`startSlotTimer` in `shared/src/slot-timer.ts`). Each daemon
+  beats at `k × STATUS_INTERVAL_MS` since the epoch, and each app pings a second into the same slot (`SLOT_OFFSET_MS`);
+  the PWA's fleet quota read lands there too. On cellular each push wakes the phone's radio into its high-power state
+  for several seconds, so N machines out of phase plus the app's ping kept it up almost continuously and the phone ran
+  hot; aligned, the fleet costs one wake per interval, whatever its size. A register or a drain refresh still samples at
+  once, and a slot beat within the relay's floor of a recent sample is skipped (the relay would drop it as
+  `status-rate`). Alignment is an optimisation only: a skewed clock costs an extra wake, never correctness, and the
+  fan-out is unchanged, so the leader still hears `drn` the moment it is sent. Rejected: the relay batching app-bound
+  statuses on its alarm (still out of phase with each app's ping, so two wakes, and it delays `drn` to the leader, whose
+  term leg the relay cannot tell from other app sockets); an app frame asking for the latest statuses beside its ping (a
+  new frame, a rate floor and a DO wake per app per beat, and a status up to 60 s old against `STATUS_STALE_MS`'s 90);
+  live status only while a screen subscribes (every status-reading screen would have to declare it, and show stale data
+  on entry).
+- Daemon sockets use DO WebSocket hibernation. No connection state in class fields (`state.getWebSockets()` + DO
+  storage are truth), heartbeats via `setWebSocketAutoResponse()` so pings don't wake the DO. Wake is milliseconds — no
+  cold-start hang.
+- Human names live in daemon config (`name: "laptop"`), never visible to Cloudflare.
 
 ## Wire protocol
 
-Two layers, and two roles decided by **upgrade path**: daemons dial
-`/daemon`, the PWA dials `/app`. Path-as-role means the PWA sends no register
-frame and the DO knows what a socket is before any frame arrives.
-`APP_ID = "app"` is the PWA's only wire address — and it is AAD-bound, so both
-ends must agree byte-for-byte or nothing decrypts.
+Two layers, and two roles decided by **upgrade path**: daemons dial `/daemon`, the PWA dials `/app`. Path-as-role means
+the PWA sends no register frame and the DO knows what a socket is before any frame arrives. `APP_ID = "app"` is the
+PWA's only wire address — and it is AAD-bound, so both ends must agree byte-for-byte or nothing decrypts.
 
 ### The map: one spawn, end to end
 
-`shared/src/types.ts` is the schema of record for every frame and payload —
-this diagram and the table below are orientation, not a second copy of the
-shapes. The prose that follows them holds the decisions.
+`shared/src/types.ts` is the schema of record for every frame and payload — this diagram and the table below are
+orientation, not a second copy of the shapes. The prose that follows them holds the decisions.
 
 ```mermaid
 sequenceDiagram
@@ -1956,917 +1208,449 @@ sequenceDiagram
     end
 ```
 
-Who owns each frame in code — the place to change when a frame changes:
+Who owns each frame family in code — the place to change when a frame changes (the op's own parser and handler sit
+beside it, named for the op):
 
-| Frame / op                                                                                   | Sent from                                                                                                                                                                                                                                                                                                                                                                                                                                                                    | Handled in                                                                                                                                                                                                                                                                                                                                                                                              |
-| -------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `register`                                                                                   | `daemon/src/relay-client.ts` (signed via `shared/src/identity.ts`, v2 over `roles`)                                                                                                                                                                                                                                                                                                                                                                                          | `relay/src/hub.ts` (bounds-checked in `relay/src/wire.ts`, verified via `shared/src/identity.ts`)                                                                                                                                                                                                                                                                                                       |
-| `lead` / `follow`                                                                            | `relay/src/hub.ts` `#renominate`, on the answer of `relay/src/leadership.ts`                                                                                                                                                                                                                                                                                                                                                                                                 | `daemon/src/relay-client.ts` → `daemon/src/leader.ts`, which starts or ends a term                                                                                                                                                                                                                                                                                                                      |
-| `lead-proof` (daemon→relay, op `lead-proof` at rest)                                         | `daemon/src/relay-client.ts` `#proveLead`, on every `lead`                                                                                                                                                                                                                                                                                                                                                                                                                   | `relay/src/hub.ts` `#leadProof` (bounded in `relay/src/wire.ts`): the first from the leader's socket under the current term, kept on the leader record and carried in `registry`; opened by `shared/src/app-client.ts` `#decryptLeadProof`                                                                                                                                                              |
-| `msg` (→`"scheduler"`)                                                                       | any app or daemon                                                                                                                                                                                                                                                                                                                                                                                                                                                            | routed by `relay/src/hub.ts` to the nominated leader's daemon socket (no leader → `undeliverable` (app) or dropped (daemon)); `daemon/src/relay-client.ts` hands it unopened to `daemon/src/leader.ts`, whose leg opens and correlates it — with no term running, `relay-client.ts` opens it and answers an app's request `not_leader`                                                                  |
-| ops `queue` / `route-preview` / `cancel`                                                     | an app via `shared/src/app-client.ts`, sealed `to: "scheduler"`: `pwa/src/scheduler-store.ts`, and `daemon/src/mcp.ts` for `queue` and `cancel`, through the broker (`daemon/src/broker.ts`) when keyless                                                                                                                                                                                                                                                                    | `daemon/src/leader-requests.ts` (`answer`, each op through its own parser: `parseQueueRequest`, `parseTaskRequest` for `route-preview`, `parseTaskRef`); the reply leaves on the daemon socket via `RelayClient.reply` in `daemon/src/relay-client.ts`                                                                                                                                                  |
-| `msg` (`from: "scheduler"`, `term`)                                                          | the leader's app-role leg, built per term in `daemon/src/leader.ts` and sent on by `termFleet` in `daemon/src/leader-adapters.ts`, over `shared/src/app-client.ts` built with `scheduler: { term }`                                                                                                                                                                                                                                                                          | fenced by `relay/src/hub.ts` `#isCurrentTerm` (term only: an app socket has no identity to check) — a stale term is `undeliverable { code: "not_leader" }`, which ends the term; then routed as any app `msg`                                                                                                                                                                                           |
-| `msg` (app→daemon)                                                                           | `shared/src/app-client.ts`                                                                                                                                                                                                                                                                                                                                                                                                                                                   | routed by `relay/src/hub.ts`; opened in `daemon/src/relay-client.ts`; op dispatched in `daemon/src/handlers.ts`                                                                                                                                                                                                                                                                                         |
-| `msg` (daemon→app)                                                                           | `daemon/src/relay-client.ts`                                                                                                                                                                                                                                                                                                                                                                                                                                                 | broadcast by `relay/src/hub.ts`; correlated on `re` in `shared/src/app-client.ts`                                                                                                                                                                                                                                                                                                                       |
-| `msg` (→`"machines"` broadcast)                                                              | any PSK holder                                                                                                                                                                                                                                                                                                                                                                                                                                                               | fanned by `relay/src/hub.ts` to registered daemons except the sender; receivers allowlist the op                                                                                                                                                                                                                                                                                                        |
-| op `update-available`                                                                        | `daemon/src/run.ts` via `broadcast()`                                                                                                                                                                                                                                                                                                                                                                                                                                        | allowlisted in `daemon/src/relay-client.ts`; pipeline in `daemon/src/update.ts`                                                                                                                                                                                                                                                                                                                         |
-| `registry`                                                                                   | `relay/src/hub.ts` (with `scheduler: { deviceId, term, proof? } \| null`)                                                                                                                                                                                                                                                                                                                                                                                                    | `shared/src/app-client.ts` — `scheduler` read as `RelayState.scheduler`, `ready` only when the nominee's own entry opened and its `proof` opens as its `lead-proof` for this term                                                                                                                                                                                                                       |
-| `undeliverable`                                                                              | `relay/src/hub.ts`                                                                                                                                                                                                                                                                                                                                                                                                                                                           | `shared/src/app-client.ts`                                                                                                                                                                                                                                                                                                                                                                              |
-| `forget`                                                                                     | `shared/src/app-client.ts`                                                                                                                                                                                                                                                                                                                                                                                                                                                   | `relay/src/hub.ts` (bounds-checked in `relay/src/wire.ts`); the registry push it causes is its only ack                                                                                                                                                                                                                                                                                                 |
-| `forget-refused`                                                                             | `relay/src/hub.ts`                                                                                                                                                                                                                                                                                                                                                                                                                                                           | `shared/src/app-client.ts` — logged, never modelled                                                                                                                                                                                                                                                                                                                                                     |
-| `"ping"` / `"pong"`                                                                          | both socket legs                                                                                                                                                                                                                                                                                                                                                                                                                                                             | DO auto-response — answered without waking `hub.ts`; sweep reads the timestamps                                                                                                                                                                                                                                                                                                                         |
-| envelope `seal`/`open`, AAD, replay                                                          | `shared/src/crypto.ts`                                                                                                                                                                                                                                                                                                                                                                                                                                                       | same file — both ends share it, or nothing decrypts                                                                                                                                                                                                                                                                                                                                                     |
-| ops `sessions` / `spawn`                                                                     | `sessions`: `pwa/src/store.ts` via `shared/src/app-client.ts`; `spawn`: no PWA sender since M4 PR 2 (older apps, `seance spawn --now`)                                                                                                                                                                                                                                                                                                                                       | `daemon/src/handlers.ts` → backend in `daemon/src/backend-default.ts`; a `mode: "continue"` spawn (the leader's dispatch of a continue task, sealed `from: "scheduler"`) resolves its worktree from the launch ledger first (Daemon, "Continuing a session")                                                                                                                                            |
-| op `rescan`                                                                                  | `pwa/src/store.ts` via `shared/src/app-client.ts`, from a Machine-sheet row; `daemon/src/cli.ts` `cmdScan` over the local op socket                                                                                                                                                                                                                                                                                                                                          | `daemon/src/handlers.ts` → the scan closure in `daemon/src/run.ts`; never reaches the backend                                                                                                                                                                                                                                                                                                           |
-| op `availability` (built 2026-11-13; `now?` with drain 3/3, `soft?` with the soft close)     | `pwa/src/store.ts` `setMachineOpen`, `daemon/src/availability-client.ts` (`seance close`/`open`, MCP `set_machine_open`), over the relay as app-role only                                                                                                                                                                                                                                                                                                                    | `daemon/src/handlers.ts` `handleAvailability` → `MachineAvailability` in `daemon/src/run.ts`; sealed `from: "app"` only; writes `state.json` and refreshes `status` (Daemon, "Closing a machine")                                                                                                                                                                                                       |
-| op `custodian` (built 2026-11-14, custodian 7)                                               | `pwa/src/store.ts` `custodianControl`, from the machine card's menu, over the relay as app-role only                                                                                                                                                                                                                                                                                                                                                                         | `daemon/src/handlers.ts` `handleCustodian` → `CustodianControl` in `daemon/src/run.ts` → `ownerAct` (`daemon/src/custodian-owner.ts`); sealed `from: "app"` only; writes `custodian/state.json` or `round-request` and pokes the seat (Daemon, "The custodian's status and the machine card")                                                                                                           |
-| op `despawn`                                                                                 | `daemon/src/mcp.ts` and `pwa/src/store.ts` `closeSession` (graceful only) via `shared/src/app-client.ts`                                                                                                                                                                                                                                                                                                                                                                     | `daemon/src/handlers.ts` → `daemon/src/despawn.ts` through the backend                                                                                                                                                                                                                                                                                                                                  |
-| `status` (daemon→relay)                                                                      | `daemon/src/run-collectors.ts` via `daemon/src/relay-client.ts`: every 30s, and after each register (`ax`/`ae`/`au` from `daemon/src/auth-health.ts` through the `auth` collector, `tf`/`tu` from `daemon/src/trait-probes.ts` through the `traits` collector, `lq`/`lx`/`lu`/`lb` from `daemon/src/codex/account.ts` through the `login` collector; `cl` and `dr` through the `closed` collector, from `state.json`)                                                        | `relay/src/hub.ts` (bounds-checked in `relay/src/wire.ts`): latest on the socket attachment, kept in the entry on close/sweep until the next register                                                                                                                                                                                                                                                   |
-| `status` (relay→app)                                                                         | `relay/src/hub.ts`, forwarded as it arrives; latest per daemon also rides `registry`                                                                                                                                                                                                                                                                                                                                                                                         | `shared/src/app-client.ts` — opened like `machine-info`, bound to its `deviceId`, replay guard skipped                                                                                                                                                                                                                                                                                                  |
-| op `metrics`                                                                                 | `pwa/src/store.ts` and `archivist/src/metrics-collect.ts` via `shared/src/app-client.ts` `metrics()`, gated and parsed                                                                                                                                                                                                                                                                                                                                                       | `daemon/src/handlers.ts` → the metrics store in `daemon/src/metrics-store.ts` (tiers in `metrics-tiers.ts`); sized at the transport (`#sealReply`, `daemon/src/relay-client.ts`)                                                                                                                                                                                                                        |
-| op `usage`                                                                                   | `archivist/src/usage-collect.ts` via `shared/src/app-client.ts` `usage()`, gated on `CAPABILITIES.usage` and parsed (`parseUsageReply`)                                                                                                                                                                                                                                                                                                                                      | `daemon/src/handlers.ts` `handleUsage` → `UsageStore.page` in `daemon/src/usage-store.ts`, filled by `daemon/src/usage-collect.ts` (Daemon, "Token usage"); a page is cut to `USAGE_LIMITS.page` rows and `REPLY_JSON_BUDGET`                                                                                                                                                                           |
-| op `archive-status`                                                                          | `pwa/src/archivist-store.ts` via `shared/src/app-client.ts` `archiveStatus()`                                                                                                                                                                                                                                                                                                                                                                                                | `archivist/src/health.ts` via the seat's `handle` in `archivist/src/run.ts` (sealed `from: "app"` only)                                                                                                                                                                                                                                                                                                 |
-| op `archive-metrics`                                                                         | `pwa/src/store.ts` via `shared/src/app-client.ts` `archiveMetrics()`                                                                                                                                                                                                                                                                                                                                                                                                         | `archivist/src/query.ts` → `queryArchive` in `archivist/src/metrics-archive.ts`, via the seat's `handle` (sealed `from: "app"` only, `parseArchiveMetricsRequest`)                                                                                                                                                                                                                                      |
-| op `archive-tasks`                                                                           | `pwa/src/older-store.ts` via `shared/src/app-client.ts` `archiveTasks()`                                                                                                                                                                                                                                                                                                                                                                                                     | `archivist/src/query.ts` → `queryTasks` and `taskMachines` in `archivist/src/archive.ts`, via the seat's `handle` (sealed `from: "app"` only, `parseArchiveTasksRequest`)                                                                                                                                                                                                                               |
-| op `session-event` (→`"scheduler"`)                                                          | `daemon/src/session-events.ts` via `sendToScheduler()` in `daemon/src/relay-client.ts`; on the leader's own machine, `Leader.onSession` in process                                                                                                                                                                                                                                                                                                                           | `daemon/src/leader.ts`: opened by the term's leg (`onEvent` in `shared/src/app-client.ts`, under the daemon's one scheduler `ReplayGuard`), validated by `parseSessionEvent`, applied by `Scheduler.onSession`                                                                                                                                                                                          |
-| `store-list` / `store-get` / `store-put` / `store-delete`                                    | apps via `shared/src/app-client.ts` (list/get/create); the leader's daemon socket via `daemon/src/queue-store.ts` and `daemon/src/settings-store.ts`, with `term` on writes; the fleet broker's enqueue (`daemon/src/broker.ts`)                                                                                                                                                                                                                                             | parsed and bounded in `relay/src/wire.ts`, rules in `relay/src/store.ts`, dispatched by `relay/src/hub.ts` `#onStoreFrame`                                                                                                                                                                                                                                                                              |
-| `store-listed` / `store-record` / `store-written` / `store-refused`                          | `relay/src/hub.ts` `#onStoreFrame`, answering from `relay/src/store.ts`                                                                                                                                                                                                                                                                                                                                                                                                      | `parseStoreReply` in `shared/src/parse.ts`; correlated on `re` by the app-client, which settles a reply it cannot read as `null` at once, and by the queue and settings stores                                                                                                                                                                                                                          |
-| `store-changed`                                                                              | `relay/src/hub.ts` `#nudgeLeader`, to the leader's term socket after a write it did not make; `#nudgeApps`, to other apps after an `account:` or `stars:` write                                                                                                                                                                                                                                                                                                              | `daemon/src/relay-client.ts` `onStoreChanged` → `daemon/src/leader.ts` `Leader.onStoreChanged`, via `parseStoreChanged` (`task:` keys only); `shared/src/app-client.ts`, via `parseStoreChanged`, to `onStoreChanged` listeners (`pwa/src/account-store.ts` re-reads an `account:` key on one, `pwa/src/starred-repos-store.ts` `stars:repos`)                                                          |
-| records `task` / `pause-state` (at rest)                                                     | `task`: `sealTaskRecord` (`shared/src/task-record.ts`), by the app-client's `createTask` and the queue store; a continue task (`TaskSpec.continues`, from `shared/src/continue-task.ts`) is written the same way, and the leader dispatches it as a `spawn` with `mode: "continue"` (`#dispatch` in `scheduler/src/scheduler.ts`); `pause-state`: `sealAtRest`, by the queue store                                                                                           | `task`: `openTaskRecord` (`shared/src/task-record.ts`) — `openAtRest`, no replay guard, sealed `to: "scheduler"`, then `bindTaskRecord`; `pause-state`: `openAtRest` and `parsePauseRecord` in the queue store, held by `Scheduler.load`                                                                                                                                                                |
-| op `set-limits` (→`"scheduler"`, built 2026-11-17) and record `scheduler-settings` (at rest) | an app via `shared/src/app-client.ts` `setLimits`: `pwa/src/scheduler-store.ts` (the Queue screen's Session limit sheet), only to a verified leader advertising `CAPABILITIES.limits`; the record: `sealAtRest`, by the queue store's `putLimits`, under `settings:scheduler`                                                                                                                                                                                                | `daemon/src/leader-requests.ts` `answer`, parsed by `parseSetLimitsRequest`, run by `Scheduler.setLimits` (`scheduler/src/limits.ts`); the record: `openAtRest` and `parseSchedulerSettingsRecord` in the queue store's `getLimits`, held to the version floor, read by `Scheduler.load` (Scheduler, "Session limit")                                                                                   |
-| ops `mark-done` / `run-now` / `pause` / `resume` / `discard`                                 | an app via `shared/src/app-client.ts`: `pwa/src/scheduler-store.ts` (the Queue screen; `run-now` also the Prompt screen's Start now; an account's `pause`/`resume` also the Fleet screen's account switch); `run-now` also `daemon/src/auto.ts` (`startAuto`, `startQueuedAuto`: MCP's `start_task` and `spawn_session` `start`, `seance start` and `spawn --start`); an account's `pause`/`resume` also `daemon/src/availability-client.ts` `setAccountOpen` (`seance close | open --account`, MCP `set_account_open`)                                                                                                                                                                                                                                                                                                                                                                | `daemon/src/leader-requests.ts` `answer`, parsed by `parsePauseRequest` / `parseResumeRequest` / `parseDiscardRequest`, run by `Scheduler.pause` / `resume`, `Scheduler.markDone`, `Scheduler.runNow` and `Scheduler.discard` |
-| op `pass` (→`"scheduler"`, built 2026-11-12)                                                 | an app via `shared/src/app-client.ts` `pass`: `pwa/src/scheduler-store.ts`, and `daemon/src/auto.ts` `passAuto` (MCP `pass_task`) and `daemon/src/cli-auto.ts` `passTaskAuto` (`seance pass`), through the broker when keyless                                                                                                                                                                                                                                               | `daemon/src/leader-requests.ts` → `Scheduler.pass` (Scheduler, "Passing to a successor")                                                                                                                                                                                                                                                                                                                |
-| op `amend` (→`"scheduler"`, built 2026-11-12)                                                | an app via `shared/src/amend-client.ts` `sendAmend` (a store read for `basis` or beside effort `max`, then `app-client.ts` `amend`): `daemon/src/mcp.ts` (`amend_task`) and `daemon/src/cli.ts` (`seance amend`), through the broker when keyless; no PWA surface yet                                                                                                                                                                                                        | `daemon/src/leader-requests.ts`, parsed by `parseAmendRequest` → `Scheduler.amend` (Scheduler, "Amending a waiting task")                                                                                                                                                                                                                                                                               |
-| op `push-branch` (scheduler→daemon, built 2026-11-12)                                        | the leader's `termFleet` in `daemon/src/leader-adapters.ts`, sealed `from: "scheduler"`, or in process through `createLocalOps(…, "leader")`                                                                                                                                                                                                                                                                                                                                 | `daemon/src/push-branch.ts` through `daemon/src/handlers.ts`                                                                                                                                                                                                                                                                                                                                            |
-| op `pass-close` (scheduler→daemon, built 2026-11-12)                                         | the leader's `termFleet`, once the commit point of a session-triggered pass is written                                                                                                                                                                                                                                                                                                                                                                                       | `daemon/src/session-events.ts` (`armPassClose`) through `daemon/src/handlers.ts`                                                                                                                                                                                                                                                                                                                        |
-| frame `message` (local socket, built 2026-11-13)                                             | `daemon/src/send-message.ts`, from MCP's `send_message` only                                                                                                                                                                                                                                                                                                                                                                                                                 | `daemon/src/messages.ts`                                                                                                                                                                                                                                                                                                                                                                                |
-| frame `inbox` (local socket, built 2026-11-13)                                               | `daemon/src/inbox-cli.ts`, the `inbox` mod's child (`seance inbox`)                                                                                                                                                                                                                                                                                                                                                                                                          | `daemon/src/messages.ts`                                                                                                                                                                                                                                                                                                                                                                                |
-| frame `custodian` (the round's own socket, built 2026-11-14)                                 | `daemon/src/custodian-cli.ts`, the round's `seance custodian`; served by `custodian-socket.ts`, handled by `custodian-verbs.ts`                                                                                                                                                                                                                                                                                                                                              |
-| frame `pass` (local socket, built 2026-11-12)                                                | `daemon/src/report-done.ts` (`passToSuccessor`), from MCP's `pass_to_successor` only                                                                                                                                                                                                                                                                                                                                                                                         | `daemon/src/session-events.ts`                                                                                                                                                                                                                                                                                                                                                                          |
-| op `session-pass` (→`"scheduler"`, built 2026-11-12)                                         | `daemon/src/session-events.ts`, once per accepted `pass` frame                                                                                                                                                                                                                                                                                                                                                                                                               | `daemon/src/leader.ts` `onSessionPass`                                                                                                                                                                                                                                                                                                                                                                  |
-| op `session-message` (→`"scheduler"`, built 2026-11-14)                                      | `daemon/src/messages.ts` (`route`), once per `route: "send"` frame for a task not deliverable here, through `run-capabilities.ts`; in process on the leader's machine                                                                                                                                                                                                                                                                                                        | `daemon/src/leader.ts` `onEvent` → `daemon/src/leader-messages.ts` `onSessionMessage`                                                                                                                                                                                                                                                                                                                   |
-| op `deliver-message` (scheduler→daemon, built 2026-11-14)                                    | the leader's `termMessages` in `daemon/src/leader-adapters.ts`, sealed `from: "scheduler"`, or in process through `createLocalOps(…, "leader")`                                                                                                                                                                                                                                                                                                                              | `daemon/src/handlers.ts` → `daemon/src/messages.ts` `deliverRouted`                                                                                                                                                                                                                                                                                                                                     |
-| op `message-receipt` (scheduler→daemon, built 2026-11-14)                                    | the leader's `termMessages`, to the machine that sealed the `session-message`, once a message is resolved and forwarded                                                                                                                                                                                                                                                                                                                                                      | `daemon/src/handlers.ts` → `daemon/src/messages.ts` `receipt`                                                                                                                                                                                                                                                                                                                                           |
-| op `custodian-event` (→`"scheduler"`, built 2026-11-14)                                      | `daemon/src/custodian-verbs.ts` (flag, a kept worktree's own flag, unflag) and `custodian-seat.ts` through `run-capabilities.ts` (`failing`)                                                                                                                                                                                                                                                                                                                                 | `daemon/src/leader.ts` `onCustodianEvent` → `Scheduler.onFlag`, or the `custodian-failing` push                                                                                                                                                                                                                                                                                                         |
-| op `watch-set` (→`"scheduler"`, built 2026-11-18)                                            | `daemon/src/watches.ts` through `watch-leader.ts` (`RelayClient.sendWatchSet`, or in process through `leader.onWatchSet` when this daemon leads); built 2026-11-18, "Watches"                                                                                                                                                                                                                                                                                                | `daemon/src/leader.ts` `onEvent` → `onWatchSet` → `daemon/src/watch-registry.ts`                                                                                                                                                                                                                                                                                                                        |
-| op `watch-event` (scheduler→daemon, built 2026-11-18)                                        | the registry through `termWatches` in `daemon/src/leader-adapters.ts`, sealed `from: "scheduler"`, or in process through `LocalOps.watchEvent`                                                                                                                                                                                                                                                                                                                               | `daemon/src/handlers.ts` `handleWatchEvent` → `Watches.onEvent` in `daemon/src/watches.ts` (delivers the note, answers `delivered`)                                                                                                                                                                                                                                                                     |
-| op `queue-changed` (→`"app"`)                                                                | `daemon/src/leader.ts` on the term's leg, as `from: "scheduler"`, coalesced to one per 500 ms                                                                                                                                                                                                                                                                                                                                                                                | `shared/src/app-client.ts`, via `parseQueueChanged`: heard only by an app client (one with no term) and only `from: "scheduler"`, handed to `onQueueChanged` listeners — `pwa/src/scheduler-store.ts` re-reads on it                                                                                                                                                                                    |
-| op `branch-state` (→`"scheduler"`)                                                           | `daemon/src/branch-state.ts` via `RelayClient.sendBranchState()`; on the leader's own machine `run-capabilities.ts` hands it in process to `leader.onBranchState` instead (Scheduler, "Branch state")                                                                                                                                                                                                                                                                        | `daemon/src/leader.ts` `onEvent`, via `parseBranchState`, into the one `onBranchState` sink, which feeds the library                                                                                                                                                                                                                                                                                    |
-| record `quota` (at rest)                                                                     | `sealFleetQuotaRecord` (`shared/src/fleet-quota.ts`), by each daemon's fleet quota writer (`daemon/src/fleet-quota.ts`) on its own socket                                                                                                                                                                                                                                                                                                                                    | `openFleetQuotaRecord` (`shared/src/fleet-quota.ts`) — `openAtRest`, sealed `to: "app"`, `parseFleetQuotaRecord`, sealed `version` the store's — by the app-client's `refreshFleetQuota` (the PWA and the leader's leg) and the writer; stored under `quota:fleet` (_Scheduler_, "Fleet quota record")                                                                                                  |
-| record `account` (at rest)                                                                   | `sealAccountRecord` (`shared/src/account-record.ts`) from the PWA's rename                                                                                                                                                                                                                                                                                                                                                                                                   | `openAccountRecord`, which opens at rest then `parseAccountRecord` and binds version and key; stored under `account:` (_Scheduler_, "The store")                                                                                                                                                                                                                                                        |
-| record `starred-repos` (at rest)                                                             | `sealStarredReposRecord` (`shared/src/starred-repos.ts`) from the PWA's star toggle                                                                                                                                                                                                                                                                                                                                                                                          | `openStarredReposRecord` (`shared/src/starred-repos.ts`), which opens at rest then `parseStarredReposRecord` and binds key and version; stored under `stars:repos` (_Scheduler_, "Starred repos")                                                                                                                                                                                                       |
-| record `settings` (at rest)                                                                  | `sealAtRest` with op `settings`, by the leader's settings store (`createSettingsStore` in `daemon/src/settings-store.ts`), creating `settings:main` once at a term's start when none exists (Scheduler, "Settings record")                                                                                                                                                                                                                                                   | `openAtRest` with its op, then `parseSettingsRecord`, bound to its key and sealed version and held to the version floor, by the same store; an app's `store-get` opens it the same way once the PWA reads it (M4, Web Push); its `diskAlerts`, `authAlerts`, `archivistSilence`: the leader's own, one update (`daemon/src/machine-alerts.ts`); stored under `settings:main` (_Scheduler_, "The store") |
-| op `push-subscribe` (→`"scheduler"`)                                                         | `shared/src/app-client.ts` `pushSubscribe`, from `pwa/src/push.ts` (the Settings Notifications card, and a silent re-send after a page load when permission is already granted and push not turned off, retried while the leader starts; sent with the `deviceLabel` label, and the re-send is also the one-time label backfill for a browser already held without one)                                                                                                      | the term's `answer` in `daemon/src/leader-requests.ts`: `parsePushSubscribeRequest`, then one `update` of the settings record (_Scheduler_, "Web Push"); a leader that predates the op answers `invalid_request` as it does any op it does not handle                                                                                                                                                   |
-| op `push-unsubscribe` (→`"scheduler"`)                                                       | `shared/src/app-client.ts` `pushUnsubscribe`, from `pwa/src/push.ts` `disablePush` (the Notifications card's Turn off, after the browser unsubscribed) and `removeDevice` (the card's per-row Remove for another device)                                                                                                                                                                                                                                                     | the term's `answer` in `daemon/src/leader-requests.ts`: `parsePushUnsubscribeRequest`, then one `update` of the settings record that drops the endpoint, none when it is not held (_Scheduler_, "Web Push"); a leader that predates the op answers `invalid_request`                                                                                                                                    |
-| HTTP `PUT /attachments/<id>`                                                                 | built: `RelayClient.uploadAttachment` (`shared/src/app-client.ts`) from the PWA's prompt form (`pwa/src/store.ts`), sealed by `sealAttachment`, with `Authorization: Bearer`                                                                                                                                                                                                                                                                                                 | built: `relay/src/attachments.ts`, after `Hub.reserveUpload` (`relay/src/allowance.ts`); into R2 through the `ATTACHMENTS` binding                                                                                                                                                                                                                                                                      |
-| HTTP `GET /attachments/<id>`                                                                 | built: `daemon/src/attachments.ts`, before the launch ledger's write-ahead record, at `attachmentUrl` of its own config's `relayUrl`                                                                                                                                                                                                                                                                                                                                         | built: `relay/src/attachments.ts`, streamed from R2                                                                                                                                                                                                                                                                                                                                                     |
-| field `attachments`                                                                          | built: `TaskSpec` and `SpawnRequest`, from the PWA's `createTask` after every upload is `stored` (`pwa/src/store.ts`); the leader's `#dispatch` (`scheduler/src/scheduler.ts`)                                                                                                                                                                                                                                                                                               | `parseAttachmentManifest` (`shared/src/parse.ts`), in `parseTaskSpec` and the daemon's `isSpawnRequest`; acted on in `handleSpawn` (`daemon/src/handlers.ts`)                                                                                                                                                                                                                                           |
-| field `ref`                                                                                  | built: `SpawnRequest`, by the leader's `#dispatch` (`scheduler/src/scheduler.ts`) from `taskRef(spec.tags)`, only to a daemon advertising `CAPABILITIES.taskTags`                                                                                                                                                                                                                                                                                                            | built: `daemon/src/handlers.ts` `handleSpawn` (`refOf`), only from a spawn sealed from the scheduler with `client: "scheduler"` and a task id, in any mode, noted in the launch ledger's `TaskNote.ref` and sent in the adapter feed as `task.ref`                                                                                                                                                      |
-| field `ownerTags`                                                                            | built: `AmendRequest`, from the PWA's Label dialog (`pwa/src/store.ts`) to a verified leader advertising `taskTags`; `parseAmendDraft` refuses it for every other client                                                                                                                                                                                                                                                                                                     | built: `Scheduler.amend` (`scheduler/src/scheduler.ts`), taken in any task state when no other field is set                                                                                                                                                                                                                                                                                             |
-| field `inheritedPr`                                                                          | built: `SpawnRequest`, by the leader's `#dispatch` (`scheduler/src/scheduler.ts`) for a task carrying `succeeds` and a `prUrl`, never under `until: "reported"`                                                                                                                                                                                                                                                                                                              | built: `daemon/src/handlers.ts` `handleSpawn` (`inheritedPrOf`), only on a worktree spawn sealed from the scheduler (or the leader in process) with `client: "scheduler"` and a task id, noted in the launch ledger's `continuedPr`                                                                                                                                                                     |
+| Frame family                                                                                                                                                                        | Sent from                                                                                                                                                          | Handled in                                                                                                                                                                                           |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `register`                                                                                                                                                                          | `daemon/src/relay-client.ts`, signed via `shared/src/identity.ts` (v2 over `roles`)                                                                                | `relay/src/hub.ts`, bounded in `relay/src/wire.ts`, verified via `shared/src/identity.ts`                                                                                                            |
+| `lead` / `follow`, `lead-proof`                                                                                                                                                     | `relay/src/hub.ts` `#renominate` on `relay/src/leadership.ts`'s answer; the daemon's `#proveLead` on every `lead`                                                  | `daemon/src/leader.ts` starts or ends a term; the hub keeps the term's first proof on the leader record and carries it in `registry`, opened by `shared/src/app-client.ts`                           |
+| `registry`, `undeliverable`, `forget`, `forget-refused`                                                                                                                             | `relay/src/hub.ts`; `forget` from `shared/src/app-client.ts`                                                                                                       | `shared/src/app-client.ts` (`registry.scheduler` is `ready` only when the nominee's entry and proof open); `forget` in the hub, its registry push the only ack                                       |
+| `"ping"` / `"pong"`                                                                                                                                                                 | both socket legs                                                                                                                                                   | DO auto-response, without waking `hub.ts`; the sweep reads the timestamps                                                                                                                            |
+| envelope `seal` / `open`, AAD, replay                                                                                                                                               | `shared/src/crypto.ts`                                                                                                                                             | the same file — both ends share it, or nothing decrypts                                                                                                                                              |
+| `status`                                                                                                                                                                            | `daemon/src/run-collectors.ts` via `relay-client.ts`, every 30s and after each register                                                                            | `relay/src/hub.ts` (latest on the socket attachment, kept in the entry on close), forwarded and carried in `registry`; opened by the app-client like `machine-info`                                  |
+| app → machine ops (`sessions`, `spawn`, `despawn`, `rescan`, `metrics`, `usage`, `availability`, `custodian`, `session-tag`, `owner-reply`, `session-digest`)                       | `shared/src/app-client.ts`, from the PWA's stores, MCP, the CLI, Raycast and the archivist; `daemon/src/local-client.ts` over the local op socket                  | routed by `relay/src/hub.ts`, opened in `daemon/src/relay-client.ts`, dispatched in `daemon/src/handlers.ts`                                                                                         |
+| machine → app replies                                                                                                                                                               | `daemon/src/relay-client.ts`, sized at the transport (`#sealReply`)                                                                                                | broadcast by `relay/src/hub.ts`; correlated on `re` in `shared/src/app-client.ts`                                                                                                                    |
+| `"machines"` broadcast (`update-available`)                                                                                                                                         | `daemon/src/run.ts` `broadcast()`                                                                                                                                  | fanned by the hub to registered daemons but the sender; allowlisted in `relay-client.ts`; `daemon/src/update.ts`                                                                                     |
+| app → scheduler ops (`queue`, `route-preview`, `cancel`, `mark-done`, `run-now`, `pause`, `resume`, `discard`, `set-limits`, `pass`, `amend`, `push-subscribe`, `push-unsubscribe`) | `shared/src/app-client.ts` (and `amend-client.ts`): the PWA's `scheduler-store.ts`, MCP and the CLI (`daemon/src/auto.ts`, `cli-auto.ts`), the broker when keyless | the hub routes to the nominated leader (none: `undeliverable` to an app, dropped from a daemon); `daemon/src/leader-requests.ts` `answer`, each op through its own parser; `not_leader` with no term |
+| daemon → scheduler events (`session-event`, `session-pass`, `session-message`, `custodian-event`, `watch-set`, `branch-state`)                                                      | the emitting daemon module through `RelayClient`; in process on the leader's own machine                                                                           | `daemon/src/leader.ts` `onEvent`, under the daemon's one scheduler `ReplayGuard`, each through its own parser                                                                                        |
+| scheduler → machine and app (`spawn`, `sessions`, `despawn`, `push-branch`, `pass-close`, `deliver-message`, `message-receipt`, `watch-event`; `queue-changed` to apps)             | the leader's app-role leg (`termFleet`, `termMessages`, `termWatches` in `daemon/src/leader-adapters.ts`), or in process through `createLocalOps(…, "leader")`     | fenced by the hub's `#isCurrentTerm` (a stale term is `undeliverable not_leader`, ending it), then as any app `msg`; `queue-changed` heard only by an app client, only `from: "scheduler"`           |
+| archivist ops (`archive-status`, `archive-metrics`, `archive-tasks`)                                                                                                                | `shared/src/app-client.ts` from the PWA                                                                                                                            | the seat's `handle` in `archivist/src/run.ts`, sealed `from: "app"` only                                                                                                                             |
+| store frames (`store-list`/`-get`/`-put`/`-delete` → `store-listed`/`-record`/`-written`/`-refused`)                                                                                | apps via the app-client; the leader's socket via `daemon/src/queue-store.ts` and `settings-store.ts`, with `term` on writes; the broker's enqueue                  | `relay/src/wire.ts`, rules in `relay/src/store.ts`, `#onStoreFrame` in the hub; replies through `parseStoreReply`                                                                                    |
+| `store-changed`                                                                                                                                                                     | the hub's `#nudgeLeader` (a write the leader did not make) and `#nudgeApps` (`account:`, `stars:`)                                                                 | `Leader.onStoreChanged` (`task:` keys only); the app-client's `onStoreChanged` listeners                                                                                                             |
+| records at rest (`task`, `pause-state`, `scheduler-settings`, `settings`, `account`, `quota`, `starred-repos`)                                                                      | each kind's sealer in `shared/src/` or the leader's stores                                                                                                         | `openAtRest` and the kind's parser and binding (Threat model, "A blob opened outside the replay guard…")                                                                                             |
+| local-socket frames (`session-event`, `pass`, `message`, `inbox`, `watch`, `keep-open`) and the round's `custodian`                                                                 | MCP tools and the mods' children through the CLI                                                                                                                   | Local op socket; `custodian` only on the round's own socket                                                                                                                                          |
+| HTTP `PUT` / `GET /attachments/<id>`                                                                                                                                                | the app-client's `uploadAttachment`; the daemon's `attachments.ts`                                                                                                 | `relay/src/attachments.ts`, after the Hub's allowance on upload; R2                                                                                                                                  |
+| leader-set spawn fields (`attachments`, `ref`, `inheritedPr`)                                                                                                                       | the leader's `#dispatch` (`scheduler/src/scheduler.ts`)                                                                                                            | `handleSpawn` in `daemon/src/handlers.ts`, only on a scheduler-sealed spawn with a task id                                                                                                           |
 
-`sessions`, `spawn`, `despawn` and `rescan` have a second, relay-free sender: `daemon/src/local-client.ts`
-over the local op socket, arriving at the same `daemon/src/handlers.ts` routing.
-The daemon builds one handler per surface over a single context, so the two differ
-only in the audit origin they are tagged with — see "Local op socket".
+Other senders reach the same handlers. `sessions`, `spawn`, `despawn` and `rescan` also come over the local op socket
+(`daemon/src/local-client.ts`); the daemon builds one handler per surface over a single context, so they differ only in
+audit origin ("Local op socket"). On a credential-delivered machine the daemon's fleet broker (`daemon/src/broker.ts`)
+is an app-role client acting for a keyless `seance mcp` or `seance spawn`: to the relay and the target, one more app
+("Fleet broker"). The scheduler leader dispatches to the machines it places on, sealed `from: "scheduler"` with its
+`term`, or to its own machine in process, which never touches this wire (Scheduler, "The leader"). A `session-event`
+crossing the relay is the daemon's own event, built from its pane map, never the mod's frame.
 
-`sessions`, `spawn` and `despawn` have a third sender on a credential-delivered machine, and only
-there: the daemon's fleet broker (`daemon/src/broker.ts`), an app-role client acting for a keyless
-`seance mcp` that reached it over the local op socket with a broker frame — not a
-`Plain`, and not on this wire. To the relay and the target it is one more app. The
-same broker is the sender of `task:` `store-put`s (an enqueue it sealed itself, `expect: 0`),
-of `queue` and `cancel` to the scheduler, and of the `account:` list, all for a keyless
-`seance mcp` or `seance spawn` ("Fleet broker").
+Layer 1 (plaintext, daemon↔relay): `register { deviceId, info: <envelope>, key, ts, sig }` — signed afresh each time,
+since the relay bounds `ts` — on connect, whenever a rescan changes the repo set or the exclaves, and after a
+self-update report; `msg { envelope }` for routed traffic; `status { envelope }`, the telemetry snapshot sealed to the
+app (Presence & identity); literal `"ping"`/`"pong"` strings for heartbeats (bare strings, not JSON, so DO
+auto-response can answer without waking — daemon pings every 30s, expects pong within 10s, else closes and redials with
+1→60s jittered exponential backoff, reset on successful register); the four store requests and replies, correlated on
+`re`, the writes carrying the leader's `term` (Scheduler, "The store"), and `store-changed { key, version }` to the
+leader's socket after an app writes. The daemon authenticates with an `Authorization: Bearer` header.
 
-A fourth is the scheduler leader, which dispatches the same three ops to the machines it
-places on: sealed `from: "scheduler"` with its `term` on its app-role leg (`termFleet` in
-`daemon/src/leader-adapters.ts`), or, to its own machine, in process through `createLocalOps(…,
-"leader")`, which never touches this wire (Scheduler, "The leader").
+Layer 1 (plaintext, PWA↔relay): `msg { envelope }` outbound, plus the same bare `"ping"`/`"pong"` heartbeat. Inbound:
+`registry { entries }` pushed on connect **and on every change** (so presence needs no polling), each connected entry
+carrying the daemon's latest `status`; `status { deviceId, envelope }` as each arrives, a small frame rather than a
+registry re-push; `msg { envelope }` for daemon replies; and `undeliverable { to, iv, code }` when the target daemon has
+no open socket — or one already closing, since a socket stays listed until its close handler runs and writing to it
+throws. Both report `offline`, which the app promotes to _proven_ offline, so a reconnect blip marks the machine offline
+rather than leaving the request hanging. An app also sends the four store requests with no `term` (the parser drops
+one) and gets the replies on the requesting socket only.
 
-`session-event` starts on that socket too, as a third frame kind the session-events
-mod sends through the CLI's `session-event` (see "Session events"). What crosses the
-relay is the daemon's own event, built from its pane map, never the mod's frame.
+- **Auth is `?t=<token>`**, because browsers cannot set WebSocket headers. The token therefore lands in Cloudflare's
+  request logs — accepted: TLS terminates at Cloudflare and the relay must read the token to do its job, so this
+  discloses nothing CF doesn't already hold. Rejected: WS subprotocol (constrains the token to base64url — `=` and `/`
+  aren't legal RFC 7230 tchars — for a benefit the threat model doesn't need), first-frame auth (unauthenticated sockets
+  plus a reaper timer, i.e. state in the one place the design keeps stateless).
+- **`/app` rejects after upgrading, not before.** A browser cannot read the HTTP status of a failed WS handshake, so a
+  pre-upgrade 401 is indistinguishable from a dead relay and the app would retry a bad token forever. `/app` completes
+  the handshake and closes with `4401` (bad token) or `4400` (no token), which the app treats as permanent. The socket
+  never reaches the DO, so an unauthenticated caller still cannot wake it, and non-upgrade requests keep the plain 401.
+  `/daemon` is unchanged — daemons read the real status from `fetch`.
+- **Bearer-token blast radius, restated:** with the token but not the PSK an attacker can register junk under ids of
+  their own (the PWA ignores non-decrypting entries), read registry metadata (machine count, deviceIds, last-seen) and
+  delete entries, list the queue's sealed records and create task records within the caps (never overwrite or delete
+  one) — junk that then stays, so filling the caps stops every enqueue (Threat model, item 3) — but cannot spawn, read
+  prompts, or touch a real machine's entry or route: a register for an existing id has to be signed by that machine's
+  key.
+- **`forget` is authorized by the bearer token alone, and that is not a new hole.** A registry entry is derived state —
+  the daemon re-registers on its next connect and rebuilds it — so deleting a live machine's entry costs a reconnect,
+  and deleting a retired one destroys nothing that exists. Rejected: refusing a delete verb as the one destructive act
+  the token authorizes (it is not destructive, and signed registers already closed the token's real write to an
+  entry). The caps (`MAX_DEVICES`, the register rate limit) bound cost rather than defend; rotating the token answers a
+  leak. The reasoning does not extend to queued tasks, which are not rebuilt (the token cannot delete one, only add junk
+  within the caps; Scheduler, "The store"), nor to `account:` and `quota:` records, which it can overwrite but nobody
+  can delete (Threat model, item 3).
+- **Uninstalling deregisters the machine, and does it as an app-role client.** `seance uninstall` sends the same
+  `forget` on `/app` the PWA's bin does (`daemon/src/deregister.ts`), after the service is stopped and before the links
+  are removed — the relay refuses while it still holds the socket, so the refusal is retried three times a second apart
+  — and waits for the registry push that no longer lists the entry, the protocol's only acknowledgement. Rejected: a
+  `deregister` frame on the daemon leg (the process holding that socket is the one being shut down, and the CLI never
+  has it — it would register in order to delete, or reach the daemon through the local op socket, a threat-model change
+  buying an authorization the token already grants on `/app`). No PSK is read: the entry is routing metadata. Never
+  fatal — an unreachable relay or cleared config prints a note and the uninstall succeeds. `--system` deliberately does
+  not do this: as root, the relay URL and token belong to the target user's config, and nothing under `--system` may
+  read the ambient environment for a value that answers for the wrong user, so it leaves the row to the app.
+- **The one check a blind relay can make is connectedness, so that is the only refusal.** `forget` on a machine with an
+  open daemon socket is answered `forget-refused` and changes nothing — it would come straight back and read as a broken
+  button — while an id the registry never held is not a refusal but the state the caller asked for (and pushes no
+  registry, so a flood costs one read each). A dead but unswept socket is briefly unforgettable; the sweep bounds that
+  at three missed heartbeats, so the app leaves the refusal to resolve itself rather than modelling it.
+- **App-bound envelopes broadcast to every open app socket** (phone and laptop tabs both address `"app"`). Stateless —
+  just `getWebSockets("app")` — and clients correlate on `re`, so another tab's reply matches no pending request and is
+  dropped. Rejected: newest-socket-wins (opening the PWA on the laptop kills the phone), per-session `app:<rand>` ids
+  (two identities in play, since the register blob is sealed to the bare constant before any client exists).
+- **`MACHINES_ID = "machines"` is the daemon-side group address**, the mirror of `"app"`: the relay fans an envelope
+  addressed to it to every _registered_ daemon socket except the sender. One seal reaches all machines — the AAD binds
+  `to`, so a group needs one shared address; per-recipient seals would need the registry, which daemons never see.
+  Fire-and-forget: no `undeliverable` (offline machines converge from their own register-time self-check), and no
+  echo-to-sender. `register` refuses both reserved ids, so no machine can squat the group address. Receivers allowlist
+  which ops may arrive group-addressed — `spawn` to `"machines"` must stay structurally impossible, not merely unused,
+  because the group address is an amplification primitive a bearer-token holder can drive (non-decrypting frames drop
+  at each daemon; the cost stays bounded). Rejected: client-side fan-out for daemon-origin messages (daemons don't see
+  the registry), a relay-stored "latest" blob pushed on connect (new relay state plus a second at-rest replay
+  exemption, for convergence the startup self-check already provides).
+- **`undeliverable` correlates by `iv`**, not by request `id` — the `id` is inside the ciphertext, so a blind relay has
+  nothing else to echo. The PWA also refuses to send when `connected === false`; the frame exists for the
+  stale-presence race, where the alternative is a 90s spinner that ends in "timed out" when the truth was "that machine
+  is asleep".
+- **Delivery outcomes outrank the `connected` flag.** The PWA marks a machine proven-offline on an `undeliverable
+  offline` refusal _and_ on a request timeout (a dead-but-unswept daemon socket swallows the request — the sweep's
+  residual window). A timeout blames the machine only with positive uplink evidence: same socket as the send, and at
+  least one frame received since. Each request sends a probe `"ping"` beside the envelope, so a healthy socket produces
+  that evidence within an RTT; a silently dead app socket looks exactly like a silent machine, and blaming on that guess
+  would paint every polled machine asleep with nothing left to clear the marks. The mark clears on a later register or
+  any message from that device that decrypts (`from` is AAD-bound, so decryption alone authenticates the sender),
+  deliberately ahead of the replay guard: a phone off NTP rejects every reply as replay, and gating the clear on the
+  guard would turn "every request times out" into "every machine sticks asleep". A replayed frame can at worst fake
+  presence for a moment. The store's wake-driven session refresh keys on `lastSeen`, not `connected`, so a mark clearing
+  is not a "wake" — else a machine slower than its op timeout flaps mark → clear → re-poll forever.
+- **Every app-role client holds its own marks.** `connected` is derived per `RelayClient`: the relay's live-socket flag,
+  overridden by proven-offline marks from that client's own failed deliveries, cleared by a later register, a reply
+  that decrypts, or a `status` beat that opens. Four clients exist — the daemon's leader client (its `sessions` and
+  `spawn` mark), the daemon's broker client (scheduler ops only, so it never marks; it re-dials after five idle
+  minutes), the PWA's and Raycast's — so two of them answer "is this machine connected" from one daemon process, and
+  they can disagree honestly: a laptop that slept just after registering read `offline` to the leader (its `sessions`
+  timed out) while the broker client reported the relay's raw `connected: true`. A dark wake clears every client's
+  mark at once, and each reads the machine online until its own next delivery fails or the sweep runs (≤ ~2.5 min).
+  Any consumer deriving "asleep" reads its own client's `connected`, the one that agrees with the rest of its screen
+  (docs/scheduler.md, M4, "Asleep machines on the Queue screen").
+- **A request that never left is told from one that did** (`FailureReason`, `shared/src/app-client.ts`).
+  `disconnected` is a request refused before the send — no open socket, or it died while sealing — so it certainly did
+  not land. `dropped` is one already on the wire when the socket closed or the client stopped: like `timeout`, it may
+  have landed. Every surface words the pair through `failureReasonText`, and the leader's `Fleet` reads `disconnected`
+  as never delivered (Scheduler, "The leader"). Rejected: one code for both, which read a submit lost after the send as
+  never sent.
+- **A request whose target leaves the relay is settled then, not at its deadline** (`#noteDepartures`, `#noteReturns`,
+  `shared/src/app-client.ts`). The relay cannot correlate a sealed reply, so a daemon restarting after taking a request
+  would leave the caller waiting out the whole deadline (210 s for a spawn) for an answer the new process never owes.
+  Each pending request notes the route it went out on (a connected machine, or the leader's term) and, for a machine,
+  the daemon run that took it: `MachineInfo.instance`, a UUID each `runDaemon` mints and seals into its register blob.
+  The run tells a restart from a reconnect: the same process redialling after a network change still owes the answer,
+  and a presence push cannot say which it is.
+  - **A read** (`RESENDABLE_OPS`) whose target is shown gone or offline, or whose term moved on, waits a one-second
+    grace (`STRANDED_GRACE_MS`), then for the target to come back, and goes again under its original id and deadline.
+    A machine back under another run strands it at once. The caller sees only a slower answer.
+  - **Anything else to a machine that names its run** waits for it. The same run back clears the wait and the request
+    keeps its deadline (a reply finished while disconnected is not queued, `wire unsent`, so the deadline still decides
+    then). Another run back fails it `dropped` at once — "the machine restarted before answering" — as does still being
+    away after `STRANDED_AWAY_MS` (60 s), worded "left the relay". Comparing runs on every rebuild also catches a restart
+    whose new socket registered before the old one's close was seen.
+  - **Anything else to an older daemon** (no `instance`) or to the leader gets the one-second grace, which a push
+    showing the machine back cancels, then fails `dropped`. A leader's new socket is a new term even under the same
+    device, so a leader that only reconnected fails a scheduler op this way.
 
-Layer 1 (plaintext, daemon↔relay): `register { deviceId, info: <envelope>,
-key, ts, sig }` — signed afresh each time, since the relay bounds `ts` — on
-connect, whenever a rescan changes the repo set or the exclaves (list or info),
-and after a self-update report (the blob carries `lastUpdate`); `msg { envelope }` for routed
-traffic; `status { envelope }` — the telemetry snapshot sealed to the app,
-every 30s and right after each register (see Presence & identity);
-literal `"ping"`/`"pong"` strings for heartbeats (bare strings, not
-JSON, so DO auto-response can answer without waking — daemon pings every 30s,
-expects pong within 10s, else closes and redials with 1→60s jittered
-exponential backoff, reset on successful register; the relay in turn sweeps
-sockets that stop pinging — see Presence & identity); `store-list`, `store-get`,
-`store-put` and `store-delete`, answered `store-listed`, `store-record`,
-`store-written` or `store-refused` and correlated on `re`, the writes carrying
-the leader's `term` (Scheduler, "The store"). The relay sends the leader's
-socket `store-changed { key, version }` after an app writes. The daemon
-authenticates with an `Authorization: Bearer` header.
+  A failure here is the may-have-landed class with the target named (`target: "machine"`): a spawn the old process
+  launched before it died is as real as one it answered. Rejected: re-sending a spawn (the daemon has no request-id
+  dedup, and the launch ledger already reports such a task for the leader to reconcile). The log line is
+  `wire stranded … why=left|restarted`.
 
-Layer 1 (plaintext, PWA↔relay): `msg { envelope }` outbound, plus the same
-bare `"ping"`/`"pong"` heartbeat as the daemon leg (30s beat, 10s pong
-deadline, a miss re-dials — see Presence & identity). Inbound:
-`registry { entries }` pushed on connect **and on every change** (so presence
-needs no polling), each connected entry carrying the daemon's latest `status`
-envelope; `status { deviceId, envelope }` as each new one arrives, a small
-frame rather than a registry re-push; `msg { envelope }` for daemon replies; and
-`undeliverable { to, iv, code }` when the target daemon has no open socket —
-or has one that is already closing, since a socket stays listed until its close
-handler runs and writing to it throws. Both cases report `offline`, which the
-app promotes to _proven_ offline; a reconnect blip therefore marks the machine
-offline rather than leaving the request hanging, and the relay log carries the
-send error that caused it. An app also sends the four store requests, with no
-`term` field — the parser drops one — and gets the four store replies, to the
-requesting socket only.
-
-- **Auth is `?t=<token>`**, because browsers cannot set WebSocket headers.
-  The token therefore lands in Cloudflare's request logs — accepted: TLS
-  terminates at Cloudflare and the relay must read the token to do its job,
-  so this discloses nothing CF doesn't already hold. Rejected: WS subprotocol
-  (constrains the token to base64url — `=` and `/` aren't legal RFC 7230
-  tchars — for a benefit the threat model doesn't need), first-frame auth
-  (unauthenticated sockets plus a reaper timer, i.e. state in the one place
-  the design keeps stateless).
-- **`/app` rejects after upgrading, not before.** A browser cannot read the
-  HTTP status of a failed WS handshake, so a pre-upgrade 401 is
-  indistinguishable from a dead relay and the app would retry a token that will
-  never be accepted, forever. `/app` therefore completes the handshake and
-  closes with `4401` (bad token) or `4400` (no token), which the app treats as
-  permanent and stops on. The socket never reaches the DO, so an
-  unauthenticated caller still cannot wake it, and non-upgrade requests keep
-  the plain 401. `/daemon` is unchanged — daemons read the real status from
-  `fetch`.
-- **Bearer-token blast radius, restated:** with the token but not the PSK an
-  attacker can register junk under ids of their own (the PWA ignores
-  non-decrypting entries), read registry metadata (machine count, deviceIds,
-  last-seen) and delete entries, list the queue's sealed records and create
-  task records within the caps (never overwrite or delete one) — junk that then
-  stays, so filling the caps stops every enqueue (Threat model, item 3) — but cannot spawn, read prompts, or touch a
-  real machine's entry or route — a register for an existing id has to be
-  signed by that machine's key.
-- **`forget` is authorized by the bearer token alone, and that is not a new
-  hole.** An earlier revision refused a delete verb on the grounds that it would
-  be the one destructive act the token authorizes, with a blind relay unable to
-  demand PSK proof. Both halves of that were wrong. A registry entry is derived
-  state — the daemon re-registers on its next connect and rebuilds it — so
-  deleting a live machine's entry costs a reconnect, and deleting a retired one
-  destroys nothing that exists. And at the time the destructive act was
-  already reachable: `register` overwrote `device:<id>` for any wire-supplied
-  id, so a token holder could blank a real machine's `info` with a blob that
-  decrypts for nobody. Signed registers have since closed that, which leaves
-  `forget` as the one thing the token lets a holder do to a real entry — and
-  it still costs that machine only a reconnect. Rotating the token is still
-  the answer to a leaked token; the caps (`MAX_DEVICES`, the register rate
-  limit) still bound cost rather than defend. Queued tasks are not rebuilt the
-  way registry entries are, so this reasoning does not extend to them: the token
-  cannot delete one, only add junk within the caps (Scheduler, "The store"). Nor
-  to `account:` and `quota:` records, which it can overwrite but nobody can
-  delete (Threat model, item 3).
-- **Uninstalling deregisters the machine, and does it as an app-role client.**
-  `seance uninstall` sends the same `forget` on `/app` that the PWA's bin does
-  (`daemon/src/deregister.ts`), after the service is stopped and before the links
-  are removed — that order matters, because the relay refuses while it still
-  holds the socket, so the refusal is retried three times a second apart. It
-  waits for the registry push that no longer lists the entry: the push is the
-  protocol's only acknowledgement, so nothing else could tell "forgotten" from
-  "absent". Rejected: a `deregister` frame on the daemon leg, whose appeal is
-  that socket identity would prove the id. The process holding that socket is
-  the one being shut down, and the CLI running the uninstall never has it — it
-  would have to register in order to delete, or reach the running daemon through
-  the local op socket, which is a threat-model change (`Conventions`) buying an
-  authorization the bearer token already grants on `/app`. No PSK is read either:
-  the entry is routing metadata, and under a service-delivered key there is
-  nothing to read from a CLI. Never fatal — an unreachable relay or a config
-  already cleared prints a note and the uninstall still succeeds. The `--system`
-  variant deliberately does not do this: as root the relay URL and token belong to
-  the target user's config, and nothing under `--system` may read the ambient
-  environment for a value that answers for the wrong user, so it prints the note
-  and leaves the row to the app.
-- **The one check a blind relay can make is connectedness, so that is the only
-  refusal.** `forget` on a machine with an open daemon socket is answered
-  `forget-refused` and changes nothing — it would come straight back and read as
-  a broken button — while an id the registry never held is not a refusal at all
-  but the state the caller asked for (and pushes no registry, so a flood of them
-  costs one read each). A machine whose socket is dead but not yet swept is
-  briefly unforgettable; the sweep bounds that at three missed heartbeats, which
-  is why the app leaves the refusal to resolve itself rather than modelling it.
-- **App-bound envelopes broadcast to every open app socket** (phone and
-  laptop tabs both address `"app"`). Stateless — just `getWebSockets("app")` —
-  and clients already correlate on `re`, so another tab's reply matches no
-  pending request and is dropped silently. Rejected: newest-socket-wins
-  (opening the PWA on the laptop kills the phone), per-session `app:<rand>`
-  ids (two identities in play, since the register blob is sealed to the bare
-  constant before any client exists).
-- **`MACHINES_ID = "machines"` is the daemon-side group address**, the mirror
-  of `"app"`: the relay fans an envelope addressed to it to every _registered_
-  daemon socket except the sender. One seal reaches all machines — the AAD
-  binds `to`, so a group needs one shared address; per-recipient seals would
-  also require the sender to know the registry, which daemons never see.
-  Fire-and-forget: no `undeliverable` (nothing correlates a broadcast — offline
-  machines converge from their own register-time self-check), and no
-  echo-to-sender (every announce would be a self-nudge). `register` refuses
-  both reserved ids, so no machine can squat the group address. Receivers
-  allowlist which ops may arrive group-addressed — `spawn` to `"machines"`
-  must stay structurally impossible, not merely unused, because the group
-  address is an amplification primitive a bearer-token holder can drive
-  (non-decrypting frames drop at each daemon; the cost stays bounded).
-  Rejected: client-side fan-out for daemon-origin messages (daemons don't see
-  the registry), relay-stored "latest" blob pushed on connect (new relay
-  state plus a second at-rest replay exemption, for convergence the startup
-  self-check already provides).
-- **`undeliverable` correlates by `iv`**, not by request `id` — the `id` is
-  inside the ciphertext, so a blind relay has nothing else to echo. The PWA
-  also refuses to send when `connected === false`; the frame exists for the
-  stale-presence race, where the alternative is a 90s spinner that ends in
-  "timed out" when the truth was "that machine is asleep".
-- **Delivery outcomes outrank the `connected` flag.** The PWA marks a machine
-  proven-offline on an `undeliverable offline` refusal _and_ on a request
-  timeout (a dead-but-unswept daemon socket swallows the request without a
-  refusal — the sweep's residual window). A timeout blames the machine only
-  with positive uplink evidence: same socket as the send, and at least one
-  frame received since it. Each request sends a probe `"ping"` alongside the
-  envelope, so a healthy socket produces that evidence within an RTT while a
-  dead one produces nothing. A silently dead app socket looks
-  exactly like a silent machine from the timer's side, and blaming on that
-  guess would paint every polled machine asleep at once — with nothing left to
-  clear the marks, since a connected daemon's `lastSeen` never advances and the
-  clearing replies were lost with the socket. The mark clears on a later
-  register — or on any message from that device that decrypts (`from` is
-  AAD-bound, so decryption alone authenticates the sender). The clear is
-  deliberately ahead of the replay guard: a phone off NTP rejects every reply
-  as replay, and gating the clear on the guard would turn "every request times
-  out" into "every machine sticks asleep". A replayed frame can at worst fake
-  presence for a moment; the next failed delivery re-marks it. The store's
-  wake-driven session refresh keys on `lastSeen`, not the `connected` flag, so
-  a mark clearing is not a "wake" — otherwise a machine answering slower than
-  its op timeout enters a permanent mark → clear → re-poll flap loop.
-- **Every app-role client holds its own marks** (noted 2026-10-26). `connected`
-  is derived per `RelayClient`: the relay's live-socket flag, overridden by
-  proven-offline marks that come only from that client's own failed deliveries,
-  and cleared by a later register, any reply that decrypts, or a `status` beat
-  that opens. Four clients exist — the daemon's leader client (its `sessions`
-  and `spawn` requests are what mark), the daemon's broker client
-  (`list_machines` for a keyless `seance mcp`; it sends only scheduler ops, so
-  it never marks, and it re-dials after five idle minutes with no marks at all),
-  the PWA's and Raycast's — and two of them answer "is this machine connected"
-  from one daemon process. Measured 2026-10-26 (UTC): a laptop registered at
-  14:04:48 and slept within the beat; the leader's `sessions` to it timed out at
-  14:05:15 and marked it, and the mark held while `lastSeen` stayed at 14:04:48,
-  so every routing decision from then called it `offline` — while
-  `list_machines` at 14:19–14:21, through the broker client freshly dialled
-  after idling since 12:21, reported the relay's raw `connected: true, lastSeen
-  14:04:48`. Both were honest readings of different evidence. A beat around
-  14:21 then cleared the leader's mark, its next `sessions` came back
-  `undeliverable offline` within 20 ms, and the laptop registered again at
-  14:21:45 — a dark wake clears every client's mark at once, and each reads the
-  machine online until its own next delivery fails or the sweep runs (≤ ~2.5
-  min). Any consumer deriving "asleep" reads its own client's `connected`, the
-  one that agrees with the rest of its screen (docs/scheduler.md, M4, "Asleep
-  machines on the Queue screen").
-- **A request that never left is told from one that did** (`FailureReason`,
-  `shared/src/app-client.ts`; split 2026-10-17). `disconnected` is a request
-  refused before the send — no open socket, or the socket died while it was
-  being sealed — so it certainly did not land. `dropped` is one already on the
-  wire when the socket closed or the client stopped: like `timeout`, it may have
-  landed. They shared `disconnected` before, worded "before the request went
-  out" for both, so a submit lost after the send read as never sent while the
-  PWA still called it may-have-queued. Every surface words the pair through
-  `failureReasonText`, and the leader's `Fleet` reads `disconnected` as never
-  delivered (Scheduler, "The leader").
-- **A request whose target leaves the relay is settled then, not at its deadline**
-  (`#noteDepartures`, `#noteReturns`, `shared/src/app-client.ts`; 2026-11-12). The
-  relay cannot correlate a sealed reply, so a daemon that restarts after taking a
-  request used to leave the caller waiting out the op's whole deadline — 210 s for
-  a spawn — for an answer the new process never owed it. Each pending request
-  notes the route it went out on (a machine the client's registry showed
-  connected, or the scheduler leader's term) and, for a machine, the daemon run
-  that took it: `MachineInfo.instance`, a UUID each `runDaemon` mints and seals
-  into its register blob. The run is what tells a restart from a reconnect. The
-  same process redialling after a network change (its backoff caps at 60 s) still
-  owes the answer, and failing its spawn as "may have landed" would throw away a
-  real reply. A presence push cannot say which it is; the blob can.
-  - **A read** (`RESENDABLE_OPS`: `sessions`, `metrics`, `usage`, `archive-status`,
-    `archive-metrics`, `archive-tasks`, `queue`, `route-preview`)
-    whose target is shown gone or offline, or whose term moved on, waits a
-    one-second grace (`STRANDED_GRACE_MS`), then waits for the target to come back
-    and goes again under its original id and deadline. A machine back under
-    another run strands it at once. The caller sees only a slower answer.
-  - **Anything else to a machine that names its run** waits for it. The same run
-    back clears the wait and the request keeps its deadline. Note that a reply the
-    daemon finished while disconnected is not queued (`wire unsent`), so the
-    deadline still decides then, as it did before. Another run back fails it
-    `dropped` at once — "the machine restarted before answering". Still away
-    after `STRANDED_AWAY_MS` (60 s) fails it the same way, worded "left the
-    relay". Comparing runs on every rebuild also catches a restart whose new
-    socket registered before the old one's close was seen, which no offline push
-    reports.
-  - **Anything else to an older daemon** (no `instance`) or to the leader gets the
-    one-second grace, which a push showing the machine back cancels, then fails
-    `dropped`. A leader's new socket is a new term even under the same device, so
-    a leader that only reconnected fails a scheduler op this way.
-
-  A failure here is the may-have-landed class with the target named (`target:
-  "machine"`): a spawn the old process launched before it died is as real as one
-  it answered. Re-sending a spawn was rejected for that reason. The daemon has no
-  request-id dedup, and the launch ledger already reports such a task for the
-  leader to reconcile. `wire stranded … why=left|restarted` is the log line.
-
-- **`iv` is also the cross-tier debug join key**, for the same reason it carries
-  `undeliverable`: it is the only per-message identifier a blind relay can name.
-  All three tiers emit `wire <event> iv=… ` lines through one `quote()` in
-  `shared/`, so one grep spans the daemon log, `wrangler tail`, and the browser
-  console. Failure paths carry the same prefix (`wire dropped … reason=…`,
-  `wire unsent … reason=…`) rather than prose, because the case you grep for is
-  usually the one that failed. Success lines are emitted _after_ the send, so a
-  line never claims a frame that never left the socket. The two encrypting ends
-  add the `id` (or `re`) the relay cannot read;
-  the relay adds only routing. Because `seal` mints a fresh iv per envelope, a
-  request and its reply have _different_ ivs — a round trip joins in two hops,
-  endpoints on `id`, relay on `iv`, and reading it as one iv end to end is the
-  mistake to avoid. The registry path is deliberately not instrumented: a
-  `machine-info` iv repeats across every push (the PWA keys `#infoCache` on it),
-  so it is not a message identity there — the one registry line, a blob that
-  opened but was not shaped like a `MachineInfo`, names its sender instead.
-  Payloads are never logged, on any tier.
-- **`OP_TIMEOUT_MS`** lives in `shared/` (sessions 10s, rescan 15s, spawn
-  210s, despawn 20s, metrics 15s; the archivist's `archive-status` 10s, `archive-metrics` 15s,
-  `archive-tasks` 10s) because the right values derive from daemon internals — an attachment
-  download's 120s deadline plus `exec.ts`'s 60s command timeout and `spawn.ts`'s 3s pane-death check — and would silently
-  drift if kept in PWA code. It is a backstop; the daemon returns a structured
-  error on its own.
-- **An oversized reply becomes `too_large`, for every op.** The relay drops an
-  envelope whose `ct` passes `ENVELOPE_MAX_CT_LENGTH` (64 KiB, every envelope
-  but `status`) unseen, which the app could only report as a timeout. So the
-  daemon's transport (`relay-client.ts`) checks each reply's sealed `ct` and,
-  past the bound, seals `{ ok: false, code: "too_large", message }` under the
-  same `re` instead. Checked after sealing, not predicted before it, so a reply
-  is encoded once and the size rule lives in one place; and at the transport,
-  not per handler, because `metrics`, `sessions` and `rescan` all grow with
-  data. Rejected: a per-handler check against a predicted sealed length (each
-  op re-states the envelope arithmetic, and every reply is encoded twice).
-  It and a crashed handler's `internal_error` are `TRANSPORT_ERROR_CODES`:
-  any op can answer with that `ErrorResponse`, so every op's own code list
-  spreads them, and the app-role `request<T>` resolves to `T | ErrorResponse`
-  — a caller reads no field before checking, which the compiler enforces.
-  Known edge, accepted: a `spawn` or `despawn` success embeds the session list
-  (~200 B per entry), so past ~240 live sessions on one machine a spawn that
-  happened would read as `too_large`. Machines run 10–20; trimming the list
-  would be a wire change for a case nothing reaches, so the PWA and MCP word
-  a spawn's `too_large` as "may be running" rather than as a failure.
+- **`iv` is also the cross-tier debug join key**, for the same reason it carries `undeliverable`: the only per-message
+  identifier a blind relay can name. All three tiers emit `wire <event> iv=… ` lines through one `quote()` in `shared/`,
+  so one grep spans the daemon log, `wrangler tail` and the browser console. Failure paths carry the same prefix
+  (`wire dropped … reason=…`, `wire unsent … reason=…`), because the case you grep for is usually the one that failed.
+  Success lines are emitted _after_ the send, so a line never claims a frame that never left. The encrypting ends add the
+  `id` (or `re`); the relay adds only routing. A request and its reply have _different_ ivs — a round trip joins in two
+  hops, endpoints on `id`, relay on `iv`. The registry path is deliberately not instrumented: a `machine-info` iv repeats
+  across every push, so it is no message identity there. Payloads are never logged, on any tier.
+- **`OP_TIMEOUT_MS`** lives in `shared/` because the right values derive from daemon internals — a spawn's 210 s is an
+  attachment download's 120 s deadline plus `exec.ts`'s 60 s command timeout and `spawn.ts`'s 3 s pane-death check —
+  and would silently drift if kept in PWA code. It is a backstop; the daemon returns a structured error on its own.
+- **An oversized reply becomes `too_large`, for every op.** The relay drops an envelope whose `ct` passes
+  `ENVELOPE_MAX_CT_LENGTH` (64 KiB, every envelope but `status`) unseen, which the app could only report as a timeout.
+  So the daemon's transport (`relay-client.ts`) checks each reply's sealed `ct` and, past the bound, seals
+  `{ ok: false, code: "too_large", message }` under the same `re` instead: after sealing, so a reply is encoded once and
+  the size rule lives in one place, and at the transport, because `metrics`, `sessions` and `rescan` all grow with
+  data. Rejected: a per-handler check against a predicted sealed length (each op re-states the envelope arithmetic, and
+  every reply is encoded twice). It and a crashed handler's `internal_error` are `TRANSPORT_ERROR_CODES`: any op can
+  answer with that `ErrorResponse`, so every op's code list spreads them and `request<T>` resolves to
+  `T | ErrorResponse`, which the compiler makes a caller narrow. Accepted edge: a `spawn` or `despawn` success embeds
+  the session list (~200 B per entry), so past ~240 live sessions on one machine a spawn that happened reads as
+  `too_large`; machines run 10–20, so the PWA and MCP word a spawn's `too_large` as "may be running".
 
 Layer 2 (end-to-end encrypted ops, PWA→daemon request/response):
 
-- `sessions {}` → running claude tmux windows, each `{ id?, window, repo, path,
-  taskId? }`, plus `ended?`, `interrupted?` (a subset of `ended`: launches the
-  daemon died in the middle of; "Session events"), `ledgerSince?`, `progress?` and `progressTrimmed?` for
-  the scheduler alone: a request sealed `from: "scheduler"`, or the leader's
-  in-process call (Local op socket, "Session events"; `progress`, Scheduler,
-  "Branch state"). The one live pull — session state is inherently fresh-only.
+- `sessions {}` → running claude tmux windows, each `{ id?, window, repo, path, taskId? }`, plus `ended?`,
+  `interrupted?` (launches the daemon died in the middle of), `ledgerSince?`, `progress?` and `progressTrimmed?` for the
+  scheduler alone: a request sealed `from: "scheduler"`, or the leader's in-process call (Local op socket, "Session
+  events"; Scheduler, "Branch state"). The one live pull — session state is inherently fresh-only.
 - `spawn { repo, prompt?, title?, mode: "worktree"|"here", model?, effort?, plan?, autonomy?, client?, taskId?, baseBranch?, noBase? }`
-  → `{ ok, window, path, sessions }` or `{ ok: false, code, message, id? }`. `id`
-  rides only on `task_running`: the `SessionEntry.id` already running the
-  request's `taskId` (Daemon, "Task ids"). Advertised as `"taskId"` in
-  `capabilities`, since an old daemon ignores the field and spawns a duplicate.
-  `baseBranch` (M4, stacking; the daemon acts on it since 2026-11-15, Daemon, "Stacked
-  worktrees"; the leader sends it since 2026-11-16, Scheduler, "Stacking") is the branch a stacked worktree starts from, refused
-  `base_not_found` when a fetch of it from origin does not land. It is
-  held to `isBranchName` (`shared/src/parse.ts`: `git check-ref-format` on
-  `refs/heads/<b>`, no leading `-`, not `HEAD`) at every hop: the daemon's
-  `isSpawnRequest` rejects one that fails it, or one beside any mode but `worktree` (fail
-  closed: dropped, the session would start from the default branch, the hazard the
-  capability exists for), and the leader checks the predecessor's
-  `Task.branch` before sending it (Scheduler, "Stacking"), since a task record's branch is only
-  length-checked. The daemon takes it only on a spawn sealed `from` the scheduler with
-  `client: "scheduler"` and a `taskId` (or the leader's in-process dispatch), the gate
-  attachments have; any other sender is refused `launch_error` before anything is recorded,
-  never dropped. `noBase` (only `true`, never beside `baseBranch`, else malformed) says the
-  task would have stacked on a predecessor that left nothing to stack on (#4): a plain
-  worktree spawn whose preamble says so; it changes no git act. Both advertised as
-  `"baseBranch"`, and required: an old daemon drops the field and starts from the
-  default branch. The
-  verdict embeds a refreshed session list so the PWA updates without a
-  second round trip. That list is polled (2s cap) until it holds the window
-  just announced: detection keys off claude's process title, which it can set
-  after the spawn returns, and the PWA adopts this list verbatim — an ack
-  short by its own window renders the machine as idle.
-- `update-available { sha, commitTs }` → no reply — the one broadcast op,
-  sealed to `"machines"` (see the group-address bullet above), sent once per
-  process when a daemon starts on a sha different from its last run. Advisory
-  only: receivers verify against their own origin, so the payload authenticates
-  nothing and needs to. The daemon's transport allowlists it — any other op
-  arriving group-addressed is dropped before dispatch.
-- `rescan {}` → `{ repos, scannedAt }`; daemon re-registers if the set changed.
-- `availability { open, now?, soft? }` → `{ ok: true, closed: number | null } | { ok: false, code, message }`; app-sealed only (Daemon, "Closing a machine"). `now` is `true` only: a daemon advertising `drainAsk` skips the session ask's wait before its interrupt (Daemon, "The drain's session ask"). `soft` is `true` only, never beside `now`: a daemon advertising `softClose` closes without starting the drain, and a later plain close starts it.
-  The app folds the reply into the machine it came from, overriding that
-  machine's register blob until a later one carries the scan: an unchanged set
-  produces no register, so the reply is the only report the scan ever gets.
-- `custodian { act, minutes? }` → `{ ok: true, pause: { until: number | null } | null } | { ok: false, code, message, after? }`; app-sealed only (Daemon, "The custodian's status and the machine card"). `act` is `round`, `pause` or `resume`; `minutes` (1 to 30 days) only beside `pause`, and a pause without it holds until resumed. `pause` is the pause after the act; `after` (unix ms) only beside `too_soon`.
-- `metrics { from, to, step, names?, labels? }` → `{ series }` or `{ ok: false, code, message }`
-  — history from the daemon's local store (Telemetry, under Daemon), Prometheus
-  series at the tier `step` names, limited to the `METRIC_NAMES` in `names`.
-  `labels` is Prometheus's `=`: a series is kept only if it meets every
-  matcher, and a label it lacks reads as `""`. Both filters share one bound:
-  at most `METRICS_MAX_FILTERS` names or matchers, each name and value
-  non-empty (a label value may be `""`) and at most
-  `METRICS_MAX_FILTER_LENGTH`. The store filters labels after its fixed SQL, so the
-  statement never grows with a request. An account chart sends `{ account }`,
-  because otherwise a machine's reply carries every exclave's quota series, and
-  at 30 days hourly that is ~17 KB sealed per series. A daemon that predates
-  `labels` ignores it and returns everything, and the app's `accountSeries`
-  still narrows the reply.
-  Advertised as `"metrics"` in the register blob's `capabilities`, and
-  `RelayClient.metrics` refuses a machine without it: a daemon that predates
-  the op drops it unanswered, and the timeout would mark a live machine
-  offline. The one reply that scales with
-  stored data, so it is bounded twice: a request spanning more than
-  `METRICS_MAX_POINTS` per series is `invalid_request` before the store reads a
-  row, and a reply that would seal past `ENVELOPE_MAX_CT_LENGTH` comes back
-  `too_large` (the oversized-reply bullet above). Values go out to one decimal: a rollup's
-  average otherwise serializes to seventeen digits, a third of the reply. Sized
-  against measurement: one machine with two exclaves keeps ~14 series, and all
-  of them at a day of 5-min points is ~77 KB, so a chart asks for its panel's
-  `names` (the machine chart is three series, cpu, memory and disk, ~17 KB). Rejected: a points cap alone (the
-  series count grows with exclaves, accounts and models, so no cap fits every
-  machine); trimming the oldest points to fit (the chart silently shows less
-  range than it asked for); positional value arrays with implied timestamps
-  (~3.5× smaller, and no longer Prometheus's shape). History lives on its
-  daemon, so without an archivist an asleep machine's is unavailable until it wakes — accepted;
-  with one, the archive's copy serves it (Archivist, "The PWA's charts").
+  → `{ ok, window, path, sessions }` or `{ ok: false, code, message, id? }`. `id` rides only on `task_running`: the
+  `SessionEntry.id` already running the request's `taskId` (Daemon, "Task ids"). Advertised as `"taskId"`, since an old
+  daemon ignores the field and spawns a duplicate. `baseBranch` (Daemon, "Stacked worktrees"; Scheduler, "Stacking") is
+  the branch a stacked worktree starts from, refused `base_not_found` when a fetch of it does not land; held to
+  `isBranchName` at every hop (the daemon rejects one that fails it, or one beside any mode but `worktree`: fail closed,
+  since a dropped field would start from the default branch, the hazard it exists for), and checked by the leader on the
+  predecessor's `Task.branch`, which a record only length-checks. The daemon takes it only on a scheduler-sealed spawn
+  with a `taskId` (the gate attachments have); any other sender is refused `launch_error` before anything is recorded.
+  `noBase` (`true` only, never beside `baseBranch`) marks a task that would have stacked on a predecessor that left
+  nothing to stack on: a plain worktree spawn whose preamble says so. Both advertised as `"baseBranch"`, and required.
+  The verdict embeds a refreshed session list, polled (2s cap) until it holds the window just announced: detection keys
+  off claude's process title, which it can set after the spawn returns, and the PWA adopts this list verbatim.
+- `update-available { sha, commitTs }` → no reply — the one broadcast op, sealed to `"machines"`, sent once per process
+  when a daemon starts on a sha different from its last run. Advisory only: receivers verify against their own origin,
+  so the payload authenticates nothing and needs to. Any other op arriving group-addressed is dropped before dispatch.
+- `rescan {}` → `{ repos, scannedAt }`; the daemon re-registers if the set changed. The app folds the reply into the
+  machine it came from, overriding its register blob until a later one carries the scan: an unchanged set produces no
+  register, so the reply is the only report the scan ever gets.
+- `availability { open, now?, soft? }` → `{ ok: true, closed: number | null }`; app-sealed only (Daemon, "Closing a
+  machine"). `now` (`true` only, to a daemon advertising `drainAsk`) skips the session ask's wait before its interrupt;
+  `soft` (`true` only, never beside `now`, to a daemon advertising `softClose`) closes without starting the drain.
+- `custodian { act, minutes? }` → `{ ok: true, pause: { until: number | null } | null }` or a refusal with `after?`;
+  app-sealed only (Daemon, "The custodian's status and the machine card"). `act` is `round`, `pause` or `resume`;
+  `minutes` (1 to 30 days) only beside `pause`, which without it holds until resumed.
+- `metrics { from, to, step, names?, labels? }` → `{ series }` — history from the daemon's local store (Telemetry,
+  under Daemon), Prometheus series at the tier `step` names, limited to the `METRIC_NAMES` in `names`. `labels` is
+  Prometheus's `=` (a missing label reads `""`); both filters share one bound (`METRICS_MAX_FILTERS`,
+  `METRICS_MAX_FILTER_LENGTH`), and the store filters labels after its fixed SQL, so the statement never grows with a
+  request. An account chart sends `{ account }`, since at 30 days hourly each exclave's quota series is ~17 KB sealed;
+  a daemon predating `labels` returns everything and `accountSeries` narrows it. Advertised as `"metrics"`, and refused
+  to a machine without it (a timeout would mark a live machine offline). The one reply that scales with stored data, so
+  bounded twice: more than `METRICS_MAX_POINTS` per series is `invalid_request` before a row is read, and a reply past
+  the envelope bound is `too_large`. Values go out to one decimal (a rollup's average otherwise serializes to seventeen
+  digits, a third of the reply). Sized against measurement: one machine with two exclaves keeps ~14 series, ~77 KB at a
+  day of 5-min points, so a chart asks for its panel's `names` (the machine chart is three series, ~17 KB). Rejected: a
+  points cap alone (the series count grows with exclaves, accounts and models); trimming the oldest points to fit (the
+  chart silently shows less range than it asked for); positional value arrays with implied timestamps (~3.5× smaller,
+  and no longer Prometheus's shape). Accepted: without an archivist an asleep machine's history is unavailable until it
+  wakes; with one, the archive serves it (Archivist, "The PWA's charts").
 
-Layer 2 also carries the app → scheduler ops, sealed `to: "scheduler"` and answered by the
-leader (Scheduler, "The leader"), each `T | SchedulerError`:
+Layer 2 also carries the app → scheduler ops, sealed `to: "scheduler"` and answered by the leader (Scheduler, "The
+leader"), each `T | SchedulerError` (codes: `SCHEDULER_ERROR_CODES`). A leader that predates an op answers it
+`invalid_request`, so every client checks the op's capability first.
 
-- `queue { tasks? }` → `{ tasks, holds, at, unreadable?, globalMax?, limitsUnreadable?, passRefused? }` — the leader's `QUEUE_MAX_TASKS` most relevant tasks (unfinished first, an escalated
-  `needs-input` leading, newest first within each) with their latest
-  decisions, prompts cut to `QUEUE_PROMPT_PREVIEW` (none on a finished task); a decision past the reply's budget carries
-  only its winner, counted in `trimmed` (Scheduler, "The leader"). `tasks` asks for those ids
-  only (at most `QUEUE_MAX_TASKS`): what a `queue-changed` named, or the one task a verdict
-  follows. An unreadable filter is `invalid_request`, never "everything"; an older leader
-  ignores it and answers its own listing, so a reader filters the reply again. `unreadable`
-  lists every `task:` record the leader cannot read, whatever the filter, as `{ taskId,
-  version, reason }` (at most `MAX_TASKS`, taken off the reply's budget before any task, as
-  the holds are): what fills the store without ever running. `globalMax` is the session limit
-  (Scheduler, "Session limit"), the denominator of the Queue header's "8/8 running"; `run-now` places past it, so
-  the numerator may exceed it ("9/8"). Absent when no limit is set (and from a leader older than M2's cap),
-  and the header shows the bare count; a leader older than the limits record always sends its built-in 8.
-  `limitsUnreadable: true` says the leader cannot read its limits record and places nothing until a
-  `set-limits`; never sent otherwise.
-  `passRefused` lists the session passes (`session-pass`) this term refused in the last ten minutes, whatever the
-  filter, as `{ taskId, code, sentAt? }` — `code` the wire code `pass` would answer, `sentAt` the refused frame's own
-  `at` (the sending daemon's clock) — at most 64, memory only: what `pass_to_successor` reads to tell its session why
-  no successor came (2026-11-16). Parsed leniently, a bad list or entry costing only that explanation.
-- `route-preview { repo, mode, prompt?, title?, model?, effort?, plan?, autonomy?, skill? }` (`TaskRequest`: a
-  spawn's fields minus the machine, `repo` the repo's `origin`) → `{ decision }`, reserving
-  nothing.
-- **There is no `submit`** (removed in M3 item 6; M2's op took a `TaskRequest` and answered the
-  task as queued). An app enqueues by sealing the task itself and `store-put`ting it at
-  `expect: 0` (`createTask`; Scheduler, "Task records and the app's store leg", is the one
-  record of how), so a task is queued with no leader up, and the next one to lead runs it.
-  The leader reads the create on `store-changed`, admits and places it.
-- `cancel { taskId }` (`TaskRef`) → `{ task }` (`TaskResponse`), the task as it now stands:
-  `Scheduler.cancel`, so a running one is despawned on its machine first (Scheduler, "The
-  leader").
-- `mark-done { taskId }` (`TaskRef`) → `{ task }`, `done` with `doneBy: "manual"`:
-  `Scheduler.markDone`. A `running` or `needs-input` task, or a `lost` one whose machine is
-  connected, has its session ended first, exactly as `cancel` does: caps count task states only, so a `done` task frees its slot, and a session
-  left running past that would work beyond them. A `lost` one whose machine is gone,
-  `awaiting-merge` and the waiting states settle as they stand (nothing to end, or nothing
-  reachable). It is how a `here` task,
-  or a PR merged after its session was evicted, leaves `awaiting-merge`, and it releases an
-  `after: "merged"` dependent. Refused `task_not_found`, `dispatching` (`reserved`: its spawn
-  is in flight), `finished`, `conflict`, and, for a live session, `despawn_failed` (its
-  machine refused; the task is unchanged), as `cancel` is.
-- `run-now { taskId }` (`TaskRef`) → `{ task }`, the task as reserved: `Scheduler.runNow`
-  (2026-10-27; Scheduler, "Session limit"). Routes one `ready` task at once with neither
-  concurrency cap applied and ignoring a not-before time ("Not before"), and reserves and dispatches it as a pass would. Refused
-  `task_not_found`, `finished`, `dispatching` (`reserved`, or its spawn still out), `not_waiting`
-  (not `ready`: waiting on admission or deps, or placed), `unplaceable` (another reason holds it
-  from every candidate — nothing is written, and the held decision stays the pass's), and
-  `conflict`. Only to a leader advertising `CAPABILITIES.runNow`; an older one refuses the op
-  as unknown. Sent by the Queue screen's and the Prompt screen's **Start now**,
-  which sends it for a task it just created once a read shows it `ready` (PWA, "Every PWA spawn
-  is a task").
-- `pass { taskId }` (`TaskRef`) → `{ task, successorId, successor }` (`PassResponse`; `successor` is null when the
-  leader cannot read it, e.g. an already-passed answer after a prune, or when the reply would pass
-  `REPLY_JSON_BUDGET`: a failed close leaves the old task with its prompt beside the successor's, and
-  the pass has committed by then, so the transport's `too_large` would read as a failure) (built 2026-11-12;
-  Scheduler, "Passing to a successor"). In `SCHEDULER_OPS`, 180 s timeout (the worst path adds
-  up to 15 s reading the PR, 90 s for `push-branch` (a push is not started past 30 s of it), a create
-  (one re-send and one read-back when its reply is lost, about 20 s more), an overwrite with retries, a
-  `sessions` read and a 20 s despawn; a client that gives up early retries safely, D15). Refusals are
-  the structured codes of that section, plus `conflict`; a pass the leader could not record before its
-  term ended answers `internal_error`, a transport code, so MCP adds "may have landed anyway". Only to a
-  leader advertising `CAPABILITIES.successor`; an older one answers an unknown op `invalid_request`,
-  so every client checks the capability first.
+- `queue { tasks? }` → `{ tasks, holds, at, unreadable?, globalMax?, limitsUnreadable?, passRefused? }` — the leader's
+  `QUEUE_MAX_TASKS` most relevant tasks (unfinished first, an escalated `needs-input` leading, newest first within
+  each) with their latest decisions, prompts cut to `QUEUE_PROMPT_PREVIEW` (none on a finished task); a decision past
+  the reply's budget carries only its winner, counted in `trimmed`. `tasks` asks for those ids only (what a
+  `queue-changed` named, or the task a verdict follows); an unreadable filter is `invalid_request`, never "everything",
+  and an older leader ignores it, so a reader filters again. `unreadable` lists every `task:` record the leader cannot
+  read, whatever the filter, as `{ taskId, version, reason }`, taken off the budget before any task: what fills the
+  store without ever running. `globalMax` is the session limit (Scheduler, "Session limit"), absent when none is set;
+  `run-now` places past it, so the header may read "9/8". `limitsUnreadable: true` says the leader places nothing until a
+  `set-limits`. `passRefused` lists the session passes this term refused in the last ten minutes, `{ taskId, code,
+  sentAt? }`, at most 64, memory only: what `pass_to_successor` reads to tell its session why no successor came. Parsed
+  leniently, a bad list or entry costing only that explanation.
+- `route-preview { repo, mode, prompt?, title?, model?, effort?, plan?, autonomy?, skill? }` (`TaskRequest`: a spawn's
+  fields minus the machine, `repo` the repo's `origin`) → `{ decision }`, reserving nothing.
+- **There is no `submit`.** An app enqueues by sealing the task itself and `store-put`ting it at `expect: 0`
+  (`createTask`; Scheduler, "Task records and the app's store leg", is the one record of how), so a task is queued with
+  no leader up and the next one to lead runs it, reading the create on `store-changed`. Rejected: a `submit` op taking a
+  `TaskRequest` (it needed a leader up to queue anything).
+- `cancel { taskId }` → `{ task }`, the task as it now stands: `Scheduler.cancel`, so a running one is despawned on its
+  machine first.
+- `mark-done { taskId }` → `{ task }`, `done` with `doneBy: "manual"`. A `running` or `needs-input` task, or a `lost` one
+  whose machine is connected, has its session ended first, as `cancel` does: caps count task states only, so a session
+  left running past `done` would work beyond them. Other states settle as they stand. It is how a `here` task, or a PR
+  merged after its session was evicted, leaves `awaiting-merge`, and it releases an `after: "merged"` dependent.
+  Refused `dispatching` while its spawn is in flight, and `despawn_failed` (task unchanged) when the machine refuses.
+- `run-now { taskId }` → `{ task }`, the task as reserved (Scheduler, "Session limit"): routes one `ready` task at once
+  with neither concurrency cap and ignoring a not-before time ("Not before"), and reserves and dispatches it as a pass
+  would. Refused `not_waiting` (not `ready`) and `unplaceable` (another reason holds it everywhere: nothing written, the
+  held decision stays the pass's). Gated on `CAPABILITIES.runNow`. Sent by **Start now** on the Queue and Prompt screens,
+  for a task just created once a read shows it `ready` (PWA, "Every PWA spawn is a task").
+- `pass { taskId }` → `{ task, successorId, successor }` (`PassResponse`; `successor` null when the leader cannot read it
+  or the reply would pass `REPLY_JSON_BUDGET`, since the pass has committed by then and a transport `too_large` would
+  read as a failure) (Scheduler, "Passing to a successor"). 180 s timeout, the sum of its worst path (PR read, a 90 s
+  `push-branch`, a create with one re-send and read-back, an overwrite with retries, a `sessions` read and a despawn); a
+  client that gives up early retries safely (D15). A pass not recorded before the term ended answers `internal_error`, a
+  transport code, so MCP adds "may have landed anyway". Gated on `CAPABILITIES.successor`.
 - `amend { taskId, prompt?: { mode: "append" | "replace", text }, basis?, title?, model?, effort?, notBefore?: number | null, deps?: { list, basis } }`
-  (`AmendRequest`) → `{ task }` (`TaskResponse`), the task as amended (built 2026-11-12; Scheduler,
-  "Amending a waiting task"). In `SCHEDULER_OPS`, 10 s timeout (one serialized write). `basis` comes
-  exactly with `prompt`: SHA-256 hex of the prompt the client read. A null `title`/`model`/`effort`
-  drops it. Refused `task_not_found`, `finished`, `dispatching` (`reserved`, or its spawn still out),
-  `placed` (on a machine: its session has its prompt), `prompt_changed` (the held prompt does not hash
-  to `basis`), `prompt_too_long`, `append_only` (a `replace` on a successor), `conflict` and
-  `invalid_request`, which includes any key the op does not take (fail closed for later fields). `deps`
-  (2026-11-26) is the whole new list and the `depsBasis` of the list it was made against, never beside `ownerTags`,
-  refused also `deps_changed`, `deps_successor`, `dep_self`, `dep_unknown`, `dep_unreadable`, `dep_ended` and
-  `dep_cycle`, and sent only to a leader advertising `CAPABILITIES.amendDeps`. Only to a leader advertising
-  `CAPABILITIES.amend`; an older one answers the unknown op `invalid_request`, so every client checks the capability
-  first.
-- `push-branch { taskId, expect? }` (`PushBranchRequest`) → `{ remoteBranch, tip, pushed }`
-  (`PushBranchResponse`), scheduler → daemon, `OP_TIMEOUT_MS["push-branch"]` 90 s (the Q7 fetch has its
-  own 15 s, the push 45 s and a `!` refusal's re-read another 15 s, beside the local git reads). `expect` is the PR head the leader read; the daemon only compares it, and uses it as the
-  push target in one case (Scheduler, "Passing to a successor", "The push"). The local branch name
-  never crosses the wire, and `remoteBranch` and `expect` are held to `isBranchName`, `tip` to 40
-  or 64 lowercase hex. Codes (`PUSH_BRANCH_ERROR_CODES`): `not_launched`, `detached_head`,
-  `default_branch`, `dirty_worktree`, `branch_mismatch`, `push_rejected`, `push_failed`, `no_upstream` (only for a
-  caller that holds a PR and sends no `expect`, the self path: the leader never asks for it) and the
-  transport codes. A `push-branch` that gets no answer in time, or a transport error, is the leader's
-  `push_failed` (fixed text: the machine did not answer and may have pushed; passing again pushes
-  nothing new). Sealed `from: "scheduler"` only; any other `from` is `invalid_request`. A daemon
-  that predates it ignores the op and the caller times out, which is why the leader checks the
-  old machine's `successor` capability first.
-- `pass-close { taskId }` (`PassCloseRequest`) → `{ ok: true }` or `no_pane` / `unsupported` /
-  a transport code (`PassCloseResponse`), scheduler → daemon, 10 s timeout. It answers at once and
-  never waits for the close, so `despawn`'s reply semantics and its 20 s timeout are untouched
-  (built 2026-11-12; Local op socket, "Session events", `pass`).
-- `session-pass { session, taskId, exclave, remoteBranch, tip, record?, drain?, at }` (`SessionPass`), an
-  `EventOp` daemon → scheduler, fire-and-forget like `session-event`. Every field is the daemon's own
-  except `record`, the session's claim: at most `SUCCESSOR_RECORD_MAX` (7 168) UTF-16 units, never
-  logged. `drain` is `true` only, set while the sending daemon's machine is closed; the
-  leader reads it only beside a status of that machine carrying `cl` (Daemon, "The drain's session ask").
-- `session-message { id, to | replyTo, kind, text, fromTask?, fromTitle?, inReplyTo? }` (`SessionMessage`), an `EventOp`
-  daemon → scheduler, fire-and-forget like `session-pass` (built 2026-11-14; Local op socket, "Session messages",
-  "Cross-machine"). `id` is the sending daemon's own `isMessageId` mint; `text` is at most `MESSAGE_ROUTE_MAX` of JSON
-  and is never logged anywhere; `fromTask` is the sending pane's task as its daemon bound it and is honoured only for
-  a task the leader places or reserves on the sealer. Never from `"app"`. `replyTo { id, deviceId }` stands in place of
-  `to` for a reply by handle (exactly one of the two): the leader resolves no task for it and forwards it to
-  `replyTo.deviceId` only (built 2026-11-14, "Replies by handle").
+  → `{ task }`, the task as amended (Scheduler, "Amending a waiting task"); 10 s timeout (one serialized write). `basis`
+  comes exactly with `prompt`: SHA-256 hex of the prompt the client read, refused `prompt_changed` against any other. A
+  null `title`/`model`/`effort` drops it. Refused `placed` once on a machine (its session has its prompt) and
+  `append_only` for a `replace` on a successor; any key the op does not take is `invalid_request` (fail closed for later
+  fields). `deps` is the whole new list and the basis it was made against, never beside `ownerTags`, gated on
+  `CAPABILITIES.amendDeps`; the op on `CAPABILITIES.amend`.
+- `push-branch { taskId, expect? }` → `{ remoteBranch, tip, pushed }`, scheduler → daemon, 90 s (the sum of its Q7
+  fetch, push and a refusal's re-read). `expect` is the PR head the leader read; the daemon compares it, and pushes to it in
+  one case (Scheduler, "Passing to a successor", "The push"). The local branch name never crosses the wire;
+  `remoteBranch` and `expect` are held to `isBranchName`, `tip` to 40 or 64 lowercase hex. Codes:
+  `PUSH_BRANCH_ERROR_CODES` (`no_upstream` only for the self path, which sends no `expect`). No answer in time, or a
+  transport error, is the leader's `push_failed` (the machine may have pushed; passing again pushes nothing new).
+  Sealed `from: "scheduler"` only; a daemon predating it times out, which is why the leader checks `successor` first.
+- `pass-close { taskId }` → `{ ok: true }` or `PASS_CLOSE_ERROR_CODES`, scheduler → daemon, 10 s. It answers at once and
+  never waits for the close, so `despawn`'s reply semantics and timeout are untouched (Local op socket, "Session
+  events", `pass`).
+- `session-pass { session, taskId, exclave, remoteBranch, tip, record?, drain?, at }`, daemon → scheduler,
+  fire-and-forget like `session-event`. Every field is the daemon's own but `record`, the session's claim (at most
+  `SUCCESSOR_RECORD_MAX` UTF-16 units, never logged). `drain` (`true` only) is set while the sending machine is closed,
+  and read only beside a status of that machine carrying `cl` (Daemon, "The drain's session ask").
+- `session-message { id, to | replyTo, kind, text, fromTask?, fromTitle?, inReplyTo? }`, daemon → scheduler,
+  fire-and-forget (Local op socket, "Session messages", "Cross-machine"). `id` is the sending daemon's mint; `text` at
+  most `MESSAGE_ROUTE_MAX` of JSON, never logged; `fromTask` the sending pane's task as its daemon bound it, honoured
+  only for a task the leader places or reserves on the sealer. Never from `"app"`. `replyTo { id, deviceId }` replaces
+  `to` for a reply by handle: the leader resolves no task and forwards it to that device only ("Replies by handle").
 - `deliver-message { id, (taskId, addressed | replyTo), kind, text, inReplyTo?, fromTask?, fromTitle?, fromMachine, settled?, origin? }`
-  (`DeliverMessageRequest`) → `{ ok: true, outcome: "delivered" | "sent" | "held" | "ended" | "unknown", reason? }` or
-  `invalid_request` / `unsupported` / a transport code (`DeliverMessageResponse`), scheduler → daemon, 10 s timeout.
-  Sealed `from: "scheduler"` only; any other `from` is `invalid_request`. `reason: "nolistener"` only beside `ended`.
-  `taskId` and `addressed` are replaced by `replyTo` for a reply (never both); `origin` is the sealing daemon's device
-  id, set by the leader only on a message that came from one, the id a reply to it routes back to.
-  A daemon without messaging answers `unsupported`; a daemon that predates the op never replies, which is why the
-  leader forwards only to a machine advertising both `messages` and `messageRoute`.
-- `message-receipt { id, to?, taskId?, kind, outcome, reason?, fromTask? }` (`MessageReceiptRequest`) →
-  `{ ok: true, outcome: "delivered" | "sent" | "dropped" }` or `invalid_request` / `unsupported` / a transport code
-  (`MessageReceiptResponse`), scheduler → daemon, 10 s timeout. `outcome` is the deliver outcomes plus `offline` and
-  `unsupported` (`ReceiptOutcome`). No text; sealed `from: "scheduler"` only. `fromTask` is optional so that a receipt
-  for an untasked sender parses on an older daemon and is dropped there; `to` is optional for a reply's receipt.
-- `custodian-event { kind: "flag" | "unflag" | "failing", taskId?, reason?, note?, at }` (`CustodianEvent`), an
-  `EventOp` daemon → scheduler, fire-and-forget like `session-event` (built 2026-11-14, custodian 6). `flag` carries a
-  `taskId`, a `reason` from `FLAG_REASONS` and an optional `note` of at most `FLAG_NOTE_MAX` (200) UTF-16 units
-  passing `isFlagNote` (one line: no control, format, surrogate or separator character); `unflag` a `taskId`;
-  `failing` nothing but `at`. The note is the round's own words from untrusted pane text, display-only, and is never
-  logged, audited, pushed, archived or shown by MCP. The leader acts on one only from a daemon and, for `flag` and
-  `unflag`, only for a task whose assignment is the machine that sealed it (Daemon, "The custodian frame kind", the
-  leader's side). No
-  capability and no sentinel: an older leader drops the op with one warn line (Daemon, "The custodian frame kind").
-- `pause { until, account? }` (`PauseRequest`) and `resume { account? }` (`ResumeRequest`) →
-  `{ holds }` (`PauseResponse`), every hold in force after the change (M3 item 5; Scheduler,
-  "Pause"). `queue` replies carry the same `holds`. An account hold is what closing an account sends ("Closing an
+  → `{ ok: true, outcome, reason? }` (`delivered`, `sent`, `held`, `ended`, `unknown`; `reason: "nolistener"` only
+  beside `ended`), scheduler → daemon, 10 s, sealed `from: "scheduler"` only. `origin` is the sealing daemon's id, set
+  by the leader on a message that came from one, where a reply routes back. Forwarded only to a machine advertising both
+  `messages` and `messageRoute`, since a daemon predating the op never replies.
+- `message-receipt { id, to?, taskId?, kind, outcome, reason?, fromTask? }` → `{ ok: true, outcome }`, scheduler →
+  daemon, 10 s, sealed `from: "scheduler"` only, no text. `fromTask` is optional so a receipt for an untasked sender
+  parses on an older daemon and is dropped there; `to` for a reply's receipt.
+- `custodian-event { kind: "flag" | "unflag" | "failing", taskId?, reason?, note?, at }`, daemon → scheduler,
+  fire-and-forget. `flag` carries a `taskId`, a `reason` from `FLAG_REASONS` and an optional `note` (`isFlagNote`);
+  `unflag` a `taskId`; `failing` only `at`. The note is the round's own words from untrusted pane text: display-only, never logged, audited,
+  pushed, archived or shown by MCP (Threat model, "A custodian flag is display-only and bounded"). The leader acts on one only from a daemon and, for a task, only one assigned to the sealing machine.
+- `pause { until, account? }` and `resume { account? }` → `{ holds }`, every hold in force after the change (Scheduler,
+  "Pause"); `queue` replies carry the same `holds`. An account hold is what closing an account sends ("Closing an
   account").
-- `discard { taskId, version }` (`DiscardRequest`) → `{ taskId }` (`DiscardResponse`): deletes a
-  record the leader holds unreadable, at the version a `queue` reply's `unreadable` listed it
-  under (`Scheduler.discard`; added 2026-10-18, M3 review S2). Never a readable task
-  (`task_not_found`), nor a record that changed since (`conflict`). Audited as
-  `op=discard … task=… version=… ok`, or with its refusal. The person's remedy for junk a
-  bearer-token holder planted and for records sealed under an old PSK, which no reader deletes
-  on its own and which hold the store's slots until someone does.
-- `push-subscribe { endpoint, keys: { p256dh, auth }, label? }` (`PushSubscribeRequest`, a Web Push
-  subscription; `label` is at most `PUSH_LABEL_MAX_LENGTH`, trimmed, non-empty and free of control,
-  format and lone-surrogate characters, a bad one is `invalid_request`, and a leader that predates
-  it drops it; the record's `linearKey` is held to the same character rule, so no field can seal
-  past the store's cap on JSON escapes) → `{ endpoint }` (the normalized form it stored), or `subscriptions_full`
-  past `PUSH_MAX_SUBSCRIPTIONS`; in `SCHEDULER_OPS` (10 s timeout). Refusals: `invalid_request`
-  (a malformed request, or a leader older than the op, which answers it as it does any op it does
-  not handle), `not_ready` (the term's settings read has not landed; retry), `settings_unavailable`
-  (the record is unusable, so push is off for the term), `conflict` (another write landed first),
-  `subscriptions_full`, and `internal_error` for a write the store refused. The same endpoint with
-  the same keys is held already and writes nothing, unless the request carries a label the entry
-  lacks (one backfill write); the same endpoint with new keys replaces the old pair in place and
-  keeps the entry's `addedAt` (and its label, unless the request names one). The endpoint is `https:` on the default port,
-  on a `PUSH_SERVICE_HOSTS` host (a `*.` entry is a subdomain, never the bare host), checked
-  where the request is parsed (`pushEndpoint`), so a PSK holder cannot aim the leader's
-  sends at an arbitrary URL. Subscriptions live in the `settings` record.
-- `push-unsubscribe { endpoint }` (`PushUnsubscribeRequest`) → `{ endpoint }`
-  (`PushUnsubscribeResponse`, the normalized form); in `SCHEDULER_OPS` (10 s timeout). Drops
-  that endpoint from the `settings` record, freeing its slot; one the record does not hold
-  answers the same and writes nothing, so asking twice, or for an endpoint a 404/410 already
-  pruned, is harmless. The endpoint is held to `pushEndpoint` like push-subscribe's
-  (`parsePushUnsubscribeRequest` builds a fresh `{ endpoint }` from it alone): the record holds
-  no endpoint that fails it, so nothing removable is refused. Refusals: `invalid_request` (a
-  malformed or over-long endpoint, or a leader older than the op), `not_ready`,
-  `settings_unavailable`, `conflict` and `internal_error`, as push-subscribe's. Audited
-  `op=push-unsubscribe id=<request id> ok`, or with its refusal's code, never the endpoint.
-- `queue-changed { at, tasks? }` runs the other way: the leader's term leg sends it `to: "app"`,
-  fire-and-forget, when something an app would show changed (Scheduler, "The leader"). It is
-  not a request and has no reply; an app re-reads `queue` on it.
+- `discard { taskId, version }` → `{ taskId }`: deletes a record the leader holds unreadable, at the version a `queue`
+  reply's `unreadable` listed (`Scheduler.discard`; M3 review S2). Never a readable task (`task_not_found`), nor a record
+  changed since (`conflict`). Audited with its task and version. The person's remedy for junk a token holder planted
+  and for records sealed under an old PSK, which no reader deletes and which hold the store's slots until someone does.
+- `push-subscribe { endpoint, keys: { p256dh, auth }, label? }` → `{ endpoint }` (the normalized form stored), 10 s.
+  `label` is at most `PUSH_LABEL_MAX_LENGTH`, trimmed, non-empty and free of control, format and lone-surrogate
+  characters (the record's tracker key is held to the same rule, so no field can seal past the store's cap on JSON
+  escapes). The endpoint is `https:` on the default port, on a `PUSH_SERVICE_HOSTS` host (a `*.` entry is a subdomain,
+  never the bare host), checked where parsed (`pushEndpoint`), so a PSK holder cannot aim the leader's sends at an
+  arbitrary URL. The same endpoint and keys writes nothing (unless it backfills a missing label); new keys replace the
+  pair in place, keeping `addedAt` and the label. Refused `not_ready` (the term's settings read has not landed),
+  `settings_unavailable` (push off for the term), `subscriptions_full` past `PUSH_MAX_SUBSCRIPTIONS`. Subscriptions
+  live in the `settings` record.
+- `push-unsubscribe { endpoint }` → `{ endpoint }`, 10 s: drops that endpoint from the `settings` record; one not held
+  answers the same and writes nothing, so asking twice, or after a 404/410 pruned it, is harmless. The endpoint is held
+  to `pushEndpoint` (the record holds none that fails it, so nothing removable is refused). Audited without the
+  endpoint.
+- `queue-changed { at, tasks? }` runs the other way: the leader's term leg sends it `to: "app"`, fire-and-forget, at most
+  one per 500 ms, when something an app would show changed. No reply; an app re-reads `queue` on it.
 
-**M4's shapes landed ahead of their items** (the schema PR): every field and
-record below parses today, and nothing acts on one until its item does. All are optional, so
-an old peer's frames parse as before. Mixed versions:
+**M4's shapes landed ahead of their items** (the schema PR): every field and record below parses today, and nothing
+acts on one until its item does. Every field since has followed the same rule: optional, so an older peer's frames parse
+as before, with mixed versions handled by one of three gates (CLAUDE.md, "Offer only what the peer advertises";
+`.claude/rules/task-records.md`):
 
-- `TaskRequest.skill` (a declared skill, `isSkillName`) and `TaskSpec.until` (`"merged"`,
-  the default, or `"reported"`, #21): an older leader's `parseTaskSpec` rebuilds the spec
-  without them, and every write it makes (reserve, place, settle) seals the stripped spec
-  back, so both are lost from the record, not merely ignored while it leads: a `reported` task
-  under one settles at its merge, and routing ignores its skill. A client therefore writes
-  `until` only when the verified leader's own registry entry advertises `reportedDone`
-  (the capability the authoring surface added with it; the PWA's `deriveReportedAvailability`, MCP's
-  `leaderTakesReported`), and refuses locally otherwise. Routing honours a declared `skill`
-  since 2026-10-25 (Scheduler, "Skills filter"); no client writes one yet, and the first that
-  does gates it as `until` is.
-- `after: "done"` (#21, released only by a `done` predecessor), `doneBy: "linear"` and, added
-  with the authoring surface, `doneBy: "reported"`: an older leader reads a task carrying
-  any of them as malformed, and holds it unreadable, never running it, until a leader that
-  knows them takes over (Scheduler, "The queue store"). `after: "done"` is gated like `until`.
-  `Task.merged` (a merge seen on an `until: "reported"` task, which settles nothing) is not:
-  an older leader's parser drops it, so the task reads and the field is gone at its next write.
-- `TaskProgress.reported` (the launch ledger's note of a session's `done` report, sticky): an
-  older leader drops it, and does not know `until: "reported"` either, which is why clients write
-  that only to a leader advertising `reportedDone`.
-- `TaskSpec.pin.account` and `TaskSpec.avoid` (M4): an older leader would strip both and place the
-  task unrestricted, so a client writes them only to a verified leader advertising `pinAccount`,
-  and every record carrying either also carries `pin.exclave: ""`, which an older `parsePin`
-  refuses — an older leader that takes over later holds the record unreadable instead
-  (Scheduler, "`pin` and `avoid` on auto"). A stored `pin.exclave` is ignored by the current parser.
-- `TaskSpec.batch.strategy` (gone 2026-10-27, not an M4 shape but the same kind of skew): no
-  writer emits it and the current parser ignores a stored one. A pre-2026-10-26 `parseBatch`
-  nulls a batch without one, so such a reader cannot read a batched task written since: an old
-  client leaves it out of its list, an old leader leaves the record unread (Scheduler, "Batches").
-- `RepoEntry.skills` (a clone's project skills, at most `REPO_MAX_SKILLS`): lenient, so a bad
-  list costs the field, never the entry or the machine. Scanned and routed on since
-  2026-10-25 (Daemon, "Exclaves"; Scheduler, "Skills filter"). `MachineStatus.ax`, `ae` and `au` (the exclave
-  indices whose login has expired, is expiring or is unread) are strict and capped, and
-  `CAPABILITIES.authHealth` says a daemon fills them; acted on since 2026-11-12 (Daemon, "Auth
-  health"). An old app ignores all three.
-- `TaskProgress.exit` (a session's exit status, 0–255), in the `sessions` reply's `progress`
-  and the launch ledger: an older leader drops it. Acted on since 2026-10-21 (Daemon, "Exit
-  status"), with two shapes of its own: the `exitStatus` capability, which an older leader
-  ignores (it settles a PR-less `ended` on the event, as before), and the `session_failed`
-  failure code, which an older leader or app reads leniently (`parseTaskRecord` takes any
-  bounded code); an older PWA words it as a spawn refusal.
-- `Task.prAlert` and the wider `Task.pr` fields (`head`, `required`, `failing`, `merge`, `armed`,
-  `reviewRequested`; 2026-11-12, Scheduler, "PR status" and "PR blocked"): an older leader's
-  parser drops each at its next write of the record, which costs one repeated alert, never a
-  missed one. A malformed `prAlert` is dropped at parse and the task stays readable; a malformed
-  `pr` reading is dropped as before.
-- `Task.continuedBy` and `CAPABILITIES.continueHandoff` (2026-11-12, Daemon, "Continuing a session"):
-  `continuedBy` is a leader-written pointer (`{ task, createdAt, live? }`) on an awaiting-merge task, to
-  its newest landed continuation. An older leader's parser drops it at its next write of the record,
-  which costs one wrong re-offer of Continue (the session it names is then the task's own, and the
-  daemon's path-owner rule refuses a second continuation of a worktree a later launch took), never a
-  lost task. A malformed pointer is dropped at parse and the task stays readable. A client offers
-  Continue on a blocked awaiting-merge task only to a verified leader advertising `continueHandoff`
-  (an older leader never writes the pointer), and only for a task whose machine advertises it (an older
-  daemon has neither the `handedOff` wording nor the `continuedPr` note, so a hand-off of the
-  continuation would answer `prless`); the leader's own routing filter is unchanged. An older daemon's
-  ledger parser skips the two new note fields and its next write drops them. No relay change and no
-  rollout order.
-- `Task.inputAlerted` and `Task.spillAlert` (the persisted alert stamps, acted on since the push
-  alerts landed; Scheduler, "Needs input" and "Credits spill") and `SettingsRecord.diskAlerts` and `authAlerts`
-  (Scheduler, "Web Push", "Disk alerts", "Auth alerts"): an older leader's parser drops each at its next write
-  of that record, which costs one repeated alert, never a missed one.
-- `SettingsRecord.githubAlerts` and `MachineStatus.gh` (2026-11-17; Daemon, "GitHub rate limits"; Scheduler, "Web
-  Push", "GitHub budget alerts"): an older leader's parser drops `githubAlerts` at its next write, which costs one
-  repeated alert in a window still running, never a missed one; an older reader ignores `gh`, and an older daemon
-  sends none, which alerts nothing. An older service worker shows its generic notification for the `github` kind.
-  No rollout order.
-- `SettingsRecord.archivistSilence` (2026-11-13; Scheduler, "Web Push", "Silence alert"): dropped the
-  same way. A later leader re-reads a still-down archivist's kept entry as absent since its `lastSeen`
-  and pushes once more; an archivist whose entry has also left the registry reads as never held, so
-  that absence goes unalerted. An older service worker shows its generic notification for the new
-  kind. No rollout order.
-- `Task.failure.exit` (2026-10-26, a `session_failed` task's exit status, 1–255): lenient both
-  ways. A reader drops one out of range and keeps the failure; an older reader's parser takes only
-  `code` and `message`, so it shows "exited with an error" as before, and an older leader
-  re-writing the record drops the field with the same result. A record without it (an older
-  leader's, or any failed before) reads as before. No rollout order.
-- `TaskProgress.oomKill` and `Task.failure.oomKill` (2026-10-26, Linux's OOM verdict on a SIGKILL
-  death, Daemon, "Exit status"): lenient both ways, beside `exit: 137` only. A reader drops a
-  malformed or misplaced one and keeps the entry or the failure — never the `progress` list,
-  which one bad entry nulls. An older leader's progress parser ignores the key and stores no
-  verdict; an older app's task parser and an older leader re-writing the record drop it. Either
-  way, and from an older daemon, a SIGKILL reads "possibly out of memory" as before. The launch
-  ledger's `oom` sample (one object: cgroup, count, time, pane) and `oomKill` are optional note
-  fields: an older daemon's parser skips them and its next write drops them, so after a downgrade
-  and upgrade a running session is sampled again on the next pass, and an `oom` of any other
-  shape reads as no sample. No rollout order.
-- `SettingsRecord.subscriptions[].label` and `.addedAt` (the device list): an older leader's
-  `put` seals the parsed record, which drops both at its next write (cosmetic: a label returns on
-  that device's next re-sync, a date never does, since the leader invents none); an older parser
-  ignores them; an older PWA ignores `PushSettingsReading.devices`. No rollout order.
-- `TaskSpec.continues` and `mode: "continue"` (2026-10-26, Daemon, "Continuing a session"):
-  the mode is the gate. An older leader's `parseTaskRequest` refuses it, so a record carrying
-  `continues` (which always carries the mode, the parser requires both together) is held unreadable
-  rather than stripped and spawned as a fresh worktree; an older daemon's `isSpawnRequest` refuses the
-  mode, and the leader routes only to a machine advertising `continueTask`; a client writes the spec
-  only to a verified leader advertising it. An older app drops the task from its list (the lenient
-  queue parser, as for `pinAccount`). The reasons `continue_elsewhere` and `continue_unsupported` are
-  dropped by an older reader like any unknown reason. No rollout order.
-- `CAPABILITIES.continueCancelled` and the failure code `continue_expired` (2026-10-27, Daemon,
-  "Continuing a session"): the capability is an unknown string to an older reader, which keeps the machine
-  (`isStringArray`), and a new client offers Continue on a cancelled task only to a machine advertising
-  it. `continue_expired` lives inside the sealed task record and parses as any bounded name; an older PWA
-  words it as a spawn refusal ("The machine refused the spawn", with the leader's message as text), an
-  older MCP prints the message, the same residual as `session_failed`. An older leader never expires a
-  continuation (today's behaviour). No relay change and no rollout order.
-- `CAPABILITIES.continueSession` (2026-10-27, Daemon, "Continuing a session"): an unknown string to an
-  older reader, which keeps the machine. A new client offers Continue, and a new leader routes a
-  continuation, only to a machine advertising it, so an older daemon (which would run `--continue`) gets
-  none; such a continuation waits `continue_unsupported` until `continue_expired`. The ledger note's
-  `session` is a field an older daemon's parser skips and its next write drops: after a downgrade and
-  upgrade those tasks read as noted without a session and are refused `not_continuable`. An older leader
-  still routes on `continueTask` alone; a new daemon then refuses a note without a session the same way.
-  No relay change and no rollout order.
-- The failure code `pin_expired` (2026-10-27, Scheduler, "Expiry"): the same as `continue_expired` for
-  every older reader; an older leader never expires a pin. A new leader fails, in its first pass, every
-  pin already past 30 days: the clean-up, and visible.
-- `TaskProgress.vanished` and `session_closed` (2026-10-27, no capability): a newer daemon, an older
-  leader: an older `parseTaskProgress` ignores unknown keys, reads `exit: 0` as `done` (today's outcome for
-  a clean exit) and a missing exit as `done` (today's outcome for a closed window). A newer leader,
-  an older daemon never sees `vanished`: today's behaviour. Leadership moving to an older daemon: `parseTask`
-  accepts any bounded failure code, so a stored `session_closed` record parses. The three new ledger
-  note fields are dropped by an older daemon's field-by-field `parseNote`; windows it finds under
-  `on` that exited 0 hold a dead pane it notes as exit 0 (harmless) and closes; windows from before the
-  upgrade (`failed`, no `server`) are never judged. An older PWA words `session_closed` as a spawn refusal
-  (deploy the PWA with the change) and an older `seance mcp` prints the message, a complete sentence; an
-  older app's `continueOffer` does not offer Continue for it. The relay never parses `TaskProgress`.
-- `MachineStatus.drn` and reason `draining` (2026-10-27, no capability): an older leader's or app's
-  `parseMachineStatus` builds a fresh object and ignores `drn`, so it routes into the gate as before
-  (refused `internal_error`, settled at the TTL); an older daemon never sends it. An older app or
-  leader drops `draining` from a decision and keeps the candidate, which the PWA words "rejected for
-  a reason this app can't read".
-- `MachineStatus.cl`, reason `closed`, `CAPABILITIES.close`/`drain`, `SpawnRequest.routesClosed` and
-  spawn error `machine_closed` (2026-11-13; Daemon, "Closing a machine"): an older leader's or app's
-  `parseMachineStatus` ignores `cl`, so it routes into a closed daemon, which answers a spawn without
-  `routesClosed` `internal_error`, unrecorded, so the task settles at the TTL as for `drn`. An older
-  app or leader drops `closed` from a decision and keeps the candidate. The PWA, CLI and MCP offer a
-  close only to a target advertising `close` under a verified leader advertising `drain`; a reopen
-  needs only `close`, so a close can always be undone. An older daemon's `isSpawnRequest` reads
-  known fields only, so it ignores `routesClosed` and never closes.
-- `MachineStatus.dr`, `availability`'s `soft` and `CAPABILITIES.softClose` (docs/drain.md N5; Daemon,
-  "Closing a machine"): an older leader's `parseMachineStatus` ignores `dr` and passes on `cl` after the grace, and an
-  older daemon drops `soft` and closes and drains; a new leader reads a daemon without `softClose` as draining from
-  `cl`. The PWA, CLI and MCP send `soft` only to a target advertising `softClose` under a verified leader advertising
-  it, and close as before otherwise; an older client reads every `cl` as a drain. A daemon rolled back after a soft
-  close is the one hazard (recorded there).
-- Reasons `skill_absent { skill }`, `auth_expired` and `base_unpushed`: an older app or
-  leader drops an unknown reason from a decision and keeps the candidate.
-- `TaskSpec.requires` (1 to `TASK_SPEC_LIMITS.requires` = 4 unique trait names), `ExclaveInfo.traits`
-  (sorted names an exclave declares, lenient: a bad list costs the field), `CAPABILITIES.traits` and
-  the reasons `trait_absent { trait }` and `trait_unhealthy { trait }`, and the status's `tf`/`tu` (an
-  older reader ignores them, so an older leader keeps routing to a failing probe). An older leader refuses a record carrying `requires`
-  (`REQUIRES_DEP_SENTINEL`, "Traits filter"), an older daemon advertises no traits so never
-  receives one, an older app drops the reasons from a decision and keeps the candidate.
-- `session-event` `done`: ingested since 2026-10-23 (Local op socket, "Session events"). A daemon
-  that predates it refuses the frame `invalid`, which `report_task_done` words as "run `seance
-  update`"; the daemon's own new reply codes are `untasked` (a pane with no scheduler task),
-  `unrecorded` (a task the daemon's launch ledger holds no launch of), `unwritten` (sent, but the
-  ledger write failed) and `stopping`.
-- `custodian-event`, `Task.flag` and the `flag` and `custodian-failing` push kinds (2026-11-14, no capability, no
-  sentinel): an older leader drops the op with one warn line and acts on nothing, so the flag stays local (the
-  `sessions` reply and the Fleet screen's count show it) and `failing` is lost for that run. An older `parseTask` drops the
-  field, so an older leader rewriting a flagged record loses the flag: a display line, during mixed-version
-  leadership only; no sentinel, since sentinels exist where an older leader would _act_ wrongly on a field it drops.
-  An older service worker shows the fallback text for the two kinds, as for `quota-exhausted` and `pass-refused`.
-- `TaskSpec.tags`, `AmendRequest.ownerTags`, `SpawnRequest.ref` and `CAPABILITIES.taskTags` (2026-11-18, "Task tags"):
-  a record carrying `tags` carries `TAGS_DEP_SENTINEL`, which an older leader refuses, so it holds the record
-  unreadable. This is deliberately not the rule the entry above states ("sentinels exist where an older leader would
-  _act_ wrongly"): a tag acts on nothing, but an older leader's next write would erase the owner's label and the
-  creator's ref without a trace, and tags, unlike an attachment manifest, stay on finished records. The cost is real
-  while an older daemon leads (mixed-version leadership during an update): every tagged record is unreadable to it,
-  so a running tagged task cannot be moved by its session events, its dependents block, and a labelled finished
-  record cannot be pruned, which pushes the store toward `store_full` until a current daemon leads again. Clients
-  refuse `tags` and `ownerTags` locally until the verified leader advertises `taskTags`; a continuation drops its copied
-  tags instead of refusing. The leader sends `SpawnRequest.ref` only to a daemon advertising it, and an older
-  `isSpawnRequest` ignores the field anyway. An older archivist reads a tagged record as `malformed` and skips it, so a
-  tagged task pruned before the archivist updates is lost from history: update it with the fleet. An older keyless
-  broker daemon drops `tags` from an enqueue (its `parseTaskSpec`), so the task queues untagged: display data only, and
-  no `staleDaemonOf` check guards it.
-- `TaskSpec.agent`, `SpawnRequest.agent`, `CAPABILITIES.codex` and the reasons `agent_unsupported`, `login_absent`,
-  `login_outdated`, `login_blocked` (2026-11-24, Scheduler, "Codex tasks"): a record carrying `agent` carries
-  `AGENT_DEP_SENTINEL` (`{ task: "", after: "agent" }`), which an older leader's dep parser refuses, so it holds the
-  record unreadable rather than run it as Claude; an older archivist reads it `malformed` and skips it, as a tagged
-  one. Every client (the PWA, MCP, the CLI, the broker) writes `agent` only to a verified leader advertising `codex`,
-  and a brokered enqueue sends the sentinel ahead so an older broker daemon refuses the spec rather than drop the
-  field (2026-11-24, docs/codex.md item 8). The leader sends it in a spawn only
-  to a machine advertising it: an older `isSpawnRequest` would ignore the field and start Claude. An older reader of a
-  decision drops the four reasons as any unknown code. No daemon advertises `codex` yet; rollout is leaders first, as
-  for any field a leader routes.
-- `CAPABILITIES.codexContinue` (2026-11-24, docs/codex.md item 10; Daemon, "Continuing a Codex session"): the gate
-  for a Codex continuation, a task carrying both `agent` and `continues`. An older leader (items 4 to 9) refuses that
-  pair (`agent_unsupported` on every candidate), so it holds such a record and never places it; a new leader routes
-  one only to a machine advertising `codexContinue` (`continue_unsupported` otherwise), since an older daemon refuses
-  the spawn `not_continuable`. Every client (the PWA, MCP, the CLI, the broker) writes one only to a verified leader
-  advertising it and offers one only for a task whose machine does; an unknown string to an older reader, which keeps
-  the machine. Every daemon of this build advertises it. No relay change; rollout is leaders first.
-- `CAPABILITIES.codexPass` (2026-11-24, docs/codex.md item 11; Scheduler, "Codex tasks"): one string for both halves,
-  as `codex` is. A daemon advertises it beside `drainAsk` (a despawn is wired) and then takes a Codex pane's own pass,
-  asks its sessions to drain and lets the custodian interrupt one; a leader advertising it passes a Codex task and
-  places a Codex successor only on a machine advertising it. An older leader of the Codex build still refuses
-  `succeeds` beside `agent` (`codexSpecRefusal`), so it places such a successor nowhere (`agent_unsupported`) and its
-  `#runPass` refuses a Codex task `successor_unsupported` before any push; a leader older than `codex` holds the record
-  unreadable (`AGENT_DEP_SENTINEL`). An older daemon answers a Codex pane's `pass` `unsupported` and asks it nothing.
-  Clients offer a Codex task's pass only to a verified leader and a task machine advertising it (`passOffer`), and
-  `pass_to_successor` refuses before any push from a Codex pane when the leader does not.
-- `CAPABILITIES.codexCheckpoint` (2026-11-24, docs/codex.md item 9; Scheduler, "Codex tasks"), the leader half only:
-  an item 8 leader holds a Codex record at `checkpoint` (or at no level, which reads it) readable and places it nowhere
-  (`agent_unsupported`), so every client (the PWA, MCP, the CLI, the broker) writes such a task only to a verified
-  leader advertising it, and otherwise refuses before a write, naming `auto` as the retry. A continuation keeps its task's level, so `continueOffer` offers one of a Codex `checkpoint` task only under such a leader too (an item 10 leader continues Codex but would hold it). A successor keeps it as well, so `passOffer` and `pass_to_successor` pass such a task only under one too (an item 11 leader passes Codex but would hold the successor). A daemon of any Codex build
-  runs the level (Codex's `checkpoint` preamble shipped with item 6); only this build's daemon hands one the phone.
-- `CAPABILITIES.codexAttachments` (2026-11-26, docs/codex.md item 13; Scheduler, "Codex tasks"): one string for both
-  halves, advertised by every daemon of this build, as `codexContinue`. As a daemon, it launches a Codex spawn carrying
-  attachments (an older one refuses it `launch_error`); as a leader, it places a Codex task carrying them, or a route
-  preview flagged `attachments`, only on a machine advertising it (`agent_unsupported` otherwise). **No sentinel**: a
-  leader of the Codex build before it refuses `attachments` beside `agent` (`codexSpecRefusal`), so it holds such a
-  record readable and places it nowhere, a leader older than `codex` holds it unreadable (`AGENT_DEP_SENTINEL`) and
-  one older than attachments too (`ATTACHMENTS_DEP_SENTINEL`); no older leader acts wrongly on it, which is what a
-  sentinel is for. The PWA (`deriveCodexProblem`, a retry too) and the broker write one only to a verified leader
-  advertising it; MCP and the CLI carry no attachments. No relay change; no rollout order beyond the flag.
-- `session-event` `reason: "permission"` and `tool`, `Task.inputReason`/`inputTool` (2026-11-12, no
-  capability, no sentinel): display-only. An older daemon's `parseSessionEventFrame`, an older
-  leader's `parseSessionEvent` and an older app's or leader's `parseTask` drop the unknown reason,
-  the key and the fields and keep the frame, event or task; an older leader re-writing a record
-  drops them, and the PWA then says "waiting for input". No rollout order.
-- **Passing to a successor** (the outside path, the session's own and the automatic trigger built 2026-11-12; Scheduler, "Passing to a successor"):
-  - `TaskState` `superseded`: an older reader's `parseTask` returns null for a state it does not
-    know, so it holds the record unreadable. That is the intended fail-safe: an older leader's
-    admission makes the old task's dependents wait (an unreadable predecessor blocks), where a
-    failure code would fail them `dependency_failed`. An older PWA hides the card until reload.
-  - `Task.successor` and `TaskSpec.succeeds`: a record carrying `succeeds` also carries
-    `SUCCESSOR_DEP_SENTINEL` (`{ task: "", after: "done" }`), appended by the one task sealer as
-    `ATTACHMENTS_DEP_SENTINEL` is, so an older leader's dep parser refuses it and holds the record
-    unreadable instead of running it as a fresh task. The new parser drops the sentinel only beside
-    `succeeds`, and nulls the spec when either is alone. Its `after` is `done`, where the attachments
-    and requires sentinels are `merged` and `opened`: a successor carries `requires` too (below),
-    and sentinels with one value could not be told to belong to their own fields. An older leader rewriting a running task
-    drops `successor` (`parseTask` rebuilds known fields only): leaders are an allowlist, updated
-    together, and the orphan then fails `pass_abandoned` once the old task finishes.
-  - `CAPABILITIES.successor` (2a) and `CAPABILITIES.successorSelf` (2b): unknown strings to an older
-    reader, which keeps the machine. `successor`: a daemon that answers `push-branch`, a leader that
-    answers `pass` and routes and admits `succeeds`. `successorSelf`: a daemon that ingests the `pass`
-    frame and answers `pass-close`, a leader that ingests `session-pass`. Two, not one, because a 2a
-    leader would advertise a shared one and drop `session-pass` (the leader's `onEvent` logs any op it
-    does not know as not a session event), so a 2b session would push and then time out on every
-    attempt: `pass_to_successor` gates on the verified leader advertising `successorSelf`. A new client
-    offers the pass, and a new leader pushes, only against a machine or leader advertising the one it
-    needs.
-    `CAPABILITIES.successorAuto` (stage 3) marks the leader's version in `status`; nothing gates on it.
-    PR 2's parser refuses `"quota"`, so an early leader never misreads one: it holds a quota
-    successor's record unreadable, the intended gate. The daemon advertises it from stage 3. The two new `PushAlert` kinds (`quota-exhausted`, `pass-refused`) are unknown to
-    an older `parsePushAlert` and an older service worker, which show the fallback text.
-  - `SpawnRequest.inheritedPr` (2026-11-12): the successor record's `prUrl`, added by the leader's
-    `#dispatch` for a task carrying `succeeds`, never under `until: "reported"`. An older daemon's
-    `isSpawnRequest` has no closed key set and ignores it, so the successor's `hand_off_task` answers
-    `prless`, whose text says to keep watching the PR. No capability and no sentinel, and the record
-    shape is unchanged (see "Passing to a successor", the hand-off).
-  - `CAPABILITIES.messageRoute` (2026-11-14): an unknown string to an older reader, which keeps the machine. As a
-    daemon it answers `deliver-message` and `message-receipt` (advertised unconditionally: any daemon may lead, and
-    receiving a forward binds no peer, unlike `messages`); as a leader it routes a `session-message`. `send_message`
-    sends `route: "send"` only against the verified leader advertising it, and the leader forwards only to a
-    machine advertising `messages` and `messageRoute` (Local op socket, "Session messages", "Cross-machine").
-  - `CAPABILITIES.messageReply` (2026-11-14): an unknown string to an older reader, which keeps the machine. As a
-    daemon it acks untasked inbox listeners, keeps the `sent` and `received` handle tables and answers a
-    `deliver-message` carrying `replyTo`; as a leader it forwards one. A client sends a reply to another machine only
-    against the verified leader advertising it, and the leader forwards one only to a machine advertising it ("Replies
-    by handle"). It needs `messages` (peer binding), and is advertised beside it.
-  - `CAPABILITIES.watches` (2026-11-18): an unknown string to an older reader, which keeps the machine. As a daemon it
-    answers `watch-event` (advertised unconditionally: any daemon may lead and poll watches); as a leader it honours
-    `watch-set` and sends the answers, only to a machine advertising it. It was advertised from step 2, before the
-    daemon had a `watch` frame (step 3 built it): a daemon of the step 2 build closes a `watch` frame as malformed. A
-    client gates a surface on the string and on the frame's own answer, never on the string alone: `seance mcp`'s
-    `watch_github` (step 4) reads a closed or unparseable reply to a `watch` frame as `unsupported`. No second capability string
-    was added for the frame.
-  - `CAPABILITIES.watchComments` (2026-12-10, docs/watch-comments.md): as a leader it takes a `watch-set` entry's
-    `comments` and `since` and reads that PR's review activity; as a daemon (step 3, 2026-12-11) its `watch` frame
-    takes `comments`. Advertised unconditionally, and from step 2 on, before the frame had the field: a step 2 daemon
-    refuses an add with `comments` `invalid`, which `watch_github` words as an update to make and a call without it. A
-    daemon states `comments` only to a verified leader advertising it, and `watch_github` offers it only where this
-    machine's daemon and the verified leader both do.
-  - Reason `predecessor_account`: dropped by an older reader like any unknown reason, which keeps the
-    candidate. Failure code `pass_abandoned` parses as any bounded name; an older PWA words it as a
-    spawn refusal with the leader's message, the same residual as `continue_expired`.
-  - `SCHEDULER_OPS` `pass` widens `SCHEDULER_REPLY_WINDOW_MS` (derived from `OP_TIMEOUT_MS` in
-    `relay/src/hub.ts`) to 180 s. It is log-only (past the window replies log as any other), so the
-    relay redeploy only picks it up and nothing waits on it.
-  - The create's re-send and read-back, the push's start deadline and the audit lines for a malformed
-    `push-branch` or `pass-close` change no wire shape. An older leader creates once and answers
-    `pass_failed` on a lost reply; an older daemon has no start deadline (a push can then start late) and
-    writes no malformed line; the preamble's `hand_off_task` line and the moved report instruction are prompt
-    text only.
-  - Rollout: PR 2a then 2b; relay, PWA and daemons in any order (a daemon that predates the
-    capability is never pushed to; a 2b build advertises both capabilities). Leadership moving from a new leader to an old one mid-pass leaves
-    the successor unreadable and the old task rewritten without `successor`; dependents wait. No
-    second session ever works the branch: accepted, visible.
+- **Lenient**: an older reader drops the field, or an unknown reason, code or push kind, and keeps the record, frame,
+  task or candidate; an older leader's next write of a record drops the field. Chosen where the loss costs at most a
+  repeated alert, a display line or a wording (an older PWA words an unknown failure code as a spawn refusal with the
+  leader's message; an older service worker shows its generic text).
+- **Capability**: a client writes the field, and the leader sends it, only to a verified leader or target machine
+  advertising its `CAPABILITIES` flag; an older reader keeps a machine whose capability string it does not know.
+- **Sentinel**: a field an older leader would _act_ wrongly on once dropped (place unrestricted, run as Claude, spawn
+  fresh) rides with a marker its parser refuses — a dep sentinel, `pin.exclave: ""`, `mode: "continue"`, an unknown
+  value — so the older leader holds the record unreadable instead.
 
-Repos are **pushed, not pulled**: they ride the encrypted register blob, so
-the PWA's repo picker renders from the machine registry alone and works for
-offline machines. Rejected: one combined poll op returning repos + sessions
-together (re-sends registry data on every poll, useless offline). The picker lists
-the owner's starred repos first (Scheduler, "Starred repos"), re-sorted each time it opens.
+No relay change and no rollout order unless a line says so. Per field:
+
+- `TaskRequest.skill`, `TaskSpec.until`: an older leader strips both at its next write (a `reported` task then settles
+  at its merge), so `until` is gated on `reportedDone` (`deriveReportedAvailability`, `leaderTakesReported`); `skill` is
+  routed on (Scheduler, "Skills filter"), and the first client to write one gates it as `until` is.
+- `after: "done"`, `doneBy: "linear"` and `"reported"`: unknown values, so an older leader holds the task unreadable;
+  `after: "done"` gated like `until`. `Task.merged`: lenient.
+- `TaskProgress.reported`: lenient; `until: "reported"` is gated on `reportedDone` for that reason.
+- `TaskSpec.pin.account`, `TaskSpec.avoid`: capability `pinAccount` and sentinel `pin.exclave: ""` (Scheduler, "`pin`
+  and `avoid` on auto"); a stored `pin.exclave` is ignored by the current parser.
+- `TaskSpec.batch.strategy` (removed): no writer emits it and the current parser ignores one, but a pre-2026-10-26
+  `parseBatch` nulls a batch without one, so such a reader cannot read a batched task written since (Scheduler,
+  "Batches").
+- `RepoEntry.skills`: lenient (a bad list costs the field). `MachineStatus.ax`, `ae`, `au`: strict and capped,
+  `CAPABILITIES.authHealth` says a daemon fills them; an older app ignores them.
+- `TaskProgress.exit`, `Task.failure.exit`, `session_failed`: lenient; the `exitStatus` capability, which an older
+  leader ignores (it settles a PR-less `ended` on the event, as before).
+- `TaskProgress.oomKill`, `Task.failure.oomKill`, the ledger's `oom` sample: lenient, beside `exit: 137` only; a bad one
+  is dropped without nulling the `progress` list, and a SIGKILL from an older component reads "possibly out of memory".
+- `Task.prAlert`, the wider `Task.pr` fields, `Task.inputAlerted`, `Task.spillAlert`, `SettingsRecord.diskAlerts`,
+  `authAlerts`, `githubAlerts`, `archivistSilence`: lenient, each costing one repeated alert, never a missed one (a later
+  leader re-alerts a still-down archivist once; one gone from the registry goes unalerted). `MachineStatus.gh`: lenient.
+- `SettingsRecord.subscriptions[].label` and `.addedAt`: lenient (a label returns on that device's next re-sync; a date
+  never does, since the leader invents none).
+- `Task.continuedBy`, `CAPABILITIES.continueHandoff`: the pointer is lenient (a lost one costs one wrong re-offer of
+  Continue, which the daemon's path-owner rule refuses); Continue on a blocked awaiting-merge task is offered only under
+  a leader and machine advertising `continueHandoff`.
+- `TaskSpec.continues`, `mode: "continue"`: sentinel (the mode, which the parser requires beside the field) and
+  capability `continueTask` on leader and machine; reasons `continue_elsewhere`, `continue_unsupported`: lenient.
+- `CAPABILITIES.continueCancelled`, `continue_expired`, `pin_expired`: capability for Continue on a cancelled task;
+  codes lenient; an older leader expires nothing, and a new leader's first pass fails every pin already past 30 days.
+- `CAPABILITIES.continueSession`: a continuation goes only to a machine advertising it (an older daemon would run
+  `--continue`), else waits `continue_unsupported` until `continue_expired`; a ledger note an older daemon rewrote
+  without its `session` is refused `not_continuable`.
+- `TaskProgress.vanished`, `session_closed`: lenient (an older leader reads a clean exit or a closed window as `done`,
+  as before); an older PWA words `session_closed` as a spawn refusal, so deploy the PWA with it.
+- `MachineStatus.drn`, reason `draining`: lenient; an older leader routes into the gate, which refuses `internal_error`
+  unrecorded, and the task settles at the TTL.
+- `MachineStatus.cl`, reason `closed`, `SpawnRequest.routesClosed`, `machine_closed`: readers lenient (an older leader
+  routes into a closed daemon, which refuses as for `drn`); a close is offered only to a target advertising `close`
+  under a leader advertising `drain`, and a reopen needs only `close`, so a close can always be undone.
+- `MachineStatus.dr`, `availability.soft`, `CAPABILITIES.softClose` (docs/drain.md N5): capability; a new leader reads a
+  daemon without `softClose` as draining from `cl`. The one hazard, a daemon rolled back after a soft close, is
+  recorded under "Closing a machine".
+- Reasons `skill_absent`, `auth_expired`, `base_unpushed`, `predecessor_account`; codes `pass_abandoned`: lenient.
+- `TaskSpec.requires`, `ExclaveInfo.traits`, `tf`/`tu`, reasons `trait_absent`/`trait_unhealthy`: sentinel
+  `REQUIRES_DEP_SENTINEL` and capability `traits`; an older daemon advertises no traits, so never receives one; an older
+  leader ignores `tf`/`tu` and keeps routing to a failing probe.
+- `session-event` `done`: an older daemon refuses the frame `invalid`, which `report_task_done` words as "run
+  `seance update`".
+- `session-event` `reason: "permission"` and `tool`, `Task.inputReason`/`inputTool`: lenient, display-only.
+- `custodian-event`, `Task.flag`, push kinds `flag` and `custodian-failing`: lenient, deliberately no sentinel — an
+  older leader drops the op (the flag stays local, `failing` is lost for that run) and its rewrite loses a display line.
+- `TaskSpec.tags`, `AmendRequest.ownerTags`, `SpawnRequest.ref`, `CAPABILITIES.taskTags`: sentinel
+  `TAGS_DEP_SENTINEL` though tags act on nothing, because an older leader's write would erase the owner's label and the
+  creator's ref without a trace, and tags stay on finished records. Accepted cost while an older daemon leads: every
+  tagged record is unreadable to it (no session events move it, its dependents block, a finished one cannot be pruned,
+  pushing toward `store_full`). A continuation drops copied tags rather than refuse. An older archivist skips a tagged
+  record as `malformed`, so update it with the fleet; an older keyless broker drops `tags` (display only, unguarded).
+- `TaskSpec.agent`, `SpawnRequest.agent`, `CAPABILITIES.codex`, reasons `agent_unsupported`, `login_absent`,
+  `login_outdated`, `login_blocked`: sentinel `AGENT_DEP_SENTINEL` and capability `codex` (Threat model, "The task field
+  `agent`"); an older archivist skips the record. Rollout: leaders first.
+- `CAPABILITIES.codexContinue`, `codexPass`, `codexCheckpoint`, `codexAttachments` (docs/codex.md items 9–13;
+  Scheduler, "Codex tasks"): capabilities on leader and machine, each guarding a Codex combination an older Codex-build
+  leader refuses (`codexSpecRefusal`: it holds the record readable and places it nowhere) and a pre-Codex leader holds
+  unreadable (`AGENT_DEP_SENTINEL`), so none needs a sentinel of its own. A continuation and a successor keep the task's
+  level, so `continueOffer` and `passOffer` also gate a Codex `checkpoint` task on `codexCheckpoint`. Rollout: leaders
+  first.
+- **Passing to a successor** (Scheduler, "Passing to a successor"):
+  - `TaskState` `superseded`: an unknown state, so an older reader holds the record unreadable — the intended
+    fail-safe, since an unreadable predecessor makes its dependents wait where a failure code would fail them.
+  - `TaskSpec.succeeds`, `Task.successor`: sentinel `SUCCESSOR_DEP_SENTINEL` (`after: "done"`, distinct from the other
+    sentinels' values so each is told to belong to its own field). An older leader rewriting a running task drops
+    `successor`; leaders are an allowlist updated together, and the orphan then fails `pass_abandoned`.
+  - `CAPABILITIES.successor` (a daemon answering `push-branch`, a leader answering `pass`) and `successorSelf` (a daemon
+    ingesting the `pass` frame, a leader ingesting `session-pass`). Two, not one, because a leader advertising one shared
+    string could still drop `session-pass`, and a session would push and then time out on every attempt.
+    `successorAuto` marks the leader's version; nothing gates on it. New push kinds (`quota-exhausted`, `pass-refused`)
+    are lenient.
+  - `SpawnRequest.inheritedPr`: lenient; an older daemon ignores it, and the successor's `hand_off_task` answers
+    `prless`.
+  - `SCHEDULER_OPS` `pass` widens `SCHEDULER_REPLY_WINDOW_MS` to 180 s, log-only, so the relay redeploy just picks it up.
+  - Rollout: relay, PWA and daemons in any order. **Accepted**: leadership moving from a new leader to an old one
+    mid-pass leaves the successor unreadable and the old task without `successor`; dependents wait, and no second
+    session ever works the branch.
+- `CAPABILITIES.messageRoute`, `messageReply`: a daemon answers `deliver-message` (advertised unconditionally: any daemon
+  may lead, and receiving a forward binds no peer) and, with `messageReply`, replies by handle; a leader routes them.
+  Sent only against a verified leader advertising the string, forwarded only to a machine advertising it
+  ("Cross-machine", "Replies by handle").
+- `CAPABILITIES.watches`, `watchComments` (docs/watch-comments.md): advertised unconditionally, and before the `watch`
+  frame or its `comments` field existed, so a client gates a surface on the string _and_ the frame's own answer:
+  `watch_github` reads a closed or refused `watch` reply as `unsupported` or as an update to make. A daemon states
+  `comments` only to a verified leader advertising `watchComments`.
+
+Repos are **pushed, not pulled**: they ride the encrypted register blob, so the PWA's repo picker renders from the
+machine registry alone and works for offline machines. Rejected: one combined poll op returning repos + sessions
+together (re-sends registry data on every poll, useless offline). The picker lists the owner's starred repos first
+(Scheduler, "Starred repos"), re-sorted each time it opens.
 
 ## Scheduler
 

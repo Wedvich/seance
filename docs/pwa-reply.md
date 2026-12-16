@@ -26,7 +26,7 @@ wrong today:
   `$.prompt.fill` or tmux keys"), and reaches a Codex session through `turn/steer` / `turn/start` (DESIGN.md, "A Codex
   session").
 
-The other bar also moved. DESIGN.md line 17 puts streaming output out of scope for v1, and docs/session-view.md now specs a
+The other bar also moved. DESIGN.md's "Problem & scope" puts streaming output out of scope for v1, and docs/session-view.md now specs a
 sealed session view that streams only while open and stores nothing. A view the owner can read but not answer would
 be half a tool.
 
@@ -336,7 +336,7 @@ A new act: **the owner's reply is a new path into a running session, from the ap
    word.
 4. **"Tags and session identity":** a verified conversation id names **three** acts. D3 in docs/messaging.md is
    amended the same way.
-5. **Problem & scope (line 17):** out of scope for v1 no longer includes streaming output (docs/session-view.md) or
+5. **Problem & scope:** out of scope for v1 no longer includes streaming output (docs/session-view.md) or
    replying (this one).
 6. **CLAUDE.md, "The owner's sealed act":** add `owner-reply` to the list. `.claude/rules/messages.md` gains an
    "Owner replies" section; `.claude/rules/audit.md` gains the origin.
