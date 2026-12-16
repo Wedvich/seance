@@ -2,7 +2,7 @@ import type { Machine } from "./app-client.ts";
 import { autonomyOf } from "./autonomy.ts";
 import { codexNeedsCheckpointLeader } from "./codex.ts";
 import { statesIn } from "./task-phase.ts";
-import { taskPrs } from "./task-prs.ts";
+import { carriesBranches, taskPrs } from "./task-prs.ts";
 import { chainTags, displayLine, taskTagEntries } from "./tags.ts";
 import { REPORT_DONE_INSTRUCTION } from "./task-record.ts";
 import {
@@ -34,7 +34,9 @@ export type PassOffer = { readonly ok: true } | { readonly ok: false; readonly r
  * verified leader advertises `CAPABILITIES.codexPass`) and its machine advertising it: an older leader refuses it
  * `successor_unsupported`, and an older daemon could not close or ask its session over its connection. A Codex task
  * at `checkpoint` also needs `leaderCodexCheckpoint`: its successor keeps the level, and a leader without
- * `CAPABILITIES.codexCheckpoint` places it nowhere.
+ * `CAPABILITIES.codexCheckpoint` places it nowhere. A task with work in another repo (`carriesBranches`) also needs
+ * `leaderCarried` (the verified leader advertises `CAPABILITIES.successorCarried`) and its machine advertising it: an
+ * older leader or daemon pushes the task's own branch alone (DESIGN.md, "Carried branches").
  *
  * Only a `running` task: a task waiting on a person is never moved from under them (the person can
  * answer or cancel first), and `lost` has no live session to push from. A finished task and a reserved
@@ -46,6 +48,7 @@ export function passOffer(
   leaderSuccessor: boolean,
   leaderCodexPass = false,
   leaderCodexCheckpoint = false,
+  leaderCarried = false,
 ): PassOffer {
   if (task.successor !== undefined) return { ok: false, reason: "it has already been passed to a successor" };
   if (statesIn("finished").includes(task.state)) return { ok: false, reason: "it has already finished" };
@@ -77,6 +80,14 @@ export function passOffer(
       reason: "the scheduler's leader can't run a Codex task at checkpoint yet (needs seance update)",
     };
   }
+  // An older leader reads a PR elsewhere as the task's own and refuses `branch_mismatch` after a round trip.
+  const carries = carriesBranches(task);
+  if (carries && !leaderCarried) {
+    return {
+      ok: false,
+      reason: "it has work in another repo, which the scheduler's leader can't pass on yet (needs seance update)",
+    };
+  }
   const machine = machines.find((m) => m.deviceId === assignment.deviceId);
   if (machine === undefined) return { ok: false, reason: "the machine it runs on is no longer listed" };
   if (!machine.connected) return { ok: false, reason: "the machine it runs on is not connected" };
@@ -85,6 +96,13 @@ export function passOffer(
   }
   if (codex && machine.capabilities?.includes(CAPABILITIES.codexPass) !== true) {
     return { ok: false, reason: "the machine it runs on can't pass a Codex task yet (needs seance update)" };
+  }
+  if (carries && machine.capabilities?.includes(CAPABILITIES.successorCarried) !== true) {
+    return {
+      ok: false,
+      reason:
+        "it has work in another repo, which the machine it runs on can't push for a successor yet (needs seance update)",
+    };
   }
   return { ok: true };
 }

@@ -359,7 +359,9 @@ successor (below) for the PR it inherited, unless its task settles on its report
 session that is running out of usage: it commits, calls it last with a `record` of what is
 done and left, and ends its turn. The daemon pushes the worktree's branch, the scheduler
 queues a successor whose prompt carries the record, and the session is closed at the end
-of its turn once the scheduler has recorded the pass. Allow it in the exclave the same way
+of its turn once the scheduler has recorded the pass. A session that also worked in other
+clones lists those branches in `branches` (a repo's folder name or origin and a local branch, up to four): each is
+pushed from a clean tree to its own clone's origin, and the successor is told to check them out. Allow it in the exclave the same way
 (a call stopped at a permission prompt pushes nothing, and a drain's request to pass, below, stops
 there too until the interrupt ends it), and keep `pass_task`, which passes
 another task and closes it at once, for tasks that are not the caller's own.
@@ -760,7 +762,9 @@ leader supports it).
 
 A running task's card menu has **Pass to successor**: it pushes the task's branch, ends its
 session and queues a new task that picks the work up (two taps; shown only while the scheduler's
-leader and the task's machine support it). `seance pass` and MCP `pass_task` do the same. An `auto` task whose account runs out of usage is passed automatically; any other task gets a notification whose tap opens its card.
+leader and the task's machine support it). A task with an open pull request in another repo, one a session in a
+hub repo opened in a sibling clone, has that branch pushed too, from its own clean clone, and its successor runs only
+on a machine with clones of both. `seance pass` and MCP `pass_task` do the same. An `auto` task whose account runs out of usage is passed automatically; any other task gets a notification whose tap opens its card.
 
 **Attach** files to the task from the prompt card — the **ATTACH** picker, a pasted
 screenshot, or a drop on desktop — or share them into Séance from Android's share sheet

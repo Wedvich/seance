@@ -847,6 +847,141 @@ await Bun.write(${JSON.stringify(out)}, JSON.stringify(result));\n`,
   }, 60_000);
 });
 
+describe("pass: a session's own pass carrying a branch in another clone", () => {
+  // DESIGN.md, "Carried branches": the pane-bound `pass` frame naming a second clone of the scan set, the daemon's
+  // push of that clone's branch to its own origin, the task's own empty branch left unpushed, and the leader's
+  // successor carrying the branch. The second clone's origin is a URL routed to a local bare repo by command-scope
+  // config (`GIT_CONFIG_COUNT`), which the push's repo-config checks do not read, so no file outside the suite changes.
+  test("the successor carries the other clone's branch, pushed to that clone's origin; the empty own branch is not", async () => {
+    const taskId = "e2e-carried-pass";
+    const spokeOrigin = "example.test/e2e/spoke";
+    const spokeBare = join(base, "spoke-origin.git");
+    const spokeClone = join(stack.fixture.root, "spoke");
+    const saved = ["GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0"].map(
+      (k) => [k, process.env[k]] as const,
+    );
+    const app = startApp(stack);
+    let window: string | undefined;
+    let successorId: string | undefined;
+    try {
+      await exec(["git", "clone", "-q", "--bare", stack.fixture.barePath, spokeBare]);
+      expect((await exec(["git", "clone", "-q", spokeBare, spokeClone])).exitCode).toBe(0);
+      await exec(["git", "remote", "set-url", "origin", `https://${spokeOrigin}.git`], { cwd: spokeClone });
+      process.env["GIT_CONFIG_COUNT"] = "1";
+      process.env["GIT_CONFIG_KEY_0"] = `url.${spokeBare}.insteadOf`;
+      process.env["GIT_CONFIG_VALUE_0"] = `https://${spokeOrigin}.git`;
+
+      await stack.waitForLead("the suite's daemon to lead");
+      await stack.daemon.leader.settled();
+      await app.client.request(stack.deviceId, "rescan", {});
+      const ready = await app.waitForApp(
+        (state) =>
+          state.relay.scheduler.kind === "ready" &&
+          state.relay.machines.some(
+            (m) =>
+              m.deviceId === stack.deviceId &&
+              m.connected &&
+              m.repos.some((r) => r.origin === spokeOrigin) &&
+              m.capabilities?.includes(CAPABILITIES.successorCarried) === true,
+          ),
+        "the leader verified and the machine listing the second clone and advertising successorCarried",
+      );
+      const machine = ready.relay.machines.find((m) => m.deviceId === stack.deviceId);
+      const origin = machine?.repos.find((r) => r.path === stack.fixture.repoPath)?.origin;
+      if (origin === undefined) throw new Error("the fixture machine lists no task clone");
+      const queued = await app.client.createTask({
+        id: taskId,
+        spec: { repo: origin, mode: "worktree" },
+        state: "queued",
+        createdAt: Date.now(),
+      });
+      expect(queued).toEqual({ ok: true, landedEarlier: false });
+      await pollUntil(
+        async () => (await stack.queue().get(taskId))?.body?.state === "running",
+        "the task to run",
+        20_000,
+      );
+      window = (await stack.queue().get(taskId))?.body?.assignment?.window;
+      // The task's own worktree holds nothing of its own: a hub session that worked only in the other clone.
+      await realWorktree(taskId, "carried-own-e2e");
+      const spokeWork = join(spokeClone, ".claude", "worktrees", "carried-e2e");
+      await exec(["git", "worktree", "add", "-q", "--no-track", "-b", "work/carried-e2e", spokeWork, "origin/main"], {
+        cwd: spokeClone,
+      });
+      await writeFile(join(spokeWork, "carried.txt"), "carried\n");
+      await exec(["git", "add", "."], { cwd: spokeWork });
+      await exec(["git", "-c", "user.email=e2e@seance.local", "-c", "user.name=E2E", "commit", "-q", "-m", "carried"], {
+        cwd: spokeWork,
+      });
+      const spokeTip = (await exec(["git", "rev-parse", "HEAD"], { cwd: spokeWork })).stdout.trim();
+
+      const out = join(base, "carried.json");
+      const script = join(base, "carried.ts");
+      await rm(out, { force: true });
+      const tool = join(import.meta.dir, "..", "daemon", "src", "report-done.ts");
+      const socket = join(process.env["SEANCE_STATE_DIR"] ?? "", "run", "seanced.sock");
+      const branches = [{ repo: "spoke", branch: "work/carried-e2e" }];
+      await Bun.write(
+        script,
+        `import { passToSuccessor } from ${JSON.stringify(tool)};
+const call = () => passToSuccessor("carried", { path: ${JSON.stringify(socket)} }, ${JSON.stringify(branches)});
+let result = await call();
+for (let i = 0; i < 40 && !result.ok && result.text.includes("holds no launch"); i++) {
+  await Bun.sleep(250);
+  result = await call();
+}
+await Bun.write(${JSON.stringify(out)}, JSON.stringify(result));\n`,
+      );
+      const pane = (await tmuxOk(["list-panes", "-a", "-F", "#{pane_id} #{@seance-task}"]))
+        .split("\n")
+        .map((line) => line.split(" "))
+        .find(([, task]) => task === taskId)?.[0];
+      if (pane === undefined) throw new Error(`no pane carries ${taskId}`);
+      await stack.stub.runInPane(pane, `${q(process.execPath)} ${q(script)}; exec sleep 600`);
+
+      await pollUntil(
+        async () => (await Bun.file(out).exists()) && (await Bun.file(out).text()) !== "",
+        "the pass",
+        30_000,
+      );
+      expect(JSON.parse(await Bun.file(out).text())).toMatchObject({ ok: true });
+      await pollUntil(
+        async () => (await stack.queue().get(taskId))?.body?.successor !== undefined,
+        "the leader to commit the successor",
+        10_000,
+      );
+      successorId = (await stack.queue().get(taskId))?.body?.successor ?? "";
+      const successor = (await stack.queue().get(successorId))?.body;
+      expect(successor?.spec.carried).toEqual([{ repo: spokeOrigin, remoteBranch: "work/carried-e2e", tip: spokeTip }]);
+      expect(successor?.spec.prompt).toContain("pushed nothing of its own in this repo");
+      const pushed = await exec([
+        "git",
+        "--git-dir",
+        spokeBare,
+        "rev-parse",
+        "--verify",
+        "-q",
+        "refs/heads/work/carried-e2e",
+      ]);
+      expect(pushed.stdout.trim()).toBe(spokeTip);
+      expect(await originRef("refs/heads/carried-own-e2e")).toBeNull();
+    } finally {
+      if (successorId !== undefined) await cancelTask(app.client, successorId);
+      await cancelTask(app.client, taskId);
+      if (window !== undefined) await killWindow(window);
+      for (const [key, value] of saved) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+      await rm(spokeClone, { recursive: true, force: true });
+      await rm(spokeBare, { recursive: true, force: true });
+      // Later tests read the fixture machine's repos: the second clone leaves its scan set.
+      await app.client.request(stack.deviceId, "rescan", {}).catch(() => {});
+      app.stop();
+    }
+  }, 60_000);
+});
+
 describe("pass: an app's pass ↔ leader ↔ the machine's push and close", () => {
   // The outside path no unit test joins: the app's `pass` op, the leader pushing through its own machine's
   // op (origin=leader) with the real git of a real worktree, the successor's create and commit, and the

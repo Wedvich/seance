@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { APP_ID, SCHEDULER_ID, type Plain, type RepoEntry } from "@seance/shared";
@@ -18,6 +18,9 @@ const GIT_ID = ["-c", "user.email=test@seance.local", "-c", "user.name=Seance Te
 
 let base: string;
 let fixture: GitFixture;
+/** A second repo beside the task's, for carried branches (DESIGN.md, "Carried branches"). */
+let spoke: GitFixture;
+const SPOKE = "example.test/org/spoke";
 let repos: readonly RepoEntry[];
 let savedGlobal: string | undefined;
 let savedNoSystem: string | undefined;
@@ -82,7 +85,12 @@ beforeAll(async () => {
   process.env["GIT_CONFIG_GLOBAL"] = globalConfig;
   process.env["GIT_CONFIG_NOSYSTEM"] = "1";
   fixture = await makeGitFixture(base);
-  repos = [{ name: "myrepo", path: fixture.repoPath, defaultBranch: "main" }];
+  await mkdir(join(base, "spoke-root"));
+  spoke = await makeGitFixture(join(base, "spoke-root"));
+  repos = [
+    { name: "myrepo", path: fixture.repoPath, defaultBranch: "main" },
+    { name: "spoke", path: spoke.repoPath, defaultBranch: "main", origin: SPOKE },
+  ];
 });
 
 afterAll(async () => {
@@ -189,5 +197,55 @@ describe("pushForTask", () => {
     const reply = await pushForTask(ctx(), pushAudit("successor", collect), "t-none", {});
     expect(reply).toMatchObject({ ok: false, code: "not_launched" });
     expect(logged()).toContain('audit push origin=successor task="t-none" outcome=not_launched');
+  });
+});
+
+describe("carried branches", () => {
+  test("the scheduler's push-branch pushes each carried head from its clone, one audit line per repo, no branch", async () => {
+    const { tip } = await taskWorktree("t-carry", "task/carry-secret");
+    const spokePath = await spoke.pushBranch("pr/spoke-secret");
+    await writeFile(join(spokePath, "more.txt"), "more\n");
+    await git(spokePath, "add", ".");
+    await git(spokePath, "commit", "-q", "-m", "more");
+    const spokeTip = await git(spokePath, "rev-parse", "HEAD");
+    const reply = await createHandler(ctx())(
+      request({ taskId: "t-carry", carried: [{ repo: SPOKE, expect: "pr/spoke-secret" }] }),
+      SCHEDULER_ID,
+    );
+    expect(reply?.payload).toEqual({
+      ok: true,
+      remoteBranch: "task/carry-secret",
+      tip,
+      pushed: true,
+      carried: [{ repo: SPOKE, remoteBranch: "pr/spoke-secret", tip: spokeTip, pushed: true }],
+    });
+    expect(logged()).toContain(`audit push origin=relay task="t-carry" repo="myrepo" outcome=pushed`);
+    expect(logged()).toContain(`audit push origin=relay task="t-carry" repo="spoke" outcome=pushed`);
+    expect(logged()).not.toContain("secret");
+  });
+
+  test("a repo the scan set lacks is repo_unknown, refused before any push and audited", async () => {
+    await taskWorktree("t-unknown", "task/unknown-carry");
+    const reply = await createHandler(ctx())(
+      request({ taskId: "t-unknown", carried: [{ repo: "example.test/org/nowhere", expect: "pr/x" }] }),
+      SCHEDULER_ID,
+    );
+    expect(reply?.payload).toMatchObject({ ok: false, code: "repo_unknown" });
+    expect(logged()).toContain('audit push origin=relay task="t-unknown" outcome=repo_unknown');
+    expect(logged()).not.toContain("outcome=pushed");
+  });
+
+  test("a session's own pass resolves a listed repo by its folder name", async () => {
+    await taskWorktree("t-listed", "task/listed");
+    const spokePath = join(spoke.repoPath, ".claude", "worktrees", "work-listed");
+    await git(spoke.repoPath, "worktree", "add", "-q", "--no-track", "-b", "work/listed", spokePath, "origin/main");
+    await writeFile(join(spokePath, "listed.txt"), "listed\n");
+    await git(spokePath, "add", ".");
+    await git(spokePath, "commit", "-q", "-m", "listed");
+    const reply = await pushForTask(ctx(), pushAudit("successor", collect), "t-listed", { hasPr: false }, [
+      { repo: "spoke", branch: "work/listed" },
+    ]);
+    expect(reply).toMatchObject({ ok: true, carried: [{ repo: SPOKE, remoteBranch: "work/listed", pushed: true }] });
+    expect(logged()).toContain('audit push origin=successor task="t-listed" repo="spoke" outcome=pushed');
   });
 });

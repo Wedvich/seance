@@ -142,6 +142,37 @@ describe("passOffer", () => {
     expect(passOffer(running({}, { autonomy: "checkpoint" }), [machine()], true, false, false)).toEqual({ ok: true });
   });
 
+  test("a task with work in another repo only under a leader and on a machine that carry it (successorCarried)", () => {
+    const own = "https://github.com/acme/app/pull/1";
+    const elsewhere = "https://github.com/acme/spoke/pull/2";
+    const spanning = running({ prUrl: elsewhere, prs: [{ url: own }, { url: elsewhere }] });
+    const carrying = machine({ capabilities: [CAPABILITIES.successor, CAPABILITIES.successorCarried] });
+    expect(passOffer(spanning, [carrying], true, false, false, true)).toEqual({ ok: true });
+    // The default is the safe one: a caller that has not read the leader's capability offers no such pass.
+    expect(passOffer(spanning, [carrying], true)).toEqual({
+      ok: false,
+      reason: "it has work in another repo, which the scheduler's leader can't pass on yet (needs seance update)",
+    });
+    expect(passOffer(spanning, [machine()], true, false, false, true)).toEqual({
+      ok: false,
+      reason:
+        "it has work in another repo, which the machine it runs on can't push for a successor yet (needs seance update)",
+    });
+    // Its own repo's PR, under any host its clone keys, a closed PR elsewhere, and none at all read neither.
+    for (const task of [
+      running({ prUrl: own }),
+      running({ prUrl: own }, { repo: "github-work/acme/app" }),
+      running({ prUrl: own, prs: [{ url: elsewhere, closed: true }, { url: own }] }),
+      running(),
+    ]) {
+      expect(passOffer(task, [machine()], true)).toEqual({ ok: true });
+    }
+    // A successor carrying a branch elsewhere needs both, with no PR of its own.
+    const carried = [{ repo: "github.com/acme/spoke", remoteBranch: "spoke/work", tip: "a".repeat(40) }];
+    expect(passOffer(running({}, { carried }), [machine()], true, false, false, true)).toMatchObject({ ok: false });
+    expect(passOffer(running({}, { carried }), [carrying], true, false, false, true)).toEqual({ ok: true });
+  });
+
   test("a finished task is worded as finished, and a reserved one as still starting", () => {
     for (const state of ["done", "failed", "cancelled"] as const) {
       expect(offer(running({ state }))).toEqual({ ok: false, reason: "it has already finished" });
