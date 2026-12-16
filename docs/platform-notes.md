@@ -167,7 +167,10 @@ branch to `origin`. That push uses the operator's own git credentials (their git
 credential helper or ssh agent, non-interactive: `GIT_TERMINAL_PROMPT=0`), the same ones the daemon
 already uses to fetch; séance holds no extra credential. On a Linux service the unit must be able to
 reach them (an ssh agent or a helper that works without a login session), or the pass is refused
-`push_failed` and nothing ends. The push refuses a repo-local `remote.*.pushurl` and
+`push_failed` and nothing ends. An SSH key held only in a login session's agent fails under launchd and systemd:
+`sshBatchEnv` forces nothing for a daemon with no controlling terminal, so ssh has no terminal or askpass and the push
+fails, bounded by its 45 s timeout and process-group kill. `GCM_INTERACTIVE=never` is set on Windows and WSL when the
+environment leaves it unset. The push refuses a repo-local `remote.*.pushurl` and
 `url.*.pushinsteadof`, as the fetch path does.
 
 ### The archivist's units
