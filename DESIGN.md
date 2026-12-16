@@ -4224,2029 +4224,844 @@ plain bookmark ignore the manifest member, and nothing replaces it there.
 
 ## Daemon (`seanced`, Bun)
 
-- **Runtime: Bun** (TS end-to-end with relay + PWA, shared payload types,
-  native WebSocket/WebCrypto). Rejected: Node (chosen defaults fit, but Bun
-  preferred), Go (second language, no shared types).
-- **Distribution: run from the git checkout** — the launchd plist executes
-  `bun <checkout>/daemon/src/main.ts`; update = `git pull` +
-  `launchctl kickstart -k`. Rejected: `bun build --compile` single-file
-  install (originally written here — ~100 MB artifact plus a build/ship
-  step per machine, and every machine already runs Bun).
-- **The recorded bun is PATH's, never `process.execPath`** (`resolvedBun()` in
-  `link.ts`, used by the plist, the unit, and the MCP registration). execPath is
-  the realpath'd binary — on Homebrew a versioned keg — and `brew upgrade bun`
-  deletes it, leaving every definition that recorded it pointing at nothing.
-  macOS cannot recover from that on its own: `launchd.selfRestart()` exits rather
-  than rewriting, because launchd caches job definitions and a rewrite wouldn't
-  land until the next bootstrap, so only `seance install` ever repoints the
-  plist. The systemd unit does get rewritten on self-restart, but from the
-  pre-update process still serving old code, so a definition change lands one
-  update later. `doctor` reports drift (recorded path gone → fail; alive but no
-  longer what PATH resolves → warn) precisely because nothing else notices.
-  Rejected: `process.execPath` (what this originally did — precise about the
-  running binary, and wrong about the next one).
-- **`install` is re-runnable against a live agent.** Repointing a loaded agent is
-  the normal reason to run it, and `launchctl bootout` returns before launchd has
-  finished the teardown — bootstrapping into that window fails with EIO (5) and
-  leaves the agent _unloaded_, a worse state than before the command. So a pass is
-  bootout → poll until the job is gone (capped at the plist's `ExitTimeOut` plus 5 s) → bootstrap, and a failed pass
-  gets exactly one retry. Rejected: reporting the error and letting the user
-  re-run (observed behavior was a half-installed machine with no daemon at all).
+- **Runtime: Bun** (TS end-to-end with relay + PWA, shared payload types, native WebSocket/WebCrypto). Rejected: Node
+  (chosen defaults fit, but Bun preferred), Go (second language, no shared types).
+- **Distribution: run from the git checkout** — the launchd plist executes `bun <checkout>/daemon/src/main.ts`; update
+  = `git pull` + `launchctl kickstart -k`. Rejected: `bun build --compile` single-file install (~100 MB artifact plus a
+  build/ship step per machine, and every machine already runs Bun).
+- **The recorded bun is PATH's, never `process.execPath`** (`resolvedBun()` in `link.ts`, used by the plist, the unit
+  and the MCP registration; the rule: `.claude/rules/install.md`). execPath is the realpath'd binary, which
+  `brew upgrade bun` deletes. macOS cannot recover on its own: `launchd.selfRestart()` exits rather than rewriting
+  (launchd caches job definitions), so only `seance install` repoints the plist; the systemd unit is rewritten on
+  self-restart, but by the pre-update process, so a definition change lands one update later. `doctor` reports drift
+  (recorded path gone → fail; alive but no longer PATH's → warn) because nothing else notices. Rejected:
+  `process.execPath` (precise about the running binary, and wrong about the next one).
+- **`install` is re-runnable against a live agent.** Repointing a loaded agent is the normal reason to run it, and
+  `launchctl bootout` returns before launchd has finished the teardown: bootstrapping into that window fails with EIO
+  and leaves the agent _unloaded_. So a pass is bootout → poll until the job is gone (capped at the plist's
+  `ExitTimeOut` plus 5 s) → bootstrap, and a failed pass gets one retry. Rejected: reporting the error and letting the
+  user re-run (observed: a half-installed machine with no daemon at all).
 - **CLI**: `seance run` (the daemon in the foreground), bare `seance` (the same under launchd/systemd, whose
-  definitions start it so; in a shell, help and exit 1), `init`
-  (write config skeleton + mint the identity that is the deviceId), `install`/`uninstall` (launchd plist on
-  macOS; systemd unit + linger on Linux, plus a Windows logon task on WSL),
-  `link`/`unlink` (opt-in `seance` name on PATH — a plain symlink to
-  `main.ts`, which is executable with a bun shebang, so it tracks the checkout
-  with nothing to re-run; `uninstall` also unlinks, so a torn-down machine
-  never keeps a name into a deleted checkout. Rejected: `bun link` — its
-  global registry is per-name indirection a second clone silently steals; a
-  wrapper script — its realpath doesn't lead back to `main.ts`, blinding
-  doctor's stale-clone detection),
-  `doctor` (preflight: tmux/claude/git/roots/relay/config, plus whether the
-  `seance` name resolves to this checkout), `status`,
-  `scan`, and `spawn <repo>` — the last runs the spawn path locally with no
-  relay, the SSH-debuggability hook.
-- **One daemon per state dir**. On 2026-12-03 an agent typed bare `seance` for help on the
-  leader's machine and started a second daemon beside the service. Nothing refused it:
-  - the local socket's probe only skipped listening, after the relay leg and the launch ledger were up;
-  - the relay superseded the other socket of the same deviceId, back and forth, and the term went from 1679 to 1893.
-
-  A second daemon also opens the same launch ledger, reporting the first's pending launches `interrupted` and
-  overwriting it from its own memory, and both rewrite `state.json` and `runtime.json`. So `runForeground` takes
-  `run/daemon.lock` (`pid-lock.ts`) before anything else starts, and a second start exits 1 naming the holder's pid.
+  definitions start it so; in a shell, help and exit 1), `init` (config skeleton + the identity that is the deviceId),
+  `install`/`uninstall` (launchd plist; systemd unit + linger, plus a Windows logon task on WSL), `link`/`unlink`
+  (opt-in `seance` name on PATH: a plain symlink to the executable `main.ts`, so it tracks the checkout; `uninstall`
+  also unlinks, so a torn-down machine keeps no name into a deleted checkout), `doctor` (preflight, plus whether the
+  `seance` name resolves to this checkout), `status`, `scan`, and `spawn <repo>` (the spawn path locally with no relay,
+  the SSH-debuggability hook). Rejected for `link`: `bun link` (a per-name global registry a second clone silently
+  steals); a wrapper script (its realpath doesn't lead back to `main.ts`, blinding doctor's stale-clone detection).
+- **One daemon per state dir**. An agent typing bare `seance` for help on the leader's machine once started a second
+  daemon beside the service, and nothing refused it: the socket probe only skipped listening, after the relay leg and
+  the launch ledger were up, and the relay superseded the two sockets of one deviceId back and forth. A second daemon
+  also opens the same launch ledger, reporting the first's pending launches `interrupted` and overwriting it, and both
+  rewrite `state.json` and `runtime.json`. So `runForeground` takes `run/daemon.lock` (`pid-lock.ts`) before anything
+  else starts, and a second start exits 1 naming the holder's pid.
   - The file holds `<pid> <start time>`, and a holder counts only while `processStart` still matches: `run/` is on
-    disk, so after a reboot a bare pid can name an unrelated process and would hold the lock for good.
-  - A daemon killed with SIGKILL leaves the file, and the next start takes it over.
+    disk, so after a reboot a bare pid can name an unrelated process and would hold the lock for good. A SIGKILLed
+    daemon leaves the file, and the next start takes it over.
   - The lock is taken in `main.ts`, not `startSupervisor`: test shards host several daemons per process, each on its
     own state dir.
-
-  Bare `seance` runs the daemon only where `startedBySupervisor()`, so installed units and plists kept working
-  unrewritten. That check alone is not the guard: a pane under a tmux server the daemon started can inherit
-  `INVOCATION_ID` or `XPC_SERVICE_NAME`.
-  Rejected:
-  - `runtime.json` as the lock: it is written late, after the ledger and the relay leg are up.
-  - Making the socket probe fatal: it runs last.
-  - `flock`: Bun has no binding for it.
-
-- **The CLI is `seance`, the daemon `seanced`** (renamed 2026-11-16). One entry point, `main.ts`, serves both: the
-  service, the mods and the MCP entry run `bun main.ts` by path and never a name, so the rename touched only the PATH
-  link, the help and the text that names a command. The daemon keeps `seanced` wherever it names the process — the
-  unit, the launchd label, the log, the socket. `link` removes this checkout's link under the old name as it makes the
+  - Bare `seance` runs the daemon only where `startedBySupervisor()`, so installed definitions kept working
+    unrewritten; that check alone is not the guard, since a pane under a daemon-started tmux server can inherit
+    `INVOCATION_ID` or `XPC_SERVICE_NAME`.
+  - Rejected: `runtime.json` as the lock (written late, after the ledger and the relay leg); making the socket probe
+    fatal (it runs last); `flock` (Bun has no binding).
+- **The CLI is `seance`, the daemon `seanced`**. One entry point, `main.ts`, serves both: the service, the mods and the
+  MCP entry run `bun main.ts` by path, never a name. The daemon keeps `seanced` wherever it names the process (the
+  unit, the launchd label, the log, the socket). `link` removes this checkout's link under the old name as it makes the
   new one, `unlink` removes both, and the custodian fence denies both. Rejected: keeping a `seanced` link as an alias
-  — two names for one CLI is what the rename was meant to end.
+  (two names for one CLI is what the rename was meant to end).
 - **Help and completion come from one table** (`COMMAND_SPECS` in `commands.ts`): each command's summary, usage,
-  details, flags (with a value's placeholder and, where the parser takes a closed set, its choices) and verbs.
-  `USAGE`, `help <command>`, the parsers' usage errors (`usageLine`) and `seance completion zsh` are all generated
-  from it, and `commands.test.ts` holds every flag literal the CLI modules parse to an entry and each choice list to
-  the constant its parser checks. `completion repos` lists this machine's scanned repo names for `spawn`'s first
-  argument, read from `state.json` alone, silent on any failure. Rejected: table-driven parsers — the parsers are
-  hand-rolled per command and several are on the threat model's argv paths, so they stay as they are and the test
-  guards the drift; a static completion file in the repo — it would go stale on the next flag.
-- **Config split**: `~/.config/seance/config.json` (hand-edited, 0600,
-  never rewritten by the daemon: relayUrl — which must include the `/daemon`
-  path, so `doctor` warns when it doesn't; the failure mode is a rejected
-  upgrade and a silent backoff loop — bearerToken, psk, name,
-  repoRoots, tmuxSession, machineTag) and `~/.local/state/seance/state.json`
-  (daemon-owned: deviceId and the `identitySeed` it derives from, repo cache,
-  scannedAt). Rejected: single file
-  the daemon writes back (clobbers hand edits). PSK-in-OS-keychain was
-  rejected here as having no clean WSL counterpart; both halves of that are
-  now revised — each platform has a store (login keychain / DPAPI blob in
-  the state dir / TPM-sealed systemd-creds blob, plus the credential a
-  service manager delivers, which is read ahead of all three) as the
-  fallback behind `loadPsk()`, with a non-empty config field still winning,
-  so `psk-import` never rewrites config.json and a TPM-less Linux machine keeps
-  the file path. See threat-model item 2.
-- **Config hot reload**: the daemon _watches_ config.json and
-  reloads on change — still never writes it, so the invariant above is intact.
-  Two cases motivated it: editing config on a machine you are only reachable on
-  through the app, and letting a Claude Code session on the machine adjust it; both
-  otherwise need a shell to run `seance restart`. Reload rebuilds the whole
-  `startDaemon` handle (key import, backend, relay client) rather than diffing
-  fields into the live objects — every field is read exactly once, at start, and
-  a full swap keeps it that way; the cost is one reconnect, which a changed
-  relayUrl/bearerToken/psk forces regardless. tmux sessions live outside the
-  process, so nothing spawned is disturbed. The new config is validated
-  (`loadConfig` + `loadPsk` + `runnableProblems`) _before_ the running daemon is
-  stopped: a broken hand edit logs and is ignored, because a typo must not take
-  the machine offline until someone notices. Watching is directory-level and
-  unfiltered — Bun's `fs.watch` reports an atomic replace under the temp file's
-  name on both macOS and Linux, so filename filtering would miss exactly the
-  write pattern editors use; a deep-equal against the running config absorbs
-  the extra wakeups and keeps identical rewrites from churning the connection —
-  except while nothing is running, when the guard yields, because reverting a
-  bad edit rewrites bytes the supervisor already holds and that is precisely
-  the edit that has to be allowed to restart. Validation only covers what a
-  config can be blamed for; `startDaemon` can still throw on something else (an
-  unreadable state dir), so a failed swap rolls back onto the old config and
-  the key it had already imported, rather than re-reading a store that may be
-  half-rotated. If the rollback fails too the daemon is down, and every later
-  save is a fresh attempt to come back — the swap's outcome is what decides
-  whether "reloaded as …" is logged at all, since a rollback readopts a config
-  that was already running. The watcher re-arms itself: the runtime closes it
-  after an `error` event, so an inotify limit or a wholesale directory replace
-  would otherwise end hot reload for the life of the process while the README
-  promises the opposite. The swap awaits the outgoing handle's `stop()`, which
-  settles only once every state.json write it had begun has landed (added
-  2026-11-17, from a flaky test): a background rescan past its `stopped` check
-  has its save queued, and an incoming daemon started beside it read the file
-  before the save and came up on the old repo set, registering without a clone
-  the outgoing one had just announced. Only writes already begun are drained,
-  never a scan still reading git, so a reload waits on a disk write, not a scan.
-  state.json's write stays atomic (tmp + rename) all the same — the CLI reads it
-  from another process while the daemon writes, and a torn
-  read is indistinguishable from corruption, which mints a new identity and
-  re-registers the machine as a stranger. runtime.json takes the same tmp +
-  rename: small as it is, an in-place write truncates first, and a reader in
-  between gets an empty file — `livePid` then says no daemon runs (measured at
-  ~13% of reads racing a rewrite, 2026-10-17). One accepted gap, found 2026-07-31 while
-  chasing a flaky test: macOS brings an `fs.watch` FSEvents stream up
-  asynchronously, so an edit landing in the window between `watch()` returning
-  and the stream going live is dropped outright — never delivered, so no
-  amount of waiting recovers it. Measured at ~20% when the write follows
-  arming immediately on a saturated machine, 0% otherwise. Untouched because
-  the daemon arms its watch at startup and real edits arrive minutes or hours
-  later; the exposure is an edit within milliseconds of `seance restart`, and
-  the next save is picked up normally. Tests do write that fast: the two that
-  are about the watcher itself wait for the stream (`awaitWatcherLive` in
-  `daemon/test/fixtures.ts`), and the rest substitute `SuperviseOpts.watch`
-  with a trigger they fire directly, so nothing about _reacting_ to a config
-  change depends on FSEvents at all. Rejected:
-  re-exec or `systemctl restart` on change (loses the keep-running-on-a-bad-edit
-  property and burns the supervisor's restart budget), and per-field reload
-  (four call sites to keep in sync with every future config field).
-- **Lifecycle**: launchd agent on macOS; **systemd user unit + linger** on
-  Linux. WSL (resolved 2026-07-28 at the actual machine) adds **a Windows
-  logon task**; plain Linux (resolved 2026-07-30) is the same unit + linger
-  with the WSL pieces gated behind `isWsl()` — no pin-task counterpart
-  because nothing idles an LXC container or server out, linger alone covers
-  reboots. Linux without systemd stays a manual supervisor with a clear
-  error — a service-manager abstraction for init systems nobody here runs
-  isn't worth carrying. Revised 2026-07-31, and only in the narrow sense:
-  there is still no third init system and no plugin seam, but launchd.ts and
-  systemd.ts had drifted into different return shapes for the same actions
-  (`Promise<string>` vs `InstallResult`, `Promise<void>` vs the notes list),
-  which `service.ts` paid for by adapting at two call sites. Both now satisfy
-  one `ServiceManager` type and the dispatcher picks a module per platform
-  instead of branching per action. The type is a drift guard, not an
-  extension point — adding a platform is still a module plus a line in
-  `manager()`.
-  The unit (`seanced.service`, `Restart=on-failure`) appends stdout/stderr
-  to the same `seanced.log` path launchd redirects to
-  (`StandardOutput=append:`), so the audit trail, the CLI's second writer,
-  and `doctor`'s size warning stay one story on both platforms — journald
-  was rejected for forking all three. `loginctl enable-linger` starts the
-  unit at distro boot with no login session; the Windows scheduled task at
-  logon runs `conhost.exe --headless wsl.exe -d <distro> --exec sleep
-  infinity`, which both boots the distro after a Windows restart (nothing
-  else starts WSL until poked) and pins the VM against its idle timeout.
-  `install` automates all three — the task via `schtasks.exe` interop,
-  printing the manual command if registration is denied — and requires
-  `systemd=true` in `/etc/wsl.conf`, which it checks for and explains but
-  never flips itself: the flip restarts the distro and kills every session
-  on the machine. `uninstall` reverses unit and task but leaves linger on (it
-  may serve other units). Logged out of Windows or sitting at the login
-  screen, WSL cannot run and the machine shows offline — same class as a
-  LaunchAgent, which is also per-login. Update = `git pull` +
-  `seance restart` (`launchctl kickstart -k` / `systemctl --user
-  restart`; under a system unit, non-root: SIGTERM to the unit's `MainPID` and
-  let `Restart=always` relaunch it — no sudoers or polkit rule to provision).
-  Rejected: daemon-inside-tmux (reboot silently takes
-  the machine offline — recreates the god-session fragility), the logon
-  task running the daemon directly through `wsl.exe` (scheduled tasks
-  don't supervise — no restart-on-crash), `[boot] command =` in wsl.conf
-  (runs as root, same no-supervision hole).
-- **Session backend seam** (`backend.ts`): the daemon splits at one interface —
-  `SessionBackend` = `spawn(request, repos)` / `sessions(repos)` / `doctor()`,
-  failures as `SpawnFailure` carrying a wire code — so a fork that starts
-  sessions some other way keeps the relay, the PWA and the whole daemon
-  frontend (relay client, handlers, run, cli, config/state/scan/audit) as
-  upstream and rewrites one factory: `createBackend(config)` in
-  `backend-default.ts`, the only reader of `config.tmuxSession` and of the
-  pane-death budget, and the only mention of tmux above
-  `spawn.ts`/`sessions.ts`. Two things sit above the seam on purpose. The
-  audit: handlers and the CLI wrap every backend call in the one formatter, so
-  a swapped backend cannot make a spawn quiet. `HandlerContext` carries an
-  `AuditSink` — the transport, so a test can read the trail without patching
-  stdout — but never the `SpawnAudit` itself: the formatter and the
-  `origin=relay` tag are applied inside `handlers.ts`, where nothing a caller
-  supplies can drop a line or relabel it as the human at the keyboard. And
-  repo resolution: the
-  frontend hands over the cached scan set, never a path, and the contract is
-  that the wire string is only ever matched against it by name. A backend's
-  internal names and free-text messages may be tmux-specific — its `doctor()`
-  owns the tmux/claude binary checks and the server probe, while `git` stays in
-  core `doctor` because it belongs to scanning — but wire codes may not, which
-  is why `tmux_error` became `launch_error`. Rejected: injecting `spawnSession`
-  itself (three tmux details were already leaking through
-  `HandlerContext`/`RunOpts` — session group, pane-death budget, doctor's tmux
-  checks), and leaving `SpawnFailure`/`SpawnOutcome` in `spawn.ts`, the one
-  file such a fork deletes.
-- **Agent drivers** (`daemon/src/agents/`, built 2026-11-23, docs/codex.md "Build order" item 5): below the backend,
-  the tmux backend splits again, between what is agent-neutral and what only the agent a pane runs knows.
-  `AgentDriver` (`agents/driver.ts`) is three members: `panes` (how its panes are told apart: a tmux glob over
-  `pane_start_command` that only its own launches match, and the process name of one séance did not start),
-  `launch(spec)` (trust answered fail-open, then the pane's shell string, its `-e` pairs and start directory, with the
-  seed delivered as data; `started(window)` once the window is tagged, answering the session id the launch ledger
-  notes; `dispose()` after registration) and `close(pane, {graceMs, leaveDead})` (the graceful half of a despawn;
-  `killPane` stays the caller's). The spawn path keeps everything else: the gates, the ledger, worktree names and the
-  worktrees it makes itself (a stack), the seed's text (preamble, autonomy note, task, attachments), the window, the
-  task tag, registration and harvest. `claudeDriver` (`agents/claude.ts`) holds what used to sit in `spawn.ts` and
-  `despawn.ts`: the argv (pinned byte for byte by `agents/claude.test.ts`, captured before the move),
-  `RESUME_NEVER_ASKS`, `--session-id`/`--resume`, the plan-mode bypass read, the seed file and its redirect, the trust
-  calls, the `/exit` keys and the Keep answer. Its recognition facts are `CLAUDE_PANES` in `agents/panes.ts`, a module
-  that imports nothing, because `sessions.ts` and `tmux.ts` read every driver's (`AGENT_PANES`; `OURS` is folded from
-  them) and must load no module that logs (`claude-process.ts`'s closure, `message-layering.test.ts`).
-  `CLAUDE_PANES.command` is also what `sessionOf` and the adapter feed call a `claude` process: that is session
-  identity, Claude's until a Codex session's events land (item 7). `driverFor` in `spawn.ts` picks the driver by the
-  spawn's `agent` (Codex only on a machine with a `codex` block, `launch_error` otherwise), and despawn's close by the
-  pane's own start mark (`PaneInfo.agent`, read through the `AGENT` tmux format, never a field of the request). The
-  shape is Codex's session (docs/codex.md, "The session") as a second
-  implementation: its run dir and script are `launch`, its `thread/start` is `started` (the thread id is the daemon's
-  own call's answer, so `started` returns the id rather than `launch` choosing it), its `turn/interrupt` is `close`,
-  its run-dir mark is `panes`. A driver whose agent does not make its own worktree is handed one the spawn path made,
-  as for a stack (`LaunchSpec.worktree` names it either way). Named driver, never adapter: an adapter is messaging's
-  (Adapters). Rejected: the seed text in the driver (the preamble and autonomy note are the same facts for every
-  agent; an agent-aware wording is a parameter of the spawn path's, not a second copy), trust as its own member (it is
-  only ever the first step of a launch), and a driver per pane state (`classifyPane` reads Claude's screen and stays in
-  `sessions.ts` until a second agent's panes need classifying).
-- **Seams** (M4 readiness, R6): `startDaemon` takes `now`, `httpFetch` and `probe` (`RunOpts`), and
-  hands the clock and `httpFetch` to the leader and telemetry, `probe` to telemetry; defaults are
-  `Date.now`, the global `fetch` and `hostProbe`. They are what lets a daemon-tier test
-  (`daemon/test/seams.test.ts`) drive what the daemon reports — and M4's push, Linear
-  and Proxmox readers be tested there rather than only at the unit tier. The clock is wiring time
-  (scan stamps, runtime.json, the reap schedule, telemetry's sample time, the leader's); a sealed
-  envelope's `ts` stays on the wall clock, since replay windows judge it. The leader's clock also
-  judges records peers stamped with their wall clocks — a task's `created_ahead` check against the
-  replay window and admission's age limit, which must agree with the relay's wall-clock tombstone —
-  so an injected clock must track wall time (an offset of seconds, or wall time plus control) in
-  any test that queues tasks. Three readers stay on the wall clock on purpose: session events and
-  branch states keep their own `now` (branch state compares against git's fetch times), and Claude
-  Code's quota `fetchedAtMs` is wall time written by another process. The option is `httpFetch`,
-  not `fetch`, so it is not mistaken for `BranchStateDeps.fetch`, a git fetch. `Fetch`
-  (`daemon/src/seams.ts`) is its own type rather than `typeof fetch`, whose Bun type carries
-  `preconnect`, which no stand-in satisfies without a cast. Nothing reads `httpFetch` yet.
-- **Wiring** (`run.ts`, R6): `startDaemon` builds what everything shares — config, state, the
-  register blob, the handler context, the leader, the relay client, the updater — and hands the
-  rest to two modules, as `leader.ts` hands its adapters and request handlers off. The
-  **capabilities list** (`DAEMON_CAPABILITIES` in `run-capabilities.ts`) is the optional
-  subsystems started once the relay client exists — the fleet broker, session events, the
-  `/usage` refresh's timer, branch states, the rescan and reap schedules — each a function of one context returning its `stop`
-  and, for the broker and session events, the handler it serves on the local op socket. They
-  start in list order and stop in reverse; the local op socket starts after all of them, over
-  the handlers they brought, and its allowlist is unchanged. `run-collectors.ts` is the one place
-  telemetry's dependencies are named — disk paths, the registered blob, sessions,
-  the probe, the clock and `httpFetch` — together with the beat that sends each sample as `status`.
-  The **collector registry** they feed is `TELEMETRY_COLLECTORS` (`telemetry-collectors.ts`), as
-  `leader.ts` hands its adapters and request handlers to their own modules: one entry per source
-  (cpu, memory, disk, disk I/O, sessions, quota), each a function of the sources returning its
-  per-tick read, and owning its read's failure, its state across ticks (the cpu baseline, the
-  previous I/O reading, the quota file memo) and the fields and samples it contributes.
-  `createTelemetry` keeps only what they share: the tick queue, the `at` stamp, the time-aware
-  smoothing (one average per entry and key, so entries never share one), the merge in list order —
-  the status's field order; entries own disjoint field keys, which the registry test asserts — and
-  the one store write. An entry that rejects drops its own contribution, never the tick, and so now
-  does one that throws synchronously (before the registry, a sync throw rejected the whole tick).
-  The failure surfaces through `TelemetrySources.onCollectorError`, which `run-collectors.ts` turns
-  into one `log.warn` line per collector per process. The list
-  lives beside `createTelemetry`, which defaults to it, rather than in `run-collectors.ts`: tests
-  build the full set without the daemon's wiring, and `telemetry.ts` importing the wiring would be
-  a cycle. An M4
-  subsystem (push) is one more capability, as the `/usage` refresh was; an M4 status source
-  (auth health, a Proxmox cgroup/PSI view) is one more registry entry, plus a
-  `TelemetrySources` field if it needs a dependency not yet passed. What stays
-  in `run.ts` on purpose: `schedulerGuard` and the ledger and version-floor memos, module-level
-  so a config reload's second `startDaemon` shares them.
-- **tmux**: spawns a window into the **`main` session group**
-  (`tmux new-window -d -t main:`) — terminals auto-attach to that group via
-  zshrc, so daemon-spawned windows appear in every attached terminal's status
-  line instantly. Not selected (`-d`, added 2026-11-30; the window is still in the
-  session, only not made current, unlike `new-session -d`): a spawn lands whenever the
-  scheduler or a phone says so, and taking the focus of a terminal the owner is
-  typing in moved their keystrokes into another window; the owner's own
-  `prefix c` still selects its window. Cold boot with no session: create it detached
-  (`tmux new-session -d -s main`); the next terminal attaches to it
-  seamlessly. If only a grouped sibling (e.g. `main-1`) survives, target any
-  session whose `session_group` is `main`. Configurable as `tmuxSession`,
-  default `"main"`. Rejected: separate named `claude` session (as originally
-  written here — orphans spawned windows outside the one-window-per-task
-  workflow), daemon child processes without tmux (loses walk-up-and-attach).
-- **Session name vs window name**: the name passed to
-  `claude -n` and the tmux window name are computed separately. The window
-  keeps the request's title verbatim; the session name is the worktree slug
-  plus an optional ` (<machineTag>)` suffix, because the Claude UIs (web,
-  desktop, mobile) list sessions from every machine in one place and
-  otherwise give no clue which machine a session is on. Suffix, not prefix: those
-  lists are recency-ordered, so a leading tag buys no grouping and only costs
-  the left edge you scan for the task. Parenthesised, not `@` (which this was
-  until 2026-08-30): Claude Code's cross-session addressing parses `@` in a
-  `SendMessage` target as team-qualifier syntax, so an `@` in the session
-  name makes the session unaddressable by its peers — and such a session is
-  assigned no `[ref]`, so there is no fallback address either. Verified
-  empirically across eight live sessions: `@` anywhere in the name fails in
-  both directions (a reply cannot use the `from-name` it arrives under),
-  while spaces, dots, slashes and parens all round-trip. Brackets round-trip
-  too but collide with the `name [ref]` disambiguator and are rejected on
-  legibility. The name is only ever an argv value through `shq()`, so the
-  spaces and parens cost nothing. Locally the window name stays bare — the
-  machine is obvious from the statusline. `machineTag` is never inferred from
-  `name`: that field is a display string ("Work laptop") and seeds
-  from `hostname()`, so inferring would suffix every existing install with
-  something long and ugly on upgrade. Absent means no suffix — though the
-  base name still changes for every install on upgrade: pre-2026-08-21 the
-  session name was the request title near-verbatim, now it is the slug.
-  Rejected: a `{slug} ({machine})`
-  template in config (a templating language for a decision made once, and
-  machines drift out of sync), and a client-supplied tag on `SpawnRequest`
-  (the tag stops identifying the host, which is its whole purpose).
-- **Spawn logic is reimplemented natively** in the daemon (structured
-  errors, no shell-script templating). The `/spawn` slash command stays
-  as-is for in-terminal use; drift between the two implementations is an
-  accepted risk. Port the accumulated wisdom from `/spawn`
-  (`~/.claude/commands/spawn.md`): worktree/window naming
-  (prompt slug; see the naming note below), seed-prompt preamble (worktree setup instructions),
-  `--remote-control` always — ahead of the other flags and with a `--`
-  terminator closing the command, because the flag takes an _optional_ value
-  and, adjacent to the seed, it swallowed the prompt as the session's name
-  while the session started idle — **opus**/medium defaults (revised from
-  sonnet), per-spawn `caffeinate -is`
-  unconditionally (a session you asked for stays awake even on battery),
-  and the pane-death verification (remain-on-exit, then poll `pane_dead`
-  up to a 3s deadline — tmux returning 0 does not mean claude started;
-  polling reports a death the moment it happens instead of after the full
-  wait, and a window that vanished mid-check counts as a death that beat
-  remain-on-exit, not a success). `--here` mode
-  spawns at the repo root (no remote "current directory" exists).
-  Failures return structured codes (`repo_not_found`, `launch_error`,
-  `claude_died` + captured pane output, `internal_error`) plus a non-fatal
-  `note` field. `fetch_failed`, `no_default_branch` and `timeout` are still
-  wire codes and still rendered by the clients — no path reaches them since
-  the bullet below deleted the git preparation, but a daemon a version behind
-  emits them and must not degrade to the unknown-code fallback. The `note`
-  field has two emitters — the pre-launch fetch below (a failed fetch, a
-  `here` checkout behind origin) and the stuck-spawn detection — joined by a
-  blank line in `handleSpawn`, and stays a documented `SessionBackend` fork
-  seam besides.
-- **The seed prompt is delivered on stdin, never argv** (revised 2026-10-19).
-  It used to be an operand produced by a command substitution
-  (`… -- "$(cat <seedfile>)"`), which the shell expands _before_ `exec`: the
-  rendered preamble and prompt were then claude's argv — and `caffeinate`'s —
-  for the session's lifetime, i.e. plaintext in `ps` for anything running as
-  the user, which is precisely the text the audit trail reduces to a length and
-  a hash. The seed file is redirected onto stdin instead
-  (`… -- < <seedfile>`): claude takes non-tty stdin as its opening prompt and
-  reopens `/dev/tty` for the UI, so the pane stays attachable and typeable, and
-  macOS's `caffeinate -is` passes the fd through untouched. The shell opens the
-  fd before `exec`, so the unlink after the pane-alive check drops the name and
-  never the read — the cleanup ordering is unchanged. Residual, and unchanged
-  by this: the 0700 seed file is same-user readable until that unlink, seconds
-  against a whole session in `ps`.
-  `--` no longer guards a value, only the absence of one, and stays as the
-  standing guarantee that nothing appended later becomes a flag's optional
-  argument. Probed live on claude 2.1.303 (2026-10-19): argv ends at `--`, fd 0
-  is the unlinked seed, the session answers the seed, takes typed keys after it,
-  and `--remote-control` attaches. Rejected: a prompt-from-file flag (none in
-  2.1.234 or 2.1.303 — checked against `--help`, not assumed); an environment variable
-  (`/proc/<pid>/environ` is same-uid readable and lives exactly as long as argv
-  did); a heredoc (tmux keeps `pane_start_command` for the pane's life, so the
-  text would move from `ps` to the tmux server rather than disappear); and
-  typing it in with `send-keys` or `load-buffer`+`paste-buffer` (send-keys puts
-  the prompt in a client's argv, and both race the TUI being ready for input,
-  trading a leak for a session that silently starts idle).
-- **Worktree spawns fetch first** (revised 2026-10-17; supersedes the "keeping
-  the fetch" rejection in the next bullet). Before launch, `base-fetch.ts`
-  runs `git fetch origin +refs/heads/<default>:refs/remotes/origin/<default>`
-  in the clone: 5s timeout, through `git-hardened.ts` (reap's runner: hooks
-  and fsmonitor off, no prompt, ignored stdin), with ssh in BatchMode on reap's
-  terms (Reap, **Network**: a terminal only, so a service spawn pays no probe).
-  The process group is what times
-  out (`exec`'s `killGroup`). Killing git alone left its `ssh` or
-  `git-remote-https` holding the output pipes, so the result waited out the
-  transport's own connect timeout, whatever the cap said. Evidence: four spawns on one
-  macOS machine started 23 commits behind `main`, branched from an `origin/main` fetched
-  12h earlier. Claude Code 2.1.302 fetches only when `FETCH_HEAD` is over 24h
-  old, and exclave clones (below) sit unfetched for hours because only the tree
-  you work in gets pulled. The old rejection called this a _second_ fetch per
-  spawn; it isn't one. Claude keys its fetch on `FETCH_HEAD`'s mtime, which
-  this fetch writes, so claude skips its own, and a spawn still makes at most
-  one. What it still doesn't do is create the worktree, move HEAD, or touch
-  the checkout — only the tracking ref moves. The default branch comes from
-  the clone's `origin/HEAD` (`readDefaultBranch`), never the wire, and goes to
-  git as one argv element. None on disk → no fetch: claude forces its own
-  when the tracking ref is missing. Parallel spawns into one clone share one
-  in-flight fetch per common dir and branch, since two racing for the ref lock would
-  make the loser report a failure for a fetch that landed (keyed by branch too since
-  stacking: a stacked base shares no fetch with the default, "Stacked worktrees" below). **Fail-open**: a
-  timeout or error never fails the spawn (unlike the old `fetch_failed`). The
-  spawn proceeds on the refs on disk and `note` says the fetch failed and how
-  old the last one is — the only place that staleness surfaces. `here` mode
-  runs the same fetch only when the checkout is on the default branch, then
-  notes "N commits behind origin/<default>" if it is. It never pulls or
-  fast-forwards: a remote spawn still has no business moving a local HEAD.
-  Every origin gets this, the scheduler's `leader` included, because they all
-  reach `spawnSession`; no wire or capability change, so an older daemon keeps
-  the 24h window. Costs: up to 5s per spawn (typically about a second, before
-  `new-window`, so outside the registration wait), and a wasted fetch on a
-  `baseRef: "head"` machine. Rejected: a periodic fetch (network on every
-  scanned clone in every exclave, most never spawned in, and it still leaves a
-  window); "behind by N" for worktree mode (after the fetch the base _is_ the
-  tip); a base parameter now (that is M4's `baseBranch`, docs/scheduler.md,
-  which will reuse this fetch for its branch).
-- **Worktree mode does no git preparation** (revised 2026-08-31). This ran a
-  fetch and then `git merge --ff-only origin/<default>` in the main checkout,
-  ported from `/spawn` on the belief that `claude --worktree` branches off the
-  checkout's HEAD. That belief is wrong, and reading Claude Code 2.1.252
-  settles it: `worktree.baseRef` is documented as _"Which ref new worktrees
-  branch from. 'fresh' (default) branches from origin/&lt;default-branch&gt; for a
-  clean tree"_, and the creation path resolves `origin/<default>`, fetches,
-  and runs `git worktree add --no-track -B <branch> <path> origin/<default>`.
-  So the ff never moved the base — only the machine owner's HEAD, as a side
-  effect of a spawn from someone's phone — and the two `note`s it emitted when
-  the checkout was dirty or on another branch ("worktree bases on current
-  HEAD") told the phone something that was never true. All of it is deleted;
-  `--worktree` is passed and claude does the rest. Three costs accepted with
-  eyes open. ~~Claude re-fetches only when `FETCH_HEAD` is over 24h old, so a
-  spawn can sit on an origin up to a day stale~~ — no longer accepted, see
-  "Worktree spawns fetch first" above. A machine that sets `baseRef: "head"` opts
-  itself out with no CLI flag to override it — the machine owner's call to
-  make. And the failure modes go quiet: an unreachable origin or a clone with
-  no `origin/HEAD` used to reach the phone as `fetch_failed` /
-  `no_default_branch` before anything launched, where claude warns in the pane
-  and bases the worktree on the local HEAD, so the spawn reports `ok` and the
-  session is quietly on the checkout's commit. (Narrower than this reads:
-  claude falls back to HEAD only when `origin/<default>` is missing, and with
-  the tracking ref present it branches from that, however old. The daemon's
-  fetch note now covers the unreachable-origin case.) Not a hang, at least: claude's
-  fetch runs `stdin: "ignore"` with `GIT_TERMINAL_PROMPT=0`,
-  `credential.interactive=false` and a 5s timeout, so a repo needing
-  credentials fails fast rather than blocking the pane on a prompt. Rejected: creating the worktree in the daemon to name
-  the base explicitly (implemented, then reverted — it moves worktree removal
-  on failure and a second trust entry per spawn onto the daemon, to buy
-  behaviour claude already has, and still rejected); keeping the fetch for
-  freshness alone (a second fetch on every spawn to narrow a 24h window claude
-  manages itself — reversed 2026-10-17: it is not a second fetch, and the
-  window is what left spawns a day behind). **One exception since 2026-11-15**: a stacked
-  spawn (`baseBranch`) names a base claude has no flag for, so the daemon makes that
-  worktree itself ("Stacked worktrees", next). An unstacked worktree spawn is as above.
-- **Stacked worktrees** (M4 stacking's daemon half; docs/scheduler.md,
-  decisions #3, #4, #5, #15). A worktree spawn carrying `baseBranch` (`spawn.ts`
-  `spawnUntracked`, `addStackedWorktree`) starts from that branch on origin, the
-  predecessor's, instead of `origin/<default>`:
-  - _Fetch, fail-closed._ `fetchBase` (`base-fetch.ts`) runs `git fetch origin
-    +refs/heads/<b>:refs/remotes/origin/<b>` through `networkGit` on the default's terms
-    (5s, process group, shared in flight per common dir **and branch**), then reads
-    `refs/remotes/origin/<b>` with `show-ref --verify` (the exact ref: no revision syntax, no
-    tag or local branch of the name). Unlike the default's fetch it does not fail open: a
-    fetch that does not land, origin lacking the branch included, is `base_not_found` with the
-    reason in the message, and nothing is made or recorded (the handler retracts the
-    write-ahead entry). The ref on disk may be a branch deleted on origin since, or a tip from
-    before the predecessor's last push, and stacking on either silently is the hazard. One
-    code for both, a network failure included: the leader decides what a refusal means (next
-    task); no stderr is parsed. The default branch is not fetched for a stacked spawn.
-  - _The worktree._ `git worktree add --no-track -b worktree-<name> <path> --end-of-options
-    <sha>` at `<clone>/.claude/worktrees/<name>`, the layout claude makes, so reap, branch-state,
-    the custodian and a continuation read it as any task's. `<sha>` is the tip just read, not
-    the ref: a fetch landing meanwhile cannot move what is checked out from what is noted, and
-    nothing after `--end-of-options` is revision syntax. `-b`, never claude's `-B`: an existing
-    branch of the name is someone's and is never reset. The name is chosen inside the lock, so
-    two spawns of one slug never share one. Through `hardenedGit`, under reap's lock and the
-    re-add queue (`serialReadd`), as a continuation's re-add, refusing a clone whose repo-local
-    config `repoConfigRefusal` refuses (a checkout runs the filters it names). Checked after:
-    HEAD at `<sha>` on `refs/heads/worktree-<name>`, path canonical under the clone; else, or
-    when the add fails, the half-made tree and its branch (`update-ref -d` at `<sha>`) are
-    removed and the spawn is `launch_error`. A launch that fails after the worktree exists
-    leaves it, as claude's own add does; reap's rules apply.
-  - _`--worktree` stays._ Decision #3's spike, Claude Code 2.1.325 on macOS, 2026-11-15: a
-    worktree made first with that command, then `claude --worktree <name>` from the clone
-    (interactive in a private tmux server, and `-p`) ran in it as it stood: cwd the worktree,
-    `worktree-<name>` still at the base tip, no second add, claude's own lock taken. So the
-    argv, launch dir and trust entry are an unstacked worktree spawn's, and the owner's
-    fallback (plain `claude` inside the made worktree, as a continuation) was not needed.
-  - _The seed._ The worktree preamble plus: the task is stacked on `` `<b>` ``, starts from
-    `origin/<b>`, and its handoff is the predecessor's PR (`gh pr view <b>`; #5, no transcript
-    path); its PR goes `gh pr create --base <b>`, never against the default branch (the repo
-    squash-merges, so that PR would carry `<b>`'s commits and could merge them unreviewed); and
-    once `<b>`'s PR merges, the rebase onto the default branch and the retarget are the
-    session's (or the owner's) to do by hand — the known gap. `<b>` reaches the seed file only,
-    never the shell string, and passed `isBranchName`.
-  - _The ledger._ `TaskNote.stackedOn`, the `<sha>` (`SpawnOutcome.stackedOn`), internal and
-    never in `TaskProgress`: branch-state counts nothing at or behind it as own work (Scheduler,
-    "Branch state"), so a fresh stacked worktree, pushed as it is, reads neither pushed nor
-    merged when its predecessor squash-merges. A continuation of the task notes the same start
-    from this ledger. Reap needs nothing: it keeps a worktree by its own rules, and a stacked one
-    with no work of its own loses nothing.
-  - _Nothing to stack on._ `noBase: true` (#4: a predecessor `done` with no PR or pushed branch)
-    is an unstacked worktree spawn from `origin/<default>` with one constant preamble line saying
-    the predecessor left nothing to stack on. No gate: it names nothing git acts on.
-  - _Audit._ `baseBranch=true` (or `noBase=true`) on the request line, never the name, as
-    push-branch audits no branch.
-  - _Rejected:_ the ref after `--end-of-options` rather than the sha (#15's wording; the sha
-    is the same commit, read once, with no window between read and checkout); `-B` (claude's,
-    which would reset a branch of the name); failing open to the ref on disk (above); dropping
-    a non-scheduler `baseBranch` as an inherited PR is dropped (dropped, the session starts from
-    the default branch); a new spawn error code for that refusal (no client sends it).
-- **No `--permission-mode` flag by default** (revised from `/spawn`'s `auto`).
-  Passing one unconditionally would override the machine's own `settings.json`
-  default, so a machine configured for `bypassPermissions` still got prompted for
-  the things `auto` withholds. Omitting it makes a spawned session behave like
-  an in-terminal `claude` on that machine. It is not a tightening: the effective
-  mode is now ambient, and on a machine left at the plain `default` mode a spawn
-  will sit on permission prompts until answered from the phone.
-- **`plan` is the one opt-in exception**. The bullet above
-  rejects a _default_ mode flag, not a caller-chosen one: `SpawnRequest.plan`
-  is an optional boolean that, when true, emits `--permission-mode plan` (plus
-  the bypass allowance below) and nothing else changes. Absent or false, the
-  command string is byte-identical to what every client sent before, so the ambient default stands. It began
-  as an MCP input, where the calling model can read "plan the implementation
-  of X" out of a request; since 2026-11-12 no client takes it as input, and each
-  sets it from the autonomy level ("Autonomy level", below). Deliberately binary:
-  the other five modes either loosen what the machine chose (`bypassPermissions`,
-  `acceptEdits`, `auto`, `dontAsk`) or are the ambient default already
-  (`manual`), and a remote loosening the machine's own setting is the thing the
-  bullet above refuses. Plan only ever constrains. It is reached
-  from the PWA, Raycast, `seance spawn` and MCP only as the `steer` level. Old daemons ignore
-  it, exactly as they ignore `client`.
-  **Bypass stays reachable**. Any mode flag replaces the
-  settings default, and claude offers bypass in the shift+tab cycle only when
-  the session starts in it or gets `--allow-dangerously-skip-permissions` — no
-  settings key grants it (`disableBypassPermissionsMode` only removes it). So on
-  a machine defaulting to bypass, a plan session could leave plan only for
-  `auto`. A plan spawn now reads the target exclave's user `settings.json`
-  (`exclaveSettingsFile`: `~/.claude` for `default`, `~/.claude-<id>` otherwise)
-  at spawn time, uncached, and adds the literal flag when
-  `permissions.defaultMode` is `bypassPermissions`. It grants a plan session
-  nothing an unflagged spawn on that machine doesn't already start in; it comes
-  from the daemon's own read, never the wire (the only wire input is still
-  whether the spawn is in plan mode: `plan`, or the `steer` autonomy level). User settings only: a repo's `.claude/settings.json` or
-  `settings.local.json` is whoever committed it, and must not unlock bypass.
-  Missing, unreadable or misshapen settings leave the flag off and the spawn
-  running; non-plan spawns read nothing and stay byte-identical.
-- **Autonomy level**. `SpawnRequest.autonomy`, one of
-  `AUTONOMY_LEVELS` (`shared/src/autonomy.ts`), says how much the session decides
-  on its own: `steer` (labelled Plan in the apps since 2026-12-16; the wire value kept its name) plans and waits
-  for approval, `checkpoint` (the default)
-  never stops to ask whether to proceed but stops on a real choice, and `auto` also
-  makes reversible choices itself, recording each as "Decided: X, because Y" for
-  review. It exists because confirmations, not decisions, are most of what an owner
-  answers: a transcript count across the fleet (30 days, about 1,400 sessions) found
-  about 620 bare "yes / go / continue" turns. What a level means rides a Claude
-  session's system prompt (`autonomySystemPrompt`, `daemon/src/autonomy.ts`), on
-  every spawn's `--append-system-prompt`, ahead of a task's standing instruction;
-  the seed names the level in one line after the preamble and before the task.
-  The window carries `SEANCE_AUTONOMY`, set on every spawn like
-  `SEANCE_MACHINE_TAG` so a tmux server started inside a session never hands its
-  level on, and so a skill or hook can read it.
-  - **The system prompt, not the seed** (moved 2026-11-30). The seed is the
-    conversation's first user turn, which a compaction summarises: the guardrails
-    and "never stop to ask" mattered most late in a long task, exactly when they
-    had been summarised away. The text is a constant per level, so the argv rule
-    holds (only constants on the command line: it is in every local process list).
-    The seed keeps one line naming the level, so the transcript still shows it.
-    Spiked on 2.1.332 (Haiku, interactive, seed on stdin): the appended text
-    reached the model; it survived a `/compact` with `--append-system-prompt-file`'s
-    file already unlinked (read once at launch, so a file would need no lifetime;
-    the plain flag is used, the text being constant); and on `--resume` Claude Code
-    reused the first launch's system prompt (its `--system-prompt-snapshot`,
-    default `on`) and ignored new text until the next compaction, which re-rendered
-    it from the resumed launch's flags. `off` would re-render every request and
-    cost the prompt cache, so instead a resume's seed states the level's rules
-    whole and says they replace any level the system prompt names: a continuation
-    can run at another level than its snapshot (a `steer` task continues at
-    `checkpoint`), and a conversation started before this move has none. Codex
-    keeps the rules in its seed (`CODEX_AUTONOMY_PREAMBLE`): its
-    `developerInstructions` stays the standing instruction alone.
-  - **A prompt rule, never a permission grant.** No level loosens the machine's
-    permission mode: that is the bullet above's refusal, and a wire field that
-    widened what a session may run unprompted would be a threat-model change.
-    `steer` is plan mode (`--permission-mode plan`); `checkpoint` and `auto` pass no
-    mode, so tool prompts stay what the machine's `settings.json` makes them.
-    Permission modes govern tool calls; the confirmations this targets are prose
-    ("shall I proceed?"), which no mode touches.
-  - **Generic text.** The preamble names séance's own guardrails (production,
-    money figures, secrets, deleting, force-pushing, messaging people, protections,
-    a limit the user set) and defers the rest to "every guardrail your CLAUDE.md
-    files name". Séance knows no workspace, so it names none.
-  - **Every real choice goes through AskUserQuestion.** That is what session
-    events report as `needs-input` with `reason: "question"`, so the push fires at
-    once rather than after the 2-minute debounce (Session events, "The wait
-    reason", 2026-11-12), and what Remote
-    Control shows with its options, so the push's `/?task=<id>` link and the task
-    card's claude.ai link reach the question. The push says only that it is one
-    ("A task is asking you a question") and carries none of its text:
-    the service worker holds no PSK and its text is fixed per kind (PWA, "Web
-    Push").
-    **Replying from the PWA: reopened by the owner (2026-12-02).** The daemon side
-    is built (2026-12-08; "Session messages", "The owner's reply"), and the PWA's
-    Reply sheet on Work rows (2026-12-10; PWA, "Reply on a row"; docs/pwa-reply.md). It was rejected here because
-    "answering from the PWA through the daemon into the pane would type wire text
-    into a session, which Remote Control already does without séance". Both halves
-    are wrong. Remote Control reaches only the account the Claude app is signed
-    into, so with three accounts most of the fleet is out of its reach. And a reply
-    types nothing into the pane: it goes through message delivery (the inbox mod,
-    or `turn/steer` / `turn/start` for Codex), never tmux keys. A reply cannot
-    answer a permission prompt or an AskUserQuestion: it waits a dialog out. But
-    it carries the user's full authority, approvals included (the owner's decision,
-    2026-12-08, which replaced 2026-12-02's "approvals stay out"): a guardrail
-    action a session asks about in prose, or a reply pre-approves, is approved by
-    it. The forged-approval risk this opens is accepted in the Threat model ("The
-    owner's reply is the owner's turn"). This bullet's rule stands for sessions: a
-    real choice is still an AskUserQuestion, and one on an account the Claude app
-    is not signed into stays out of the phone's reach in v1.
-  - **`plan` and `autonomy` are one setting.** `plan: true` alone is `steer`
-    (`autonomyOf`), and `steer` always travels with `plan: true` (`withAutonomy`,
-    applied by `parseRequestFields` and the MCP's request builder), so a leader or
-    daemon older than the field still dispatches plan mode. One that drops `auto`
-    runs the session at `checkpoint`, the safe direction, so the field needs no
-    sentinel. `plan: true` beside `checkpoint` or `auto`, and `plan: false` beside
-    `steer`, are refused, by the parser, `isSpawnRequest` and `specError`,
-    never resolved.
-  - **One spelling per client**. `plan` stays on the wire for older readers, but no
-    client takes it as input: the MCP tools, `seance spawn` and Raycast take only the level, and
-    each sets the wire `plan` itself through `withAutonomy`. MCP's strict input refuses a stale
-    `plan` by name ("MCP server", below) rather than stripping it into a `checkpoint` task.
-  - **Where it is set.** Per task: `spawn_session`'s `autonomy`, `queue_batch`'s per
-    member, and the batch's own, which fills every member that gives no level. A continuation keeps its task's level
-    (`continuationSpec`), except that a `steer` task continues at `checkpoint` out of plan mode:
-    the conversation it resumes holds the plan the user approved, and a session that stopped
-    mid-build would otherwise stall on a second approval. The
-    audit line names it only when the request does. The PWA's form sets it per task
-    (`AppState.autonomy`, outside the persisted form, so every load and every queued task
-    starts back at `checkpoint` and a level picked once never rides along unseen), writes it
-    only off the default and through `withAutonomy`, and shows it on the Queue card by
-    `autonomyOf`; a `needs-input` card with a session link carries "Answer in Claude".
-    `seance spawn --autonomy <level>` sets it, queued or `--now` (it shapes the session, not
-    its placement), given at most once. Raycast's Autonomy dropdown, beside model and effort,
-    starts at `checkpoint` on every open with no preference behind it, as the PWA's does (a
-    successful spawn or queue closes the window with `PopToRootType.Immediate`, so Raycast's
-    keep-state window cannot reopen the form at the level just used; a form merely dismissed
-    comes back as left, visibly), and
-    sends the level only off the default, to a queued task and a direct spawn alike
-    (`autonomyFields`, `raycast/src/lib/form.ts`). A fleet default in `settings:main` waits until
-    per-task proves tedious.
-- **Task ids** (scheduler M2). `SpawnRequest.taskId` is the
-  scheduler's dispatch idempotency key: a spawn naming a task some live pane
-  already carries is refused `task_running` with that pane's id, before the repo
-  lookup and before any window opens; `sessions` reports it per entry. Live, not
-  registered: a pane still on a startup dialog is running the task, and a dead
-  one held by remain-on-exit is not. Bounded to `TASK_ID_PATTERN` (1–64 of
-  `[A-Za-z0-9._-]`, the routing-id bound `ROUTING_ID_PATTERN` that `deviceId`s
-  and store keys share, so a task id is a `task:` key's id part as it stands;
-  `:` was allowed until 2026-10-17, and nothing minted one) by `isSpawnRequest`,
-  so an out-of-bounds id is a malformed request. **The record is a tmux pane
-  user option, `@seance-task`**, set by argv right after `new-window` and read
-  back as a field of the `list-panes`
-  formats `sessions.ts` already runs. It lives exactly as long as the session:
-  a restarted daemon reads the same answer, and nothing can outlive the pane it
-  names, so there is no reconciliation and no stale entry to sweep. Two spawns
-  for one task in one process are serialized per id (`taskSpawns` in
-  `spawn.ts`) — the relay and the local socket share the process and neither
-  queues — so both never pass the check before either has tagged its pane. A
-  pane that can't be tagged is killed and the spawn fails `launch_error`:
-  untagged, it is the duplicate the tag exists to prevent. The pane → task
-  lookup, for anything that must attribute by pane (M2's `session-event`)
-  rather than by what an event claims, is the same option, read in the
-  binding's own `list-panes` (`session-events.ts`). Rejected: a file in
-  `stateDir()` (outlives the pane on a crash, and a tmux server restart leaves
-  it naming sessions that are gone, so it needs a sweep the pane option gets
-  free); the window name (user-renamable, and the tmux-rename mod renames it);
-  `-e` env on the window (not readable through a format); a marker in the start
-  command (atomic with creation and immutable, but `pane_start_command` carries
-  wire text, so reading one value back means parsing the whole command line); chaining `; set-option -p` onto `new-window` to make the tag atomic (with no `-t` it lands on whichever pane tmux calls current — measured on 3.7, a `-d` window tagged another window's pane — and no target names the window just created).
-  Two gaps, both accepted. A daemon that dies between `new-window` and the tag
-  leaves an untagged pane its successor can't refuse a duplicate for — a window
-  of one tmux exec. And any same-uid process can rewrite the option, which is
-  why the read revalidates it against the pattern; a session relabelling itself
-  is the same residual the threat model accepts for the session-event path.
-  A direct `seance spawn --now` sends no `SpawnRequest.taskId`: only the scheduler mints the
-  ids of the spawns it dispatches. A queued `seance spawn` mints the task record's id in the CLI
-  process, as every app-role enqueue (the PWA, MCP) does.
-- **Pre-trust on spawn**: Claude Code blocks startup on a per-directory trust
-  dialog (`projects[<path>].hasTrustDialogAccepted` in the `.claude.json` of
-  the exclave the repo sits in — `~/.claude.json` for `default`,
-  `~/.claude-<name>/.claude.json` for a named one, never the daemon's own
-  `$CLAUDE_CONFIG_DIR`, since the owner's shell hook picks the session's config
-  dir by cwd; until 2026-10-16 it used the daemon's, so a named exclave's spawn
-  still met the dialog) that no remote can answer, so an untrusted repo spawned from the
-  phone reports success and sits dead at the prompt. Both spawn paths answer
-  it up front (`trust.ts`): read claude's config, set the flag for the repo
-  root when missing, write back atomically (tmp + rename, mode preserved).
-  The dialog guards less than spawning already grants — a PSK holder starts
-  claude in the repo under the machine's permission mode — so pre-answering it
-  widens nothing; it is still an external tool's safety prompt being
-  disabled, hence the T1562.001 row in the footprint table. Fails open: a
-  failed write means the dialog may reappear, never a failed spawn. A
-  missing config (claude never ran on the machine) is left alone —
-  first-run onboarding would block the session regardless, and fabricating
-  claude's own file is worse. The worktree needs no separate entry: claude
-  starts at the repo root and moves into the worktree after the trust
-  check. A continuation is the exception: it starts in the worktree itself, so
-  `spawnContinued` trusts that path in the clone's exclave config file, one more
-  `projects[<path>]` entry per continued worktree (Daemon, "Continuing a session").
-  A spawn carrying attachments also trusts the attachments root, since each `--add-dir`
-  meets the dialog too (Attachments, "Trust").
-  Memoized in-process per (config, repo) pair, so it costs one
-  config read per repo per daemon run. Rejected: caching trust in
-  state.json or `RepoEntry` (stale in the dangerous direction — revoking
-  trust in claude would be silently overridden forever by a cache that
-  outlives the decision; and `RepoEntry` crosses the wire, where trust is
-  daemon-local business), pre-trusting the whole scan set at scan time
+  details, flags (placeholder and, for a closed set, choices) and verbs. `USAGE`, `help <command>`, the parsers' usage
+  errors and `seance completion zsh` are generated from it, and `commands.test.ts` holds every flag literal the CLI
+  parses to an entry and each choice list to its parser's constant. `completion repos` lists scanned repo names from
+  `state.json` alone, silent on any failure. Rejected: table-driven parsers (several hand-rolled parsers are on the
+  threat model's argv paths, so they stay and the test guards the drift); a static completion file (stale on the next
+  flag).
+- **Config split**: `~/.config/seance/config.json` (hand-edited, 0600, never rewritten by the daemon: relayUrl, which
+  must include the `/daemon` path, so `doctor` warns when it doesn't, since the failure is a rejected upgrade and a
+  silent backoff loop; bearerToken, psk, name, repoRoots, tmuxSession, machineTag) and
+  `~/.local/state/seance/state.json` (daemon-owned: deviceId and the `identitySeed` it derives from, repo cache,
+  scannedAt). Rejected: a single file the daemon writes back (clobbers hand edits). The PSK's per-platform stores sit
+  behind `loadPsk()`, with a non-empty config field still winning, so `psk-import` never rewrites config.json
+  (docs/psk.md; threat-model item 2).
+- **Config hot reload**: the daemon _watches_ config.json and reloads on change, still never writing it, so a machine
+  reachable only through the app, or a session on it, can change config without a shell. Reload rebuilds the whole
+  `startDaemon` handle rather than diffing fields: every field is read once, at start, and the cost is one reconnect,
+  which a changed relayUrl/bearerToken/psk forces anyway; tmux sessions are outside the process and undisturbed.
+  - **Validate before swap**: the new config passes `loadConfig` + `loadPsk` + `runnableProblems` _before_ the running
+    daemon stops, so a broken hand edit logs and is ignored rather than taking the machine offline. A swap that still
+    fails (an unreadable state dir) rolls back onto the old config and the key it had imported; if that fails too, each
+    later save is a fresh attempt. The swap's outcome decides whether "reloaded as …" is logged.
+  - Watching is directory-level and unfiltered (Bun's `fs.watch` reports an atomic replace under the temp file's name),
+    with a deep-equal against the running config absorbing extra wakeups, except while nothing runs, when reverting a
+    bad edit must restart. The watcher re-arms after an `error` event. The swap awaits the outgoing handle's `stop()`,
+    which drains state.json writes already begun (never a scan), so the incoming daemon never reads a stale repo set.
+  - state.json and runtime.json are written tmp + rename: the CLI reads them from another process, and a torn
+    state.json reads as corruption, which mints a new identity (a torn runtime.json made `livePid` say no daemon runs).
+  - Accepted: macOS brings an FSEvents stream up asynchronously, so an edit within milliseconds of the watch arming is
+    dropped; the next save is picked up. Tests wait for the stream (`awaitWatcherLive`) or fire `SuperviseOpts.watch`.
+  - Rejected: re-exec or `systemctl restart` on change (loses keep-running-on-a-bad-edit and burns the supervisor's
+    restart budget); per-field reload (four call sites to keep in sync with every future field).
+- **Lifecycle**: launchd agent on macOS; **systemd user unit + linger** on Linux; WSL adds **a Windows logon task**
+  that boots the distro and pins the VM (docs/platform-notes.md, "WSL", for `schtasks.exe`, `systemd=true` in
+  `/etc/wsl.conf`, which `install` checks but never flips since the flip kills every session, and the machine
+  being offline at the login screen). Plain Linux needs no pin task (nothing idles a container or server out). Linux
+  without systemd is a manual supervisor with a clear error. `launchd.ts` and `systemd.ts` satisfy one `ServiceManager`
+  type, a drift guard, not an extension point. The unit (`seanced.service`, `Restart=on-failure`) appends to the same `seanced.log` launchd
+  redirects to, so the audit trail, the CLI's second writer and `doctor`'s size warning are one story. `uninstall`
+  leaves linger on (it may serve other units). Update = `git pull` + `seance restart` (`launchctl kickstart -k` /
+  `systemctl --user restart`; under a system unit, non-root: SIGTERM to `MainPID` and let `Restart=always` relaunch
+  it, so no sudoers or polkit rule). Rejected: journald (forks the log, the CLI's writer and doctor's warning);
+  daemon-inside-tmux (a reboot silently takes the machine offline); the logon task running the daemon through
+  `wsl.exe` (scheduled tasks don't supervise); `[boot] command =` in wsl.conf (runs as root, same no-supervision
+  hole).
+- **Session backend seam** (`backend.ts`): `SessionBackend` = `spawn(request, repos)` / `sessions(repos)` /
+  `doctor()`, failures as `SpawnFailure` with a wire code, so a fork that starts sessions another way keeps the relay,
+  the PWA and the daemon frontend and rewrites one factory, `createBackend(config)` in `backend-default.ts` (the only
+  reader of `config.tmuxSession` and the pane-death budget). Two things stay above the seam: the audit (handlers and the
+  CLI wrap every backend call in the one formatter; `HandlerContext` carries an `AuditSink` transport, never the
+  `SpawnAudit`, so nothing a caller supplies can drop a line or relabel its origin) and repo resolution (the backend
+  gets the cached scan set, and the wire string is only matched against it by name). A backend's messages may be
+  tmux-specific, its wire codes may not (hence `launch_error`, not `tmux_error`). Rejected: injecting `spawnSession`
+  (three tmux details already leaked through `HandlerContext`/`RunOpts`); leaving `SpawnFailure`/`SpawnOutcome` in
+  `spawn.ts`, the file such a fork deletes.
+- **Agent drivers** (`daemon/src/agents/`): below the backend, the tmux backend splits between what is agent-neutral
+  and what only the pane's agent knows. `AgentDriver` (`agents/driver.ts`) has three members: `panes` (how its panes
+  are told apart: a start-command glob only its launches match, and the process name of one Séance did not start),
+  `launch(spec)` (trust, the pane's shell string, `-e` pairs and start dir, the seed as data; `started(window)` answers
+  the session id the launch ledger notes; `dispose()`) and `close(pane, {graceMs, leaveDead})` (the graceful half of a
+  despawn; `killPane` stays the caller's). The spawn path keeps the gates, the ledger, worktree names and the worktrees
+  it makes itself, the seed's text, the window, the task tag, registration and harvest. `claudeDriver`
+  (`agents/claude.ts`, its argv pinned by `agents/claude.test.ts`) and Codex's (docs/codex.md, "The session") are the
+  two. Recognition facts live in `agents/panes.ts`, which imports nothing, because `sessions.ts` and `tmux.ts` read
+  every driver's (`AGENT_PANES`, folded into `OURS`) and must load no module that logs. `driverFor` picks the driver by
+  the spawn's `agent` (Codex only with a `codex` block, `launch_error` otherwise); despawn picks by the pane's own start
+  mark (`PaneInfo.agent`), never a request field. Named driver, never adapter (that is messaging's). Rejected: the seed
+  text in the driver (the preamble and autonomy note are the same facts for every agent; wording is a parameter);
+  trust as its own member (only ever a launch's first step); a driver per pane state (`classifyPane` reads Claude's
+  screen and stays in `sessions.ts`).
+- **Seams**: `startDaemon` takes `now`, `httpFetch` and `probe` (`RunOpts`; defaults `Date.now`, global `fetch`,
+  `hostProbe`) so a daemon-tier test (`daemon/test/seams.test.ts`) drives what the daemon reports. The clock is wiring
+  time (scan stamps, runtime.json, the reap schedule, telemetry, the leader); a sealed envelope's `ts` stays on the
+  wall clock, which replay windows judge. The leader's clock also judges peers' wall-clock stamps (`created_ahead`,
+  admission's age limit), so an injected clock must track wall time in a test that queues tasks. Session events and
+  branch states keep their own `now`, and Claude Code's `fetchedAtMs` is another process's wall time. `httpFetch` (read
+  by the push sender), not `fetch`, so it is not mistaken for `BranchStateDeps.fetch`, a git fetch; `Fetch`
+  (`seams.ts`) is its own type because Bun's `typeof fetch` carries `preconnect`, which no stand-in satisfies without
+  a cast.
+- **Wiring** (`run.ts`): `startDaemon` builds what everything shares (config, state, the register blob, the handler
+  context, the leader, the relay client, the updater) and hands the rest to two modules. The **capabilities list**
+  (`DAEMON_CAPABILITIES`, `run-capabilities.ts`) is the optional subsystems started once the relay client exists, each
+  a function of one context returning its `stop` and, where it serves one, a local-socket handler; they start in list
+  order and stop in reverse, and the local op socket starts after all of them with its allowlist unchanged.
+  `run-collectors.ts` is the one place telemetry's dependencies are named. The **collector registry**
+  (`TELEMETRY_COLLECTORS`, `telemetry-collectors.ts`) is one entry per source, each owning its read, its failure, its
+  state across ticks and its fields; `createTelemetry` keeps the tick queue, the `at` stamp, per-entry smoothing, the
+  merge in list order (entries own disjoint keys, which the registry test asserts) and the one store write. An entry
+  that rejects or throws drops its own contribution, never the tick, with one `log.warn` per collector per process.
+  The list lives beside `createTelemetry`, not in `run-collectors.ts` (tests build it without the wiring, and the
+  reverse import would be a cycle). A new subsystem is one more capability; a new status source is one more registry
+  entry. `schedulerGuard` and the ledger and version-floor memos stay module-level in `run.ts`, so a config reload's
+  second `startDaemon` shares them.
+- **tmux**: spawns a window into the **`main` session group** (`tmux new-window -d -t main:`), which terminals
+  auto-attach to, so a spawned window shows in every attached status line. Not selected (`-d`): a spawn lands whenever
+  the scheduler or a phone says, and taking the focus moved the owner's keystrokes into another window. Cold boot
+  creates the session detached; if only a grouped sibling survives, any session whose `session_group` is `main` is
+  targeted. Configurable as `tmuxSession`, default `"main"`. Rejected: a separate named `claude` session (orphans
+  spawned windows outside the one-window-per-task workflow); daemon child processes without tmux (loses
+  walk-up-and-attach).
+- **Session name vs window name**: computed separately. The window keeps the request's title; the session name (`claude
+  -n`) is the worktree slug plus an optional ` (<machineTag>)`, because the Claude UIs list every machine's sessions in
+  one place. Suffix, not prefix (those lists are recency-ordered, so a prefix buys no grouping). Parenthesised, not
+  `@`: Claude Code parses `@` in a `SendMessage` target as a team qualifier, so an `@` name is unaddressable by peers,
+  with no `[ref]` fallback (verified across eight live sessions; spaces, dots, slashes and parens round-trip; brackets
+  collide with the `name [ref]` disambiguator). The name is only an argv value through `shq()`. `machineTag` is never
+  inferred from `name`, a display string seeded from `hostname()`; absent means no suffix. Rejected: a
+  `{slug} ({machine})` template in config (a templating language for a decision made once); a client-supplied tag on
+  `SpawnRequest` (the tag stops identifying the host).
+- **Spawn logic is reimplemented natively** in the daemon (structured errors, no shell-script templating); the `/spawn`
+  slash command stays for in-terminal use, and drift between the two is an accepted risk. Ported from it: naming (the
+  prompt slug, below), the worktree preamble, `--remote-control` always (ahead of the other flags, with `--` closing
+  the command, since the flag's _optional_ value once swallowed the seed as the session's name), **opus**/medium
+  defaults, per-spawn `caffeinate -is` unconditionally, and pane-death verification (remain-on-exit, then poll
+  `pane_dead` to a 3 s deadline: tmux returning 0 does not mean claude started, and a window that vanished mid-check is
+  a death). `--here` spawns at the repo root. Failures are structured codes (`SPAWN_ERROR_CODES`, `shared/src/types.ts`)
+  plus a non-fatal `note`; `fetch_failed`, `no_default_branch` and `timeout` stay rendered by clients because an older
+  daemon emits them. `note` has two emitters, the pre-launch fetch and stuck-spawn detection, joined in `handleSpawn`.
+- **The seed prompt is delivered on stdin, never argv**. As an operand (`"$(cat <seedfile>)"`) the rendered preamble
+  and prompt were claude's and `caffeinate`'s argv for the session's life: plaintext in `ps`, the text the audit
+  reduces to a length and a hash. The seed file is redirected onto stdin (`… -- < <seedfile>`): claude takes non-tty
+  stdin as its opening prompt and reopens `/dev/tty` for the UI, and the shell opens the fd before `exec`, so the
+  unlink after the pane-alive check drops only the name. Residual: the 0700 seed file is same-user readable until that
+  unlink. `--` stays, so nothing appended later becomes a flag's optional argument. Rejected: a prompt-from-file flag
+  (none, checked against `--help`); an environment variable (`/proc/<pid>/environ` is same-uid readable for as long as
+  argv); a heredoc (tmux keeps `pane_start_command` for the pane's life); `send-keys` or `paste-buffer` (send-keys puts
+  the prompt in a client's argv, and both race the TUI, trading a leak for a session that silently starts idle).
+- **Worktree spawns fetch first**. Before launch, `base-fetch.ts` runs
+  `git fetch origin +refs/heads/<default>:refs/remotes/origin/<default>` in the clone: 5 s timeout through
+  `git-hardened.ts` (reap's runner: hooks and fsmonitor off, no prompt), ssh in BatchMode on reap's terms, and the
+  whole process group timed out (killing git alone left `ssh` holding the pipes past the cap). Spawns had started 23
+  commits behind `main`: Claude Code fetches only when `FETCH_HEAD` is over 24 h old, and exclave clones sit unfetched.
+  This is not a second fetch: claude keys on `FETCH_HEAD`'s mtime, which this one writes. Only the tracking ref moves;
+  the default branch comes from the clone's `origin/HEAD`, never the wire (none on disk → no fetch, and claude forces
+  its own). Parallel spawns share one in-flight fetch per common dir and branch (two racing for the ref lock would
+  make the loser report a failure). **Fail-open**: a timeout or error never fails the spawn; it proceeds on the refs on
+  disk and `note` says the fetch failed and how old the last one is. `here` mode fetches only when on the default
+  branch, then notes "N commits behind", and never pulls (a remote spawn has no business moving a local HEAD). Every
+  origin reaches it, the leader included. Costs: up to 5 s per spawn, before `new-window`, and a wasted fetch on a
+  `baseRef: "head"` machine. Rejected: a periodic fetch (network on every scanned clone, and still a window); "behind
+  by N" in worktree mode (after the fetch the base _is_ the tip).
+- **Worktree mode does no git preparation** beyond that fetch: `--worktree` is passed and claude branches from
+  `origin/<default>` (its `worktree.baseRef` default), so the daemon never touches the checkout. A machine with
+  `baseRef: "head"` opts itself out, the owner's call. Accepted: with `origin/<default>` missing claude falls back to
+  the local HEAD with only a warning in the pane. Rejected: a `git merge --ff-only origin/<default>` in the main
+  checkout (ported from `/spawn` on the belief that claude branches off HEAD; it moved only the owner's HEAD, as a
+  side effect of someone's phone); creating every worktree in the daemon (moves removal on failure and a second trust
+  entry onto the daemon, for behaviour claude has). A stacked or Codex spawn is the exception ("Stacked worktrees").
+- **Stacked worktrees** (docs/scheduler.md, decisions #3, #4, #5, #15). A worktree spawn carrying `baseBranch`
+  (`spawnUntracked`, `addStackedWorktree`) starts from the predecessor's branch on origin, not `origin/<default>`:
+  - _Fetch, fail-closed._ `fetchBase` fetches `+refs/heads/<b>:refs/remotes/origin/<b>` on the default's terms, then
+    reads that exact ref with `show-ref --verify`. A fetch that does not land, origin lacking the branch included, is
+    `base_not_found`, and nothing is made or recorded: the ref on disk may be a branch deleted since or a stale tip, and
+    stacking on either silently is the hazard. One code for every cause; the leader decides what a refusal means.
+  - _The worktree._ `git worktree add --no-track -b worktree-<name> <path> --end-of-options <sha>` at
+    `<clone>/.claude/worktrees/<name>`, claude's layout, so reap, branch-state, the custodian and a continuation read it
+    as any task's. The sha just read, so a fetch landing meanwhile cannot split what is checked out from what is noted.
+    `-b`, never `-B`: an existing branch of the name is never reset. The name is chosen inside the lock. Through
+    `hardenedGit`, under reap's lock and `serialReadd`, refusing a clone `repoConfigRefusal` refuses; checked after
+    (HEAD at `<sha>`, path canonical), else the half-made tree and branch are removed and the spawn is `launch_error`.
+    A launch failing after the worktree exists leaves it, as claude's own add does; reap's rules apply.
+  - _`--worktree` stays._ Decision #3's spike: `claude --worktree <name>` from the clone ran in a worktree made first,
+    as it stood, so the argv, launch dir and trust entry are an unstacked spawn's.
+  - _The seed_ says the task is stacked on `<b>`, its handoff is the predecessor's PR (#5), its PR goes
+    `gh pr create --base <b>` (against the default branch a squash-merging repo would carry `<b>`'s commits
+    unreviewed), and the rebase after `<b>` merges is the session's or owner's (the known gap). `<b>` reaches the seed
+    file only, after `isBranchName`.
+  - _The ledger._ `TaskNote.stackedOn` (the sha), never in `TaskProgress`: branch-state counts nothing at or behind it as
+    own work, so a fresh stacked worktree reads neither pushed nor merged when its predecessor squash-merges. A
+    continuation notes the same start from the ledger; reap needs nothing.
+  - _Nothing to stack on._ `noBase: true` (#4) is an unstacked spawn with one constant preamble line. No gate.
+  - _Audit_: `baseBranch=true` (or `noBase=true`), never the name.
+  - _Rejected:_ the ref after `--end-of-options` (#15's wording; the sha leaves no window between read and checkout);
+    `-B` (resets a branch of the name); failing open to the ref on disk; dropping a non-scheduler `baseBranch` as an
+    inherited PR is dropped (the session would start from the default branch); a new spawn error code for that refusal
+    (no client sends it).
+- **No `--permission-mode` flag by default** (revised from `/spawn`'s `auto`). One passed unconditionally overrides the
+  machine's `settings.json` default, so a `bypassPermissions` machine still got prompted. Omitted, a spawned session
+  behaves like an in-terminal `claude`. Not a tightening: on a machine at plain `default` a spawn sits on permission
+  prompts until answered from the phone.
+- **`plan` is the one opt-in exception**. `SpawnRequest.plan: true` emits `--permission-mode plan` (plus the bypass
+  allowance below) and nothing else; absent or false, the command string is byte-identical. No client takes it as
+  input: each sets it from the autonomy level (`steer`). Deliberately binary: the other modes either loosen what the
+  machine chose or are its default already, and a remote loosening the machine's setting is what the bullet above
+  refuses. Old daemons ignore it. **Bypass stays reachable**: any mode flag replaces the settings default, and claude
+  offers bypass in the shift+tab cycle only to a session started in it or given `--allow-dangerously-skip-permissions`.
+  So a plan spawn reads the target exclave's user `settings.json` (`exclaveSettingsFile`) at spawn time, uncached, and
+  adds that flag when `permissions.defaultMode` is `bypassPermissions`: it grants nothing an unflagged spawn there
+  doesn't start in, and comes from the daemon's own read, never the wire. User settings only (a repo's settings are
+  whoever committed them). Missing or misshapen settings leave the flag off; non-plan spawns read nothing.
+- **Autonomy level**. `SpawnRequest.autonomy`, one of `AUTONOMY_LEVELS` (`shared/src/autonomy.ts`), says how much the
+  session decides alone: `steer` (labelled Plan in the apps; the wire value kept its name) plans and waits for
+  approval, `checkpoint` (the default) never stops to ask whether to proceed but stops on a real choice, and `auto`
+  also makes reversible choices itself, recording each as "Decided: X, because Y". It exists because confirmations,
+  not decisions, are most of what an owner answers: across the fleet (30 days, ~1,400 sessions) about 620 turns were
+  a bare "yes / go / continue". The window carries `SEANCE_AUTONOMY`, set on every spawn so a nested tmux server never
+  hands its level on, and so a skill or hook can read it.
+  - **The system prompt, not the seed.** The level's rules ride `--append-system-prompt` (`autonomySystemPrompt`,
+    `daemon/src/autonomy.ts`) ahead of a task's standing instruction; the seed only names the level. The seed is the
+    first user turn, which compaction summarises, and the guardrails matter most late in a long task. The text is a
+    constant per level, so the argv rule holds. Claude Code reuses a resumed conversation's first system prompt until
+    the next compaction (`--system-prompt-snapshot`; turning it off costs the prompt cache), so a resume's seed states
+    the level's rules whole and says they replace any the system prompt names. Codex keeps the rules in its seed
+    (`CODEX_AUTONOMY_PREAMBLE`).
+  - **A prompt rule, never a permission grant.** No level loosens the machine's permission mode: a wire field that
+    widened what a session may run unprompted would be a threat-model change. `steer` is plan mode; `checkpoint` and
+    `auto` pass no mode. Permission modes govern tool calls; the confirmations this targets are prose.
+  - **Generic text.** The preamble names Séance's own guardrails (production, money figures, secrets, deleting,
+    force-pushing, messaging people, protections, a limit the user set) and defers the rest to "every guardrail your
+    CLAUDE.md files name". Séance knows no workspace, so it names none.
+  - **Every real choice goes through AskUserQuestion.** Session events report it as `needs-input` with
+    `reason: "question"`, so the push fires at once (Session events, "The wait reason"), and Remote Control shows its
+    options, which the push's `/?task=<id>` link and the card's claude.ai link reach. The push carries none of the
+    question's text (PWA, "Web Push"). **Replying from the PWA** (docs/pwa-reply.md; "Session messages", "The owner's
+    reply"; PWA, "Reply on a row") was once rejected here as typing wire text into a session that Remote Control
+    already reaches. Both halves were wrong: Remote Control reaches only the account the Claude app is signed into,
+    and a reply goes through message delivery, never tmux keys. A reply cannot answer a permission prompt or an
+    AskUserQuestion (it waits a dialog out), but it carries the owner's full authority, approvals included; the
+    forged-approval risk is accepted in the Threat model ("The owner's reply is the owner's turn"). The rule stands for
+    sessions: a real choice is still an AskUserQuestion.
+  - **`plan` and `autonomy` are one setting.** `plan: true` alone is `steer` (`autonomyOf`), and `steer` always
+    travels with `plan: true` (`withAutonomy`), so an older leader or daemon still dispatches plan mode; one that drops
+    `auto` runs at `checkpoint`, the safe direction, so no sentinel. Contradicting pairs are refused (the parser,
+    `isSpawnRequest`, `specError`), never resolved.
+  - **One spelling per client**. `plan` stays on the wire for older readers, but the MCP tools, `seance spawn` and
+    Raycast take only the level; MCP's strict input refuses a stale `plan` by name rather than stripping it.
+  - **Where it is set.** Per task (`spawn_session`, `queue_batch` per member or for the batch). A continuation keeps
+    its task's level (`continuationSpec`), except that `steer` continues at `checkpoint` out of plan mode: the resumed
+    conversation holds the approved plan. The audit line names it only when the request does. The PWA form and
+    Raycast's dropdown start at `checkpoint` on every open and send the level only off the default, so a level picked
+    once never rides along unseen; `seance spawn --autonomy <level>` sets it, queued or `--now`. A fleet default in
+    `settings:main` waits until per-task proves tedious.
+- **Task ids**. `SpawnRequest.taskId` is the scheduler's dispatch idempotency key: a spawn naming a task some live
+  pane already carries is refused `task_running` with that pane's id, before the repo lookup and any window. Live, not
+  registered (a pane on a startup dialog runs the task; a dead one held by remain-on-exit does not). Bounded to
+  `TASK_ID_PATTERN` (the `ROUTING_ID_PATTERN` store keys share) by `isSpawnRequest`. **The record is a tmux pane user
+  option, `@seance-task`**, set by argv right after `new-window` and read back in the `list-panes` formats
+  `sessions.ts` runs: it lives exactly as long as the session, so a restarted daemon reads the same answer and there
+  is nothing to reconcile or sweep. Two spawns for one task in one process are serialized per id (`taskSpawns`), and
+  a pane that can't be tagged is killed (`launch_error`): untagged, it is the duplicate the tag prevents. The pane →
+  task lookup for anything attributing by pane (`session-event`) reads the same option. Rejected: a file in
+  `stateDir()` (outlives the pane, needs a sweep); the window name (user-renamable); `-e` env (not readable through a
+  format); a marker in the start command (it carries wire text, so reading one value means parsing the line);
+  chaining `; set-option -p` onto `new-window` (with no `-t` it lands on whichever pane tmux calls current). Accepted:
+  a daemon dying between `new-window` and the tag leaves an untagged pane its successor can't refuse a duplicate for;
+  any same-uid process can rewrite the option, so the read revalidates it against the pattern. Only the scheduler
+  mints the ids it dispatches; a direct `seance spawn --now` sends none, and a queued one mints the record's id in the
+  CLI as every app-role enqueue does.
+- **Pre-trust on spawn**: Claude Code blocks startup on a per-directory trust dialog
+  (`projects[<path>].hasTrustDialogAccepted` in the `.claude.json` of the repo's exclave, never the daemon's own
+  `$CLAUDE_CONFIG_DIR`, since the owner's shell hook picks the config dir by cwd) that no remote can answer. Both spawn
+  paths answer it up front (`trust.ts`): set the flag for the repo root when missing, written atomically. The dialog
+  guards less than spawning already grants, so pre-answering widens nothing; it is still an external tool's safety
+  prompt disabled, hence the T1562.001 row. **Fails open**: a failed write means the dialog may reappear, never a
+  failed spawn. A missing config (claude never ran) is left alone. The worktree needs no entry (claude moves into it
+  after the check), except for a continuation, which starts in it ("Continuing a session"), and a spawn with
+  attachments trusts the attachments root (Attachments, "Trust"). Memoized in-process per (config, repo); **never
+  cached** beyond the process. Rejected: caching trust in state.json or `RepoEntry` (stale in the dangerous direction:
+  a cache would override a revocation forever, and `RepoEntry` crosses the wire); pre-trusting the whole scan set
   (writes trust for repos never spawned).
-- **Worktree/window naming**: the prompt (or explicit `--title`) slugified
-  to 40 chars, nothing more. A trailing `-2`, `-3`, … is appended only when
-  the name is already taken — either the worktree directory exists or a
-  `worktree-<name>` branch survived a `git worktree remove`, which would
-  otherwise base a new session on old work. Rejected: unconditional
-  `-YYYYMMDD-HHMMSS` suffix (as originally shipped — these sessions rarely
-  live a day, so the stamp was noise in every window title and every path).
-- **Repo discovery**: config lists parent roots (e.g. `~/work`,
-  `~/repos`); daemon scans for `.git` at depth 2. A root that is itself a
-  repo counts as that one repo and is not descended into — it lets a lone
-  clone (`~/config`) be exposed without making its parent a root, and
-  stopping the walk keeps submodules and linked worktrees inside it from
-  registering as separate repos. Only main clones register: a `.git`
-  directory, or a `gitdir:` pointer whose git dir has no `commondir` file (a
-  submodule or `--separate-git-dir` clone — its own repo). A linked worktree's
-  git dir carries `commondir`, so a sibling worktree (`~/work/<repo>-pr633`,
-  `<repo>-fix-login`) stops the walk and registers nothing — it used to list as a
-  repo of its own, one per worktree, in the spawn picker. A root that is itself
-  a linked worktree likewise registers nothing, not even its main clone: roots
-  bound what a machine exposes, and the main clone sits wherever the pointer
-  says, possibly outside every root. Expose it by rooting it (or its parent).
-  Any `.git` stops the walk, registered or not: one that is unparsable, names a
-  git dir that is gone (a main clone deleted under its worktrees; a Windows
-  `C:/…` pointer seen from WSL) or can't be read registers nothing — never
-  falls back to main — and isn't descended into either.
-  The test is a few file reads, no `git` subprocess per directory. Rejected:
-  `git rev-parse --git-common-dir` per candidate (a process per directory
-  for an answer `commondir` already holds); registering a worktree under its
-  main clone's name (two paths behind one name, and spawn needs one). Measured:
-  19ms for 58 repos — the walk is free (2026-10-09, one dev machine: 20ms for 33, down from
-  26ms for 46 with the 13 worktrees). Scans run at startup, hourly, and on explicit
-  `rescan` — never implicitly from PWA activity — and one at a time: a
-  `rescan` arriving mid-scan waits, then scans afresh. Two in flight committed
-  in finish order, so the older could drop a clone the newer had found (and
-  had already answered the app with). Results cached in
-  state.json (restart re-registers instantly from cache); re-register only
-  when the set changed. Registers are built and sent one at a time too, in call
-  order (`RelayClient.#register`): the relay keeps the last one to land, and the
-  boot register, built before the boot scan committed, could finish its seal and
-  signature behind that scan's re-register and leave a fresh machine advertising
-  no repos until the hourly rescan. `defaultBranch` is best-effort from local refs only
-  (`origin/HEAD` on disk, null otherwise — ~⅓ of repos lack it), carried
-  forward for known repos; the network-touching `git remote set-head -a`
-  runs only in the self-update path when unresolved (it ran in the spawn path
-  too until worktree mode stopped resolving the branch at all). Rejected: explicit repo list
-  (config edit per clone — the friction being eliminated), whole-home scan
-  (slow, noisy), authoritative default-branch resolution at scan time
-  (turns a 19ms local walk into a multi-second networked operation that
-  fails offline).
-  Each entry also carries `origin`, the repo's identity _across_ machines
-  (docs/scheduler.md keys tasks by it): `remote.origin.url` read from the common
-  dir's config — the same file `git remote get-url` reads, no process — with
-  scheme, userinfo and `.git` stripped, scp-style `host:path` folded to
-  `host/path`, and the whole lowercased (GitHub and Azure DevOps compare
-  case-insensitively; a key that differed by case would split one repo in two).
-  A typed origin is keyed the same way: `auto`'s `repo` in `seance mcp` goes
-  through `originQuery` (`scan.ts`), so the remote URL as `git remote -v`
-  prints it, a repo's root page URL, or the key in another case finds the key
-  — a deeper page (`/tree/main`) does not, and a key with a port is tried as
-  itself first, since scp parsing would read the port as path (added 2026-10-18 after
-  `github.com/Acme/tool` was refused beside a listed
-  `github.com/acme/tool`). Clone names still match exactly, since they are
-  directory names. The leader matches keys exactly and never normalizes:
-  apps send keys (the PWA picks from `RepoEntry.origin`), and its request parser
-  stays a bounds check. The key is never a git URL — dispatch spawns by clone
-  name, PR links come from the session — so folding costs only display case.
-  Accepted collision: on a case-sensitive host (self-hosted git over ssh, like
-  `git.example.lan/srv/git/…`) two repos differing only by case share one key, and
-  the scheduler could route one's task to the other's clone. Rejected until such
-  a pair exists: folding only for known case-insensitive hosts (an allow-list,
-  and a key change that splits repos across a mixed-version fleet and strands
-  queued tasks under the old key), and case-insensitive matching that refuses
-  case-only twins (lowercased keys cannot have twins, so the refusal is dead
-  without the former).
-  Basename when there is no remote, or only a local, `file://` or drive-letter
-  one (a Windows `C:\…` or UNC `\\…` path, which the scp rule would otherwise
-  key as host `c`) — some machine's mirror is not an identity. Re-read every scan, not carried
-  forward: a remote does get repointed, and the read is one file. Not followed:
-  `include` directives and `url.<base>.insteadOf`, so a repo that only names its
-  remote through those keys by basename. Known split: the same repo over https
-  and ssh on different machines keys differently (`dev.azure.com/…` vs
-  `ssh.dev.azure.com/v3/…`); fold hosts when it bites.
-- **Exclaves** (`daemon/src/exclaves.ts`, added 2026-10-15 for the scheduler):
-  an exclave is a tree at `~/<name>` whose Claude Code config dir is
-  `~/.claude-<name>`, signed into one account; `default` is `~` with `~/.claude`.
-  The daemon reports which exclave each clone sits in (`RepoEntry.exclave`,
-  longest named root by path prefix, `default` for the rest of `~` and anything
-  outside it) and, per exclave, what its config dir says (`MachineInfo.exclaves`:
-  `accountId` = `organizationUuid:accountUuid`, `email`, the extra-usage flag and
-  `seatTier` (what the scheduler's tier table reads; _Scheduler_, "Tiers") from
-  `.claude.json`'s `oauthAccount`, `authOk` = that object's presence (a lapsed or revoked login keeps it; auth health, below, is what
-  tells), `skills` =
-  the entries under `skills/` that hold a `SKILL.md` — directories, or symlinks
-  resolving to one, dot-directories skipped; tightened 2026-10-17, since a sync folder or
-  a dangling dot-directory link otherwise went out as a name nothing answers to). `.claude.json` sits in the config dir only
-  when `CLAUDE_CONFIG_DIR` is set: `default` runs without it, so its file is
-  `~/.claude.json`, and a `~/.claude/.claude.json` beside it is a stub that once
-  read every `default` as signed out. Every running session rewrites its
-  exclave's `.claude.json`, so a read can land mid-write: an unparsable file
-  keeps the previous scan's account for that exclave (signed out only on the
-  first scan), while a missing one is signed out at once — a retry would narrow
-  the window, not close it. `email` is display only — what the PWA names the
-  account by — and never a key: the blob is sealed under the PSK, which is the
-  owner's, so carrying it costs nothing the owner has not chosen. Nothing else in
-  that file is read — it holds
-  no token — and the daemon never sets a config dir: the owner's shell hook picks
-  it by cwd, so location is the whole fact. **The `~/.exclaves` contract**: one
-  name per line matching `^[a-z0-9][a-z0-9-]*$`; `default` is implied and a
-  line saying it is stray. The daemon validates every line and skips the rest
-  with one log line, so a stray line costs one exclave, never the scan; a listed
-  tree that doesn't exist yet is still an exclave (signed out, no clones). The
-  file has two readers — the owner's own setup maintains it, the daemon only reads
-  it — and this paragraph is the agreement between them: a format change there
-  is a daemon change here. Read with every repo scan (startup, hourly, `rescan`)
-  from one reading, so the blob's `exclaves` and each repo's tag never come
-  from two versions of the file — `status` quota entries index into that list
-  (Presence & identity, "Encoding") — and a change in either re-registers, as a
-  new clone does. Rejected: an mtime watch on `~/.exclaves` (the hourly scan is
-  the cadence everything else in the blob already has, and a sign-in changes
-  `.claude.json`, not the list); reporting the config dir path (derivable, and
-  the app has no use for a path it can't open).
-  **Project skills**: each clone's `.claude/skills/<name>/SKILL.md` is read with
-  every scan, onto `RepoEntry.skills`, from the tree of `origin/<default>` as last fetched
-  (two non-recursive `git ls-tree`s, argv exec, output capped, no per-entry `stat`: the dir
-  names under `.claude/skills/`, at most 64 of them sorted, then one read of each one's
-  `SKILL.md` by literal pathspec — cost per skill dir, not per file, so a big skill cannot push
-  later ones past the cap; run with `GIT_NO_LAZY_FETCH=1` in its own process group, so a
-  `--filter=tree:0` clone never fetches a missing tree over the network) — not the working tree,
-  because that is what a worktree spawn sees: it branches from `origin/<default>`
-  (`prepareWorktree`), so a skill on a feature branch or uncommitted would be advertised and
-  absent, and a checkout behind origin would under-advertise. A `--here` spawn's checkout (or a
-  machine with `worktree.baseRef: "head"`) may differ; accepted. Only a regular blob counts
-  (a symlink entry would cost one more process to resolve), a name must pass `isSkillName`
-  (one that fails is dropped, never the list — a reader drops the whole list on a bad name,
-  which the filter would read as "has none"), and the list is sorted and cut to the first
-  `REPO_MAX_SKILLS` (a reader drops a longer list whole), absent when empty — so adding or
-  removing one re-registers like a new clone. Any git failure (no ref, no dir, timeout) reads
-  as no skills and never costs the clone its entry. Linked worktrees are no clones. The register blob is sealed once and, past
-  `ENVELOPE_MAX_CT_LENGTH`, sealed again without any clone's project skills, with a warn
-  line (`sealMachineInfo`), since the relay would drop the whole registration unseen; a
-  blob still over after that logs an error line saying the relay will refuse it. Both log
-  once per size-deciding content (the repos and exclaves, not the scan time), not per register.
-- **Telemetry** (`daemon/src/telemetry.ts`, `daemon/src/metrics-store.ts`, `daemon/src/metrics-tiers.ts`, added
-  2026-10-15 for the scheduler): every `STATUS_INTERVAL_MS` the daemon samples
-  cpu, memory and disk pressure as whole percent, disk free and I/O rates,
-  running sessions per exclave (by pane path, so a session outside every
-  registered repo still counts where it sits) and the newest quota observation
-  per exclave — what Claude Code itself cached in each exclave's
-  `.claude.json`, kept fresh by the `/usage` refresh (below) (`cachedUsageUtilization`: the 5h and 7d windows, and the
-  per-model weekly caps from its `limits`, keyed by display name since the id
-  is not cached, and `c`, usage credits spent as a percent of the monthly cap from
-  `extra_usage`'s amounts and rounded for the card — absent when credits are off or uncapped —
-  with `cu`/`cl`, spent and cap in cents (credits are USD, so the cache's `currency` goes
-  unread; the daemon rescales from its exponent, so readers always divide by 100), when the
-  cache names the exponent; source `cache`, stamped at its fetch time, capped a minute past
-  now so one far-future stamp can't stay "newest" for an account). The three pressure
-  numbers are smoothed daemon-side over ~2 min with a time-aware weight, so a
-  laptop back from sleep resets to its first reading instead of trusting a stale
-  average, and no reader keeps a window of its own. Each source is one entry in the collector
-  registry (`daemon/src/telemetry-collectors.ts`; Daemon, "Wiring"). Collectors are exec-free
-  where the host allows — macOS memory is the one exec, `/usr/sbin/sysctl`
-  once a tick: `os.cpus()` deltas, `/proc/meminfo` (`MemAvailable`)
-  or, on macOS, `100 − kern.memorystatus_level` (the kernel's free percentage —
-  what jetsam acts on and `memory_pressure` prints), `statfs` over the configured
-  repo roots reporting the fullest volume, `/proc/diskstats` over whole devices.
-  A field the host can't answer is absent — the first tick has no cpu or I/O
-  delta, macOS has no exec-free I/O counter, a tmux outage drops `sess` for the
-  tick — never a guess. A cpu delta is no reading in two more cases. One spans a sleep:
-  neither macOS nor Linux counts suspended time, so it holds only the seconds awake,
-  which is wake-up work (measured at 38–94% busy at each dark wake of a macOS machine whose steady load
-  was ~20%, and with the long gap that reading became the average outright). It is caught by the
-  counted time per core falling short of half the wall time, and its baseline restarts. The
-  other is shorter than `MIN_CPU_WINDOW_MS` (5s), like the tick a register forces a second
-  after the last; its baseline stays, so the next tick measures across both. A status with neither cpu nor mem
-  is `pressure_unknown` to the router, and a fresh daemon's first ones always lack cpu, so where mem fails as well
-  (the macOS exec, under load) the machine took no work until the next beat, up to an interval away: the status that
-  goes out without either is followed by one more `MIN_CPU_WINDOW_MS` later, through the refresh that waits out the
-  relay's floor — once per stretch without pressure, so a host that never reads it sends one status more, not one per floor. A failed collector drops its field and stores no
-  sample rather than repeating its average, and the next reading eases from
-  that average over the whole gap since the last good one. Rejected for macOS:
-  free + inactive + speculative pages
-  from `vm_stat` — file cache and the compressor hold most of an idle macOS machine's RAM,
-  so it read ~70% used on a 48 GB machine the kernel rated at normal pressure, and
-  `machine_pressure` would have steered work away from it. Every sample also
-  lands in `stateDir()/metrics.sqlite` (`bun:sqlite`; created as an empty 0600 file before SQLite opens it, so the
-  WAL inherits the mode) under `METRIC_NAMES`, Prometheus's data model and
-  nothing else — metric, label set, timestamp, number — in three tiers sharing
-  `METRICS_STEPS`. No sample carries the machine's name: the store is its
-  machine's alone, so the label said nothing, and a rename split every series in
-  two. Tiers are raw 30s for 48h, 5-min averages for 30d, hourly forever.
-  The tiers — the series table, the rollup formula, the prune horizons and the
-  label-matching query — are one module, `daemon/src/metrics-tiers.ts`
-  (`TieredMetrics`, retention a parameter), which the archivist runs its own
-  `metrics.sqlite` on too (Archivist, "Metrics"); `metrics-store.ts` is the
-  daemon's path, migrations and 48h/30d keep. In `daemon/`, not `shared/`: the
-  relay and the PWA bundle `shared/`, and `bun:sqlite` must reach neither. The
-  quota label scheme (`quotaSamples`) lives there too, so the archivist's live
-  ingest writes the series the daemon does.
-  Each tier is keyed `(ts, series)`, because every rollup, prune and query is a
-  time range — keyed series-first, each rollup was a full scan plus a sort, ~3 ms
-  and ~150 KiB of WAL a tick. A schema change is an entry in `MIGRATIONS`,
-  gated on `PRAGMA user_version` and run in the transaction that opens the
-  store, and it migrates history rather than dropping it: the hourly tier is
-  kept forever, so each drop would cost all of it. The one exception is the
-  first, the time-first key, which dropped the tiers (their history began
-  2026-10-15, and `IF NOT EXISTS` would keep the old key). The second folds the
-  `machine` label every series carried until 2026-10-16 into the unlabelled
-  series, then re-rolls each tier from the one below, so the bucket the change
-  fell in holds its true average rather than the mean of two partial ones.
-  Rejected: folding in the app (every reader would carry the workaround forever,
-  and every 30-day reply the duplicate series).
-  Each write re-rolls every bucket from its oldest new sample onward, across
-  all series, from the tier below,
-  so a quota observation stamped hours back still lands in its own hour, and the
-  same observation re-read every tick is one row and widens no rollup; one
-  stamped past the raw tier's 48h is dropped (the same write would prune it,
-  and a cached stamp days old would otherwise re-enter and re-roll every tick),
-  and a rollup never re-averages a bucket the prune horizon has cut into. The
-  config file is re-parsed only when its stat changes. Each sample goes out as the
-  `status` frame (Presence & identity), stamped with the `scannedAt` of the
-  blob last registered — `state.scannedAt` moves on every hourly
-  rescan while a re-register happens only on a changed set, and a reader drops
-  a status whose stamp disagrees with the blob it holds — and trimmed to the
-  relay's bound when a machine's exclaves outgrow it (`daemon/src/status.ts`:
-  per-model windows, then reset stamps, then quota from the last exclave down — never the
-  credits alone, which routing reads —
-  marking the status with `tr`; pressure and sessions always fit, and the trim
-  is logged once) and then padded to one sealed length. Sent after
-  each register too, re-arming the beat so the next lands past the relay's
-  floor: the register just changed the blob a status indexes, and the registry
-  push an app got carries no snapshot until this one. The stamp and the
-  exclave list it indexes are one value (`Registered`, `telemetry.ts`),
-  committed by `run.ts` once the register frame has left and read once as a
-  tick starts, so a register mid-tick can't pair one scan's indexes with
-  another's stamp; a tick asked for after a register waits out the one in
-  flight rather than sharing it. The one in flight is then not sent at all: its
-  stamp names the blob before (at boot, none), every reader would drop it, and
-  sent first it would take the relay's floor from the status that matters. The
-  check runs again after the seal, in the turn that sends, since a register can
-  leave while the seal is awaited. History is the
-  `metrics` op's. Nothing routes from this store — the scheduler reads only the
-  latest `status` — so a Prometheus + Grafana stack later is one more consumer
-  (an exposition endpoint, or remote write, since daemons dial out and laptops
-  roam), not a redesign; the archivist is the first such consumer, pulling the
-  `metrics` op into a longer-lived copy without changing this store. Not built: PSI and cgroup v2 views in an LXC, the
-  Proxmox node view (docs/scheduler.md, M4), macOS I/O rates. Rejected: the 1-min load average as cpu (counts runnable
-  tasks, so it exceeds 100% and on Linux includes I/O wait); `os.freemem()` on
-  macOS (free pages only, a fraction of what is reclaimable); a fixed EMA alpha
-  (sleep gaps); a positional store schema (a new metric must cost nothing but a
-  name).
-- **Token usage** (`daemon/src/usage-read.ts`, `usage-projects.ts`, `usage-store.ts`, `usage-collect.ts`; built
-  2026-12-02, docs/usage.md). The tokens each model response cost, read from the transcripts Claude Code and Codex
-  already write, summed by UTC hour into `usage.sqlite` in the state dir and paged to the archivist (Archivist,
-  "Usage", A38) by the `usage` op. Not "Usage refresh" (next item), which keeps a quota reading fresh. On only
-  through `RunOpts.usage`, which `main.ts` always passes: a test daemon must never read the developer's transcripts.
-  What it reads and sends, and what it never opens, is the threat model's ("Transcripts, read for their counts
-  alone").
-  - **Sources, every one in home.** `~/.claude/projects/` (config dir id `default`) and each `~/.claude-<id>/projects/`
-    whose `<id>` is an exclave name other than `default`, an exclave in `config.json` or not; Séance's Codex home's
-    `sessions/` and the owner's `~/.codex/sessions/` (`x` empty). Decided: every config dir, not only the configured
-    exclaves, because a fleet's spend is every account it signs in, and the interim report (`scripts/usage-report/`)
-    counts them all. A Claude Code line names no account, so a config dir's responses are filed under the account its
-    `.claude.json` names now (`configAccountId`, as the exclave scan reads it; a torn read keeps the last answer,
-    signed out files under `""`): a config dir that changed login files what is still on disk under the new one,
-    accepted, since the backfill is read once and a login change on a config dir is rare. A Codex response is filed
-    under the creator its log's `session_meta` names (`creator_account_id` and `creator_user_id`, joined as the probe
-    joins them), else the newest creator any log in that home named, else, in Séance's home only, the probe's login.
-    Decided: from the logs, never a probe of the owner's own login, because that probe would point `CODEX_HOME` at
-    `~/.codex`, which the threat model forbids; the creator ids are the ones the probe keys Séance's login by, so the
-    two logins of one account file as one account. Only `~/.codex` is read, never a `CODEX_HOME` the owner's shell
-    may set: the service's environment does not carry it.
-  - **Lines.** A Claude Code response is an `assistant` line carrying `message.usage`, keyed `message.id:requestId`
-    (else the line's `uuid`): a resumed session copies earlier responses into its new file, and the key counts each
-    once. Harness from `entrypoint` (`cli` when absent), model from `message.model`, `<synthetic>` turns skipped; an
-    older line's cache write without `cache_creation` counts as 5-minute. A Codex log counts `token_usage_record`
-    lines (one per response, keyed by `response_id`) when it has them, else an older log's `token_count` events, each
-    a `last_token_usage` keyed by its running total; Codex counts cached input inside `input_tokens`, so the row takes
-    it out into `cr`, as Claude's rows keep them apart. A label that is not short printable ASCII is dropped
-    (`(unknown)` for a model). The cwd is named a project (`usage-projects.ts`): the scan set's repo holding it, by
-    path or by the checkout's common dir, so every worktree folds into its repo and one repo is one project on every
-    machine; else a checkout's own origin, else its main directory's name; else a worktree whose directory is gone,
-    matched to the clone beside it by name (`<repo>-<slug>`, `wt-<repo>-<slug>`); else a bucket: `(home)`,
-    `(séance)` (the state dir, a custodian round), `(tmp)`, `(other)`, `(unknown)` for no cwd.
-  - **Reading.** A round a minute (`USAGE_INTERVAL_MS`; the first 15 s after start), one source and one file at a
-    time, newest first. Each file is read from its mark (`dev:ino` and byte offset) in 8 MiB slices, each slice and
-    its mark applied in one transaction and the event loop yielded between them, so a crash re-reads a slice or none
-    of it. A last line with no newline waits for one, or for its file to be still 10 minutes (its writer gone). A
-    file whose inode changed or that shrank is read again
-    from its start, its responses deduplicated. A file gone from a whole walk loses its mark, nothing it counted.
-    A line over 64 MiB is skipped; the cap only bounds a slice's growth, since no usage line comes near it.
-    The first whole round is the backfill: every transcript still on disk; `usage: first whole read of this
-    machine's transcripts done` says when it landed.
-  - **Rows.** One per UTC hour, agent, config dir, account, harness, model and project: uncached input, output,
-    5-minute and 1-hour cache writes, cache reads, requests and sessions. Decided: hourly UTC, not daily, because a
-    day in the viewer's time zone cannot be cut from UTC days, and an hour sums into any whole-hour zone's day. A
-    session counts once, in its first hour, under the model that served most of its tokens so far, its other key
-    fields its first response's; when either moves, both rows are rewritten. Rows are kept forever. Each row write
-    takes the next change sequence (`q`), and `epoch`, a UUID minted with the file, names the store, so a reader
-    pages what changed since its last page and knows when the sequence started over.
-  - **The dedup horizon.** Dedup keys (a 64-bit hash of each) and session placements are kept 90 days
-    (`USAGE_SEEN_KEEP_S`) after the backfill and pruned daily; a response older than the horizon is skipped, so a
-    session resumed from further back counts nothing twice. Before the backfill lands nothing is skipped.
-  - **Failures, logged so a gap can be diagnosed.** A source whose walk, read or write fails warns once per streak
-    with its id and error code (`usage: reading claude:default failed: EACCES (3 files); retrying each round`) and
-    logs its recovery; a walk that could not read a directory fails as `incomplete_walk`, so no backfill is marked
-    over it. Lines that do not parse are warned once per source, as a count. The marks hold, and the next round
-    retries. A store that will not open warns once, and the daemon keeps no usage and advertises no `usage`. No
-    memory fallback, unlike metrics: rows kept until a restart would read as history that later vanished.
-  - **What cleanup took.** Claude Code deletes a transcript 30 days after its last write (`cleanupPeriodDays`), so
-    the backfill is the last 30 days of Claude Code use at most, and what Codex has kept; from then on the store keeps
-    what cleanup deletes. The interim report's snapshots, taken before this was built, hold some of the older days,
-    which the owner imports (next item).
-  - **The snapshot import** (`daemon/src/usage-import.ts`, `usage-cli.ts`, `UsageStore.replaceDays`; built 2026-12-02,
-    owner: "do that next for the snapshots"). `seance usage import <snapshot.json> [--projects <config.json>]
-    [--dry-run]`, typed at the machine the snapshot is of, writes a `scripts/usage-report/collect.ts` snapshot's days
-    into the store. A snapshot row is a day in the report's time zone, a harness, a config dir, a model and a project,
-    each named the report's way; the import makes it a row of the store's own. Decided, each because it keeps one
-    store one grain under one key:
-    - **At its day's noon hour.** A snapshot has no hours, and its day is one in the report's zone (`dayHours` cuts
-      it from UTC hours; a zone whose day starts off the hour is refused). Noon is that same date in any zone within
-      eleven hours of the report's, so a day view nearby keeps the day; an hour view shows a spike, accepted for
-      history the transcripts no longer hold.
-    - **Per day, the larger count wins, whole.** Per agent, across every config dir, a day whose snapshot holds more
-      tokens than the store's rows in its hours replaces all of them; else the store keeps it. Never a sum (the
-      backfill read what cleanup left, so the two overlap) nor a merge of rows (the two name projects apart). A second
-      import is a no-op. The snapshot's own day, cut short when it was taken, is never imported.
-    - **Never one config dir alone.** A session copied between two config dirs is counted once by each reader, but
-      under the dir it read first: the report walks home unsorted, the daemon sorted. Compared dir by dir, the
-      import raised one dir to the snapshot's count and kept the other's, counting those responses twice (one machine,
-      2026-12-03: 7,347,082 tokens over two days, left in place since the import kept no prior counts to restore).
-      Across the agent's day both readers agree, so that is the unit compared and replaced.
-    - **Zeroed, never deleted, each write a new `q`.** A replaced day's rows are set to zero and the day's rows
-      written over, each write taking the next `q`, so the archivist's next pull takes the change as it takes any
-      (Archivist, "Usage"): the epoch stays, and no reader needs a delete.
-    - **Named the store's way, never by a path.** A harness becomes its entrypoint slug, a config dir its id (both
-      Codex homes `""`), the account the one the store files that config dir under nearest that day
-      (`accountSpans`), the model its label. A project becomes one the store or the scan set already knows (by its
-      `owner/repo`, a checkout's directory name), else a bucket, `(other)` for what nothing matched: never the path a
-      snapshot keeps for a deleted worktree. `--projects` takes the report's own `projects` rules (its
-      `config.json`), so a worktree path names its repo as the report named it.
-    - **Two writers, one sequence.** The daemon and the import share the file: every write is one immediate
-      transaction that first takes the file's highest `q` (`#syncSeq`), with `busy_timeout` waiting out the other's.
-      A daemon built before that keeps its sequence in memory and would reuse the import's numbers, so the import
-      refuses while a daemon of another build than the checkout's runs (`seance update` first); `--dry-run` writes
-      nothing and skips that check. It also refuses before the backfill lands, when a day still being read would look
-      deleted, and a snapshot of another machine (its `machine` against `config.json`'s `name`).
-    - **Output.** Each replaced day's date, agent and token counts before and after, and counts of rows
-      left out (a harness or config dir with no store name) and tokens filed under `(other)`; never a path or project.
-      One audit line per run but a dry run, `audit usage origin=cli op=import days=<n> replaced=<n> tokens=<n>`,
-      through `cliSink`.
-- **Usage refresh** (`daemon/src/usage-refresh.ts`, added 2026-10-20 for scheduler M4): the
-  daemon keeps each signed-in exclave's `cachedUsageUtilization` fresh by having Claude Code
-  rewrite it: `claude --safe-mode --no-session-persistence --output-format json -p /usage` with
-  `HOME` and, for a named exclave, `CLAUDE_CONFIG_DIR` set. Persistence is off because a refresh is
-  not a conversation: with it on, each run left a transcript under `projects/<home slug>/`, about
-  135 a day per exclave, swamping `/resume` and every transcript tool (2026-11-11). The cache write
-  does not depend on it, and nothing reads the session. The daemon holds no token (nor does auth health, whose child does), calls no endpoint and never
-  refreshes a login; Claude Code does all three under its own rules, and the `cache` collector
-  reads the result as before. A run is a whole Claude Code process (~350 MiB, 5–8 s) even when
-  Claude Code answers from its cache, so it runs only for a reading older than `staleAfter`
-  (config `quota.staleAfterMinutes`, default 10, read at each daemon start so a config reload
-  takes a change; a value under 1 minute, Claude Code's own debounce, inside which a run moves
-  nothing, is refused like any out-of-range key rather than clamped, and the refresh floors at
-  60 s besides), judged on the wall clock against `fetchedAtMs`, which is the debounce marker:
-  the daemon keeps none of its own. What asks: every bound session event pokes its exclave
-  (Local op socket, "Session events"), and a timer pokes every exclave each minute, so one with
-  no session running is still refreshed. So a healthy exclave's reading is at most `staleAfter`
-  plus a minute plus a run old, plus the runs queued ahead of it on the shared lane (each up to
-  the timeout), and unbounded while its runs fail. Signed out (`authOk` false) never runs, and neither does an exclave auth health reads expired (a lapsed login
-  cannot refresh: the run would be a 350 MiB process for nothing); each run that ends pokes auth health to
-  re-read that exclave. A failure's backoff is process-wide and survives a reload, its retry time fixed from the old `staleAfter`, so lowering the value does not shorten a backoff already running. One run at a time in the process, across a
-  config reload's two daemons too, so a small LXC never carries two. A run is killed with its
-  process group after 60 s (SIGTERM, then SIGKILL after 5 s for a child that traps it), and
-  abandoned a second past that even if a detached grandchild still holds its pipes, so a
-  wedged run cannot hold the lane; the group is signalled only while its leader is unreaped
-  (afterwards its id may be reused), and a run's output is capped at 64 KiB. `stop()` sends
-  a run in flight the same TERM-then-KILL, so a restart never leaves one beside the next
-  daemon's and a mid-write kill does not truncate `.claude.json`; a process exiting right
-  after `stop()` leaves a TERM-trapping run to the orphan's own devices. Success is the cache's stamp (`fetchedAtMs`, read on its own,
-  whether or not a window parses) moving, not the exit code or stdout; a failure backs that
-  exclave off for `staleAfter` (state process-wide, like the lane), warns once per streak, with a
-  bounded one-line excerpt of the run's JSON `result`, else stderr (for a non-zero exit, a timeout
-  or an exit 0 that left the cache unmoved), and says when it recovers. The
-  refresh is not a spawn — no session, no pane, no prompt, fixed argv — so it carries no audit
-  origin; failures are logged once per streak. Exec rules (threat model): fixed argv, `exec.ts`'s `bareEnv` so the child gets only
-  `HOME`, `PATH`, `USER`/`LOGNAME` (from the passwd entry: without them Claude Code's macOS
-  keychain read fails and `/usage` prints the `/cost` view) and `CLAUDE_CONFIG_DIR`, never the
-  daemon's environment or a service-delivered credential; `--safe-mode` always, so no user hook,
-  plugin or mod — the session-events mod included — runs in it. Limitation: the built env
-  carries no proxy or CA variables (`HTTPS_PROXY`, `NO_PROXY`, `NODE_EXTRA_CA_CERTS`), so a
-  host that reaches the API only through a proxy gets no refresh; widening the env is a
-  threat-model change. On only through
-  `RunOpts.usageRefresh`, which `main.ts` always passes: tests run against a real home and must
-  not spawn claude by surprise.
-- **Auth health** (`daemon/src/auth-health.ts`, added 2026-11-12 for scheduler M4): whether each
-  signed-in exclave's login still works. `authOk` only says `.claude.json` names an `oauthAccount`, and
-  a lapsed or revoked login keeps it, so the router would place a task on an exclave that cannot start
-  a session.
-  - **The signal** is the credential store, not the `/usage` refresh. Spiked on 2026-11-12 (claude
-    2.1.322, Linux): the refresh's fixed argv exits 0 with `is_error: false` on a lapsed refresh token, an
-    expired access token with a bogus refresh token, a revoked one and no credentials file at all, printing
-    the `/cost` view or the usual usage text, never an auth error, so nothing in its output tells a lapsed
-    login from a fresh one. On each of those Claude Code instead rewrites its stored credentials to
-    `accessToken: ""`, `refreshToken: ""`, `expiresAt: 0`, keeping `refreshTokenExpiresAt` and leaving
-    `oauthAccount`. Two values are derived: `lapsed` (both tokens empty; one empty field alone is no proof)
-    and the refresh token's expiry (ms; null under Claude Code's own suppression rule, which treats an access
-    token that outlives it by more than 3 days as not the login's expiry). Expired is `lapsed` or that time
-    past; expiring is within `AUTH_EXPIRING_MS` (3 days) of it, Claude Code's own "login expires" threshold.
-    An expiry under 1e12 is not a plausible ms epoch (seconds, a duration: a Claude Code that changed
-    the format) and is no expiry at all, in the script and again in the daemon's shape check, so a format
-    drift reads `ok`/`unknown`, never a fleet-wide `expired`.
-  - **The daemon never holds a token.** The read runs in a short-lived child, `bun -e` running one
-    constant script (`AUTH_READ_SCRIPT`: nothing from a frame, a file or a config reaches it but argv words it
-    only passes to `security`). On Linux/WSL the credentials file (`<configDir>/.credentials.json`) is opened
-    by the daemon and handed over as the child's stdin descriptor: the daemon never calls `read` on it
-    (opened first, with `O_NONBLOCK`, and judged by that descriptor — a regular file of at most 64 KiB, else
-    `unknown` — so what is checked is what the child gets, and a FIFO swapped in cannot block the open). On macOS the child runs
-    `/usr/bin/security find-generic-password -a <login name> -w -s <service>` itself; exit 44 (no item: a
-    Claude Code with no keychain uses the file) falls back to the file, and any other failure is `unknown`,
-    never a prompt. The child prints `{"lapsed":bool,"refreshExpiresAt":number|null}` and nothing else; the
-    daemon takes exactly that shape (at most 256 bytes) or reads `unknown`. Argv-array exec through
-    `exec.ts` (so `CREDENTIALS_DIRECTORY` is stripped), bun resolved through `PATH` at each spawn
-    (`bunPathFor`; `process.execPath` is only the use-time fallback and is never recorded), the env the
-    `/usage` refresh gets (`baseChildEnv`: `HOME`, `PATH`, `USER`/`LOGNAME`), cwd `/`, `--no-env-file
-    --no-install`, a 5 s timeout, stderr discarded and never read. The lane is process-wide and `exec`
-    waits for stdout's EOF, which a setsid'd descendant could hold past the group kill, so a read is also
-    raced against the timeout plus kill grace plus 1 s and lost as `timeout`: the lane always moves, as the
-    `/usage` refresh's does. No user code runs beside the token through bun's config: checked on bun 1.4.4
-    that `bun -e` reads a project `bunfig.toml` from its cwd (`/`, root-owned, hence the cwd) but not the
-    global `~/.bunfig.toml` (that file is read for package-manager commands only), and a test holds both
-    halves (a preload in the global file does not run, the same file as a project one does). Should a later
-    bun read it, `XDG_CONFIG_HOME` pointed at nowhere in `authEnv` is the one-line answer (`HOME` stays:
-    `security` needs it).
-  - **macOS naming, unverified.** The item is `Claude Code-credentials` for the default exclave and, for a
-    named one, `Claude Code-credentials-` plus the first 8 hex of the SHA-256 of its config dir, account the
-    login name (`claude-code-user` when that has odd characters). Read from the binary on a Linux machine and
-    checked on no Mac, and whether a launchd daemon's `-w` read of Claude Code's item raises no prompt is
-    unchecked too, so the keychain read is **off unless `authHealth.keychain` is `true` in config.json**:
-    a macOS exclave then reads `unknown` (`keychain_off`) and nothing is read, a credentials file in its config
-    dir included: Claude Code keeps a Mac's login in the keychain and uses the plaintext file only when
-    there is no item, so a leftover or synced file beside a keychain login would otherwise read as the
-    login's truth (a false `expired` that routes nothing there and pushes "needs /login"). With the read on,
-    the file is read only after exit 44. The owner turns it on after checking a Mac: `launchctl asuser` the read once, with no dialog.
-  - **Cadence.** Checked every 60 s. An exclave is read at start, when its credentials file's stamp
-    (inode, size, mtime) moves, after each `/usage` run on it, on a rescan that changed it, and at the latest
-    hourly (macOS: every 10 min, which has no stamp to watch, and no `.claude.json` marker either, since
-    every session rewrites that file and the marker would collapse to the floor); never twice in 60 s, one
-    child at a time per process (across a reload's two daemons). An unreadable reading that may pass (not a
-    missing file) is retried within 10 min. A `/login` clears `expired` within a minute on Linux/WSL. The
-    view is computed lazily: an expiry that passes flips to `expired` without a re-read. An exclave not read
-    yet is `unknown`, listed in `au`, never `ok`: a fresh daemon cannot read as a clean bill of health, and
-    neither does one the view omits (signed in by the registered blob, signed out by the live scan).
-    _Decided: `unknown` routes, restart window included, because it is the spec's one rule and the
-    alternative (a held-back exclave until a read lands) would make a failed read stall placement._ The
-    window after a restart, reload or self-update is shortened, not closed: when a walk has settled with a
-    state change (or an expiry passed on the clock) the reader tells the status loop, which samples as soon
-    as the relay's floor lets it (the launch gate's `refresh`), so an exclave already lapsed is `ax` in
-    the first status after the first walk (about the 10 s floor), not up to a beat (30 s) later. A task
-    routed in that gap fails on auth like one routed to a disconnected machine's last-known state.
-  - **Reading it.** `ax` (expired), `ae` (expiring, with the expiry) and `au` (unread) in `status`
-    ("Presence & identity"), `CAPABILITIES.authHealth` in the register blob so a reader can tell "none
-    listed" from "cannot say". The `auth_expired` filter ("Scheduler", routing reasons), the Fleet
-    screen, MCP `list_machines` (`auth`, and `loginExpiresAt` when expiring) and the push step all read
-    `exclaveAuth`. `expiring` and `unknown` still route. The `/usage` refresh skips an exclave read as expired.
-  - **Logging.** One line per state change, `auth: exclave=<id> state=<ok|expiring|expired|unknown>` with
-    ` why=<code>` for unknown (`pending`, `absent`, `too_large`, `keychain`, `keychain_off`, `unreadable`,
-    `timeout`, `output`, `spawn`): fixed codes only. Neither stream of the child ever reaches a log or the
-    audit (auth health writes none), and a test with fake tokens holds the view, the status and the log clear
-    of them, one holds the hand-off itself (the file as the child's own stdin descriptor, its stderr
-    `/dev/null`), and another puts a marker on the child's stdout off the shape and holds it out too.
-  - **Rejected.** The `/usage` exit or text as the signal (identical either way, per the spike). Parsing
-    the file in the daemon (the token strings would sit in a long-lived process's heap). A shell pipeline
-    (a shell string breaks the argv-array invariant). A per-exclave observed-at on the wire (bytes in a
-    field that is never trimmed; a reading is at most the reread interval old and the status's `at`
-    bounds the rest). Showing `unknown` in the PWA (it is every exclave of an older daemon and any the daemon
-    could not read, and it still routes: a badge for it would be noise). Not handled: an exclave on a
-    `claude setup-token` token (`CLAUDE_CODE_OAUTH_TOKEN`) stores nothing and reads `unknown`, and a
-    session that dies on auth mid-run, which no hook reports. On only through `RunOpts.authHealth`, which
-    `main.ts` always passes, like `usageRefresh`.
-- **Codex login** (`daemon/src/codex/`: `home.ts`, `probe.ts`, `account.ts`, `codex-cli.ts`; added 2026-11-23, Codex
-  phase 1 item 1, docs/codex.md "The account"): the machine's one ChatGPT login for Codex, named, measured and watched.
-  No Codex task runs yet. The fleet's readers (item 2) are "Fleet readers" below; the PWA (item 3) is "PWA", its bullet "An agent login is an account like a Claude one".
-  - **Config.** `config.json`'s `codex` block, the machine's own, parsed strictly like `adapters` (`parseCodex`: an
-    unknown key or value fails the load): `approvalPolicy` (`untrusted`, `on-request`, `never`; default
-    `on-request`), `sandbox` (`read-only`, `workspace-write`; default `workspace-write`; `danger-full-access` refused
-    by name), `approvalsReviewer` (`user`, `auto_review`; default `auto_review`). `{}` takes the defaults. No block,
-    no Codex: no home is written, no probe runs and the blob's `logins` is `[]`. The three values are read by no code
-    yet (each `thread/start` takes them, phase 2).
-  - **The home** (`home.ts`): `stateDir()/codex/home/`, both directories held to 0700 at each write (`mkdir`'s mode
-    applies only to one it creates), `config.toml` generated whole at each daemon start and by `seance codex
-    login`/`logout` before they run (so the file store is set before a sign-in), 0600, through `writeDurable`:
-    `cli_auth_credentials_store = "file"`, `check_for_update_on_startup = false`, `project_doc_fallback_filenames =
-    ["CLAUDE.md"]`, `project_doc_max_bytes = 262144` and `[mcp_servers.seance]` (threat model, "A second binary").
-    Values are written as JSON strings, a valid TOML basic string, so a path cannot break out of its value. A home
-    that cannot be written leaves the machine with no login that run, warned.
-  - **The probe** (`probe.ts`; threat model, "Identity, quota and login health come over Codex's API"). `codex
-    --version`, then the app-server conversation driven line by line: `initialize`, then `initialized`,
-    `account/read` (`refreshToken: false`, so Codex refreshes only under its own rules) and `account/rateLimits/read`
-    (`excludeResetCreditDetails: true`), then stdin closed. _Decided: its own `Bun.spawn`, not `exec.ts`'s, because_
-    the app-server exits at EOF on stdin without answering what is pending (checked on 0.170.0), and `exec` writes
-    stdin whole and closes it up front; the probe still takes `exec.ts`'s `childEnv` (bare) and its group rules. The
-    answers map to a health:
-    - **`ok`**: `account/rateLimits/read` answered and parsed. The id is `codex:<accountId>:<userId>`
-      (`accountId` from that answer, `userId` from `account/read`); either half missing, a failed `account/read`, or
-      an id past `isAccountId`'s bound leaves it unidentified (`accountId: null`), never unknown. `email`,
-      `planType` and `workspaceName` are display fields, each dropped alone when empty, over `AGENT_LOGIN_TEXT_MAX`
-      (256) or holding a control or format character.
-    - **Signed out**: error `-32600` (Codex answers it with no network call for a home with no usable login).
-    - **Expired**: error `-32603` whose message contains `401 Unauthorized`, the backend refusing the login.
-    - **Unknown**: anything else — another error, an answer that fails its parser, a timeout, output past the cap,
-      an exit before answering, no binary, a version it cannot read or one below the floor.
-  - **Quota and credits.** Windows map by `windowDurationMins`, never position: 300 to `h`/`hr`, 10080 to `d`/`dr`,
-    any other dropped; `usedPercent` rounded, `resetsAt` floored (unix seconds). A `rateLimitsByLimitId` bucket with a
-    `normalModelSlug` and a 10080-minute window joins `w` under that slug (at most 8). `s` is `"cache"` (a new
-    `QuotaSource` would make an older daemon read the fleet quota record as unreadable), `at` the probe's time.
-    `AgentLogin.credits` is set while `credits.hasCredits` or `credits.unlimited` is; `c` rides only beside it:
-    `100 − individualLimit.remainingPercent` when a member limit is reported, else 0 while the account can spend and
-    100 once it cannot (`spendControlReached`, or a `rateLimitReachedType` among the four workspace depletion and
-    limit types). Never `cu`/`cl`: those are USD cents, and Codex's amounts are strings in an unstated unit.
-    `ordinaryUsageAllowed: false` puts the login in `lb`; `null` is not `false`.
-  - **What each health keeps** (`account.ts`). `ok` replaces identity, credits, the reading and `lb`. Signed out
-    drops all of them and `authOk`. Expired keeps the identity with `authOk: true` (signed in by its file, refused by
-    the backend, as a Claude exclave in `ax` keeps `authOk`) and drops the reading. Unknown keeps everything it
-    knew, its reading still sent in `lq` with its own `at`: one failed read is not a sign-out. Before the first
-    probe the login is `accountId: null`, `authOk: false` and in `lu`. The version is the last one read, below the
-    floor included, so a reader can say why (`login_outdated`, item 2).
-  - **Signed in elsewhere** (after the owner lost time to "run seance codex login" on a machine they
-    had signed in with a plain `codex login`). A signed-out result also looks up whether `~/.codex/auth.json`
-    exists (threat model, "A second credential store, never opened"), and `due` looks again at each tick while signed
-    out, re-registering on a change with no probe; `AgentLogin.ownerHome` is set only then, dropped by any other
-    health but `unknown`. _Decided: a flag on the login, not a `LoginHealth` value, because_ it is display only: the
-    leader and `loginHealth` read it as signed out either way, and an older reader drops the field (`parseAgentLogin`
-    projects), so no capability gates it. The PWA's row and `seance codex status` say `signed in to codex, not to
-    Séance's home`, MCP `list_machines` gives `ownerHome: true`.
-  - **Cadence.** One probe at start, then a 60 s timer: probed again when the reading is older than
-    `quota.staleAfterMinutes` (floored at 60 s, as the `/usage` refresh's) for `ok` and `unknown`, never on the clock
-    for signed out or expired, and at once, in any health, when the `lstat` signature of `auth.json` changes (a
-    sign-in, a sign-out, Codex's own refresh). Probes run on the `/usage` refresh's lane (`refresh-lane.ts`, moved out
-    of `usage-refresh.ts` for both), one at a time across the process and a reload's two daemons, so a small LXC never
-    carries a Claude refresh and a Codex probe at once. `stop()` kills a probe in flight by group (TERM, then KILL),
-    and a child spawned after it is refused at spawn. A running session keeps the reading fresh without a probe (item 7):
-    on its `account/rateLimits/updated` the session reads `account/rateLimits/read` over its own connection, at
-    most once a minute per session with a burst's last kept, and `observe` takes the answer only while the login is
-    `ok` and the reading's account id is the login's own; it counts as the probe's reading, so the clock restarts.
-  - **On the wire.** `MachineInfo.logins: AgentLogin[]` (`[]` with no block; one entry, `agent: "codex"`, with one)
-    beside `exclaves`, never an entry in it: an older leader would read a Codex entry as a Claude exclave, and
-    `quota[].x`, `ax` and `sess` index that list. `parseMachineInfo` reads `logins` leniently (one this build cannot
-    parse, an unknown `agent` included, reads as absent, never nulling the blob; an unknown kind nulls the list, not
-    the entry, so the indices still mean what the sender meant). `Registered` carries the blob's `logins` beside its
-    exclaves, so `lq`/`lx`/`lu`/`lb` (Presence & identity) index the list the reader holds, through one collector
-    (`loginCollector`). A change of identity, a display field, `authOk`, `credits` or `version` re-registers, as a
-    sign-in on a Claude exclave does; a change of health or reading sends a status at once (the launch gate's
-    `refresh`). Each `lq` reading of an identified login is also a quota series in the daemon's own store, labelled
-    `login` (the agent) and `account` (the raw id, as an exclave's: the store is the machine's own), never `exclave`.
-  - **Fleet readers** (item 2, 2026-11-24). `Machine.logins` carries the blob's list beside `exclaves`, and
-    `sanitizeStatus` holds `lq`/`lx`/`lu`/`lb` to it (threat model, "The fleet reads an agent login as it reads an
-    exclave"). `loginHealth` (`shared/src/status-reader.ts`) is the one reader rule, as `exclaveAuth` is: from a live
-    fresh status, `expired` for `lx` and `unknown` for `lu` (a login before its first probe, `authOk: false` in the
-    blob, included); then by the blob `signed_out` and `unidentified`; `blocked` for `lb`; else `ok`; with no live
-    fresh status, `unknown` for a signed-in login. No capability check: a daemon that sends `logins` sends the lists.
-    `newestQuotaByAccount` and the fleet quota writer (`newestReadings`) fold `lq` by `logins[x].accountId` beside
-    the exclaves' quota (Scheduler, "Fleet quota record"); `knownAccounts` reads `logins`, so `accountName` names a
-    Codex account by its email; the archivist imports a live `lq` as the daemon stores it, the account by its store
-    key (Archivist, "Metrics"); the leader's login alert is Scheduler, "Auth alerts"; MCP `list_machines` gives each
-    machine `logins: [{agent, accountId?, email?, account?, alias?, auth, version?, paired?, ownerHome?}]`, `auth` being `loginHealth`.
-    Nothing that places, pins or holds reads a login yet: `resolveAccount` (pins, `set_account_open`) and the
-    candidates still read exclaves only, so a Codex account cannot be pinned or held from MCP before item 4.
-  - **The owner's verbs** (`codex-cli.ts`; threat model, "`seance codex`"): `login` and `logout` refuse without a
-    block (`no_config`), write the home's config, check the binary and the floor, then run Codex's `login
-    --device-auth` or `logout` on the owner's terminal with the home's env; `status` runs one probe of the home the
-    daemon made (refused `no_home` before it exists, so it never races the daemon's write) and prints the health,
-    version, id, display fields, both windows and the credits state. The daemon notices a sign-in within a minute
-    through the signature. On only through `RunOpts.codex`, which `main.ts` always passes, like `githubRate`.
-- **Codex sessions** (`daemon/src/agents/codex.ts`, `daemon/src/codex/client.ts`; built 2026-11-24, docs/codex.md
-  "A pane that hosts its own server" and build order item 6): the Codex driver's launch. Since item 7 (2026-11-24)
-  the daemon advertises `CAPABILITIES.codex` while its login is runnable (`codexRunnable`: a `codex` block, signed
-  in, identified, at the floor; read from the register entry, so a change re-registers) and `isSpawnRequest` takes
-  `agent: "codex"`; the session's life is "Codex session events" (below Session events). The threat model's "A Codex pane's server socket", "What the daemon sends
-  a Codex server, and keeps" and "A Codex launch's thread id" hold it.
-  - **Before any pane.** `driverFor` gives a spawn carrying `agent: "codex"` the driver only on a machine whose
-    `config.json` has a `codex` block (`SpawnOptions.codex`: that block and `codexHome()`, set by `createBackend`),
-    `launch_error` otherwise. The driver refuses what V1 cannot run, before a write: effort `max`, no
-    prompt and no files on a launch that is not a continuation (the TUI can join a thread only once it has had a turn,
-    and the seed is that turn; a continuation's seed is always written, and files alone make one), and a home that is
-    not a real 0700 directory of the daemon's uid (`launch_error` each). Attachments run since item 13 (2026-11-26):
-    the seed's "Attached files" block lists their paths, as Claude's does, and `LaunchSpec.readDirs` (Claude's
-    `--add-dir`) goes unused, since Codex's `workspace-write` sandbox reads outside its cwd (docs/codex.md, S8; seen
-    live on Linux with codex-cli 0.172.0, `cat` of a text file and `view_image` of a PNG; macOS's seatbelt unverified).
-  - **The worktree** is the spawn path's own, as for a stack: `addStackedWorktree` at `origin/<default>`'s tip after
-    the fetch (`defaultBaseTip`, `base-fetch.ts`; `no_default_branch` when it cannot be read), at
-    `.claude/worktrees/<slug>` on `worktree-<slug>`, so reap, the custodian, continue and `pushTaskBranch` find it
-    where they find Claude's. A stacked Codex spawn uses the stack's worktree unchanged. The preamble names Codex and
-    "AGENTS.md or CLAUDE.md" (`prepareWorktree`'s `AGENT_WORDS`), and the autonomy note is Codex's
-    (`CODEX_AUTONOMY_PREAMBLE`: a question ends the turn, since Codex has no `AskUserQuestion`).
-  - **The run dir and script.** `/tmp/seance-cx-<mkdtemp>` (the literal `/tmp`, as the custodian's, so the start
-    command and its mark are the same on every host), holding `run.sh` (constant text, 0600, `wx`), `server` (the
-    server's pid, the script's own write), `thread` and the `--listen` path `s.sock`. The script exports `CODEX_HOME`, unsets the API-key variables, starts the server in the
-    background with its output discarded, and waits for `thread` (at most 180 s, past the daemon's own wait, and only
-    while the server lives); then starts `codex resume --remote unix://<run>/s.sock -- <thread>` and `wait`s on it.
-    The TUI is never `exec`ed: its exit would leave the server orphaned to init. Nor is it a foreground child: Codex's
-    TUI outlives a hangup (seen live on 0.170.0), and the shell defers a trap until a foreground child exits, so a
-    window closed by hand or a tmux server's end left the TUI and the server running with no pane. It runs in the
-    background on the pane's terminal (an explicit `<&3`: a background job's stdin is otherwise `/dev/null`), and a
-    trapped `HUP` or `TERM` interrupts the `wait` at once; the shell's `EXIT` trap ends the TUI and the server and
-    removes the run dir, and the shell exits with the TUI's status for harvest. The run dir lives exactly as long as
-    the session; `dispose` removes it only for a launch whose `started` never answered.
-  - **The connection** (`connectCodex`): the `ws` package, a daemon dependency, dialling `ws+unix://<run>/s.sock:/`,
-    since Bun's own WebSocket cannot dial a unix socket (S3); `maxPayload` 16 MiB, no compression, a 10 s handshake
-    and a 30 s bound on each request. Rejected: a minimal client over `Bun.connect({ unix })`, a second WebSocket
-    framing to keep, for nothing `ws` lacks (it was already in the lockfile through raycast). `started(window)` waits
-    up to 30 s for `socketState` to read ready (a dead or missing pane reads `claude_died`, the spawn path's word for
-    a session that died starting), then sends `initialize` (the answer's `codexHome` must be the home's realpath),
-    `initialized`, `thread/start` and the first `turn/start`, and only then writes `thread` (`thread.tmp`, renamed).
-    Any failure throws, and the spawn path kills the window, whose script then ends the server. The connection is handed to
-    the session registry (`codexSessions.track` before `started` dials, `attach` once `thread` is written) for the
-    pane's life, so the thread always has a subscriber, and its notifications are the pane's states. The
-    thread id is the outcome's `session` and `agent: "codex"`, which the launch ledger notes.
-  - **Recognition.** `CODEX_PANES.startMark` is a glob for the run dir prefix in `pane_start_command`, and `OURS` and
-    the `AGENT` format (`agentFormat`, `agents/panes.ts`) fold it: `PaneInfo.agent` is `codex` only for a pane of
-    ours whose start command carries that mark, `claude` otherwise. `CODEX_PANES.command` is null: a hand-started
-    `codex` runs on the owner's own home and is no session of Séance's to list, close or bind. A Codex pane
-    registers by its title like a Claude pane: the TUI titles its pane with the thread's name (seen live).
-  - **Close** (item 7). `closeCodex` interrupts the running turn (`turn/interrupt` with the thread and the id
-    `turn/started` named, over the session's connection) and awaits its `turn/completed` within the grace, then answers
-    false, so despawn kills the pane (`outcome=killed`): the TUI has no exit the daemon could drive without keys, and
-    the pane's `EXIT` trap ends the server. An idle session, or one this process holds no connection for, is killed
-    at once; the thread stays in the home's store. Despawn picks it by the pane's agent, so a machine whose `codex`
-    block has since gone still closes one.
-  - **Audit.** The spawn request line carries `agent=codex` after any `client=`, with Codex's default model when none
-    was named; the despawn `ok` line ends ` agent=codex`. A Claude spawn's and despawn's lines are byte-identical to
-    before.
-- **Codex remote control** (`daemon/src/codex/remote.ts`, `pair.ts`, `codex-cli.ts`; built 2026-11-24, docs/codex.md
-  "Remote control (phase 3)" and build order item 9): the owner's phone (Codex in the ChatGPT app) reaches one Codex
-  session per machine through OpenAI's remote control, as the Claude app reaches a Claude session. The threat model's
-  "Codex remote control" holds it.
-  - **What Codex does** (the item 9 spike, S5's rest, 0.170.0 on macOS). `remoteControl/*` is experimental: a
-    connection whose `initialize` did not send `capabilities.experimentalApi` gets `-32600`. A `--listen` server starts
-    `disabled`; `enable` persists in the home (the next server starts connected) unless `ephemeral: true`, which lasts
-    the server's life. Every `--listen` server on a home shares one environment and its pairing, which outlives
-    servers (the phone stayed listed across a kill and restart, no new code); a stdio server enrolls an environment of
-    its own with no clients, so a pairing over one reaches no session. One server per home holds the backend's
-    connection: a second enabled one reads `errored` and connects within about 5 s of the holder disabling or exiting.
-    `pairing/start` needs remote control on (an `errored` server serves); `client/list` answers with it off, given the
-    environment id. A manual code (`XXXX-XXXX`) lapses 600 s after issue.
-  - **`seance codex pair`.** After the login verbs' checks (block, home, binary at the floor) it starts a
-    `codex app-server --listen` of its own on the home, in a 0700 `/tmp/seance-cxp-` run dir (never the panes'
-    `/tmp/seance-cx-` mark, so no pane listing or reconnect sees it), dialled only after `socketState` and accepted only
-    when `initialize` answers the home's realpath. It enables remote control ephemerally, reads the environment id
-    (`status/read` until one is named, 30 s), asks `pairing/start` with `manualCode: true`, prints the code and its
-    expiry, and polls `pairing/status` every 2 s until it is claimed, it lapses, or Ctrl-C. Then it lists the
-    environment's clients (at most 16, four pages) and writes `stateDir()/codex/remote.json`
-    (`{v: 1, environmentId, clients, at}`, 0600, `writeDurable`). However it ends, it disables remote control and kills
-    its server's group (TERM, KILL after 5 s), so a session's server takes the backend's connection at once.
-    _Decided:_ a server of the verb's own rather than a session's, because pairing must work with no session running
-    and must not hold a session's server's slot; `--listen` rather than stdio for the environment above.
-  - **`seance codex unpair`** revokes every client the environment lists, not only the ones noted (a phone paired
-    outside Séance reaches the sessions too), then removes `remote.json`: `ok`, or `not_paired` when there was neither
-    a client nor a note. A revoke that fails leaves the note, `failed`. Outcomes join `CODEX_OWNER_OUTCOMES`:
-    `lapsed`, `cancelled`, `not_paired`.
-  - **`AgentLogin.paired`.** The account reads `remote.json` at each minute tick (a file read, outside the refresh
-    lane, never a probe; anything but a plain file that parses strictly reads unpaired). A change re-registers and
-    tells `codexSessions` (`remoteChanged`). Display only: MCP `list_machines` shows it; the PWA's login row does not,
-    since the owner decided that row carries nothing kind-specific (item 3). Never a routing input (O3).
-  - **The slot** (`createRemoteSlot`, inside `codexSessions`). A session joins at attach with its task's level (the
-    run dir's `autonomy` file, written 0600 `wx` at launch from `autonomyOf`, read back by a restart's rejoin; one that
-    cannot be read ranks as `auto`) and leaves when it ends (its pane dead, its reconnects spent, an attach replacing
-    it). While `paired`, the daemon enables remote control (ephemerally, over a one-shot connection of its own with
-    `experimentalApi`) on one member's server: a `checkpoint` session's before any other, else the oldest. A
-    `checkpoint` session takes the slot from a holder at another level (disable, then enable), never from another
-    `checkpoint` one; when the holder leaves, the daemon disables its server (best effort: a live pane's server whose
-    connection was lost would otherwise keep it) and offers the next. `errored` counts as held: Codex connects it once
-    the other server lets go. A server whose `enable` fails is skipped while it lives (one fixed warn). Unpaired, the
-    holder is disabled and no server is asked. Every step runs on one chain, so the daemon never has two servers
-    enabled at once. `stop` touches no server; the next process's rejoin reads `status/read`, keeps an enabled server
-    as holder without a call and disables a second. _Decided:_ `checkpoint` first, because that is where a person
-    answers; ephemeral, because a persisted enable would bring every later server on the home up competing for the
-    connection, and a server the daemon did not enable must start disabled.
-  - **No link.** S7 found no URL that opens a Codex thread in the ChatGPT app (`codex://threads/<id>`, found in the
-    binary, and chatgpt.com's `/codex/threads/<id>` and `/codex/tasks/<id>`, tried on Android), so `agent.remote`
-    stays Claude's and the PWA links nothing for a Codex task.
-- **GitHub rate limits** (`daemon/src/github-rate.ts`, `gh.ts`; added 2026-11-17): this machine's own `gh`'s GitHub
-  API budget, in the status's `gh`. Every Claude session on every machine signs in as one GitHub user, so all of them
-  share one 5,000-an-hour REST budget and one 5,000-point GraphQL one. On 2026-11-17 sessions' own `gh` polling spent
-  the REST budget between 10:23:47 and 10:42:07 UTC with no warning; sessions then failed, and some retried in loops.
-  - **The read** is `gh api --hostname github.com rate_limit` (`readRateLimit`): argv array, a constant path, no
-    variable of any kind, a 15 s timeout with the process group killed past it, `GH_PROMPT_DISABLED`. GitHub counts
-    no `rate_limit` call against any limit ("Rate limits for the REST API"), so the read is free. Only
-    `resources.core` and `resources.graphql` are kept, each checked down to `limit`, `used`, `remaining` and `reset`
-    (non-negative safe integers, `limit` above 0, `remaining` at most `limit`); any other shape, a non-zero exit, a
-    timeout, no `gh` (ENOENT) or no login (exit 4, or a `Bad credentials` body) is no reading, never an error and
-    never a log line (a machine with no `gh` would repeat it forever). A budget past its `reset` drops out of the
-    view, so a reading never outlives its window.
+- **Worktree/window naming**: the prompt (or `--title`) slugified to 40 chars; `-2`, `-3`, … only when the worktree
+  directory or a `worktree-<name>` branch already exists (which would base a new session on old work). Rejected: an
+  unconditional `-YYYYMMDD-HHMMSS` suffix (sessions rarely live a day; the stamp was noise in every title and path).
+- **Repo discovery**: config lists parent roots (e.g. `~/work`); the daemon scans for `.git` at depth 2. A root that is
+  itself a repo counts as that one repo and is not descended into (a lone clone can be exposed without rooting its
+  parent, and its submodules and worktrees don't register). Only main clones register: a `.git` directory, or a
+  `gitdir:` pointer whose git dir has no `commondir` (a submodule or `--separate-git-dir` clone). A linked worktree
+  (sibling `<root>/<repo>-<slug>`, or a root that is one) registers nothing, not even its main clone: roots bound what a
+  machine exposes. Any `.git` stops the walk, registered or not, and one unparsable or pointing at a gone git dir
+  registers nothing. The test is file reads, no `git` per directory (19 ms for 58 repos). Scans run at startup, hourly
+  and on `rescan`, never from PWA activity, one at a time (two in flight committed in finish order, so the older could
+  drop a clone the newer had answered with); results are cached in state.json and re-registered only on change.
+  Registers are built and sent one at a time in call order (`RelayClient.#register`), since the relay keeps the last
+  to land. `defaultBranch` is best-effort from local refs (`origin/HEAD`, null otherwise), carried forward; the
+  networked `git remote set-head -a` runs only in self-update. Rejected: `git rev-parse --git-common-dir` per candidate
+  (a process for what `commondir` holds); registering a worktree under its main clone's name (two paths behind one
+  name); an explicit repo list (the friction being eliminated); a whole-home scan (slow, noisy); authoritative
+  default-branch resolution at scan time (a networked operation that fails offline).
+  - **`origin`**, the repo's identity _across_ machines (docs/scheduler.md keys tasks by it): `remote.origin.url` from
+    the common dir's config (no process), scheme, userinfo and `.git` stripped, scp-style `host:path` folded to
+    `host/path`, lowercased (GitHub and Azure DevOps compare case-insensitively). A typed origin is keyed the same way
+    (`originQuery`, `scan.ts`: a remote URL, a root page URL or the key in another case). The leader matches keys
+    exactly and never normalizes; the key is never a git URL, so folding costs only display case. Basename when there
+    is no remote or only a local, `file://` or drive-letter one (some machine's mirror is no identity). Re-read every
+    scan. Not followed: `include` and `insteadOf`. Accepted: on a case-sensitive host two repos differing only by case
+    share one key; the same repo over https and ssh keys differently (fold hosts when it bites). Rejected until such a
+    pair exists: folding only for known case-insensitive hosts (an allow-list, and a key change that strands queued
+    tasks across a mixed-version fleet); case-insensitive matching that refuses twins (lowercased keys have none).
+- **Exclaves** (`daemon/src/exclaves.ts`): an exclave is a tree at `~/<name>` whose Claude Code config dir is
+  `~/.claude-<name>`, signed into one account; `default` is `~` with `~/.claude`. The daemon reports each clone's
+  exclave (`RepoEntry.exclave`, longest named root by path prefix) and, per exclave, what its config dir says
+  (`MachineInfo.exclaves`): `accountId` (`organizationUuid:accountUuid`), `email`, the extra-usage flag and `seatTier`
+  (_Scheduler_, "Tiers") from `.claude.json`'s `oauthAccount`; `authOk` = that object's presence (a lapsed login keeps
+  it; "Auth health" tells); `skills`, the `skills/` entries holding a `SKILL.md`, dot-directories skipped.
+  `default`'s `.claude.json` is `~/.claude.json` (it runs without `CLAUDE_CONFIG_DIR`; a `~/.claude/.claude.json` is a
+  stub). Every session rewrites that file, so an unparsable read keeps the previous scan's account, while a missing
+  one is signed out at once. `email` is display only, never a key (the blob is sealed under the owner's PSK). Nothing
+  else in the file is read (it holds no token), and the daemon never sets a config dir.
+  - **The `~/.exclaves` contract**: one name per line matching `^[a-z0-9][a-z0-9-]*$`; `default` is implied. A bad line
+    costs one exclave, never the scan (one log line); a listed tree that doesn't exist yet is still an exclave. The
+    owner's setup maintains the file and the daemon only reads it: this paragraph is their agreement, so a format
+    change there is a daemon change here. Read once per repo scan, so the blob's `exclaves` and each repo's tag come
+    from one version (`status` quota entries index into that list; Presence & identity, "Encoding"). Rejected: an
+    mtime watch (the hourly scan is the blob's cadence, and a sign-in changes `.claude.json`, not the list); reporting
+    the config dir path (derivable, and useless to the app).
+  - **Project skills**: each clone's `.claude/skills/<name>/SKILL.md`, onto `RepoEntry.skills`, read from the tree of
+    `origin/<default>` as last fetched (two `git ls-tree`s and one read per skill, output capped, `GIT_NO_LAZY_FETCH=1`
+    so a partial clone never fetches), not the working tree, because that is what a worktree spawn sees. Accepted: a
+    `--here` checkout may differ. A name failing `isSkillName` is dropped alone (a reader drops a whole list on a bad
+    name), the list is cut to `REPO_MAX_SKILLS`, and any git failure reads as none. The register blob is sealed once
+    and, past `ENVELOPE_MAX_CT_LENGTH`, again without project skills (`sealMachineInfo`), since the relay would drop the
+    whole registration; each logs once per size-deciding content.
+- **Telemetry** (`daemon/src/telemetry.ts`, `metrics-store.ts`, `metrics-tiers.ts`): every `STATUS_INTERVAL_MS` the
+  daemon samples cpu, memory and disk pressure as whole percent, disk free and I/O rates, running sessions per exclave
+  (by pane path) and the newest quota observation per exclave, as Claude Code cached it in `.claude.json`
+  (`cachedUsageUtilization`, kept fresh by "Usage refresh": the 5 h and 7 d windows, per-model weekly caps keyed by
+  display name, and `c`, credits spent as a percent of the monthly cap, with `cu`/`cl` in cents; capped a minute past
+  now so one far-future stamp can't stay newest). Each source is one collector registry entry ("Wiring").
+  - **Reading.** Pressure is smoothed daemon-side over ~2 min with a time-aware weight, so a laptop back from sleep
+    resets rather than trusting a stale average, and no reader keeps a window. Collectors are exec-free where the host
+    allows (`os.cpus()` deltas, `/proc/meminfo`, `statfs` over the repo roots, `/proc/diskstats`); macOS memory is one
+    `sysctl` exec, `100 − kern.memorystatus_level`, what jetsam acts on. A field the host can't answer is absent, never
+    a guess. A cpu delta spanning a sleep is no reading (suspended time is uncounted, so it measures only wake-up
+    work), caught by counted time per core under half the wall time; one under `MIN_CPU_WINDOW_MS` is no reading and
+    keeps its baseline. A status with neither cpu nor mem is `pressure_unknown` to the router, so one that goes out so
+    is followed by one more `MIN_CPU_WINDOW_MS` later, once per stretch. A failed collector drops its field rather than
+    repeating its average. Rejected for macOS: free + inactive + speculative pages from `vm_stat` (file cache and the
+    compressor hold most of an idle Mac's RAM, so it read ~70% used at normal kernel pressure, which would steer work
+    away).
+  - **The store.** Every sample lands in `stateDir()/metrics.sqlite` (`bun:sqlite`, created 0600 first so the WAL
+    inherits the mode) under `METRIC_NAMES`, Prometheus's data model and nothing else, in three tiers: raw 30 s for
+    48 h, 5-min averages for 30 d, hourly forever. No sample carries the machine's name (the store is its machine's
+    alone, and a rename split every series). The tiers are one module, `metrics-tiers.ts` (`TieredMetrics`), which the
+    archivist runs too (Archivist, "Metrics"); in `daemon/`, not `shared/`, since `bun:sqlite` must reach neither the
+    relay nor the PWA. Each tier is keyed `(ts, series)`, because every rollup, prune and query is a time range. A
+    schema change is a `MIGRATIONS` entry that migrates history rather than dropping it (the hourly tier is forever).
+    Each write re-rolls every bucket from its oldest new sample, so a quota observation stamped hours back lands in its
+    own hour and a re-read one is one row; one stamped past the raw tier's 48 h is dropped. Rejected: folding a label
+    change in the app (every reader carries the workaround forever).
+  - **The `status` frame** (Presence & identity) carries each sample, stamped with the `scannedAt` of the blob last
+    registered (a reader drops a status whose stamp disagrees with its blob), trimmed to the relay's bound when
+    exclaves outgrow it (`status.ts`: per-model windows, then reset stamps, then quota from the last exclave; never the
+    credits alone, which routing reads; marked `tr`) and padded to one sealed length. It is sent after each register
+    too, re-arming the beat. The stamp and the exclave list it indexes are one value (`Registered`), committed once
+    the register frame has left and read once per tick; a tick in flight across a register is not sent, since every
+    reader would drop it and it would take the relay's floor.
+  - Nothing routes from this store (the scheduler reads only the latest `status`), so a Prometheus stack later is one
+    more consumer, not a redesign; the archivist is the first. Not built: PSI and cgroup v2 views in an LXC, the Proxmox
+    node view, macOS I/O rates. Rejected: the 1-min load average as cpu (counts runnable tasks, exceeds 100%, includes
+    I/O wait on Linux); `os.freemem()` on macOS (free pages only); a fixed EMA alpha (sleep gaps); a positional store
+    schema (a new metric must cost nothing but a name).
+- **Token usage** (`daemon/src/usage-read.ts`, `usage-projects.ts`, `usage-store.ts`, `usage-collect.ts`;
+  docs/usage.md). The tokens each model response cost, read from the transcripts Claude Code and Codex already write,
+  summed by UTC hour into `usage.sqlite` and paged to the archivist (Archivist, "Usage", A38) by the `usage` op. Not
+  "Usage refresh", which keeps a quota reading fresh. On only through `RunOpts.usage`, which `main.ts` always passes:
+  a test daemon must never read the developer's transcripts. What it reads and never opens is the threat model's
+  ("Transcripts, read for their counts alone"); `.claude/rules/credentials.md` holds the reads.
+  - **Sources**: `~/.claude/projects/` and every `~/.claude-<id>/projects/`, an exclave in `config.json` or not, because a
+    fleet's spend is every account it signs in; Séance's Codex home and the owner's `~/.codex/sessions/`. A Claude
+    config dir's responses are filed under the account its `.claude.json` names now (accepted: a login change files old
+    transcripts under the new one). A Codex response is filed under its log's `session_meta` creator, never a probe of
+    the owner's login (that would point `CODEX_HOME` at `~/.codex`, which the threat model forbids).
+  - **Lines and rows.** A response is keyed so a resumed session's copied lines count once. The cwd names a project
+    (`usage-projects.ts`): the scan set's repo holding it, worktrees folded in, else an origin or a bucket (`(home)`,
+    `(séance)`, `(tmp)`, `(other)`). One row per UTC hour, agent, config dir, account, harness, model and project.
+    Decided: hourly UTC, not daily, because a day in the viewer's zone cannot be cut from UTC days. A session counts
+    once, in its first hour, under its most-used model. Rows are kept forever; each write takes the next change
+    sequence (`q`) under a per-file `epoch`, so a reader pages what changed.
+  - **Reading.** A round a minute, one file at a time from its mark (`dev:ino`, offset), each slice and its mark in one
+    transaction, so a crash re-reads a slice or none. The first whole round is the backfill (what cleanup left, ~30
+    days of Claude Code). Dedup keys are kept 90 days. Failures warn once per streak, with a recovery line; a store
+    that will not open keeps no usage and advertises no `usage` (no memory fallback: rows lost at restart would read as
+    vanished history).
+  - **The snapshot import** (`usage-import.ts`, `seance usage import`, typed at the machine the snapshot is of) writes an
+    interim-report snapshot's older days into the same rows, named the store's way (never a snapshot's path, nor one
+    in its output), each decision keeping one store one grain under one key:
+    - **At its day's noon hour** (a snapshot has no hours; noon keeps the day for any zone within eleven hours).
+    - **Per day, the larger count wins, whole**: never a sum (the backfill overlaps) nor a merge (the two name projects
+      apart). A second import is a no-op.
+    - **Never one config dir alone**: a session copied between two config dirs is counted under the dir each reader
+      met first, so comparing dir by dir double-counted (7.3 M tokens on one machine); across the agent's day both
+      agree, so that is the unit.
+    - **Zeroed, never deleted, each write a new `q`**, so the archivist's next pull takes the change and no reader needs
+      a delete.
+    - **Two writers, one sequence**: each write is one immediate transaction that first takes the file's highest `q`;
+      the import refuses while a daemon of another build runs, before the backfill lands, and for another machine's
+      snapshot. One audit line per run but a dry run (`origin=cli op=import`).
+- **Usage refresh** (`daemon/src/usage-refresh.ts`): the daemon keeps each signed-in exclave's
+  `cachedUsageUtilization` fresh by having Claude Code rewrite it:
+  `claude --safe-mode --no-session-persistence --output-format json -p /usage` with `HOME` and, for a named exclave,
+  `CLAUDE_CONFIG_DIR`. Persistence is off because a refresh is not a conversation (it left ~135 transcripts a day per
+  exclave, swamping `/resume`). The daemon holds no token, calls no endpoint and never refreshes a login: Claude Code
+  does all three. A run is a whole Claude Code process (~350 MiB, 5–8 s), so it runs only for a reading older than
+  `staleAfter` (`quota.staleAfterMinutes`, default 10; under 1 minute is refused, since Claude Code debounces inside
+  it), judged against `fetchedAtMs`, the only debounce marker. Session events poke their exclave and a minute timer
+  pokes every one. Signed out, or read expired by "Auth health", never runs; each run pokes auth health. One run at a
+  time per process, across a reload's two daemons (`refresh-lane.ts`), killed by group after 60 s and abandoned a
+  second later; `stop()` sends a run in flight the same TERM-then-KILL. Success is the cache's stamp moving, not the
+  exit or stdout; a failure backs that exclave off for `staleAfter` (process-wide, surviving a reload) and warns once
+  per streak with a bounded excerpt. Not a spawn (no session, pane or prompt; fixed argv), so no audit origin. Exec
+  rules: `bareEnv` (`HOME`, `PATH`, `USER`/`LOGNAME`, which macOS's keychain read needs, `CLAUDE_CONFIG_DIR`), never the
+  daemon's environment or a delivered credential; `--safe-mode`, so no hook, plugin or mod runs. Limitation: no proxy
+  or CA variables, so a proxy-only host gets no refresh; widening the env is a threat-model change. On only through
+  `RunOpts.usageRefresh`.
+- **Auth health** (`daemon/src/auth-health.ts`): whether each signed-in exclave's login still works. `authOk` only says
+  `.claude.json` names an `oauthAccount`, which a lapsed or revoked login keeps, so the router would place a task on
+  an exclave that cannot start a session.
+  - **The signal** is the credential store, not the `/usage` refresh. Spike conclusion: the refresh exits 0 with
+    `is_error: false` on a lapsed, expired, revoked or missing credential, so its output cannot tell; Claude Code
+    instead rewrites its stored credentials to empty tokens with `expiresAt: 0`, keeping `refreshTokenExpiresAt`.
+    Derived: `lapsed` (both tokens empty; one alone is no proof) and the refresh token's expiry (under Claude Code's
+    own suppression rule). Expired is `lapsed` or that time past; expiring is within `AUTH_EXPIRING_MS` (3 days,
+    Claude Code's own threshold). An expiry under 1e12 is no expiry, so a format drift reads `ok`/`unknown`, never a
+    fleet-wide `expired`.
+  - **The daemon never holds a token**: the read is a short-lived `bun -e` child running one constant script, handed
+    the file as a descriptor (macOS: `security -w` run by the child), whose exact-shape answer is all the daemon keeps.
+    Mechanics: `.claude/rules/credentials.md` and `auth-health.ts`. Rejected: parsing the file in the daemon (the
+    tokens would sit in a long-lived heap); a shell pipeline (breaks the argv-array invariant).
+  - **macOS naming, unverified.** The keychain item name was read from the binary and checked on no Mac, nor whether a
+    launchd daemon's read raises a prompt, so the keychain read is **off unless `authHealth.keychain` is `true` in
+    config.json**: a macOS exclave reads `unknown` (`keychain_off`) and nothing is read, a credentials file included,
+    since a leftover file beside a keychain login would read as its truth (a false `expired`).
+  - **Cadence.** At start, when the credentials file's stamp moves, after each `/usage` run, on a changed rescan, and
+    at the latest hourly (macOS every 10 min); never twice in 60 s, one child at a time per process. An expiry that
+    passes flips to `expired` without a re-read. An exclave not read yet is `unknown`, never `ok`. _Decided: `unknown`
+    routes, restart window included, because it is the spec's one rule and holding an exclave back until a read lands
+    would make a failed read stall placement._ The first walk's state change triggers a status as soon as the relay's
+    floor allows; a task routed in that gap fails on auth like one routed to a disconnected machine.
+  - **Reading it.** `ax`, `ae` and `au` in `status`, `CAPABILITIES.authHealth` so "none listed" differs from "cannot
+    say"; `exclaveAuth` is the one reader (the `auth_expired` filter, the Fleet screen, MCP `list_machines`, the push
+    step). `expiring` and `unknown` still route. One log line per state change, fixed codes only; neither of the
+    child's streams reaches a log or the audit.
+  - **Rejected.** The `/usage` exit or text as the signal (identical either way). A per-exclave observed-at on the wire
+    (bytes in a never-trimmed field; the status's `at` bounds it). Showing `unknown` in the PWA (every exclave of an
+    older daemon, and it still routes). Not handled: a `claude setup-token` exclave stores nothing and reads
+    `unknown`; a session dying on auth mid-run. On only through `RunOpts.authHealth`.
+- **Codex login** (`daemon/src/codex/`: `home.ts`, `probe.ts`, `account.ts`, `codex-cli.ts`; mechanics: docs/codex.md,
+  "The account"): the machine's one ChatGPT login for Codex, named, measured and watched. The PWA shows it as "An agent
+  login is an account like a Claude one".
+  - **Config and home.** `config.json`'s `codex` block, parsed strictly (`danger-full-access` refused by name); no
+    block, no Codex (no home, no probe, `logins: []`). The home is `stateDir()/codex/home/` (0700), its `config.toml`
+    generated whole at each start and by the login verbs, values written as JSON strings so a path cannot break out.
+  - **The probe** drives `codex app-server` over stdio (`account/read` with `refreshToken: false`, so Codex refreshes
+    only under its own rules, then `account/rateLimits/read`). _Decided: its own `Bun.spawn`, not `exec.ts`'s, because_
+    the app-server exits at stdin EOF without answering, and `exec` closes stdin up front; it keeps `exec.ts`'s bare
+    env and group rules. Health: `ok`, signed out (`-32600`), expired (`-32603` with `401 Unauthorized`), else
+    unknown. Quota maps windows by duration, never position; `s` stays `"cache"` (a new `QuotaSource` would make an
+    older daemon read the fleet quota record as unreadable); never `cu`/`cl` (Codex's amounts have no stated unit).
+  - **What each health keeps** (`account.ts`): expired keeps the identity with `authOk: true`, as a Claude exclave in
+    `ax` does; unknown keeps everything it knew (one failed read is not a sign-out). Before the first probe a login is
+    `accountId: null`, `authOk: false` and in `lu`.
+  - **Signed in elsewhere**: a signed-out result also checks whether `~/.codex/auth.json` exists (threat model, "A
+    second credential store, never opened") and sets `AgentLogin.ownerHome`. _Decided: a flag on the login, not a
+    `LoginHealth` value, because_ it is display only: every reader treats it as signed out, and an older one drops it,
+    so no capability gates it.
+  - **Cadence.** A 60 s timer probes when the reading is older than `quota.staleAfterMinutes` (never on the clock while
+    signed out or expired), and at once when `auth.json`'s `lstat` signature changes. Probes share the `/usage`
+    refresh's lane, so a small LXC never runs a Claude refresh and a Codex probe at once. A running session's own
+    `account/rateLimits/updated` refreshes the reading without a probe.
+  - **On the wire.** `MachineInfo.logins: AgentLogin[]` beside `exclaves`, never an entry in it: an older leader would
+    read a Codex entry as a Claude exclave, and `quota[].x`, `ax` and `sess` index that list. Parsed leniently (an
+    unknown kind nulls the list, not an entry, so indices keep their meaning). `lq`/`lx`/`lu`/`lb` (Presence &
+    identity) index the list through one collector. Each identified `lq` reading is also a quota series labelled
+    `login` and `account`.
+  - **Fleet readers**. `Machine.logins` carries the list, and `sanitizeStatus` holds `lq`/`lx`/`lu`/`lb` to it (threat
+    model, "The fleet reads an agent login as it reads an exclave"). `loginHealth` (`shared/src/status-reader.ts`) is
+    the one reader rule, as `exclaveAuth` is: from a live fresh status `expired` for `lx`, `unknown` for `lu`; then by
+    the blob `signed_out` and `unidentified`; `blocked` for `lb`; else `ok`; with no fresh status, `unknown`. No
+    capability check. The quota folds (`newestQuotaByAccount`, `newestReadings`) read `lq` by `logins[x].accountId`
+    beside the exclaves' (Scheduler, "Fleet quota record"); `accountName` names a Codex account by its email; the
+    archivist imports `lq` (Archivist, "Metrics"); the leader's alert is Scheduler, "Auth alerts"; MCP `list_machines`
+    lists `logins`.
+  - **The owner's verbs** (`codex-cli.ts`; threat model, "`seance codex`"): `login` and `logout` run Codex's own on the
+    owner's terminal with the home's env; `status` runs one probe of the home. On only through `RunOpts.codex`.
+- **Codex sessions** (`daemon/src/agents/codex.ts`, `codex/client.ts`; mechanics: docs/codex.md, "A pane that hosts
+  its own server"): the Codex driver's launch. The daemon advertises `CAPABILITIES.codex` while its login is runnable
+  (`codexRunnable`: a block, signed in, identified, at the floor), and the session's life is "Codex session events".
+  The threat model's "A Codex pane's server socket", "What the daemon sends a Codex server, and keeps" and "A Codex
+  launch's thread id" hold it.
+  - **Before any pane** the driver refuses what V1 cannot run (effort `max`; no prompt and no files on a fresh launch,
+    since the TUI can join a thread only after a turn; a home that is not a real 0700 directory of the daemon's uid).
+    Attachments are listed by path in the seed; `--add-dir` has no counterpart, since Codex's `workspace-write`
+    sandbox reads outside its cwd (S8; macOS's seatbelt unverified).
+  - **The worktree** is the spawn path's own (`addStackedWorktree` at `origin/<default>`'s fetched tip), at claude's
+    layout, so reap, the custodian, continue and `pushTaskBranch` find it.
+  - **The run dir and script.** `/tmp/seance-cx-<mkdtemp>` (the literal `/tmp`, so the start command and its mark are
+    the same on every host). The TUI is never `exec`ed (its exit would orphan the server to init), nor a foreground
+    child (it outlives a hangup, and the shell defers its trap until a foreground child exits, so a window closed by
+    hand left both running): it runs in the background on the pane's terminal, a trapped `HUP`/`TERM` interrupts the
+    `wait`, and the `EXIT` trap ends both and removes the run dir. The run dir lives exactly as long as the session.
+  - **The connection** (`connectCodex`): the `ws` package over `ws+unix:`, since Bun's WebSocket cannot dial a unix
+    socket (S3). Rejected: a minimal client over `Bun.connect({ unix })` (a second framing to keep, for nothing `ws`
+    lacks). The server is accepted only when `initialize` answers the home's realpath; `thread` is written after the
+    first `turn/start`; any failure kills the window. The connection is held for the pane's life, so the thread always
+    has a subscriber.
+  - **Recognition.** `CODEX_PANES.startMark` (the run dir prefix) folds into `OURS` and `PaneInfo.agent`;
+    `CODEX_PANES.command` is null, since a hand-started `codex` runs on the owner's home and is no session of Séance's.
+  - **Close.** `closeCodex` sends `turn/interrupt` and awaits `turn/completed` within the grace, then answers false, so
+    despawn kills the pane (`outcome=killed`): the TUI has no exit the daemon could drive without keys. Picked by the
+    pane's agent, so a machine whose block has gone still closes one.
+  - **Audit.** `agent=codex` on the spawn request line and the despawn `ok` line; a Claude spawn's lines are unchanged.
+- **Codex remote control** (`daemon/src/codex/remote.ts`, `pair.ts`, `codex-cli.ts`; docs/codex.md, "Remote control
+  (phase 3)"): the owner's phone reaches one Codex session per machine through OpenAI's remote control, as the Claude
+  app reaches a Claude session. The threat model's "Codex remote control" holds it.
+  - **What Codex does** (S5's rest). `remoteControl/*` is experimental (a connection without
+    `capabilities.experimentalApi` gets `-32600`). A `--listen` server starts `disabled`; `enable` persists in the home
+    unless `ephemeral: true`. Every `--listen` server on a home shares one environment and its pairing, which outlives
+    servers; a stdio server enrolls an environment of its own. One server per home holds the backend's connection; a
+    second enabled one reads `errored` and connects once the holder lets go. A manual code lapses after 600 s.
+  - **`seance codex pair`** starts a `codex app-server --listen` of its own in a 0700 `/tmp/seance-cxp-` run dir (never
+    the panes' mark), enables remote control ephemerally, prints a manual code, polls until claimed, lapsed or Ctrl-C,
+    writes the environment's clients to `stateDir()/codex/remote.json`, and however it ends disables and kills its
+    server. _Decided:_ a server of the verb's own, because pairing must work with no session running and must not
+    hold a session's slot; `--listen` rather than stdio, for the environment above. **`unpair`** revokes every client
+    the environment lists, not only the noted ones (a phone paired outside Séance reaches the sessions too).
+  - **`AgentLogin.paired`**: read from `remote.json` each minute; display only (MCP `list_machines`; the PWA's login row
+    carries nothing kind-specific), never a routing input (O3).
+  - **The slot** (`createRemoteSlot`). While `paired`, the daemon enables remote control, ephemerally over a one-shot
+    `experimentalApi` connection, on one session's server: a `checkpoint` session's before any other, else the oldest;
+    a `checkpoint` session takes the slot from a holder at another level, never from another `checkpoint` one. When the
+    holder leaves, the daemon disables its server and offers the next. Every step runs on one chain, so two servers are
+    never enabled at once; a restart's rejoin keeps an enabled server as holder and disables a second. _Decided:_
+    `checkpoint` first, because that is where a person answers; ephemeral, because a persisted enable would bring every
+    later server on the home up competing for the connection.
+  - **No link.** S7 found no URL that opens a Codex thread in the ChatGPT app, so `agent.remote` stays Claude's and the
+    PWA links nothing for a Codex task.
+- **GitHub rate limits** (`daemon/src/github-rate.ts`, `gh.ts`): this machine's `gh`'s GitHub API budget, in the
+  status's `gh`. Every session on every machine signs in as one GitHub user, so all share one 5,000-an-hour REST budget
+  and one GraphQL one; sessions' own polling once spent the REST budget in 18 minutes with no warning, and sessions
+  then failed and retried in loops.
+  - **The read** is `gh api --hostname github.com rate_limit` (argv array, constant path, 15 s timeout with the group
+    killed, `GH_PROMPT_DISABLED`), which GitHub counts against no limit. Only `core` and `graphql` are kept, strictly
+    checked; anything else, no `gh` or no login is no reading, never an error or a log line. A budget past its `reset`
+    drops out.
   - **Telling budgets apart.** Machines signed in as one user report one budget, so the leader must not alert per
-    machine. The status carries `u`, the numeric user id, from `gh api --hostname github.com user --jq .id`
-    (`readGithubUserId`): `gh`'s own jq keeps the profile (name, email) out of this process, and only a 1–16 digit
-    id is taken. Unlike `rate_limit` it costs one REST request, so it is read after the first good budget read,
-    kept, and re-read daily (`GITHUB_USER_TTL_MS`) and after `gh` reports no login, so a re-login as another user
-    is caught; one that fails keeps the id in hand. Rejected: matching readings by their numbers (two machines'
-    reads of one budget differ by every request spent between them, and two users can coincide), and the login
-    name (mutable, and a name is more identifying than an id in a sealed blob for no gain).
-  - **Cadence**: every 5 minutes (`GITHUB_RATE_INTERVAL_MS`) while both budgets have half or more left, every minute
-    (`GITHUB_RATE_LOW_INTERVAL_MS`) once either is under half. The read is free, so the only cost is a process
-    spawn. At the 2026-11-17 burn (~280 requests a minute) half a budget lasts ~9 minutes, so a minute's pace
-    crosses the leader's 20% line with ~3 minutes to spare, where five could step past it; and every machine signed
-    in as the user reads the same budget on its own phase, which only tightens the fleet's pace. The first read is
-    at start. Rejected: a fixed 1-minute pace (twelve spawns an hour per machine for nothing while the budget is
-    full) and reading on each 30 s status beat.
-  - **On the wire**, `MachineStatus.gh` is `{u?, c?, g?}`, `c` and `g` each `[limit, remaining, reset]` (reset in unix
-    seconds), at least one present. Display-only but for the leader's alert (Scheduler, "Web Push", "GitHub budget
-    alerts"), never trimmed by `fitStatus`: it is at most ~150 bytes at every field's widest and ~70 in practice,
-    and a trimmed one would silence the alert; `status.test.ts` holds the worst case beside every other kept field.
-    A reader drops a bad `gh` alone (`parseGithubRate`, strict down to an unknown key), never the status, as it
-    does `cu`. Absent from older daemons, and an older reader ignores it. No capability: absence already means no
-    reading.
-  - **History**: each budget is a `github_used_pct` gauge (label `resource`, `core` or `graphql`) in the metrics
-    tiers, so the Fleet screen's charts can show it later; `githubSamples` (`metrics-tiers.ts`) builds it for the daemon's
-    store and the archivist's live import alike. Every machine signed in as the user stores the same series under
-    its own `machine` label; the user id is never a label. No PWA surface yet.
-  - **Beside the PR poller's `limited`** (Scheduler, "PR status"): the leader's `github` alert is the
-    owner's warning while budget is left (at 20%); `limited` is the poller's own reaction once GitHub refuses it. The
-    poller's reset comes first from its queries' own `rateLimit`, since this reader may still be on its 5-minute pace
-    when the budget empties; it falls back to this reader's GraphQL reset (`graphqlResetOf`, handed to the leader's
-    poller by `run.ts`), never a reading of its own. The budget gauge docs/gh-watch.md's open question 3 asked for
-    is this section; a count of live watches on the machine card is not built (decided 2026-11-18: not
-    recommended).
-  - On only through `RunOpts.githubRate`, which `main.ts` always passes, like `authHealth`: a test daemon must not
-    run the developer's `gh`. The test runner's `SEANCE_GH_BIN` (a path that never exists) backs that up.
-- **Traits** (`daemon/src/traits.ts`, `config.ts`, 2026-11-12, scheduler M4 PR 1): `config.json`'s
-  `traits` map declares what this machine's exclaves carry (Scheduler, "Traits filter"). `parseTraits` is
-  strict: names pass `isTraitName` (`TRAIT_LIMITS`), values are objects holding only `exclaves` (a
-  non-empty list of distinct exclave names; one matching no exclave never applies — config parse cannot see the scan, so `buildInfo` logs a warning naming the trait and the unknown ids once per exclave-set change, `unmatchedTraitExclaves`), `probe` (see "Trait probes") and `keepFree` (true or false; false is stored as absent), at most
-  `TRAIT_LIMITS.perMachine` traits. `withTraits` stamps the sorted names, and the sorted subset marked `keepFree` (absent when empty), onto each exclave in the
-  register blob; the daemon advertises `CAPABILITIES.traits`. Nothing about a trait is read from the
-  wire, the PWA or another machine, and nothing here calls `log.ts` from the MCP path.
-
-- **Trait probes** (`daemon/src/trait-probes.ts`, 2026-11-12, scheduler M4 PR 2): whether a declared
-  trait is working right now. `traits.<name>.probe` is `{ argv, everyMinutes?, timeoutSeconds? }`;
-  `parseTraitProbe` bounds it (argv a non-empty list of at most 32 words of 1 to 1024 characters, none
-  holding a NUL, the first absolute or a bare name; `everyMinutes` an integer 5 to 1440, default 30;
-  `timeoutSeconds` an integer 1 to 30, default 10; any other key refused). A trait without `probe`
-  is never run and never appears in `tf`/`tu`. Threat-model invariants: "A trait probe runs only what
-  the machine's own `config.json` names".
-  - **Units.** One per trait, machine-wide, or one per listed exclave present in the scan for a trait
-    with `exclaves` (`trait` and `trait/exclaveId` keys). An exclave-scoped unit runs with
-    `CLAUDE_CONFIG_DIR` set to that exclave's config dir (unset for `default`), so a CLI that reads
-    Claude's own settings judges that exclave. An exclave that appears after boot arms on the next
-    `check`, within 60 s of the scan that found it; until then its pairs read `pending`, so `tu`.
-  - **One at a time.** A module-level promise chain, `lane`, serialises every run in the process, even
-    across the instances a config reload makes: a probe may spawn a heavyweight CLI, and a machine of
-    several must not run them together.
-  - **Cadence.** Every unit runs once at start (the daemon's boot, a reload's new instance), then is due
-    again when the last run's start is `everyMinutes` old, or 5 minutes (`PROBE_FLOOR_MS`) while it is
-    failing or unknown: a transient failure must not hold work for `everyMinutes` (30 by default),
-    and the floor stops a failing probe from being hammered. A `check` timer (60 s) finds the due
-    units; each run is deferred to the lane. `everyMinutes` is capped at 1440 because a healthy reading
-    older than a day is a guess, and so that a typo (milliseconds for minutes) is refused at load rather
-    than silently parking a probe for weeks. The cap does not bound an unknown or failing reading,
-    which always reruns at the floor.
-  - **Outcomes.** Exit 0 is healthy; any other exit is `failing`; a timeout, a spawn failure and a
-    program that does not resolve (`not_found`) are `unknown` (the daemon cannot say), which still
-    routes, as unread auth does. The program is resolved on each run: a bare name through
-    `Bun.which` over the daemon's PATH with the home directory as cwd, a path as given. A resolved
-    path is never kept (`.claude/rules/install.md`, `process.execPath`). `exec` runs it as an argv array with
-    `killGroup`, `killAfterMs` 1 s, stdout and stderr both discarded (`discardStdout`, `discardStderr`:
-    ignored at the file descriptor, never piped, so a flood costs no memory) and a hard deadline of the
-    timeout plus 2 s past which the run is abandoned, so a probe that ignores SIGKILL cannot hold the
-    lane. `stop()` kills the running group with SIGKILL, only while its pid is unreaped.
-    _Decided: a probe that exits on its own also has its group SIGKILLed_ (`exec`'s `sweepGroup`, the
-    moment the leader's exit is observed), _because a probe repeats every 5 minutes while it fails, and
-    a CLI that forks a helper or a backgrounded `cmd &` would leave one more orphan on each run._ It is
-    the one signal `exec` sends after the reap, so it takes the risk `killAfterMs` avoids (a group id
-    reused in the gap between the reap and the callback; the id stays reserved while any member lives,
-    which is when there is something to sweep). The consequence: a probe cannot leave anything running
-    on purpose. One that starts an agent, a daemon or any background process has it killed as soon as
-    the probe's own process exits, so it must wait for the work it starts, or `setsid` it out of the group
-    (which the daemon then no longer tracks: such a process is the operator's to bound).
-  - **Reporting.** `statusLists` turns the states into `tf`/`tu` through `exclaveTraitNames`, the same
-    function `withTraits` stamps the register blob with, so a pair's trait index is the position in the
-    list the leader reads. A change of any state fires `onChange` once per quiet drain, which asks the
-    status loop for a send; the 30 s beat carries the rest. Pairs past `STATUS_MAX_TRAIT_PAIRS` are
-    dropped, failing first, with one warning.
-  - **Environment.** The daemon's own, as `exec` takes it, not a bare one. A probe judges whether a
-    session could use the trait, and a keyring-backed CLI fails in a bare environment, so a bare run
-    would report failing for a trait a session reaches fine. Nothing was added to a service's PATH: a daemon under launchd or systemd has
-    the unit's, so a probe naming a bare program should be tested from the service, and an absolute
-    argv[0] sidesteps it (README).
-  - **Audit.** `audit probe origin=probe op=armed trait=<t>[ exclave=<id>] every=<n>m timeout=<n>s
-    argv=<count> argvSha=<12 hex> argv0="<basename>" via=start|reload` when a unit arms, and
-    `op=result trait=<t>[ exclave=<id>] state=healthy|failing exit=<n>|unknown why=<w>` when a result
-    differs from the line last written for that unit. `via=reload` is a config reload's swap or
-    its rollback (`supervise.ts`): the operator rewrote the command and the log says so.
-  - **Gating.** On when `config.traits` names at least one probe (`hasProbe`), nothing else: no wire
-    capability gates it (an older reader ignores `tf`/`tu`), and `RunOpts.traitProbes` carries test
-    seams only. It is a daemon capability in `run-capabilities.ts` (start at boot, `stop` kills a
-    probe in flight), beside auth health.
-  - **Not handled.** A probe that succeeds while the trait is broken, and a trait that breaks mid-run:
-    the next run finds it, up to `everyMinutes` later. A task already placed is not stopped when its
-    trait's probe turns failing; only placement reads it.
-
-- **Session detection**: list all tmux panes across all sessions, dedup by
-  window id (grouped sessions repeat windows), count a window as a session by
-  one predicate, `isRegistered` in `sessions.ts`, which the spawn path shares.
-  Registration is the pane title: claude sets its terminal title
-  (`✳ <session>`) only once its TUI is up, past every startup gate, and a séance
-  pane runs `exec claude` straight from tmux with no shell to set one earlier, so
-  until then it carries tmux's default, the hostname. `PANE_TITLED` (`tmux.ts`)
-  makes that comparison inside tmux — `#{?pane_title,#{?#{==:#{pane_title},#{host}},0,1},0}` — so
-  no title text reaches the format output. A window séance started (the
-  `--remote-control` start-command match below) registers on the title alone:
-  nothing else ever runs in that pane, and what tmux calls its process is the
-  host's business, not claude's — macOS tmux reads the kernel's comm, the
-  _resolved_ executable's basename, so the native installer's versioned
-  filename (`2.1.267`), or `caffeinate` since the spawn line wraps claude in it
-  there; Linux and WSL tmux read argv[0], the symlink name `claude`; an npm
-  install is `node`. A pane séance did _not_ start must also show a
-  claude-named process (`claude` or a version string) — a title alone would
-  count every pane under a title-setting shell, and a pane whose claude exited
-  to a shell that never reset the title. `node` is deliberately not on that
-  list: a dev server under oh-my-zsh is `node` + titled, and would have been
-  listed with a repo mapping; a hand-started npm claude is the cost. Repo
-  attribution is one rule (`repoFor` in `sessions.ts`): a pane inside a linked
-  worktree — walking up past any non-worktree checkout (a submodule or vendored
-  clone inside it) to its `gitdir:` → `commondir` — belongs to the registered
-  repo with the same common dir; otherwise the longest registered path prefix.
-  The common dir is the match, not a path derived from it: a
-  `--separate-git-dir` clone's or a submodule's isn't `<main>/.git`, and nothing
-  in it points back to the main working tree. One rule covers both layouts —
-  `<repo>/.claude/worktrees/<name>` and the sibling `<root>/<repo>-<name>`,
-  which the scan doesn't register so no prefix reaches it — replacing a
-  `/.claude/worktrees/` path marker that only knew the first. A
-  `.claude/worktrees` pane whose worktree was removed under it, or a worktree
-  of an unregistered repo inside a registered one, still maps by prefix. The
-  list is rebuilt on every request, so resolution is file reads only and
-  memoized — per pane path and per repo path, pruned to the live set each
-  listing, holding promises so overlapping listings never prune what another
-  is reading. A null an I/O error produced isn't kept. Rejected: a second
-  marker for sibling names (`<repo>-*` guesses — `api-v2` is a repo, not a
-  worktree of `api`); deriving the main clone as the common dir's parent (fails
-  the separate-git-dir and submodule cases above); `git rev-parse` per pane (a
-  subprocess per listing per pane). Undocumented conventions; if a release changes them the
-  list goes visibly empty and the pattern is a one-line fix. Both formats
-  (`#{==:}`, tmux 2.9; `#{m:}`, 3.1) render literally on an older tmux rather
-  than failing, which reads as untitled/not-ours: the list is empty and every
-  spawn acks `pending` — `doctor` probes both and fails on such a host rather
-  than leaving that to be inferred. Superseded (2026-09-10): the
-  belief that claude _retitles its process_ to its version string. It never did
-  — that was macOS's comm reporting the binary's filename — so on Linux the
-  regex matched nothing and every machine read as idle, while on macOS the
-  "title" was there from exec and a stuck claude was listed as running. The
-  test stub reproduced the macOS shape on every platform (a copy of bun named
-  `9.9.9`), which is why the suite was green throughout; it now execs with
-  `-a claude` and titles its pane, showing each host its real face. Rejected:
-  daemon-tracked window ids (manual `/spawn` windows invisible — defeats
-  duplicate avoidance; union variant adds id-reconciliation state for a hedge
-  the visible breakage already covers).
-- **A spawn that starts but never registers is reported, not swallowed**
-  . The two liveness notions disagree in exactly one case: pane
-  verification asks `pane_dead`, so a claude blocked on a startup dialog no
-  remote can answer is "alive" and the spawn acks `ok`, while session detection
-  wants the title such a claude has not set. The phone got a success and an
-  empty machine. `spawnSession` polls the pane for _either_ death or the title
-  until its deadline (`awaitRegistration`, calling `isRegistered` for a window
-  that is ours by construction — the same call the session list makes for it,
-  so a `registered` outcome is a window the ack's list contains)
-  and returns the moment the title lands; only a pane that reaches the deadline
-  alive comes back `registered: false`. The ack then carries `pending: true`
-  plus a `note` holding the pane's visible screen, so the dialog itself is
-  readable from the phone — the screen (`SessionBackend.capture`) rides the wire
-  only, because the seed prompt renders in that pane and prompt text is never
-  logged. `pending` is a separate flag rather than a note the clients
-  pattern-match, because it changes what each surface _says_: the PWA verdict
-  drops "It's running on X" for "it started, but it's stuck" (historical for the PWA: it has no
-  direct spawn since M4 PR 2, so that verdict is gone), muted rather than
-  green and offering the form back instead of "Start another" (a retry meets the
-  same dialog and leaves two stuck windows); Raycast switches the toast to the
-  attention style; `seance mcp` appends "(started, not registered yet)".
-  Optional on the wire, so a daemon a version behind omits it and its acks read
-  exactly as they did before. The window id reaches the frontend as `SpawnOutcome.handle`, a
-  backend-scoped token the response is assembled field by field to exclude.
-  Steady state gets the same check in `doctor`, warning on alive-but-untitled
-  windows séance started, identified by
-  `#{m:*--remote-control*,#{pane_start_command}}` — no daemon state, and the
-  match collapses to `0`/`1` inside tmux so wire-supplied values (model, effort)
-  in that command line never reach the format output. A tmux too old for `m:`
-  renders the format literally, matches nothing, and the check reports nothing.
-  Rejected: a tmux user option as the marker (`#{@seance}` resolution across the
-  pane/window/session hierarchy is version-dependent, and it is state to set and
-  lose); walking `pane_pid`'s process tree with `ps` (precise, but
-  platform-specific parsing for what a format string already answers);
-  pre-answering more dialogs — `trust.ts` does that for the one gate whose config
-  key is known, and detection is what covers the ones that aren't.
-- **Exit status** (M4; `daemon/src/exit-status.ts`, `ended` in `done.ts`). Once
-  claude registers, a task spawn's window keeps `remain-on-exit on`, so every exit, a clean one
-  included, leaves the pane dead with tmux's `pane_dead_status` (until 2026-10-27 it was `failed`,
-  which closed a clean exit's pane and left no status; see "Window closed from outside"). Every
-  `sessions` reply, after it lists panes and before it reads `progress`, notes each dead,
-  registered task pane's status in the launch ledger and then closes the pane (`harvestExits`),
-  so the status outlives the pane and a restart, and `progress` carries it. A dead pane drops out
-  of the list (tmux gives it no cwd), so the order matters: one dying before the listing is
-  harvested and in `progress`, one dying after was listed alive (its task running) — harvested
-  first, a pane dying between the two reads would be in neither. A pane whose task is not in this
-  daemon's ledger (evicted, retracted, replaced) is closed without a note: its status has
-  nowhere to go, and reap leaves every harvestable pane to harvest (`harvestable`), so leaving it would be for good.
-  Each close is audited (`origin=harvest`), after a re-read of the pane that it is still dead and
-  still the same window and task, since pane ids restart with the tmux server. A pane dead before its title went up is `spawnSession`'s, as before, and so
-  is a window whose spawn is still polling for registration (`whileRegistering`), which harvest
-  skips so it cannot steal the `claude_died` capture. A spawn whose registration timed out (a
-  claude parked on a dialog) is armed all the same (`armTask`), so a pane that dies still untitled
-  keeps its status in the hook's server option: harvest notes it from there (it closes only titled
-  panes) and reap's close of the pane, noted `closing` first, keeps it (pinned 2026-11-12; once listed
-  as a gap, closed by the hook of 2026-10-27). Reap skips every harvestable dead task pane
-  (`harvestable`), since closing it first would lose the status or read as `vanished`, and the daemon's reap timer, when
-  enabled (`REAP_DEFAULTS.intervalHours` is 0, so it is not by default), runs `harvestExits`
-  before it; with the defaults a dead task pane closes on the next `sessions` read, which the
-  leader's sweep makes of every machine holding placed tasks. The CLI's
-  reap, in a process that does not own the ledger, leaves them. The tmux calls are injected where
-  `EndedTasks` is built (`tmuxHarvestPanes`), so only the daemon's wiring touches tmux. The live `ended` event cannot carry the status: the mod's
-  `session.end` hook runs before the process exits. So a leader settles a PR-less `ended` from a
-  machine advertising `CAPABILITIES.exitStatus` by nothing but that machine's next answer — a
-  reservation it resolves is `running` on the reporting pane meanwhile — and checks the machine
-  at once, then every pass (`#ending`) until a reply no longer lists the session, since a check
-  landing while claude is still shutting down does. That makes the event path and the sweep one path.
-  Only the machine the task is on defers (`waitsForExit`): a foreign sender's `ended` changes
-  and waits for nothing. The wait is bounded by `endingTimeoutMs` (5 min, well past
-  `sweepIntervalMs` plus the `sessions` op's 10s): past it the task settles as the event would
-  have without an exit, so a claude that stays alive after its `session.end` hook does not hold its
-  slot and get asked about for good. The deadline spares a machine whose check is out, and waits
-  for a read begun after it that still lists the session (`#awaited`), or a late answer would
-  be dropped for a task already `done` and its dependents would run on a failed predecessor. A
-  disconnected machine answers nothing (`#due` skips it), so the deadline alone settles its task
-  (`lostAfterMs`, 15 min, is longer, so the `lost` path's own settle is not reached at the
-  defaults; kept for a config that sets it shorter, where it too settles instead of marking
-  `lost`, which would fail dependents at `lost_expired` for a session that is over). An end
-  with a PR known settles on the event as before, and the daemon's `ended` carries the PR its pane's own
-  launch noted (`EndedTasks.notedPr`; 2026-11-12), so a PR whose one event was lost does not leave
-  the end to these PR-blind settles, which would release `after: "merged"` dependents; the status counts only when neither a PR nor a
-  believed merge does (merged → `done` by `merged`, PR → `awaiting-merge`). A signal death (an OOM
-  SIGKILL, a segfault) leaves `pane_dead_status` empty and `pane_dead_signal` set (tmux 3.3 and
-  later; a number on Linux, a name on macOS, resolved through `os.constants.signals`), read as `128 + signal`, the shell's convention and inside 0–255, so it fails like any
-  nonzero exit. The leader stores the status on the failure as `failure.exit` (2026-10-26), and
-  readers word it through `sessionExit` in `shared/src/scheduler-text.ts` — the PWA's headline
-  and card, `get_queue` — never by parsing the message, which stays for older readers: 137 reads
-  "killed (SIGKILL), possibly out of memory" (the OOM killer's signal, but a person's `kill -9`
-  too, hence "possibly"), another signal "ended on SIGTERM (status 143)" — only SIGKILL cannot be
-  caught, so only it claims a kill; a process may exit on any other by choice — anything else
-  "exited with status N". A value outside 1–255 reads as no status. A signal status also tells the
-  card its transcript stops where it ended, since nothing writes one at the end. Under `until:
-  "reported"` the missing thing is the done report, so the leader's message and the wording say
-  "did not report done", not "reported no pull request". Only the
-  signals macOS and Linux number alike (1–6, 8, 9, 11, 13–15) are named, since the fold uses the
-  sealing daemon's own numbering and 128 + 10 is SIGUSR1 on one and SIGBUS on the other.
-  **OOM confirmation** (`daemon/src/oom-kill.ts`): on Linux with cgroup v2 a 137 is
-  checked against the kernel's own count. The kernel counts every OOM kill, a memcg limit's and
-  the global killer's alike, as `oom_kill` in the victim's cgroup's `memory.events` and each
-  ancestor's, readable without root. Verified on a Linux kernel (`uname -r` 7.0) on a `--system`
-  machine: `oom_kill 44` with `oom 0`, so global kills are counted on the victim's memcg there;
-  older kernels may differ (the global killer's accounting against the victim's memcg is the part
-  not verified on any other version), and where it does not hold a real OOM kill reads as `false`
-  — the one wrong answer this design can give, so a kernel older than the one measured is a risk
-  taken, not a checked case. The count names no pid, so the daemon samples it while the pane
-  lives: harvest reads, for every live task pane of ours, its process's cgroup from
-  `/proc/<pane_pid>/cgroup` (the pid tmux gives, the path the kernel writes — no wire value
-  reaches either read) and that cgroup's `oom_kill` — the pane's own (leaf) cgroup only — and notes
-  it on the ledger note (`oom`: the cgroup, the count, the time, and the pane and window it came
-  from). One pass's samples are one batched ledger write, and an unchanged sample is rewritten
-  only once two minutes old (`OOM_REFRESH_MS`), so a quiet pass costs no write while the stored
-  time stays fresh; a sample-only change does not move `at`. It survives a restart and is fenced
-  by pane: a verdict uses only a sample of the same pane and window, so a relaunch's pane never
-  inherits the old one's baseline nor the old one's death the new one's. A sample is discarded
-  when its pid is already on its way out (gone, zombie, SIGKILL pending in `/proc/<pid>/status`,
-  or `PF_EXITING` in the flags of `/proc/<pid>/stat` — checked after the count is read, since the
-  kernel counts the kill as it sends the signal and a pane can still be listed alive while its
-  process exits; the stat flag backs the status check, which assumes SIGKILL stays visible for the
-  whole exit); the previous sample stands. `at` is taken before any read of the pass, so it is
-  never later than the count it stamps. A spawn that lands is sampled at once, after its launch
-  settles and not awaited, so a session dying before the next pass has a baseline and a stalled
-  read holds nothing. Sampling is single-flight: a read timeout bounds the wait, not the read, so
-  while an earlier pass's or spawn's sample reads are outstanding no further sample is taken. A
-  pid reused between the pane listing and the reads would sample another process; accepted, since
-  pids are allocated sequentially and the reads follow the listing within moments. When harvest finds the
-  pane dead with 137 it compares, and notes the verdict beside the status in one note (`oomKill`,
-  carried by `progress`, stored by the leader as `failure.oomKill`): the leaf's count risen is
-  `true`, unchanged `false`, dropped (made anew) unknown, and a leaf that no longer reads unknown.
-  A parent cgroup is not sampled: it holds other sessions' and other apps' processes (a desktop's
-  `app.slice`, every app), too broad to say anything about this one in either direction.
-  `true` has a bound: the sample must be taken within ten minutes before the death
-  (`pane_dead_time`) and the judge must read within ten minutes after it (`OOM_WINDOW_MS`: five of
-  the leader's two-minute sweeps, which are what drive sampling; the count is unattributed, so a
-  wider window lets a kill hours away read as this session's). Outside it, or with no death time,
-  unknown. `false` has no bound: no kill at all in any window. A later note of the exit replaces
-  `oomKill` rather than inheriting one from an earlier note of the same launch. Every read is
-  timed (`OOM_READ_TIMEOUT_MS`, one second, per sample and per judge read) because `/proc/<pid>/cgroup`
-  takes the kernel's `cgroup_mutex` and can stall under memory pressure while the leader's
-  `sessions` waits ten; a timeout is no sample or no verdict. Harvest notes and closes the dead
-  panes before it samples the live ones, so sampling never delays an exit. No sample (a pane
-  never seen alive, a ledger from before), anything unreadable, or macOS, where no probe is
-  built: unknown, the field absent, and the wording as before. Nothing in it throws or logs; a
-  failed read costs the verdict, never the status or the close. The probe is built only where the
-  daemon's own `/proc/self/cgroup` path resolves under `/sys/fs/cgroup` to a `memory.events`: in a
-  cgroup namespace without a matching mount (an LXC container showing the host's tree) every path
-  would read another cgroup's counter, so none is built and the verdict stays unknown (also
-  docs/platform-notes.md). Wording (`sessionExit`): `true` reads "killed (SIGKILL), out of memory
-  (the kernel's OOM killer fired as it died)", `false` "killed (SIGKILL), not by the kernel's OOM
-  killer". What `true` proves is narrower than it reads alone: an OOM kill was counted in the
-  session's cgroup between the last sample that saw it alive and the read that found it dead, and
-  the session died of SIGKILL in that window. On a unit install that cgroup is shared by every
-  session and the daemon, so another session's process could account for the count — hence the
-  copy names the evidence, not the victim. `false` is a real negative for the kernel's killer,
-  since the count is hierarchical and covers global kills; a userspace killer (systemd-oomd,
-  earlyoom) counts nothing, hence "not by the kernel's OOM killer", never "not out of memory".
-  Where a session's process lives, by install mode: a `--system` unit's daemon-booted tmux keeps
-  every pane in the unit's cgroup (`/system.slice/seanced.service`, measured), since a system
-  unit's tmux cannot reach the user bus — the case the verdict is for; a user unit's sits in
-  `user@<uid>.service/app.slice/seanced.service`, or, with a systemd-built tmux (Debian's), each
-  pane in its own `tmux-spawn-*.scope` under the user manager (docs/platform-notes.md). **Known
-  limitation:** under a tmux that puts panes in transient scopes the scope is removed once its last
-  process exits, so by harvest the leaf is usually gone and the verdict there is unknown; the copy
-  stays "possibly". The parent is no stand-in (above). A server a login shell booted, or one an
-  older daemon booted under another mode, is wherever that put it, which is why the pane's own
-  process is read rather than the daemon's cgroup; no systemd (WSL without it) puts it in `/`,
-  whose `memory.events` does not exist, and a hybrid v1/v2 host has no memory controller on the
-  unified tree — both unknown. Out of scope: the OOM killer often picks a child (a test runner,
-  `tsc`) and claude survives, leaving no exit status to judge. Rejected: the kernel log (`dmesg`,
-  `journalctl -k`), which names the victim's pid but needs root or the `adm`/`systemd-journal`
-  group, and the daemon never runs as root; a baseline only at spawn (on a shared unit cgroup a
-  session's whole lifetime of other sessions' kills would read as its own); the daemon's own
-  cgroup as the session's (wrong whenever another mode or a login shell booted the server); the
-  parent cgroup as a fallback or confirmation (too broad, above); `memory.events.local` (no help
-  once a per-pane scope is gone); `oom_group_kill` (`memory.oom.group` is off on every unit
-  séance writes). Future alternative, for the scoped-tmux case: a delegated cgroup per pane that
-  the daemon owns and reads after the process exits — needs the daemon to create and clean up
-  cgroups (a user manager's delegation, or a system unit's `Delegate=`), a change to how panes
-  are spawned, so not taken here. No status — a signal death on a tmux without
-  `pane_dead_signal` (the field reads empty), an older daemon — settles `done` as before. A
-  clean 0 is now noted (and reads as a cancel in a continuation's preamble, which is right for a
-  graceful despawn, whose `/exit` exits 0, measured on 2.1.295); a pane someone closed by hand, or
-  one lost with its tmux server, is `vanished` and settles `session_closed` (below), while Séance's own
-  despawn notes `closedHere` and is not judged. `cancel` and `mark-done` write their own state. Rejected: holding the `ended` forward in the daemon until the
-  pane died (the leader would still need the answer to read the status, and a hold cannot be
-  awaited in the ingest handler — the hook's process is claude's child, so claude would not exit
-  until it timed out); the status on `ended` or the session event (an older leader reads
-  `ended` entries as bare ids, and the hook has no status to give); a shell wrapper recording
-  `$?` (séance `exec`s claude, which the pane classifier and `OURS` rely on).
-- **Window closed from outside** (`session_closed`; `exit-status.ts`, `launch-ledger.ts`,
-  `spawn.ts`). A task's window can go to something outside Séance (`kill-pane`, `kill-window`,
-  `kill-server`, a reboot, a tmux crash); with no status and no PR it used to read as a clean exit and
-  settle `done`. Now the daemon notes `vanished` in the launch ledger, `progress` carries it as
+    machine: the status carries `u`, the numeric user id (`gh api user --jq .id`, so the profile never enters the
+    process), read after the first good budget read, re-read daily and after a lost login. Rejected: matching readings
+    by their numbers (two reads of one budget differ by every request between them); the login name (mutable, and more
+    identifying than an id).
+  - **Cadence**: every 5 minutes while both budgets have half left, every minute once either is under half: at the
+    observed burn (~280 a minute) half a budget lasts ~9 minutes, so a minute's pace crosses the leader's 20% line with
+    time to spare. Rejected: a fixed 1-minute pace (twelve spawns an hour for nothing while full); reading on each
+    status beat.
+  - **On the wire**, `MachineStatus.gh` (`{u?, c?, g?}`) is display-only but for the leader's alert (Scheduler, "Web
+    Push", "GitHub budget alerts") and never trimmed by `fitStatus` (≤ ~150 bytes, and a trimmed one would silence the
+    alert). A reader drops a bad `gh` alone. No capability: absence already means no reading. Each budget is also a
+    `github_used_pct` gauge (`githubSamples`); the user id is never a label.
+  - **Beside the PR poller's `limited`** (Scheduler, "PR status"): the alert warns while budget is left; `limited` is
+    the poller's reaction once GitHub refuses it, reset taken from its queries' own `rateLimit` first, then this
+    reader's GraphQL reset (`graphqlResetOf`). A count of live watches on the machine card was decided against.
+  - On only through `RunOpts.githubRate`; the test runner's `SEANCE_GH_BIN` (a path that never exists) backs that up.
+- **Traits** (`daemon/src/traits.ts`, `config.ts`): `config.json`'s `traits` map declares what this machine's exclaves
+  carry (Scheduler, "Traits filter"). `parseTraits` is strict (`isTraitName`, `TRAIT_LIMITS`; each value holds only
+  `exclaves`, `probe` and `keepFree`); an exclave matching none never applies, and `buildInfo` warns once per
+  exclave-set change (`unmatchedTraitExclaves`). `withTraits` stamps the sorted names, and those marked `keepFree`,
+  onto each exclave in the register blob; the daemon advertises `CAPABILITIES.traits`. Nothing about a trait is read
+  from the wire, the PWA or another machine.
+- **Trait probes** (`daemon/src/trait-probes.ts`): whether a declared trait works right now. `traits.<name>.probe` is
+  `{ argv, everyMinutes?, timeoutSeconds? }`, bounded by `parseTraitProbe`. Threat-model invariant: "A trait probe runs
+  only what the machine's own `config.json` names".
+  - **Units.** One per trait, or one per listed exclave present in the scan, run with that exclave's
+    `CLAUDE_CONFIG_DIR`, so a CLI reading Claude's settings judges that exclave. A new exclave arms within 60 s of the
+    scan that found it, `pending` (`tu`) until then.
+  - **One at a time.** A module-level `lane` serialises every run in the process, across a reload's instances: a probe
+    may spawn a heavyweight CLI.
+  - **Cadence.** Once at start, then every `everyMinutes` (default 30, capped at 1440, because a healthy reading older
+    than a day is a guess and a milliseconds typo should fail at load), or every 5 minutes (`PROBE_FLOOR_MS`) while
+    failing or unknown, so a transient failure doesn't hold work for 30 and a failing probe isn't hammered.
+  - **Outcomes.** Exit 0 healthy, any other exit `failing`; a timeout, spawn failure or unresolved program `unknown`,
+    which still routes. The program is resolved on each run, never kept (`.claude/rules/install.md`). Argv-array exec,
+    output discarded at the descriptor, a hard deadline past which the run is abandoned. _Decided: a probe that exits
+    has its group SIGKILLed (`sweepGroup`), because a probe repeats every 5 minutes while failing and a forked helper
+    would leave one orphan per run._ So a probe cannot leave anything running: it must wait for what it starts, or
+    `setsid` it out (then the operator's to bound).
+  - **Reporting.** `statusLists` builds `tf`/`tu` through `exclaveTraitNames`, the function that stamps the blob, so an
+    index means the leader's list; a change asks for a status. Pairs past `STATUS_MAX_TRAIT_PAIRS` drop, failing
+    first.
+  - **Environment.** The daemon's own, not a bare one: a probe judges whether a session could use the trait, and a
+    keyring-backed CLI fails in a bare environment. A service has its unit's PATH, so an absolute argv[0] is safest
+    (README).
+  - **Audit.** `origin=probe`, `op=armed` when a unit arms (argv as a count and hash, the basename of argv[0]) and
+    `op=result` when a result changes; `via=reload` marks a config reload's swap.
+  - **Gating.** On when `config.traits` names a probe; no wire capability (an older reader ignores `tf`/`tu`). A daemon
+    capability in `run-capabilities.ts`.
+  - **Not handled.** A probe that passes while the trait is broken, or a break mid-run: the next run finds it. A placed
+    task is not stopped when its trait turns failing; only placement reads it.
+- **Session detection**: list all tmux panes, dedup by window id (grouped sessions repeat windows), and count a window
+  as a session by one predicate, `isRegistered` in `sessions.ts`, which the spawn path shares. Registration is the pane
+  title: claude sets its terminal title only once its TUI is up, past every startup gate, and a Séance pane `exec`s
+  claude straight from tmux, so until then it carries tmux's default, the hostname. `PANE_TITLED` (`tmux.ts`) compares
+  inside tmux, so no title text reaches the format output. A window Séance started (its start-command mark) registers
+  on the title alone, since what tmux calls its process is the host's business (macOS reads the resolved binary's
+  name, a version string or `caffeinate`; Linux argv[0]; npm `node`). A pane Séance did _not_ start must also show a
+  claude-named process (`claude` or a version string), or every pane under a title-setting shell would count; `node`
+  is deliberately not on the list (a dev server is `node` + titled), so a hand-started npm claude is the cost. Repo
+  attribution is one rule (`repoFor`): a pane inside a linked worktree belongs to the registered repo with the same
+  common dir (the common dir is the match, not a path derived from it, which fails separate-git-dir clones and
+  submodules); otherwise the longest registered path prefix. Resolution is memoized file reads, pruned to the live set
+  each listing. Older tmux renders `#{==:}` (2.9) and `#{m:}` (3.1) literally, which reads as untitled, so `doctor`
+  probes both and fails on such a host. Superseded: the belief that claude retitles its process to its version (that
+  was macOS's comm; a test stub reproduced the macOS shape everywhere, which kept the suite green). Rejected: a second
+  marker for sibling names (`api-v2` is a repo, not a worktree of `api`); the common dir's parent as the main clone;
+  `git rev-parse` per pane (a subprocess per listing per pane); daemon-tracked window ids (manual `/spawn` windows
+  invisible, defeating duplicate avoidance; the format conventions are undocumented, but a release changing them
+  empties the list visibly and the fix is one line).
+- **A spawn that starts but never registers is reported, not swallowed**. Pane verification asks `pane_dead`, so a
+  claude blocked on a startup dialog no remote can answer is alive and acked `ok`, while session detection wants the
+  title it has not set: the phone got a success and an empty machine. `spawnSession` polls for _either_ death or the
+  title until its deadline (`awaitRegistration`, the same `isRegistered` call the list makes), and only a pane alive at
+  the deadline comes back `registered: false`. The ack then carries `pending: true` plus a `note` holding the pane's
+  visible screen, so the dialog is readable from the phone; the screen (`SessionBackend.capture`) rides the wire only,
+  since the seed renders in that pane and prompt text is never logged. `pending` is a flag, not a note to
+  pattern-match, because it changes what each surface says (Raycast's attention toast, `seance mcp`'s "(started, not
+  registered yet)"); optional on the wire. The window id reaches the frontend as `SpawnOutcome.handle`, a token the
+  response excludes. `doctor` warns on alive-but-untitled windows Séance started, matched by
+  `#{m:*--remote-control*,#{pane_start_command}}`, collapsed to `0`/`1` inside tmux so wire values in that command line
+  never reach the output. Rejected: a tmux user option as the marker (resolution across the hierarchy is
+  version-dependent, and it is state to lose); walking `pane_pid`'s tree with `ps` (platform-specific parsing for what a
+  format answers); pre-answering more dialogs (`trust.ts` covers the one whose key is known; detection covers the
+  rest).
+- **Exit status** (`daemon/src/exit-status.ts`, `ended` in `done.ts`). Once claude registers, a task window keeps
+  `remain-on-exit on`, so every exit leaves the pane dead with `pane_dead_status`. Every `sessions` reply, after it
+  lists panes and before it reads `progress`, notes each dead registered task pane's status in the launch ledger and
+  closes the pane (`harvestExits`), so the status outlives the pane and a restart. The order matters: a pane dying
+  before the listing is harvested, one dying after was listed alive; the other order would lose one in between. A pane
+  whose task is not in the ledger is closed without a note. Each close is audited (`origin=harvest`) after a re-read
+  that it is still the same dead window and task. A pane dead before its title, or still polling for registration
+  (`whileRegistering`), stays `spawnSession`'s, so harvest cannot steal the `claude_died` capture; a spawn whose
+  registration timed out is armed all the same (`armTask`). Reap leaves every `harvestable` pane to harvest (closing it
+  first would lose the status or read as `vanished`), and the CLI's reap, without the ledger, leaves them all. The
+  daemon's reap timer (off by default) runs `harvestExits` first; otherwise a dead task pane closes on the next
+  `sessions` read, which the leader's sweep makes of every machine holding placed tasks.
+  - **Why harvest, not the event.** The mod's `session.end` hook runs before the process exits, so `ended` cannot carry
+    the status. A leader settles a PR-less `ended` from a machine advertising `CAPABILITIES.exitStatus` by that
+    machine's next answer, checking at once and then every pass until a reply no longer lists the session, so the
+    event path and the sweep are one path. Only the machine the task is on defers. The wait is bounded by
+    `endingTimeoutMs` (5 min), past which the task settles as the event would have, so a claude alive after its hook
+    does not hold its slot; the deadline spares a read begun before it (`#awaited`), or a late answer would be dropped
+    and dependents run on a failed predecessor. A disconnected machine answers nothing, so the deadline alone settles
+    its task (`lostAfterMs` is longer; a config setting it shorter settles there too rather than marking `lost`, which
+    would fail dependents for a session that is over). An end with a known PR settles on the event, and the daemon's
+    `ended` carries the PR its launch noted (`EndedTasks.notedPr`), so a lost PR event cannot release `after: "merged"`
+    dependents; the status counts only when neither a PR nor a believed merge does.
+  - **The status.** A signal death leaves `pane_dead_signal` set (tmux 3.3+), read as `128 + signal`, so it fails like
+    any nonzero exit. The leader stores it as `failure.exit`, and readers word it through `sessionExit`
+    (`shared/src/scheduler-text.ts`), never by parsing the message: 137 is "killed (SIGKILL), possibly out of memory"
+    (a person's `kill -9` too), another signal "ended on SIGTERM (status 143)" (only SIGKILL cannot be caught, so only
+    it claims a kill), else "exited with status N". Only signals macOS and Linux number alike are named, since the
+    fold uses the sealing daemon's numbering. Under `until: "reported"` the wording is "did not report done". A clean 0
+    is noted (a continuation's preamble reads it as a cancel, right for a graceful despawn's `/exit`); no status (an
+    older daemon, no `pane_dead_signal`) settles `done` as before.
+  - **OOM confirmation** (`daemon/src/oom-kill.ts`): on Linux with cgroup v2 a 137 is checked against the kernel's
+    `oom_kill` count in `memory.events`, which counts every OOM kill, the global killer's included, in the victim's
+    cgroup and each ancestor, readable without root. The count names no pid, so harvest samples, for every live task
+    pane, the **leaf cgroup** of its own process (`/proc/<pane_pid>/cgroup`: tmux's pid, the kernel's path, no wire
+    value) and notes it on the ledger, fenced by pane and window so a relaunch never inherits a baseline. A spawn that
+    lands is sampled at once, so a session dying before the next pass has a baseline. A sample whose
+    process is already exiting is discarded (the kernel counts the kill as it signals). When harvest finds the pane dead
+    with 137 it compares, in **bounded windows**: `true` (`oomKill`, stored as `failure.oomKill`) only if the count rose
+    and the sample was taken within ten minutes before the death and judged within ten after (`OOM_WINDOW_MS`, since
+    the count is unattributed); `false` if unchanged, with no bound; **unknown otherwise** (no sample, a recreated or
+    unreadable leaf, macOS, a timed-out read). Every read is timed (`OOM_READ_TIMEOUT_MS`), since
+    `/proc/<pid>/cgroup` takes `cgroup_mutex` and can stall under memory pressure; nothing throws or logs, and a failed
+    read costs the verdict, never the status or the close. The probe is built only where the daemon's own cgroup
+    resolves to a `memory.events` (an LXC showing the host's tree would read another cgroup's counter).
+    - **`true` is narrow**: an OOM kill was counted in the session's cgroup while it died of SIGKILL; on a unit install
+      that cgroup is shared, so another session could account for it, hence the copy names the evidence ("the kernel's
+      OOM killer fired as it died"), not the victim. **`false` is a real negative** for the kernel's killer, since the
+      count is hierarchical; a userspace killer counts nothing, hence "not by the kernel's OOM killer", never "not out
+      of memory".
+    - Where panes live by install mode, and the scoped-tmux limit (a transient scope is gone by harvest, so unknown):
+      docs/platform-notes.md, "Out-of-memory kills". Accepted: a kernel older than the one measured may not count a
+      global kill on the victim's memcg, where a real OOM reads `false`.
+    - Rejected: the kernel log (needs root or the `adm` group); a baseline only at spawn (a shared cgroup's lifetime of
+      other kills would read as this one's); the daemon's own cgroup (wrong when another mode booted the server); the
+      parent cgroup (holds other sessions and apps); `memory.events.local` (no help once a scope is gone);
+      `oom_group_kill` (off on every unit Séance writes). Future: a delegated per-pane cgroup the daemon owns, a change
+      to how panes are spawned.
+  - Rejected: holding the `ended` forward in the daemon until the pane died (the hook is claude's child, so claude would
+    not exit until it timed out); the status on `ended` or the session event (an older leader reads bare ids, and the
+    hook has none); a shell wrapper recording `$?` (Séance `exec`s claude, which the classifier and `OURS` rely on).
+- **Window closed from outside** (`session_closed`; `exit-status.ts`, `launch-ledger.ts`, `spawn.ts`). A task's window
+  can go to something outside Séance (`kill-pane`, `kill-window`, `kill-server`, a reboot, a tmux crash), which with
+  no status and no PR read as a clean exit. Now the daemon notes `vanished` in the launch ledger, `progress` carries
   `TaskProgress.vanished: true` (only while `exit` is absent), and the leader settles the task `failed`,
-  `session_closed` ("its window was closed before its session ended and it reported no pull request",
-  or "did not report done" under `until: "reported"`) when no exit, PR, merge or report is known:
-  every one of those outranks it, as they do each other. Its dependents fail `dependency_failed`
-  as for `session_failed`, and Continue is offered (`continueOffer`, the preamble words it as "ended when
-  its window was closed", only for `exit === undefined && vanished`).
-  _Notes._ Three optional ledger fields, sticky once set and written only as `true` or a pid:
-  `server` (the pid of the tmux server the pane was launched on, set by `startNote` from
-  `SpawnOutcome.server`, never on the wire), `closedHere` (Séance closed the pane: this daemon's despawn,
-  reap or harvest, or the CLI's despawn through its mark, below) and `vanished`. `LaunchLedger.unaccounted()` lists launches with a `server` and none
-  of `exit`, `closedHere`, `vanished`; `server` is the guard for windows from before this change, which
-  run under `failed` and so are never judged, and for another backend. A launch whose `startNote`
-  failed to persist loses `server` on restart: not judged, the safe direction.
-  _Judging._ `harvestExits` (every `sessions` reply, and reap's timer when on) snapshots
-  `unaccounted()` **before** it lists panes, so a launch that settles after the snapshot is not
-  judged on a listing that predates it; a failed listing judges nothing. A candidate is vanished
-  when no listed pane carries its task id (`carried` is over every listed pane, live or dead, ours or
-  not, registering or not: `join-pane` and `move-window` keep the pane option), no exit was recorded
-  for it, and the listing provably speaks for the server it ran on: the answering server's pid
-  (`display-message -p '#{pid}'`, null when none answers) equals the candidate's `server`, or that
-  pid is no live process (`kill(pid, 0)` says `ESRCH`; `EPERM` is alive), or the machine booted more than
-  `BOOT_SLACK_MS` (5 min) after the launch was recorded (`Date.now()` less `os.uptime()`, which counts suspend):
-  _amended 2026-12-16_, since after a reboot or WSL VM restart the old pid is often taken again, and one held by
-  root answers `EPERM`, so the pid check alone never noted those launches. Otherwise it is skipped
-  that pass: a socket a tmp cleaner unlinked, or a different `TMUX_TMPDIR`, with the old server
-  still running, must not fail live sessions. A launch in flight (`EndedTasks.#launches`) is
-  excluded. `noteVanished(taskId, recordedAt)` re-checks **synchronously** before staging that the
-  launch is still the one snapshotted (a relaunch moves `recordedAt`) and still unaccounted, so a
-  despawn that noted `closedHere` between snapshot and listing wins. The log line names the task
-  id only. It is durable (`launched.json`), so it survives a daemon restart.
-  _What is not vanished._ Séance's own closes note `closedHere` first and `await` it, before the
-  kill: `handleDespawn` hands the backend a `closing` hook (relay, local socket, broker and the
-  leader's in-process despawn all go through it), reap's `ReapOptions.closing` (the daemon's timer
-  passes it; the CLI's `seance reap` passes none and so leaves every dead task pane alone, since only
-  the daemon can note a close), and harvest itself (a dead pane holding no status is announced as
-  closing before it is closed). Reap leaves every `harvestable` pane to harvest. A clean exit is noted
-  (below), so it is not missing. The CLI's `seance despawn` runs in a process without the ledger, so
-  its `closing` marks the close in tmux instead (`markClosed`): a server-wide `@seance-closed-<taskId>`
-  option, set and awaited before the despawn acts, which harvest reads with the exit options (one
-  `show-options -g`, after the listing), notes as `closedHere` and unsets, and not while a launch of the
-  task is in flight (as for an exit). Set before the kill, so a listing that misses the pane postdates the
-  mark, and the read after it sees it. Its own prefix, not `@seance-exit-<id> :`: the hook may have
-  recorded a real status just before, which the CLI's write would erase; with two options an exit and
-  the close are both noted and the exit outranks, as always. The trust is the exit options': any same-uid
-  process can set one, and could already make harvest note `closedHere` by writing a non-status exit
-  value, so the mark grants nothing new; `isTaskId` gates the id on write and read, the value is ignored.
-  Rejected: routing the CLI's despawn through the local op socket (the socket proves same uid, not a
-  shell, so `origin=cli` there would be the peer's word; it would also tie the CLI to a running daemon);
-  a socket op that only notes `closedHere` while the CLI despawns in-process (survives the last-pane case
-  below, but widens the socket's allowlist and adds a trigger surface into the daemon, for the same power
-  the mark grants).
-  _Exit 0 is now seen._ A task window keeps `remain-on-exit on` for its whole life (previously
-  `failed`, whose clean exits closed the pane and left no status), on the window and, tmux ≥ 3.2,
-  on the pane too (the pane option beat the window's `off` in a `join-pane` test on 3.7c, so a pane
-  moved into another window stays kept). A per-pane `pane-died` hook, set once the task registers
-  (`armTask`), records the death and closes a clean exit's pane at once:
-  `set-option -gF @seance-exit-<taskId> '#{pane_dead_status}:#{pane_dead_signal}' ; if-shell -F
-  '#{==:#{pane_dead_status},0}' 'kill-pane'` (below: not when the pane is the server's last). Tmux commands only: no `run-shell`, no daemon call, and
-  the one interpolation is the task id, which `isTaskId` validates first (a failing id gets no
-  hook and no `server`, so is never judged). The status survives the pane in that server-wide
-  option; harvest reads every `@seance-exit-*` after the listing (the hook may fire between the two
-  reads), parses it as `exitStatus` parses a pane's (a signal is `128 + signal`), notes it, and
-  unsets it only after the note was staged, and not while a launch of the task is still in flight (its
-  `startNote` replaces the whole note, so an exit noted earlier would be lost; the option stays for the
-  next pass, and so does that task's dead pane, unnoted and unclosed). The options are settled before
-  harvest closes any dead pane: closing the server's last pane ends the server, and every option with it,
-  so a task whose clean exit the hook closed beside another pane's death would otherwise read `vanished`
-  (before 2026-10-27 the panes went first). A recorded value that is no status (a signal death on a tmux without `pane_dead_signal`)
-  notes `closedHere` before it is unset, so a later close of its dead pane settles `done` as before
-  rather than `vanished`. A nonzero exit leaves the dead pane for the user to read,
-  as before, and is noted from the pane (the option is then only unset). A status the hook did not
-  see (a pane killed while alive fires no `pane-died`) leaves no option: that absence is what
-  `vanished` means.
-  _The server's last pane._ The hook's `kill-pane` of the server's only pane would make tmux exit
-  (`exit-empty`) and take the recorded option with it, leaving the recorded server pid dead and the task
-  judged `vanished`. So the hook closes a clean exit's pane only when some other pane remains:
-  `if-shell -F '#{&&:#{||:#{==:#{server_sessions},1},#{==:#{server_sessions},#{session_group_size}}},#{&&:#{==:#{session_windows},1},#{==:#{window_panes},1}}}'
-  '' '<kill-pane if status 0>'`. The last pane stays dead, holding its status, and harvest notes and
-  closes it as for a nonzero exit (verified on 3.7c: the other pane's exit 0 is closed, the last one's
-  is kept, the server stays up, the option is set either way). Sessions in one group share windows, so
-  `server_sessions` counts each; a server whose sessions are all one group (`server_sessions` equals
-  `session_group_size`, verified on 3.7c: ungrouped reads empty, a group of two reads 2) is one session's
-  worth of windows and counts as last too.
-  _tmux version floor._ The hook, `-F` expansion in it and the `set-hook -w` fallback were verified only
-  on tmux 3.7c. `-p` on `set-option` and `set-hook` needs 3.2. Whether `set-hook -w` exists before 3.2 is
-  not verified here (no older tmux was available to test). Where both `set-hook` forms are refused,
-  `armTask` returns undefined: no hook, no `server`, the task is never judged `vanished`, and a clean
-  exit still leaves its dead pane under the window-level `on`, which harvest notes like any other.
-  _tmux facts, verified on tmux 3.7c on a private socket (`tmux -L <name> -f /dev/null`)._ Under `on`,
-  an exit 0 leaves a dead pane with `pane_dead_status` 0 and fires `pane-died`, not `pane-exited`;
-  under `failed` an exit 0 closes the pane and fires `pane-exited`. A signal leaves a dead pane with
-  empty `pane_dead_status` and `pane_dead_signal` set (`kill` on macOS). `kill-pane` and `kill-window`
-  of a live pane remove it and fire neither `pane-exited` nor `pane-died`; `kill-pane` of a dead pane
-  fires only `window-unlinked`. `set-hook -p -t <pane> pane-died` is accepted and shows under
-  `show-hooks -p -t <pane>`; a per-pane (or per-window) `pane-died` hook shadows the global
-  `pane-died` for that pane only, and `show-hooks -g` is unchanged by it. `-F` formats in the hook
-  expand against the dying pane. When the hook's own `kill-pane` closes the pane no other hook fires
-  (the global `pane-exited`, `pane-died`, `window-unlinked` and `window-layout-changed` ones all stayed
-  silent: observed, not explained). After `kill-server`, `list-panes` reports "no server running", which
-  the daemon reads as an empty list (`noServer`).
-  _The user-visible consequence._ A user's global `pane-exited` hook (a nested-frame hook, say) no
-  longer fires on a task window's clean exit, since under `on` tmux fires `pane-died` instead, and the
-  per-pane `pane-died` hook shadows a global `pane-died` for task panes. It never fired on
-  `kill-pane` or `kill-window`.
-  _Why a hook is not the detector._ `kill-pane` and `kill-window` fire no pane hook at all, so a hook
-  cannot see the very case this exists for; a `-g` hook would replace or stack on the user's own;
-  and one that reached the daemon (a `run-shell` or a `seanced` call) would be a new trigger surface
-  into it, which the threat model counts as a change, where harvest already runs whenever the leader
-  asks. The one hook kept is the exit recorder above, a tmux-only side channel that never touches
-  the daemon. Rejected: a `-g` hook (shadowing, above); a wrapper recording `$?` (séance `exec`s
-  claude); forwarding the mod's `session.end` reason as a new claim on the `session-event`
-  frame (display-only and optional, but a new carried claim is a threat-model change: considered and
-  deferred).
-  _Residuals, each accepted._ (1) `kill-server` or a reboot loses an exit the hook recorded but harvest
-  had not read yet (the option dies with the server), so that task reads `session_closed`; Continue
-  recovers it. (2) The CLI's `seance despawn %N` marks its close in tmux (above), so a close of the server's
-  last pane would take the mark, and any exit the hook recorded, down with the server (`exit-empty`).
-  The graceful path avoids it: the CLI passes `leaveDeadTask`, so a task pane that dies on its `/exit`
-  is left dead for harvest to note and close (as the CLI's reap leaves them), and the dead pane shows
-  until the next `sessions` read. A forced or timed-out `kill-pane` of a live last pane still loses the
-  mark and reads `session_closed`, as for residual 1. A mark whose despawn failed to close the pane makes the task
-  unjudgeable, as below; one set while no daemon runs waits for the next harvest, or dies with the server. A despawn or reap that notes `closedHere` and then fails
-  to close the pane leaves that task unjudgeable for good (`closedHere` is sticky): the safe direction,
-  since a later close from outside then reads `done`, as before this change. (3) A daemon that switches tmux servers (another
-  `TMUX_TMPDIR`) judges nothing while the old server runs. After a reboot a pid reused by another
-  process holds a candidate unjudged forever (the safe direction). (4) A tmux older than 3.2
-  refuses `-p`: the window-level `on` and a window-level hook stay, and a pane `join-pane`d out is
-  not covered. `remain-on-exit on` and `pane_dead_status` themselves are long-standing, so the
-  old `failed` fallback (a tmux older than 3.2 got `off`) is gone; see "tmux version floor" above
-  for what a tmux below 3.2 does. (5) A task that never launched under this daemon, or whose window predates the upgrade,
-  is not judged. (6) Rolling back to an older daemon leaves the hooks on live task panes, which keep
-  writing `@seance-exit-<id>` options that nobody clears until the tmux server restarts: harmless,
-  one option per task.
-- **Pane classifier** (`classifyPane` in `sessions.ts`): what a
-  pane is _doing_, for the code that acts on sessions rather than lists them —
-  closing one window (`despawn`) and cleaning up after many (`reap`). Six states:
-  `dead` (`pane_dead`, which exists only while remain-on-exit holds the pane),
-  `shell` (a pane séance did not start whose foreground is no longer
-  claude-named — claude exited back to the shell that ran it; never one of ours,
-  where claude _is_ the pane's process because the spawn line `exec`s it),
-  `starting` (alive, untitled — the stuck window above, which `doctor` now finds
-  through the same predicate), and three that only the screen can tell:
-  `exit-prompt`, `background-prompt` and `live`. The exit prompt is why this
-  exists. `/exit` in a worktree removes the worktree and exits silently only for
-  an _unnamed_ session with nothing to lose; a named one asks "Keep worktree /
-  Remove worktree" and waits, and every séance session is named (`-n`, and
-  `/rename` names one too). Claude stays alive on that dialog, so the window
-  outlives the exit the phone asked for. The title can't tell it from an idle
-  claude, so it is a `capture-pane -p` of the visible screen (the TUI is on the
-  alternate screen; no scrollback). Recognised as heading above both options with
-  the last option within 3 non-blank lines of the bottom: the dialog replaces the
-  input box, leaving only its hint line under the options, plus a line of slack
-  for a wrapped option description. Anchoring there is what stops a transcript
-  that merely _quotes_ the prompt — a session working on this very code — from
-  reading as one, since claude's input box (four lines) always sits under what it
-  printed. Wording and layout checked against a real 2.1.295 (2026-10-09), where
-  Enter on the preselected Keep exits 0 and leaves the worktree; a release that
-  rewords it reads as `live`, which callers only ever report. It counts only
-  with the cursor (`❯`) on Keep: Enter takes whatever is highlighted, and a
-  prompt someone arrowed to Remove and left must never be answered blind by a
-  3am reap. `live` covers idle and mid-turn alike:
-  the title glyph that would separate them is kept out of the format output by
-  `PANE_TITLED`, deliberately. The capture costs one tmux exec per pane, so the
-  classifier is cheap first — the list-panes fields settle `dead`, `shell` and
-  `starting` without one — and stays off the session list's path entirely: the
-  list runs on every phone refresh and needs none of this. On macOS `pane_pid`
-  is `caffeinate`, with claude as its child — whatever kills a pane has to
-  account for that.
-- **The verb is close** (TAXONOMY.md): text a person reads says close a session (the PWA's Close,
-  `despawn_session`'s title and description, the CLI's help), never end or despawn. The ids keep `despawn`
-  (`despawn`, `despawn_session`, `seance despawn`): scripts, sessions and older peers call them.
-- **Despawn** (designed 2026-08-21, built 2026-10-09; `despawn.ts`): closes one
-  session — the window only; its worktree and branch are `seance reap`'s. The
-  wire op `despawn { id, force?, client? }`, `seance despawn <id> [--force]`
-  and the MCP tool `despawn_session` all reach `SessionBackend.despawn`. The PWA's
-  Work screen sends it graceful only (Close, no `force`, since 2026-11-24: docs/work.md); no Raycast surface. The target is `SessionEntry.id`, the tmux pane id, which
-  the session list now carries (optional on the wire, so an older daemon simply
-  omits it). A wire-supplied id must match `^%\d+$` before tmux sees it —
-  `-t` would also resolve `main:1.0`, `{marked}` or `=name` — and must name a
-  pane the session list's own predicate (`isRegistered`) accepts, so despawn
-  reaches exactly what a list offered; `invalid_target` and `session_not_found`
-  are security outcomes in the way `repo_not_found` is. Graceful first (the driver's `close`, `agents/claude.ts`), then
-  force, and the reply says which happened (`outcome: "exited" | "killed"`):
-  Esc (interrupts a running turn), Ctrl+C (clears the draft), literal `/exit`,
-  Enter, then a ~5s poll through the pane classifier. The Ctrl+C is not in the
-  2026-08-21 decision and was added on measurement: one Esc does _not_ clear a
-  draft on 2.1.295 — it only arms "Esc again to clear", and a second Esc clears
-  only inside a short window — so `/exit` was appended to whatever was typed
-  and Enter sent the lot as a prompt. Ctrl+U clears one line of a multi-line
-  draft; Ctrl+C clears it all, and on an empty box only arms "press again to
-  exit", which typing disarms. A named worktree session then stops on the exit
-  prompt, answered with Enter on the preselected Keep (exit 0, worktree kept),
-  never Esc, which cancels the exit; a pane already on that prompt gets Enter
-  alone for the same reason. A hand-started claude exits back to its shell
-  (`shell`), and the pane is closed with it, since closing the window was the
-  request. Past the grace, or with `force`, `kill-pane` — the pane, not the
-  window, so a split's other panes survive. The pty closing sends SIGHUP, which
-  is what normally ends claude; but on macOS the pane's process is `caffeinate`
-  and claude its child, so a claude that ignores SIGHUP would outlive its window
-  with no parent. The pane's process and its children (`pgrep -P`, absent on a
-  minimal Linux image, where only the pane's own process is watched) are
-  recorded before the kill and escalated to SIGTERM, then SIGKILL, if they
-  outlive it; a test asserts it with a SIGHUP-ignoring stub under real
-  `caffeinate`. Audited like spawn (`despawnAudit`): request with the target
-  quoted, then outcome with the window. An older daemon ignores the unknown op,
-  so a despawn aimed at one rides the 20s `OP_TIMEOUT_MS` backstop. Known
-  limits, accepted for now: the "Background work is running" dialog is not
-  answered (choosing between stopping the tasks and backgrounding them is not
-  despawn's call), so such a session waits out the grace and is `killed`; the
-  escalation watches one level of children, so on macOS — where that level is
-  claude itself — claude's own children (MCP servers, background shells) are
-  left to claude's SIGHUP/SIGTERM handling; and pids are signalled up to ~4s
-  after they were recorded, a reuse window that signalling by pid can't close.
-  A dead pane (remain-on-exit) reports a long-reaped `pane_pid`, so nothing is
-  watched there at all. A despawn of a task pane first notes `closedHere` in the launch ledger
-  (`DespawnOptions.closing`, awaited before it acts, so a harvest pass that lists the pane gone
-  afterwards never judges it `vanished`); the CLI's `seance despawn`, without the ledger, marks the
-  close in tmux for harvest to note instead, and leaves a task pane that died on its `/exit` for harvest
-  to close (`leaveDeadTask`; Daemon, "Window closed from outside", "What is not
-  vanished", and residual 2). The grace poll asks tmux about the one pane
-  (`paneInfo`), not the whole server. Rejected:
-  `kill-window` (takes a split's other panes along); targeting by window name
-  (wire text, not unique); answering the exit prompt with "Remove worktree"
-  (deletes work — reap removes worktrees under its own rules).
-- **Logging**: plain text (`ISO-timestamp level message`) to
-  stdout/stderr; the launchd plist (macOS) and the systemd unit's
-  `StandardOutput=append:` (WSL) redirect both to
-  `~/.local/state/seance/seanced.log`. No rotation in v1; `doctor` warns
-  past ~10 MB.
-- **Testing: `bun:test`**, overriding the personal Vitest default — tests
-  run on the runtime the daemon ships on (Bun.spawn, WebSocket, WebCrypto
-  work without shims), and the integration harness is a throwaway Bun
-  WebSocket relay under the daemon's test dir (not the real relay). The
-  `e2e/` workspace then wires the real daemon, the real Worker + DO under
-  workerd, and the real app transport + store together for the user flows;
-  the pairwise doubles stay, because they are controllable in ways the real
-  components forbid (a relay that stops answering pings, a daemon with a
-  scripted handler map).
-- **Sleep policy**: daemon holds `caffeinate -is` **only while on AC power**;
-  on battery a laptop sleeps and shows offline. Keeps desk machines always
-  spawnable without cooking laptop batteries. Rejected: no assertion
-  (marquee use case fails on idle machines), Wake-on-LAN (flaky on Wi-Fi,
-  needs cross-daemon coordination). On WSL there is no caffeinate
-  analogue the VM could hold that outlives Windows power policy — the machine
-  sleeps per Windows settings and shows offline; configure the power plan,
-  not the daemon. Both caffeinate call sites are already platform-gated.
-- Config file: relay URL, bearer token, PSK, machine name, repo roots; the
-  deviceId's seed lives in state.json.
+  `session_closed`, when no exit, PR, merge or report is known (each outranks it). Dependents fail `dependency_failed`,
+  and Continue is offered (`continueOffer`; the preamble says "ended when its window was closed").
+  - _Notes._ Three sticky ledger fields: `server` (the pid of the tmux server the pane launched on, from
+    `SpawnOutcome.server`, never on the wire), `closedHere` (Séance closed the pane) and `vanished`.
+    `LaunchLedger.unaccounted()` lists launches with a `server` and none of the others; a launch without `server`
+    (older windows, another backend, a lost `startNote`) is never judged, the safe direction.
+  - _Judging._ `harvestExits` snapshots `unaccounted()` **before** listing panes. A candidate is vanished when no listed
+    pane carries its task id (`join-pane` and `move-window` keep the option), no exit was recorded, and the listing
+    provably speaks for its server: the answering server's pid equals `server`, or that pid is no live process
+    (`ESRCH`), or the machine booted more than `BOOT_SLACK_MS` after the launch (after a reboot the old pid is often
+    reused, or held by root and answering `EPERM`). Otherwise it is skipped: a socket a tmp cleaner unlinked, with the
+    old server still running, must not fail live sessions. A launch in flight is excluded, and `noteVanished`
+    re-checks synchronously that the launch is the one snapshotted and still unaccounted, so a concurrent despawn's
+    `closedHere` wins. Durable in `launched.json`.
+  - _What is not vanished._ Séance's own closes note `closedHere` first and `await` it, before the kill: despawn
+    through `handleDespawn`'s `closing` hook (relay, local socket, broker and the leader's in-process despawn), the
+    daemon's reap (`ReapOptions.closing`; the CLI's `seance reap` passes none and leaves dead task panes alone), and
+    harvest itself. A clean exit is noted, so it is not missing. The CLI's `seance despawn`, without the ledger, marks
+    the close in tmux (`markClosed`): a server-wide `@seance-closed-<taskId>` option, set and awaited before it acts,
+    which harvest reads after the listing, notes as `closedHere` and unsets. Its own prefix, not the exit option's, so
+    a status the hook recorded just before survives and outranks. Any same-uid process could already make harvest
+    note `closedHere` through the exit options, so the mark grants nothing new; `isTaskId` gates the id. Rejected:
+    routing the CLI's despawn through the local op socket (the socket proves same uid, not a shell, so `origin=cli`
+    there would be the peer's word, and it ties the CLI to a running daemon); a socket op that only notes `closedHere`
+    (widens the allowlist and adds a trigger surface into the daemon for the power the mark already grants).
+  - _Exit 0 is now seen._ A task window keeps `remain-on-exit on` for its life, on the window and the pane (so a pane
+    moved by `join-pane` stays kept). A per-pane `pane-died` hook, set by `armTask`, records the death in a server-wide
+    `@seance-exit-<taskId>` option and closes a clean exit's pane at once. Tmux commands only (no `run-shell`, no daemon
+    call), and its one interpolation is the task id, which `isTaskId` validates first. Harvest reads every
+    `@seance-exit-*` after the listing, notes it, and unsets it once the note is staged, never while a launch of the
+    task is in flight. The options are settled before harvest closes any dead pane, since closing the server's last
+    pane ends the server and every option with it. A value that is no status notes `closedHere`. A nonzero exit leaves
+    the dead pane for the user to read, noted from the pane. A pane killed while
+    alive fires no `pane-died`, and that absence is what `vanished` means.
+  - _The server's last pane._ The hook's `kill-pane` of the server's only pane would end the server (`exit-empty`) and
+    the recorded option with it, so the hook closes a clean exit's pane only while some other pane remains (a server
+    whose sessions are all one group counts as one session's windows). The last pane stays dead and harvest notes and
+    closes it.
+  - _tmux version floor._ **tmux 3.2** (`-p` on `set-option` and `set-hook`); the hook was verified on 3.7c only.
+    Where both `set-hook` forms are refused, `armTask` sets no hook and no `server`: the task is never judged
+    `vanished`, and a clean exit still leaves its dead pane for harvest.
+  - _The user-visible consequence._ A user's global `pane-exited` hook no longer fires on a task window's clean exit
+    (tmux fires `pane-died` under `on`), and the per-pane hook shadows a global `pane-died` for task panes.
+  - _Why a hook is not the detector._ `kill-pane` and `kill-window` fire no pane hook, so a hook cannot see the case
+    this exists for; a `-g` hook would replace or stack on the user's; one that reached the daemon would be a new
+    trigger surface, a threat-model change, where harvest already runs whenever the leader asks. The exit recorder is a
+    tmux-only side channel. Rejected: a `-g` hook (shadowing); a wrapper recording `$?` (Séance `exec`s claude);
+    forwarding the mod's `session.end` reason as a new claim on `session-event` (a threat-model change, deferred).
+  - _Residuals, each accepted._ (1) `kill-server` or a reboot loses an exit not yet harvested, so the task reads
+    `session_closed`; Continue recovers it. (2) The CLI's despawn of the server's last pane would take its mark down
+    with the server; it passes `leaveDeadTask`, so a pane that dies on its `/exit` is left for harvest, and only a forced
+    kill of a live last pane reads `session_closed`. A `closedHere` whose close then failed leaves the task unjudgeable
+    for good, the safe direction. (3) A daemon that switches tmux servers judges nothing while the old one runs; a pid
+    reused after a reboot holds a candidate unjudged. (4) Below tmux 3.2, a pane `join-pane`d out is not covered. (5) A
+    window from before the upgrade is not judged. (6) Rolling back leaves the hooks writing options nobody clears until
+    the server restarts: harmless, one per task.
+- **Pane classifier** (`classifyPane` in `sessions.ts`): what a pane is _doing_, for code that acts on sessions
+  (`despawn`, `reap`) rather than lists them. Six states: `dead` (`pane_dead`, only while remain-on-exit holds it),
+  `shell` (a pane Séance did not start whose foreground is no longer claude-named; never one of ours, where claude _is_
+  the pane's process), `starting` (alive, untitled; `doctor` finds stuck windows through the same predicate), and three
+  only the screen tells: `exit-prompt`, `background-prompt` and `live`. The exit prompt is why this exists: `/exit` in
+  a worktree of a _named_ session (every Séance session is) asks "Keep worktree / Remove worktree" and waits, so the
+  window outlives the exit the phone asked for. It is a `capture-pane -p` of the visible screen, recognised as a
+  heading above both options with the last within 3 non-blank lines of the bottom, which stops a transcript that merely
+  _quotes_ the prompt from matching (claude's input box always sits under what it printed). It counts only with the
+  cursor on Keep: Enter takes whatever is highlighted, and a prompt someone left on Remove must never be answered
+  blind by a 3am reap. A release that rewords it reads as `live`, which callers only report. `live` covers idle and
+  mid-turn alike (the title glyph that would separate them is kept out of the format output). The capture costs one
+  exec per pane, so the list-panes fields settle `dead`, `shell` and `starting` first, and the session list's path
+  never calls it. On macOS `pane_pid` is `caffeinate`, with claude its child.
+- **The verb is close** (TAXONOMY.md): text a person reads says close a session (the PWA's Close, `despawn_session`'s
+  title and description, the CLI's help), never end or despawn. The ids keep `despawn` (`despawn`, `despawn_session`,
+  `seance despawn`): scripts, sessions and older peers call them.
+- **Despawn** (`despawn.ts`): closes one session, the window only; its worktree and branch are `seance reap`'s. The
+  wire op `despawn { id, force?, client? }`, `seance despawn <id> [--force]` and MCP `despawn_session` all reach
+  `SessionBackend.despawn`; the PWA's Work screen sends it graceful only (docs/work.md). The target is
+  `SessionEntry.id`, the tmux pane id. A wire-supplied id must match `^%\d+$` before tmux sees it (`-t` would also
+  resolve `main:1.0`, `{marked}` or `=name`) and must name a pane `isRegistered` accepts, so despawn reaches exactly
+  what a list offered; `invalid_target` and `session_not_found` are security outcomes as `repo_not_found` is.
+  - **Graceful first** (the driver's `close`, `agents/claude.ts`), then force, and the reply says which
+    (`outcome: "exited" | "killed"`): Esc (interrupts a turn), Ctrl+C (clears the draft: one Esc only arms "Esc again",
+    so `/exit` was appended to the draft and sent as a prompt), literal `/exit`, Enter, then a ~5 s poll through the
+    classifier. A named worktree session's exit prompt is answered with Enter on the preselected Keep (exit 0, worktree
+    kept), never Esc, which cancels the exit. A hand-started claude exits to its shell, and the pane is closed with it.
+  - **Force** is `kill-pane`, not `kill-window`, so a split's other panes survive. On macOS the pane's process is
+    `caffeinate` with claude its child, so a claude ignoring SIGHUP would outlive its window: the pane's process and its
+    children (`pgrep -P`) are recorded before the kill and escalated to SIGTERM, then SIGKILL.
+  - Audited like spawn (`despawnAudit`). A despawn of a task pane first notes `closedHere` ("Window closed from
+    outside", "What is not vanished"). An older daemon ignores the op, so the 20 s `OP_TIMEOUT_MS` backstop answers.
+  - Accepted limits: the "Background work is running" dialog is not answered (not despawn's call), so such a session
+    is `killed`; the escalation watches one level of children (on macOS that level is claude itself); pids are
+    signalled up to ~4 s after they were recorded, a reuse window signalling by pid can't close.
+  - Rejected: `kill-window` (takes a split's other panes); targeting by window name (wire text, not unique); answering
+    the exit prompt with "Remove worktree" (deletes work; reap removes worktrees under its own rules).
+- **Logging**: plain text (`ISO-timestamp level message`) to stdout/stderr; the launchd plist and the systemd unit's
+  `StandardOutput=append:` redirect both to `~/.local/state/seance/seanced.log`. No rotation in v1; `doctor` warns past
+  ~10 MB.
+- **Testing: `bun:test`**, overriding the personal Vitest default: tests run on the runtime the daemon ships on, and
+  the integration harness is a throwaway Bun WebSocket relay under the daemon's test dir. The `e2e/` workspace wires the
+  real daemon, Worker + DO under workerd, and app transport together for the user flows; the pairwise doubles stay,
+  because they are controllable in ways the real components forbid (a relay that stops answering pings, a daemon with
+  a scripted handler map).
+- **Sleep policy**: the daemon holds `caffeinate -is` **only while on AC power**; on battery a laptop sleeps and shows
+  offline. Keeps desk machines always spawnable without cooking laptop batteries. Rejected: no assertion (the marquee
+  use case fails on idle machines), Wake-on-LAN (flaky on Wi-Fi, needs cross-daemon coordination). On WSL nothing the
+  VM could hold outlives Windows power policy, so the machine sleeps per Windows settings: configure the power plan,
+  not the daemon.
 
 ### Continuing a session (mode `"continue"`)
 
