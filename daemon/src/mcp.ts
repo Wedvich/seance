@@ -1049,6 +1049,7 @@ function describeTask(
   traits: ReadonlyMap<string, readonly string[]>,
   leaderSuccessor: boolean,
   leaderCodexPass: boolean,
+  leaderCarried: boolean,
   now: number,
 ): Record<string, unknown> {
   const placement = placementOf(task, machines);
@@ -1116,7 +1117,7 @@ function describeTask(
     ...(spec.succeeds === undefined ? {} : { succeeds: spec.succeeds.task }),
     ...(task.successor === undefined ? {} : { passedTo: task.successor }),
     // The same offer the app's menu follows; `pass_task` still re-checks the leader.
-    ...(passOffer(task, machines, leaderSuccessor, leaderCodexPass, offer.leaderCodexCheckpoint).ok
+    ...(passOffer(task, machines, leaderSuccessor, leaderCodexPass, offer.leaderCodexCheckpoint, leaderCarried).ok
       ? { passable: true }
       : {}),
     // Never `prBlocked` on the task: an `until: "reported"` task does not wait on its merge.
@@ -1319,6 +1320,7 @@ export function buildMcpServer(
         const traits = fleetTraits(lease.machines);
         const leaderSuccessor = advertises(lease.machines, lease.scheduler.availability(), CAPABILITIES.successor);
         const leaderCodexPass = advertises(lease.machines, lease.scheduler.availability(), CAPABILITIES.codexPass);
+        const leaderCarried = advertises(lease.machines, lease.scheduler.availability(), CAPABILITIES.successorCarried);
         const tasks = reply.tasks.map((task) =>
           describeTask(
             task,
@@ -1330,6 +1332,7 @@ export function buildMcpServer(
             traits,
             leaderSuccessor,
             leaderCodexPass,
+            leaderCarried,
             Date.now(),
           ),
         );
@@ -1416,7 +1419,7 @@ export function buildMcpServer(
     {
       title: "Pass a running scheduler task to a successor",
       description:
-        "Pass a running task to a successor — the app's Pass to successor. The scheduler has the task's machine push its branch to origin, closes its session and queues a new task that carries the work on in a fresh session, with a prompt that names the branch and the pull request; the old task settles as superseded once the successor exists, and anything waiting on it waits on the successor instead. For a task that is stuck, or whose account is out of quota, and whose work is committed: a task with uncommitted changes, one in place (mode here) or one on the repo's default branch is refused, and nothing is pushed. Only a running task: one waiting for the user (needs-input) or for a merge is refused. Needs a scheduler leader and a task machine whose daemon supports it (get_queue shows both). Sent once and never retried by the tool: if the answer is lost, pass again, which is safe: a task already passed answers with its successor and sends nothing. To pass your own task use `pass_to_successor`; `pass_task` is for other tasks and closes the target session at once. Answers with the successor's task id.",
+        "Pass a running task to a successor — the app's Pass to successor. The scheduler has the task's machine push its branch to origin, closes its session and queues a new task that carries the work on in a fresh session, with a prompt that names the branch and the pull request; the old task settles as superseded once the successor exists, and anything waiting on it waits on the successor instead. A task with an open pull request in another repo (or a successor carrying a branch there) has that branch pushed too, each from its own clean clone, and the successor is told to check it out; that needs the scheduler's leader and the task's machine to support it. For a task that is stuck, or whose account is out of quota, and whose work is committed: a task with uncommitted changes, one in place (mode here) or one on the repo's default branch is refused, and nothing is pushed. Only a running task: one waiting for the user (needs-input) or for a merge is refused. Needs a scheduler leader and a task machine whose daemon supports it (get_queue shows both). Sent once and never retried by the tool: if the answer is lost, pass again, which is safe: a task already passed answers with its successor and sends nothing. To pass your own task use `pass_to_successor`; `pass_task` is for other tasks and closes the target session at once. Answers with the successor's task id.",
       inputSchema: z.strictObject({ taskId: z.string().describe("The running task's id from get_queue") }),
       annotations: { readOnlyHint: false },
     },

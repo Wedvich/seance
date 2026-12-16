@@ -5539,9 +5539,9 @@ work that is not finished. Three paths: the outside one (the PWA, `seance pass`,
   like `cancel`, plus `trigger=manual`, and logs `audit pass task=<id> successor=<id> trigger=<t>` at the commit point.
   `no_upstream` is the self path's alone; the `pass` op never returns it.
 
-- **Clients.** `passOffer(task, machines, leader)` (`shared/src/successor.ts`) is the one eligibility rule, as
+- **Clients.** `passOffer` (`shared/src/successor.ts`) is the one eligibility rule, as
   `continueOffer` is, so the PWA, MCP and the CLI cannot drift. The PWA's "Pass to successor" sits in the card menu
-  behind a confirm ("Pushes its branch and ends this session; a new task picks it up."). A client that finds the task
+  behind a confirm ("Pushes its branches and closes this session; a new task picks it up."). A client that finds the task
   already passed answers with its successor and sends nothing. Neither `seance pass` nor `pass_task` audits on its own:
   the record is the leader's line, and the broker's where it carried the call. `shared/src/successor.ts` and the MCP
   tool code import no logging, since `seance mcp` reaches them.
@@ -5598,7 +5598,9 @@ work that is not finished. Three paths: the outside one (the PWA, `seance pass`,
     say) are `repo_repeated`, a reply to the session alone. The outside path (and the quota and drain triggers)
     carries only PR heads: `push-branch`'s `carried: [{ repo, expect }]`, `repo` the origin key, sent only to a
     machine advertising `successorCarried`; a task holding an open PR in another repo on an older machine is
-    `successor_unsupported`. A successor's pass reads its `spec.carried` PRs as more to cover; a leader-driven one also
+    `successor_unsupported`. Clients offer no such pass at all (`passOffer`, by `carriesBranches`) unless the verified
+    leader and the task's machine both advertise `successorCarried`, and say which needs `seance update`. A successor's
+    pass reads its `spec.carried` PRs as more to cover; a leader-driven one also
     asks again for each PR-less carried branch (`expect` its `remoteBranch`), since no session is there to list it,
     and routing needs its clone too. A successor's own pass leaves those to the session, which its prompt tells to list
     them. Rejected: guessing from git activity in sibling clones (it would push other sessions' branches, or the

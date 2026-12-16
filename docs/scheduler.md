@@ -1217,13 +1217,15 @@ of M4 has landed.
        (never under `until: "reported"`), which the daemon notes as the launch's `continuedPr` only
        when the spawn is sealed from the scheduler, so the tool is taken instead of answering
        `prless`. The leader already settles an ended task whose record holds a PR `awaiting-merge`.
-     - **Carried branches** — _Built_ (2026-12-16; designed 2026-12-11, owner's O4; DESIGN.md "Carried
+     - **Carried branches** — **Done** (2026-12-17; designed 2026-12-11, owner's O4; DESIGN.md "Carried
        branches"): a pass also pushes the session's clean branches in other clones (a hub session's PRs in
        sibling repos) and lists them in the successor's prompt as repo/branch tuples; routing places the
        successor only where every repo has a clone. Built: the session's own path (`pass_to_successor`'s
        `branches`), the leader's checks, `push-branch`'s `carried` (one capability, `successorCarried`,
-       gates both paths, so they ship together), routing and the prompt. Open: the outside path's
-       surfaces (`pass_task`, `seance pass` and the PWA say what a pass pushes) and an end-to-end test.
+       gates both paths, so they ship together), routing and the prompt; then the outside path's surfaces
+       (`passOffer` refuses a task with work in another repo by name under an older leader or machine, and
+       `pass_task`, `seance pass` and the PWA say what a pass pushes) and an end-to-end test of a session's
+       own pass carrying a second clone's branch.
   3. **Automatic trigger** — **Done** (2026-11-12), as specced below. What the build decided:
      - **"Newest fresh reading"** is routing's own fold (`newestQuotaByAccount`, the fleet record
        included, so the trigger, the Fleet screen and routing read one number), taken only while

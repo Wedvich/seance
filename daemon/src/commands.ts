@@ -284,7 +284,10 @@ export const COMMAND_SPECS: Readonly<Record<CommandName, CommandSpec>> = {
   pass: {
     summary: "pass a running task to a successor (the app's Pass to successor)",
     usage: "<task-id>",
-    details: ["pushes its branch, closes its session, queues the task that carries on", RELAY_NOTE],
+    details: [
+      "pushes its branch, and its open pull requests' branches in other repos, closes its session, queues the task that carries on",
+      RELAY_NOTE,
+    ],
   },
   find: {
     summary: "which task, or which live session, a claude.ai/code link names",

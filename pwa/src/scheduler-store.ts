@@ -37,6 +37,7 @@ import {
   deriveCodexContinueAvailability,
   deriveLimitsAvailability,
   derivePassAvailability,
+  deriveCarriedPassAvailability,
   deriveCodexPassAvailability,
   deriveRunNowAvailability,
   deriveTaskTagsAvailability,
@@ -964,6 +965,7 @@ export class SchedulerStore {
       true,
       deriveCodexPassAvailability(this.#state.relay),
       deriveCodexCheckpointAvailability(this.#state.relay),
+      deriveCarriedPassAvailability(this.#state.relay),
     );
     if (!offer.ok) return sentence(offer.reason);
     const reply = await this.#client.pass(taskId);
