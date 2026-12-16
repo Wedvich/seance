@@ -56,9 +56,13 @@ not auto-discovered, so a new one gets a line here.
 
 ## Deploys
 
-- Before any deploy or other Cloudflare operation, confirm auth with `bun run wrangler whoami` from inside `relay/` or
-  `pwa/` (mechanics in docs/development.md). If the output doesn't name an authenticated account, stop and ask the
-  user to run `wrangler login` rather than discovering it mid-deploy.
+- **A merge to `main` is the deploy.** CI deploys the relay and the app by itself when a push to `main` touches them
+  (`deploy-relay`, `deploy-pwa`; docs/development.md, "Deploying"), with no approval step. After a merge, never report
+  a deploy as pending or as needing a go-ahead: watch the `main` run and report its deploy job. Never deploy either by
+  hand after a merge, which races CI.
+- Before any deploy by hand or other Cloudflare operation, confirm auth with `bun run wrangler whoami` from inside
+  `relay/` or `pwa/` (mechanics in docs/development.md). If the output doesn't name an authenticated account, stop and
+  ask the user to run `wrangler login` rather than discovering it mid-deploy.
 
 ## Testing
 
