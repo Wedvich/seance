@@ -191,7 +191,7 @@ interface Session {
   digestDirty: boolean;
   lastDigest: number;
   digestTimer: ReturnType<typeof setTimeout> | null;
-  /** Messages into the session: its held notes outlive a lost connection, as the session does. */
+  /** Messages into the session: what it holds outlives a lost connection, as the session does. */
   readonly delivery: CodexDelivery;
   /** The inbox registered for the connection now held; aborted when it goes. */
   inbox: AbortController | null;
@@ -407,6 +407,8 @@ export function createCodexSessions(opts: CodexSessionsOptions): CodexSessions {
       return false;
     }
     hold(session, connection);
+    // What a lost connection left held goes now: a held request still wakes the session it was meant to.
+    session.delivery.resumed();
     return true;
   };
 
@@ -467,7 +469,7 @@ export function createCodexSessions(opts: CodexSessionsOptions): CodexSessions {
         turn: () => session.turn,
         refused: (method, answer) =>
           log.warn(
-            `codex: a message into a session was lost: its ${method} was refused (${
+            `codex: a message did not wake its session (its text was kept): its ${method} was refused (${
               answer.kind === "error" ? `error ${answer.code ?? "without a code"}` : answer.kind
             })`,
           ),

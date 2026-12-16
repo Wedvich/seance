@@ -456,7 +456,7 @@ describe("a Codex session's life: its server's notifications (codex/sessions.ts,
   });
   const inputOf = (params: unknown): string => JSON.stringify(params);
 
-  test("messages (docs/codex.md item 12): a tasked thread carries the standing instruction; an idle session's note waits, a request starts a turn carrying it", async () => {
+  test("messages (docs/codex.md item 12): a tasked thread carries the standing instruction; an idle session's note goes into its history, a request starts a turn", async () => {
     await stub.scenario({ turn: "complete" });
     const outcome = await spawnSession(codex("Codex Idle Msg", { taskId: "task-idle-msg" }), repos, opts);
     const pane = await paneOf(outcome);
@@ -476,8 +476,13 @@ describe("a Codex session's life: its server's notifications (codex/sessions.ts,
       async () => (await methods()).filter((m) => m === "turn/start").length === 2,
       "the request's turn/start",
     );
-    const turns = (await stub.rpc()).filter((call) => call.method === "turn/start");
-    expect(inputOf(turns[1]?.params)).toContain("fyi: main moved");
+    const calls = await stub.rpc();
+    const injectedAt = calls.findIndex((call) => call.method === "thread/inject_items");
+    expect(JSON.stringify(calls[injectedAt]?.params)).toContain("fyi: main moved");
+    // The note went first, and woke nothing: the request's turn carries only the request.
+    expect(injectedAt).toBeLessThan(calls.findLastIndex((call) => call.method === "turn/start"));
+    const turns = calls.filter((call) => call.method === "turn/start");
+    expect(inputOf(turns[1]?.params)).not.toContain("fyi: main moved");
     expect(inputOf(turns[1]?.params)).toContain("rebase onto main");
     expect(await methods()).not.toContain("turn/steer");
     await despawnSession(pane, { force: true });
