@@ -118,26 +118,27 @@ export interface PromptActions {
 }
 
 /**
- * Grows the prompt to its text, as chat composers do; CSS caps it, past which it
- * scrolls. Height is cleared first so a shortened prompt shrinks back. While the
- * skill picker is open the field is one row, so it is left unsized.
+ * Grows the prompt to its text, as chat composers do. The text's height goes to
+ * CSS as `--prompt-fit`, which floors the textarea at it under a cap; past the
+ * cap it scrolls. A floor, not a height: the textarea stays stretched to the
+ * field, so where the card fills a tall screen the text fills the card instead
+ * of stopping at the cap with blank card below. Measured at zero height with the
+ * floor off, so a shortened prompt shrinks back. While the skill picker is open
+ * the field is one row, so it is left unsized.
  *
- * The mirror is sized with it: its `inset: 0` follows the field's box, which a
- * stretched card makes taller than the textarea, and a taller mirror scrolls less
- * far and draws lines the textarea clips. The momentary collapse clamps both the
- * textarea's scroll and the column's, so both are put back, or an edit mid-way
- * down a long prompt jumps.
+ * The momentary collapse clamps both the textarea's scroll and the column's, so
+ * both are put back, or an edit mid-way down a long prompt jumps.
  */
-function fitPrompt(field: HTMLTextAreaElement, mirror: HTMLElement | null, compact: boolean): void {
+function fitPrompt(field: HTMLTextAreaElement, compact: boolean): void {
   const column = field.closest(".column");
   const fieldTop = field.scrollTop;
   const columnTop = column?.scrollTop ?? 0;
-  field.style.height = "";
-  if (mirror !== null) mirror.style.height = "";
+  field.style.removeProperty("--prompt-fit");
   if (!compact) {
-    field.style.height = `${field.scrollHeight}px`;
-    // The same height, under the same CSS cap: the cap moves with the keyboard, and a measured copy would go stale.
-    if (mirror !== null) mirror.style.height = field.style.height;
+    field.style.height = "0px";
+    const fit = field.scrollHeight;
+    field.style.height = "";
+    field.style.setProperty("--prompt-fit", `${fit}px`);
   }
   field.scrollTop = fieldTop;
   if (column !== null) column.scrollTop = columnTop;
@@ -1743,7 +1744,7 @@ export function PromptScreen(props: {
       pendingCaret.current = null;
       field.setSelectionRange(pending.caret, pending.caret);
     }
-    if (field !== null) fitPrompt(field, promptBackdrop.current, pickerOpen);
+    if (field !== null) fitPrompt(field, pickerOpen);
     // Collapsing to one row keeps the scroll offset clamped to the last line,
     // not the caret's, so a token edited mid-prompt would be off view: scroll
     // to where the mirror draws it.
@@ -1763,7 +1764,7 @@ export function PromptScreen(props: {
     const field = promptInput.current;
     if (field === null) return;
     const refit = (): void => {
-      fitPrompt(field, promptBackdrop.current, pickerOpen);
+      fitPrompt(field, pickerOpen);
       syncBackdrop();
     };
     let width = field.clientWidth;
@@ -1872,17 +1873,7 @@ export function PromptScreen(props: {
             <PromptAction onClear={clearPrompt} onUndo={undoClear} prompt={form.prompt} undo={promptUndo} />
           </div>
           <AttachmentChips view={view.attachments} onRemove={actions.removeFile} />
-          <div
-            className={pickerOpen ? "prompt-field prompt-field-compact" : "prompt-field"}
-            onClick={(event) => {
-              // A stretched card leaves the field taller than the fitted textarea; a tap
-              // on that blank stretch is still a tap on the prompt.
-              const input = promptInput.current;
-              if (event.target !== event.currentTarget || input === null) return;
-              input.focus();
-              input.setSelectionRange(input.value.length, input.value.length);
-            }}
-          >
+          <div className={pickerOpen ? "prompt-field prompt-field-compact" : "prompt-field"}>
             <div ref={promptBackdrop} className="prompt-input prompt-backdrop" aria-hidden="true">
               {segments.map((segment) => {
                 const ref = segment.anchor ? tokenAnchor : undefined;
