@@ -10595,13 +10595,18 @@ outside pass of an uncommitted tree is refused (`dirty_worktree`).
     Running tasks keep going until they finish or you drain the machine", then the drain's own lines under "Close
     and drain: …", with **Close and drain** and **Drain now** (on a `drainAsk` target) as quieter actions. Where
     the gate fails, the sheet is as before: Close drains.
-  - A soft-closed machine's drain row reads "Closed: …" (`drainSummary`'s soft form, below) and offers **Drain**
-    and **Drain now** (a `drainAsk` target), in the row and in the card's menu, each behind a confirm sheet
-    (`deriveDrainSheet`). A draining one reads "Draining: …" and offers **Drain now** only while
-    `drainStart + DRAIN_INTERRUPT_MS` lies ahead (`MachineCard.drainActions`): past it the ask has interrupted
-    every turn and the leader's pass (at 10 minutes, which never sees `now`) is all that is left, so the button
-    would speed nothing. `DRAIN_INTERRUPT_MS` lives in `shared/src/drain.ts` for that reason; the daemon's ask
+  - A soft-closed machine's card menu offers **Drain** and **Drain now** (a `drainAsk` target), each behind a
+    confirm sheet (`deriveDrainSheet`), and its drain row lists only its stuck tasks, with no count
+    ("The drain's outside pass", Surfaces). A draining one's row reads "Draining: …" and its menu offers **Drain
+    now** only while `drainStart + DRAIN_INTERRUPT_MS` lies ahead (`MachineCard.drainActions`): past it the ask has
+    interrupted every turn and the leader's pass (at 10 minutes, which never sees `now`) is all that is left, so the
+    item would speed nothing. `DRAIN_INTERRUPT_MS` lives in `shared/src/drain.ts` for that reason; the daemon's ask
     imports it.
+    _Decided by the owner (2026-12-16):_ no count on a soft close and no drain buttons on the card. An open machine
+    shows no count of what runs there, so a closed one shows none either; Drain and Drain now stay in the menu.
+    _Reversed:_ the row's "Closed: running N · M idle at its prompt" (`drainSummary`'s soft form, below), with
+    Drain and Drain now as buttons under it as well as in the menu, as built with the soft close (N5).
+    `seance close --wait` keeps the soft form: there it is the progress of the wait asked for.
   - `seance close` is soft; `--drain` is the draining close and `--now` implies it. On an already soft-closed
     machine, `--drain` or `--now` starts its drain (`drain_started`) and the CLI says so with the drain's words.
     `--wait` on a soft close waits for the tasks to finish on their own, and says once, up front, that nothing is
@@ -10678,8 +10683,8 @@ outside pass of an uncommitted tree is refused (`dirty_worktree`).
 - **Skew and rollback (soft close).** Daemons self-update independently and any may lead. An old leader passes on
   `cl` after the grace whatever `dr` says, so clients send `soft` only under a verified leader advertising
   `softClose`; a leader change to an older version after a soft close then drains that machine on `cl` after its
-  grace: accepted, it is the old behaviour, the version floor makes it rare, and the PWA's drain row shows the
-  passes as they happen. A new leader with an old daemon sees no `softClose`, so `drainStart` is `cl`: today's
+  grace: accepted, it is the old behaviour, the version floor makes it rare, and the PWA's drain row lists a pass
+  that is refused or whose successor waits for a machine. A new leader with an old daemon sees no `softClose`, so `drainStart` is `cl`: today's
   behaviour. **A daemon rolled back after a soft close** is worse than that leader change, since it skips the grace:
   the older daemon reads `at` only and its ask keys off `cl`, and it no longer advertises `softClose`, so a new
   leader falls back to `cl`; if the soft close is older than the interrupt wait and the grace, every busy pane is
@@ -10750,9 +10755,10 @@ keeps item 1's behaviour. `CAPABILITIES.drainAsk` is item 3's (below).
   close nothing is moved, so `moving` is what still runs there, a `here` task is not stuck (it is only running), and
   each entry carries `idle`. `drainSummary` then reads "running N · M idle at its prompt · K waiting on you"
   (waiting wins over idle, and neither counts as running), since a session idle at its prompt or waiting on the
-  owner never finishes on its own: the row is how the owner knows when to drain. _Decided: `idle` is
-  `QueueResponse.idle`_, the leader's list of tasks it released a slot for while idle at their prompt, because it is
-  the nearest a client could read when this was decided: `SessionEntry` carried no state and `MachineStatus` no
+  owner never finishes on its own: `seance close --wait`'s line is how the owner knows when to drain (MCP
+  `list_machines` gives the counts; the PWA's row showed the line too until 2026-12-16, "Closing a machine",
+  Surfaces). _Decided: `idle` is `QueueResponse.idle`_, the leader's list of tasks it released a slot for while idle
+  at their prompt, because it is the nearest a client could read when this was decided: `SessionEntry` carried no state and `MachineStatus` no
   per-session state, and the pane's own idle frames reached only its daemon and the leader. It lags a turn's end by
   the leader's `idleReleaseAfterMs` (10 minutes), so a session that just went idle reads running until then.
   _Rejected:_ `Task.idleRelease` (the leader's seed for that list, not a reading of its own), and a per-pane state on
@@ -10762,17 +10768,18 @@ keeps item 1's behaviour. `CAPABILITIES.drainAsk` is item 3's (below).
   (docs/work.md WS2, WS4). The drain keeps reading `QueueResponse.idle` for tasks: it is what the leader frees a slot
   by, and the drain's soft view counts what the leader counts.
 - **Surfaces.** The PWA's close sheet counts the tasks that will be passed and lists what cannot move
-  (runs in the clone, not a task); a closed machine's row shows "Draining: moving N · M stuck" (soft-closed:
-  "Closed: running N · …", above), and none once nothing is left there (the Closed badge says it).
-  _Decided by the owner (2026-12-16):_ a soft-closed machine's row leaves out every
+  (runs in the clone, not a task); a draining machine's row shows "Draining: moving N · M stuck", and none once
+  nothing is left there (the Closed badge says it). A soft-closed one's row is only its stuck lines (a pass refused,
+  a successor waiting for a machine), with no count, and none without one (owner, 2026-12-16: "Closing a machine",
+  Surfaces). _Decided by the owner (2026-12-16):_ a soft-closed machine's row leaves out every
   session that is not a task, in its count and its lines, and draws no row when only those are left: a soft close
   waits on its tasks alone and asks nothing of them, so "Not a task: close it yourself" read as a drain nobody chose.
   They are listed as stuck once the drain starts. `drainView` itself still returns them on a soft close, since
   `seance close --wait` and MCP `list_machines` need them to tell a machine that will never empty. The row
   re-reads its sessions on `queue-changed` (at most once per ten seconds, a nudge inside the spacing read when it ends: a machine parked closed for days
   must not cost a read per nudge), when the Fleet screen opens and when its status's session
-  counts change; a sessions read not yet answered reads "reading", an unanswered one "unknown". The
-  sheet folds a `needs-input` task into "N running tasks" (on a `drainAsk` target it adds a separate
+  counts change; on a draining machine a sessions read not yet answered reads "reading", an unanswered one
+  "unknown". The sheet folds a `needs-input` task into "N running tasks" (on a `drainAsk` target it adds a separate
   "waiting on you" line, below), and lists an untasked pane per line rather than counting it. Since 2026-11-24
   (docs/work.md WS7) such a line names the session: `DrainStuck.session` carries the `SessionEntry` beside
   `untasked` (display-only), the sheet and row name it by `displayName` (owner label, else `self.name`, else the

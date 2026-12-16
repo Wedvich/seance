@@ -153,7 +153,6 @@ export function App(props: { store: Store; push: PushClient }): JSX.Element {
     passes: deriveDrainAvailability(state.relay),
     tasks: state.queueView?.kind === "ok" ? state.queueView.tasks : null,
     sessions: state.sessions,
-    idle: state.queueView?.kind === "ok" ? state.queueView.idle.map((ref) => ref.taskId) : [],
   });
   const fleet = (): Pane => {
     const fleetView = deriveFleet(

@@ -818,7 +818,7 @@ after 30 days fails, so a machine back later never runs a month-old prompt. Pinn
 account needs a leader that supports it, and says so otherwise. The **Work screen** (a column on
 desktop, in the header menu on a phone; named Queue until 2026-11-24) shows everything queued: what needs you, what
 is running or waiting, and what finished, and beside the tasks every live session that is not one (a hand-started
-`claude`), placed by its live state, with **Close**. A closed machine's drain row names each such session and opens
+`claude`), placed by its live state, with **Close**. A draining machine's drain row names each such session and opens
 its row there. Each card shows its likeliest next step and keeps
 every action behind its ⋯ menu, **Cancel** and **Mark done** included (each takes a second
 tap when it would close a running session); the footer has **Pause** / **Resume**, for the

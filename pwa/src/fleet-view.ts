@@ -140,12 +140,16 @@ export interface MachineCard {
    */
   readonly softClose: boolean;
   /**
-   * What the drain row and the menu offer a closed machine: on a soft close Drain, and Drain now where its daemon asks
-   * its sessions (`drainAsk`); while draining, Drain now only until the ask's interrupt (`DRAIN_INTERRUPT_MS` past
-   * `drainStart`), after which it has nothing left to speed up. Empty while open or where no close may be sent.
+   * What the card's menu offers a closed machine, never as buttons on the card (owner, 2026-12-16): on a soft close
+   * Drain, and Drain now where its daemon asks its sessions (`drainAsk`); while draining, Drain now only until the ask's
+   * interrupt (`DRAIN_INTERRUPT_MS` past `drainStart`), after which it has nothing left to speed up. Empty while open or
+   * where no close may be sent.
    */
   readonly drainActions: readonly DrainAction[];
-  /** A closed machine's drain under a `drainPass` leader: null otherwise, and while the queue is unread. */
+  /**
+   * A closed machine's drain under a `drainPass` leader: null otherwise, while the queue is unread, and on a soft close
+   * with nothing stuck.
+   */
   readonly drain: DrainRow | null;
   /** The custodian seat's row: null unless the machine is connected and advertises `custodian`. */
   readonly custodian: CustodianRow | null;
@@ -344,10 +348,11 @@ export function custodianMenu(card: Pick<MachineCard, "custodian">, asking: Devi
 export type DrainAction = "drain" | "now";
 
 export interface DrainRow {
-  /** The drain has started; false on a soft close, whose summary is what still runs there. */
-  readonly draining: boolean;
-  /** `drainSummary`: "moving 2 · 1 stuck", or soft "running 2 · 1 idle at its prompt". Never "empty": no row then. */
-  readonly summary: string;
+  /**
+   * A started drain's progress, `drainSummary`: "moving 2 · 1 stuck". Never "empty": no row then. Null on a soft close,
+   * whose row is its stuck lines alone.
+   */
+  readonly summary: string | null;
   /** One line per session the drain cannot move. */
   readonly stuck: readonly DrainStuckLine[];
 }
@@ -366,8 +371,6 @@ export interface DrainInputs {
   readonly tasks: readonly Task[] | null;
   /** Per machine, its `sessions` read; "unknown" when it did not answer. */
   readonly sessions: Readonly<Record<string, { readonly sessions: readonly SessionEntry[] } | "unknown">>;
-  /** The queue read's `idle`: tasks released for sitting at their prompt, lagging the turn's end by 10 minutes. */
-  readonly idle?: readonly string[];
 }
 
 const NO_DRAINS: DrainInputs = { passes: false, tasks: null, sessions: {} };
@@ -399,14 +402,18 @@ function stuckRow(deviceId: string, tasks: readonly Task[], stuck: DrainStuck): 
 }
 
 function drainRow(machine: Machine, inputs: DrainInputs): DrainRow | null {
-  if (!inputs.passes || inputs.tasks === null || closedAt(machine) === null) return null;
-  const read = drainView(machine, inputs.tasks, sessionsOf(inputs, machine.deviceId), {
-    ...(inputs.idle === undefined ? {} : { idle: inputs.idle }),
-  });
-  // A soft close waits on its tasks alone: a session that is not a task is the owner's own, and no drain is asking
-  // anything of it, so the card leaves it out (owner, 2026-12-16). Once drained it is stuck, as the drain cannot move it.
-  const view = read.draining ? read : { ...read, stuck: read.stuck.filter((s) => s.reason !== "untasked") };
-  if (!view.draining && view.empty === false && view.moving.length === 0 && view.stuck.length === 0) return null;
+  const { tasks } = inputs;
+  if (!inputs.passes || tasks === null || closedAt(machine) === null) return null;
+  const view = drainView(machine, tasks, sessionsOf(inputs, machine.deviceId));
+  const lines = (stuck: readonly DrainStuck[]): readonly DrainStuckLine[] =>
+    stuck.map((entry) => ({ text: stuckLine(tasks, entry), row: stuckRow(machine.deviceId, tasks, entry) }));
+  if (!view.draining) {
+    // No count: an open machine shows none of what runs there, so a closed one shows none either (owner, 2026-12-16).
+    // A session that is not a task is the owner's own, and no drain is asking anything of it, so it is left out too
+    // (owner, 2026-12-16); once drained it is stuck, as the drain cannot move it.
+    const stuck = view.stuck.filter((s) => s.reason !== "untasked");
+    return stuck.length === 0 ? null : { summary: null, stuck: lines(stuck) };
+  }
   // Nothing left there: the Closed badge says all there is, so the row would only repeat it.
   if (view.empty === true && view.moving.length === 0 && view.stuck.length === 0) return null;
   // Not yet read is not unreadable: say so until the first answer.
@@ -415,14 +422,7 @@ function drainRow(machine: Machine, inputs: DrainInputs): DrainRow | null {
     view.empty === null &&
     view.moving.length === 0 &&
     view.stuck.length === 0;
-  return {
-    draining: view.draining,
-    summary: reading ? "reading sessions" : drainSummary(view),
-    stuck: view.stuck.map((entry) => ({
-      text: stuckLine(inputs.tasks ?? [], entry),
-      row: stuckRow(machine.deviceId, inputs.tasks ?? [], entry),
-    })),
-  };
+  return { summary: reading ? "reading sessions" : drainSummary(view), stuck: lines(view.stuck) };
 }
 
 const ASK_LINE = "Its sessions are asked to pass themselves at their next pause (interrupted after 5 minutes).";

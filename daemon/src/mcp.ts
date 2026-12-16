@@ -452,7 +452,7 @@ function describeMachine(
       : {
           drain: {
             draining: drain.draining,
-            // Soft-closed, nothing moves: `running`, `idle` and `waitingOnYou` are disjoint, as in the PWA and CLI summary.
+            // Soft-closed, nothing moves: `running`, `idle` and `waitingOnYou` are disjoint, as in the CLI's summary.
             ...(drain.draining
               ? { moving: drain.moving.length }
               : {
