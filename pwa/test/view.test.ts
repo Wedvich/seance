@@ -685,7 +685,7 @@ describe("the pickers", () => {
       dot: null,
       tag: null,
     });
-    expect(deriveView(state({ autonomy: "steer" }), 0).autonomyTile.value).toBe("Steer");
+    expect(deriveView(state({ autonomy: "steer" }), 0).autonomyTile.value).toBe("Plan");
     expect(deriveView(state({ autonomy: "auto" }), 0).autonomyTile.value).toBe("Auto");
   });
 

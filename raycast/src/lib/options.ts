@@ -35,7 +35,7 @@ export const MODEL_LABELS: Record<Model, string> = {
 
 /** The PWA's names for the levels, with the gist of each, since Raycast's dropdown has no room for a sheet's lines. */
 export const AUTONOMY_LABELS: Record<AutonomyLevel, string> = {
-  steer: "Steer — plan first, wait for approval",
+  steer: "Plan — plans first, waits for approval",
   checkpoint: "Checkpoint — stop only for real choices",
   auto: "Auto — decide reversible choices, record them",
 };

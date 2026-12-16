@@ -548,8 +548,8 @@ describe("deriveWork", () => {
     expect(chipOf({})).toBeNull();
     expect(chipOf({ autonomy: "checkpoint" })).toBeNull();
     expect(chipOf({ plan: false })).toBeNull();
-    expect(chipOf({ autonomy: "steer", plan: true })).toBe("Steer");
-    expect(chipOf({ plan: true })).toBe("Steer");
+    expect(chipOf({ autonomy: "steer", plan: true })).toBe("Plan");
+    expect(chipOf({ plan: true })).toBe("Plan");
     expect(chipOf({ autonomy: "auto" })).toBe("Auto");
   });
 

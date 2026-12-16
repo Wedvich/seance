@@ -121,7 +121,7 @@ export const OFFERED_EFFORTS_BY_AGENT: Record<FormAgent, readonly OfferedEffort[
 
 /** Short enough for a tile and the Work card's chip. */
 export const AUTONOMY_LABELS: Record<AutonomyLevel, string> = {
-  steer: "Steer",
+  steer: "Plan",
   checkpoint: "Checkpoint",
   auto: "Auto",
 };

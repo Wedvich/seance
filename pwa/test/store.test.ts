@@ -6732,7 +6732,7 @@ describe("a Codex pick", () => {
     store.setModel(codex);
     store.setAutonomy("steer");
     const view = deriveView(store.getState(), 0);
-    expect(view.formStatus).toBe("Codex can't run at Steer autonomy yet. Pick Checkpoint or Auto, or a Claude model");
+    expect(view.formStatus).toBe("Codex can't run at Plan autonomy yet. Pick Checkpoint or Auto, or a Claude model");
     await store.spawn();
     expect(client.creates).toEqual([]);
 

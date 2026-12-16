@@ -4202,7 +4202,7 @@ it through the store: an app's `store-put` create, read by the leader on `store-
       model together, so picking a GPT model sets `form.agent: "codex"`. A Codex row is named by its family alone (Sol, not
       GPT-6.2 Sol), since the list holds one version per family. The saved form keeps both and falls back to
       the default when they disagree. Effort is offered per agent (`OFFERED_EFFORTS_BY_AGENT`, no `max` for either).
-      `deriveCodexProblem` blocks the button and names why: Steer (the form never switches the level on its own),
+      `deriveCodexProblem` blocks the button and names why: Plan (the form never switches the level on its own),
       no verified leader advertising `codex`, Checkpoint to one not advertising `codexCheckpoint`
       (`CODEX_CHECKPOINT_UNAVAILABLE`, which names Auto), or attached files to one that takes files but does not
       advertise `codexAttachments` (`CODEX_ATTACHMENTS_UNAVAILABLE`; a leader taking no files keeps the attachments'
@@ -7592,7 +7592,8 @@ of this section built.
   running; non-plan spawns read nothing and stay byte-identical.
 - **Autonomy level** (added 2026-11-11). `SpawnRequest.autonomy`, one of
   `AUTONOMY_LEVELS` (`shared/src/autonomy.ts`), says how much the session decides
-  on its own: `steer` plans and waits for approval, `checkpoint` (the default)
+  on its own: `steer` (labelled Plan in the apps since 2026-12-16; the wire value kept its name) plans and waits
+  for approval, `checkpoint` (the default)
   never stops to ask whether to proceed but stops on a real choice, and `auto` also
   makes reversible choices itself, recording each as "Decided: X, because Y" for
   review. It exists because confirmations, not decisions, are most of what an owner

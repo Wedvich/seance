@@ -507,7 +507,7 @@ export default function Command(): React.JSX.Element {
       <Form.Dropdown
         id="autonomy"
         title="Autonomy"
-        info="How much the session decides on its own. Starts at Checkpoint every time; Steer is plan mode."
+        info="How much the session decides on its own. Starts at Checkpoint every time; Plan is plan mode."
         value={values.autonomy}
         onChange={(autonomy) =>
           setValues((current) => (isAutonomyLevel(autonomy) ? { ...current, autonomy } : current))

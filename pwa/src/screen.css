@@ -1670,6 +1670,53 @@
   min-width: 0;
 }
 
+/* A row that picks in place with a segmented control rather than opening a sheet. Wide, the control sits right of
+   the name and the level's line; narrow, it takes the full width under the name, and the line follows it. The row is
+   the query container, since the sheet's width (phone, dropdown) decides, not the viewport's. */
+.sheet-item-seg {
+  container-type: inline-size;
+}
+
+.sheet-item-seg-body {
+  display: grid;
+  grid-template-columns: 1fr minmax(260px, 340px);
+  grid-template-areas:
+    "label seg"
+    "sub seg";
+  column-gap: 16px;
+  align-items: center;
+}
+
+.sheet-item-seg-body .sheet-item-label {
+  grid-area: label;
+}
+
+.sheet-item-seg-body .seg {
+  grid-area: seg;
+}
+
+.sheet-item-seg-body .sheet-item-sub {
+  grid-area: sub;
+}
+
+@container (max-width: 560px) {
+  .sheet-item-seg-body {
+    grid-template-columns: 1fr;
+    grid-template-areas:
+      "label"
+      "seg"
+      "sub";
+  }
+
+  .sheet-item-seg-body .seg {
+    margin-top: 8px;
+  }
+
+  .sheet-item-seg-body .sheet-item-sub {
+    margin-top: 6px;
+  }
+}
+
 /* A remove button cannot nest inside the row's button, so the two sit side by side. */
 .sheet-item-row {
   display: flex;
