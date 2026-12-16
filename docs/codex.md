@@ -515,8 +515,8 @@ notes arrive as messages do.
   driver's; a successor inherits `agent` and is never placed on another agent.
 - **The drain ask and the custodian's `interrupt`** send `turn/interrupt` and the constant `DRAIN_PROMPT` as a turn over
   the connection, never keys: pasting into Codex's composer and pressing Enter at once wedges it (openai/codex#28167).
-- **Messages into a Codex session** (O4) arrive as `turn/steer` while busy and `turn/start` while idle, in Séance's
-  fixed wrappers, through messaging's binding and rate limits, with a standing instruction (as `developerInstructions`)
+- **Messages into a Codex session** (O4) arrive as `turn/steer` while busy and `turn/start` while idle (an idle note,
+  or a message whose turn was refused, by `thread/inject_items` since 2026-12-01), in Séance's fixed wrappers, through messaging's binding and rate limits, with a standing instruction (as `developerInstructions`)
   saying what a message is.
 
 ## Threat model changes
@@ -668,8 +668,10 @@ nothing.
     for the next turn, the full body (no `read_messages`), `CODEX_STANDING_INSTRUCTION` as `developerInstructions` on a
     tasked `thread/start` (a resumed thread keeps it); watches and the custodian's `nudge` reach a Codex pane through
     it. `codex-spawn.test.ts` reads each launch's run dir from the stub server's `--listen` argv (item 10's _Left_).
-    _Left:_ a turn the server refuses after the hand-off loses the message (logged by method and code); held notes do
-    not survive a daemon restart.
+    _Left, since closed (2026-12-01):_ a turn the server refused after the hand-off lost the message, and held notes
+    did not survive a daemon restart. An idle note now goes by `thread/inject_items` into the server's thread, a
+    refused turn's message is injected, and only what no request carried is held (DESIGN.md, "Session messages", "A
+    Codex session").
 13. **Built 2026-11-26** (DESIGN.md, Scheduler, "Codex tasks"; Daemon, "Codex sessions"; Wire protocol's
     compatibility list). Attachments on a Codex task (after 6): V1's refusal lifted. The daemon fetches and stages
     the files as for Claude, and the seed's agent-neutral "Attached files (the user's originals, at these paths)"
