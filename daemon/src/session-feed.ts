@@ -7,7 +7,7 @@ import { parseSessionFeedFrame, type SessionFeedAck } from "./session-feed-frame
 import type { SessionViews } from "./session-views.ts";
 
 /**
- * `session-feed` (docs/session-events.md SE3, SE5; DESIGN.md "The live session view"): the session-events mod's child
+ * `session-feed` (docs/session-events.md SE3, SE5; DESIGN.md "The live view"): the session-events mod's child
  * learns how many open views its pane has, so the mod sends level-2 events only while someone watches. Bound by peer
  * pid alone, to a live Claude pane with a `claude` above the peer that no other `claude` in the pane started, never by
  * a field; one per pane, a newer bind closing the older. It hands out a number and takes nothing.
