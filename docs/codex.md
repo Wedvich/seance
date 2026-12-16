@@ -521,24 +521,28 @@ notes arrive as messages do.
 
 ## Threat model changes
 
-Each lives in DESIGN.md's threat model, Invariants, under the bullet named here; that bullet is the record.
+Each lives in DESIGN.md's threat model, Invariants, under the bullet named here; that bullet is the record. The
+numbers are the ones this doc's header cites.
 
 1. **A second credential store**: "A second credential store, never opened".
 2. **Identity, quota and login health come over the API**: "Identity, quota and login health come over Codex's API,
    never from the home's files".
-3. **A second binary**: "A second binary".
+3. **A second binary** (no auto-start daemon in the home): "A second binary".
 4. **The pane server's socket**: "A Codex pane's server socket".
-5. **What the daemon sends a server** and 6. **what it keeps**: "What the daemon sends a Codex server, and keeps".
-6. **A model approves escalations** (D5): under `auto_review`, Codex's reviewing agent, not a person, lets a command out
+5. **What the daemon sends a server**: "What the daemon sends a Codex server, and keeps" (the launch's half) and "A
+   Codex session's events" (the session's half).
+6. **What the daemon keeps from a server**: the same two bullets.
+7. **A model approves escalations** (D5): under `auto_review`, Codex's reviewing agent, not a person, lets a command out
    of the sandbox. Only the machine's `config.json` sets the reviewer, the policy and the sandbox; no frame, autonomy
    level or session does, and `danger-full-access` is refused.
-7. **The sandbox's `/tmp` is shared**: on Linux `workspace-write` leaves `/tmp` writable, and a file written there lands
+8. **The sandbox's `/tmp` is shared**: on Linux `workspace-write` leaves `/tmp` writable, and a file written there lands
    on the host's `/tmp` (S8). A session's `/tmp` is no more private than a Claude session's.
-8. **The task field** `agent`: "The task field `agent`".
-9. **The launch ledger**: "A Codex launch's thread id".
-10. **Pairing**: "Codex remote control".
-11. **Audit**: "A Codex launch's thread id" (`agent=codex` on spawn and despawn lines), "A second binary" (the owner's
-    `seance codex` verbs) and "Codex remote control" (pair and unpair).
+9. **The task field** `agent`: "The task field `agent`".
+10. **The launch ledger** notes a Codex launch's thread id: "A Codex launch's thread id".
+11. **Pairing**: "Codex remote control".
+12. **Audit**: the login line is the bullet "`seance codex login | logout | status`" (beside "A second binary"); the
+    pair line is "Codex remote control"'s; the spawn and despawn lines (`agent=codex`) are "A Codex launch's thread
+    id"'s. A probe carries no origin.
 
 ## Rejected alternatives
 
