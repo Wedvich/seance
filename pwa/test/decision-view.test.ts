@@ -715,10 +715,10 @@ describe("startNowItem", () => {
 
   test("leaves the target the preview chose to the preview block above it", () => {
     const preview = ok({ deviceId: "mac", exclave: "default", clone: "app" }, [scored("mac", "Mac", 1)]);
-    expect(startNowItem(preview, true)).toEqual({ sub: "Skip the queue", enabled: true });
+    expect(startNowItem(preview, true)).toEqual({ enabled: true });
     // A queued task's card has no block beside it: there the target is named.
     expect(decisionStartNowItem(preview.decision, true)).toEqual({
-      sub: "Skip the queue — spawn on Mac · default",
+      sub: "Spawn on Mac · default",
       enabled: true,
     });
   });
@@ -734,9 +734,9 @@ describe("startNowItem", () => {
 
   test("stays enabled where only the caps hold it, which is what run-now lifts", () => {
     const one = ok(null, [rejected("mac", "Mac", [GLOBAL, ACCOUNT]), rejected("lxc", "LXC", [{ code: "offline" }])]);
-    expect(startNowItem(one, true)).toEqual({ sub: "Skip the queue — spawn on Mac · work", enabled: true });
+    expect(startNowItem(one, true)).toEqual({ sub: "Spawn on Mac · work", enabled: true });
     const two = ok(null, [rejected("mac", "Mac", [GLOBAL]), rejected("wsl", "WSL", [ACCOUNT])]);
-    expect(startNowItem(two, true)).toEqual({ sub: "Skip the queue — past the session limit", enabled: true });
+    expect(startNowItem(two, true)).toEqual({ sub: "Past the session limit", enabled: true });
   });
 
   test("a chosen target is not named while a cap-held candidate, unscored, may win run-now; nor are the caps", () => {
@@ -745,11 +745,11 @@ describe("startNowItem", () => {
       rejected("lxc", "LXC", [GLOBAL]),
     ]);
     // Mac would take it with the caps standing: "past the caps" would misdescribe that outcome.
-    expect(startNowItem(preview, true)).toEqual({ sub: "Skip the queue", enabled: true });
+    expect(startNowItem(preview, true)).toEqual({ enabled: true });
   });
 
   test("with no answer to go by it offers a plain skip", () => {
-    const plain = { sub: "Skip the queue", enabled: true };
+    const plain = { enabled: true };
     expect(startNowItem(null, true)).toEqual(plain);
     expect(startNowItem({ kind: "loading", repo: "app" }, true)).toEqual(plain);
     // A re-ask keeps the previous answer on screen, and the item with it.
@@ -763,14 +763,14 @@ describe("startNowItem", () => {
 
   test("a whole-queue pause is lifted like the limit; an account's pause is not", () => {
     const one = ok(null, [rejected("mac", "Mac", [PAUSED]), rejected("lxc", "LXC", [PAUSED, CLOSED])]);
-    expect(startNowItem(one, true)).toEqual({ sub: "Skip the queue — spawn on Mac · work", enabled: true });
+    expect(startNowItem(one, true)).toEqual({ sub: "Spawn on Mac · work", enabled: true });
     const two = ok(null, [rejected("mac", "Mac", [PAUSED, GLOBAL]), rejected("wsl", "WSL", [PAUSED])]);
     expect(startNowItem(two, true)).toEqual({
-      sub: "Skip the queue — past the pause and the session limit",
+      sub: "Past the pause and the session limit",
       enabled: true,
     });
     const pausedOnly = ok(null, [rejected("mac", "Mac", [PAUSED]), rejected("wsl", "WSL", [PAUSED])]);
-    expect(startNowItem(pausedOnly, true)).toEqual({ sub: "Skip the queue — past the pause", enabled: true });
+    expect(startNowItem(pausedOnly, true)).toEqual({ sub: "Past the pause", enabled: true });
     const elsewhere = ok(null, [rejected("mac", "Mac", [PAUSED, { code: "offline" }])]);
     expect(startNowItem(elsewhere, true)).toEqual({ sub: "No machine can take it right now", enabled: false });
   });
@@ -779,7 +779,7 @@ describe("startNowItem", () => {
     const preview = ok(null, [rejected("mac", "Mac", [PAUSED]), rejected("lxc", "LXC", [{ code: "offline" }])]);
     expect(startNowItem(preview, false)).toEqual({ sub: "The queue is paused", enabled: false });
     const capped = ok(null, [rejected("mac", "Mac", [GLOBAL])]);
-    expect(startNowItem(capped, false)).toEqual({ sub: "Skip the queue — spawn on Mac · work", enabled: true });
+    expect(startNowItem(capped, false)).toEqual({ sub: "Spawn on Mac · work", enabled: true });
   });
 });
 

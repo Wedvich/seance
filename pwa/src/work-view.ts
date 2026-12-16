@@ -464,8 +464,7 @@ function dotOf(task: Task): WorkDot | null {
  */
 function startNowFor(task: Task, pastPause: boolean, leaderNow: number): StartNowItem {
   // `run-now` ignores the time, but a stale decision's machine would be named for a task that is not being routed.
-  if (task.state === "ready" && notBeforeLine(task, leaderNow) !== null)
-    return { sub: "Skip the queue", enabled: true };
+  if (task.state === "ready" && notBeforeLine(task, leaderNow) !== null) return { enabled: true };
   if (task.state === "blocked") return { sub: "Waiting on the tasks it depends on", enabled: false };
   if (task.state === "queued") return { sub: "Waiting for the scheduler", enabled: false };
   return decisionStartNowItem(task.decision ?? null, pastPause);

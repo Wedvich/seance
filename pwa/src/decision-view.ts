@@ -315,13 +315,16 @@ export function previewBlock(preview: PreviewState, machines: readonly Machine[]
   };
 }
 
-/** The Queue button's Start now row: what skipping the queue would do, read off the placement preview. */
+/**
+ * The Queue button's Start now row, read off the placement preview. `sub` is set only when it says
+ * something the label does not: a target, what it goes past, or why it is greyed.
+ */
 export interface StartNowItem {
-  readonly sub: string;
+  readonly sub?: string;
   readonly enabled: boolean;
 }
 
-const SKIP_THE_QUEUE: StartNowItem = { sub: "Skip the queue", enabled: true };
+const PLAIN: StartNowItem = { enabled: true };
 
 /**
  * The prompt form's Start now, under the menu's preview block: where the preview
@@ -333,7 +336,7 @@ export function startNowItem(preview: PreviewState | null, pastPause: boolean): 
   // The decision the block shows: a re-ask must not un-gate the item under a dimmed "no machine can take it".
   const decision =
     preview?.kind === "ok" ? preview.decision : preview?.kind === "loading" ? (preview.previous ?? null) : null;
-  if (decision !== null && decision.chosen !== null) return SKIP_THE_QUEUE;
+  if (decision !== null && decision.chosen !== null) return PLAIN;
   return decisionStartNowItem(decision, pastPause);
 }
 
@@ -349,12 +352,12 @@ export function startNowItem(preview: PreviewState | null, pastPause: boolean): 
  * (`CAPABILITIES.runNowPaused`).
  */
 export function decisionStartNowItem(decision: Decision | null, pastPause: boolean): StartNowItem {
-  if (decision === null) return SKIP_THE_QUEUE;
+  if (decision === null) return PLAIN;
   const chosen = chosenName(decision);
   const held = decision.candidates.filter((c) => liftable(c, pastPause));
   // `run-now` weighs the held candidates too, unscored in the preview, so the target it picks is unknown.
   if (chosen !== null) {
-    return held.length === 0 ? { sub: `Skip the queue — spawn on ${chosen}`, enabled: true } : SKIP_THE_QUEUE;
+    return held.length === 0 ? { sub: `Spawn on ${chosen}`, enabled: true } : PLAIN;
   }
   const [only] = held;
   if (only === undefined) {
@@ -362,12 +365,12 @@ export function decisionStartNowItem(decision: Decision | null, pastPause: boole
     const pausedAlone = !pastPause && decision.candidates.some((c) => liftable(c, true));
     return { sub: pausedAlone ? "The queue is paused" : "No machine can take it right now", enabled: false };
   }
-  if (held.length === 1) return { sub: `Skip the queue — spawn on ${where(only)}`, enabled: true };
+  if (held.length === 1) return { sub: `Spawn on ${where(only)}`, enabled: true };
   const past = [
     held.some((c) => c.rejected.some(isQueuePause)) ? "the pause" : null,
     held.some((c) => c.rejected.some((r) => r.code === "cap_reached")) ? "the session limit" : null,
   ].filter((part) => part !== null);
-  return { sub: `Skip the queue — past ${past.join(" and ")}`, enabled: true };
+  return { sub: `Past ${past.join(" and ")}`, enabled: true };
 }
 
 function isQueuePause(reason: Reason): boolean {

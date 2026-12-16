@@ -12608,21 +12608,22 @@ as the default.
   own label ("Fix the schedule"); the item is `aria-disabled`, so roving focus still reaches it.
   The item's sub-line says what the preview above it
   does not (`startNowItem` in `decision-view.ts`; 2026-12-10, owner's call from a mock-up): where
-  the preview chose a target it is plain "Skip the queue", since the preview's headline names
+  the preview chose a target it has none, since the preview's headline names
   it (a cap-held candidate beside the chosen one changes nothing here), while a target it did not
   choose, a lone candidate held by what `run-now` lifts, is named
-  ("Skip the queue — spawn on <machine · account>"), since the preview calls that one rejected.
+  ("Spawn on <machine · account>"), since the preview calls that one rejected. No sub-line repeats
+  what the label says: a plain "Skip the queue" was dropped (2026-12-16, owner's call).
   It reads the decision the block shows, so a re-ask (the previous answer dimmed) does not flip it.
   A queued task's Start now on the Work screen (`decisionStartNowItem`) has no preview beside it
   and names the chosen target too, except with a cap-held candidate beside the chosen one: `run-now`
-  weighs both and the held one has no score, so it stays plain "Skip the queue", naming neither a
+  weighs both and the held one has no score, so it has no sub-line, naming neither a
   machine nor the caps the chosen one would not need lifted. Both count the whole-queue pause beside
-  the caps as lifted while the verified leader advertises `runNowPaused` — "past the pause", "past the
+  the caps as lifted while the verified leader advertises `runNowPaused` — "Past the pause", "Past the
   pause and the session limit" (only for no chosen target and several cap-held candidates) — and
   otherwise grey a task the pause alone holds as "The queue is paused"; each is disabled when
   the preview turns every candidate down for more than `run-now` lifts; a candidate held by
   `cap_reached` alone (or, under `runNowPaused`, beside the whole-queue pause) keeps it on, and no preview (asking,
-  failed, a pinned form) leaves it on as plain "Skip the queue".
+  failed, a pinned form) leaves it on with no sub-line.
   A tap enqueues exactly as Queue, then `SchedulerStore` holds one Start now intent: only a new
   successful enqueue (Queue or Start now) replaces it and only the store's `dispose` ends it from
   outside — the verdict being dismissed, its follow stopping, refused or running out does not,
