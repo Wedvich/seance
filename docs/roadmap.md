@@ -1,7 +1,7 @@
 # Roadmap: the 2026-12 specs — index
 
 **Status: index of drafts (2026-12-02).** Repeat (docs/triggers.md, Part 1) is the one spec the owner cleared to
-build; its step 1 (the record, the leader, the CLI) is built (2026-12-07), its PWA step ahead. The owner decided
+build; both its steps are built (2026-12-07): the record, the leader and the CLI (#651), then the PWA (#654). The owner decided
 docs/watch-comments.md on 2026-12-10 (its recommendations all taken); its leader and daemon halves are built, the
 /ship and role-file changes outside this repo proposed only. Every other spec waits on its open questions. This file holds the owner's decisions that span these
 specs and points at them. Each spec is the record for its own design.
