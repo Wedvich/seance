@@ -400,9 +400,13 @@ function stuckRow(deviceId: string, tasks: readonly Task[], stuck: DrainStuck): 
 
 function drainRow(machine: Machine, inputs: DrainInputs): DrainRow | null {
   if (!inputs.passes || inputs.tasks === null || closedAt(machine) === null) return null;
-  const view = drainView(machine, inputs.tasks, sessionsOf(inputs, machine.deviceId), {
+  const read = drainView(machine, inputs.tasks, sessionsOf(inputs, machine.deviceId), {
     ...(inputs.idle === undefined ? {} : { idle: inputs.idle }),
   });
+  // A soft close waits on its tasks alone: a session that is not a task is the owner's own, and no drain is asking
+  // anything of it, so the card leaves it out (owner, 2026-12-16). Once drained it is stuck, as the drain cannot move it.
+  const view = read.draining ? read : { ...read, stuck: read.stuck.filter((s) => s.reason !== "untasked") };
+  if (!view.draining && view.empty === false && view.moving.length === 0 && view.stuck.length === 0) return null;
   // Nothing left there: the Closed badge says all there is, so the row would only repeat it.
   if (view.empty === true && view.moving.length === 0 && view.stuck.length === 0) return null;
   // Not yet read is not unreadable: say so until the first answer.
