@@ -1,4 +1,4 @@
-import { type JSX, type RefObject, type TargetedKeyboardEvent } from "preact";
+import { type ComponentChildren, type JSX, type RefObject, type TargetedKeyboardEvent } from "preact";
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import {
   AUTONOMY_LEVELS,
@@ -1637,10 +1637,13 @@ function StartNowIcon(): JSX.Element {
 }
 
 /** The prompt screen's title block; the app puts it in a header (the phone's fixed one, or the desk column's). */
-export function PromptHeading(props: { meta: string }): JSX.Element {
+export function PromptHeading(props: { meta: string; lead?: ComponentChildren }): JSX.Element {
   return (
     <div>
-      <h1 className="header-title">Séance</h1>
+      <div className="header-title-row">
+        {props.lead}
+        <h1 className="header-title">Séance</h1>
+      </div>
       <p className="header-meta">{props.meta}</p>
     </div>
   );

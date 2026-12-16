@@ -6,22 +6,19 @@ import { CogIcon, RelayDot } from "./relay-dot.tsx";
 
 /**
  * The phone's header pill: relay dot on the track, as on a desk, but the face
- * opens a menu of the three screens a desk shows as columns, plus Settings.
- * It stands in the one header every screen shares; the current screen's row is
- * marked, and picking it only closes the menu.
+ * opens a menu of the two peer screens, plus Settings. Work is not among them:
+ * its toggle, at the header's other end, slides it in over either. It stands in
+ * the one header both screens share; the current screen's row is marked, and
+ * picking it only closes the menu.
  */
 export function HeaderMenu(props: {
   state: ConnectionState;
   current: Screen;
-  workAttention: boolean;
   onPrompt: () => void;
-  onWork: () => void;
   onFleet: () => void;
   onSettings: () => void;
 }): JSX.Element {
   const { state, current } = props;
-  // The Work screen shows what needs you; a dot pointing at it would point at the page itself.
-  const workAttention = props.workAttention && current !== "work";
   const menu = useMenu();
   const go = (screen: Screen, open: () => void): (() => void) | undefined => (screen === current ? undefined : open);
 
@@ -34,7 +31,7 @@ export function HeaderMenu(props: {
         popovertarget={menu.id}
         aria-haspopup="menu"
         aria-expanded={menu.open}
-        aria-label={workAttention ? "Menu, a queued task needs you" : "Menu"}
+        aria-label="Menu"
         title={`Relay: ${state}`}
       >
         <span className="relay-status">
@@ -42,7 +39,6 @@ export function HeaderMenu(props: {
         </span>
         <span className="relay-cog" aria-hidden="true">
           <MenuIcon />
-          {workAttention && <span className="menu-badge dot dot-err" />}
         </span>
       </button>
       <Menu menu={menu} label="Menu">
@@ -51,13 +47,6 @@ export function HeaderMenu(props: {
           icon={<PromptIcon />}
           current={current === "prompt"}
           onClick={go("prompt", props.onPrompt)}
-        />
-        <MenuItem
-          label="Work"
-          icon={<WorkIcon />}
-          current={current === "work"}
-          onClick={go("work", props.onWork)}
-          attention={workAttention}
         />
         <MenuItem
           label="Fleet"
@@ -106,20 +95,6 @@ function PromptIcon(): JSX.Element {
     <Icon size={18}>
       <path d="M12 20h9" />
       <path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4z" />
-    </Icon>
-  );
-}
-
-/** A list with bullets: the tasks and sessions the Work screen lists. */
-function WorkIcon(): JSX.Element {
-  return (
-    <Icon size={18}>
-      <path d="M9 6h11" />
-      <path d="M9 12h11" />
-      <path d="M9 18h11" />
-      <path d="M4.5 6h.01" />
-      <path d="M4.5 12h.01" />
-      <path d="M4.5 18h.01" />
     </Icon>
   );
 }

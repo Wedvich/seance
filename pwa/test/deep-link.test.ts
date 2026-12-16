@@ -78,15 +78,15 @@ describe("opening a link", () => {
     expect(store.getState()).toMatchObject({ fleet: true, focusedTask: null });
   });
 
-  test("a link replaces whichever screen shows, and a task link keeps its focus", () => {
+  test("a fleet link closes the drawer for its screen, and a task link opens the drawer over it with its focus", () => {
     history = fakeHistory([null]);
     const store = storeOver();
     store.openWork();
     openDeepLink(store, { to: "fleet" });
     expect(store.getState()).toMatchObject({ work: false, fleet: true });
     openDeepLink(store, { to: "task", taskId: TASK });
-    expect(store.getState()).toMatchObject({ work: true, fleet: false, focusedTask: TASK });
-    expect(history.entries()).toHaveLength(2);
+    expect(store.getState()).toMatchObject({ work: true, fleet: true, focusedTask: TASK });
+    expect(history.entries()).toHaveLength(3);
   });
 
   test("a launch query opens its link; an invalid id opens nothing", () => {

@@ -1,4 +1,4 @@
-import type { JSX } from "preact";
+import type { ComponentChildren, JSX } from "preact";
 import { useEffect, useId, useMemo, useRef, useState } from "preact/hooks";
 import { type ChartLine, type ChartSpan, chartLines, offlineSpans } from "../chart.ts";
 import type {
@@ -46,11 +46,16 @@ export function FleetHeading(props: {
   settled: boolean;
   /** `FleetView.scheduler`: who leads, or that nobody does. */
   scheduler: string;
+  /** The Work toggle, where this heading is the leftmost. */
+  lead?: ComponentChildren;
 }): JSX.Element {
   const { relayLine, relayState, settled, scheduler } = props;
   return (
     <div>
-      <h1 className="header-title">Fleet</h1>
+      <div className="header-title-row">
+        {props.lead}
+        <h1 className="header-title">Fleet</h1>
+      </div>
       {/* No dot of its own: the settings pill beside it carries the relay's. */}
       <p className="header-meta">
         {/* Unsettled, the scheduler is still its initial "none"; offline, it is stale. */}

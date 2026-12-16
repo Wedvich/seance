@@ -57,6 +57,7 @@ function state(overrides: Partial<AppState> = {}): AppState {
     preview: null,
     sessions: {},
     work: false,
+    workColumn: true,
     wide: false,
     queueView: null,
     focusedTask: null,
@@ -98,12 +99,24 @@ describe("transitionKind", () => {
     }
   });
 
-  test("moving between the phone's prompt, Queue and Fleet is a switch, either way", () => {
-    expect(kind({}, { work: true })).toBe("switch");
-    expect(kind({ work: true }, {})).toBe("switch");
-    expect(kind({ work: true }, { fleet: true })).toBe("switch");
-    expect(kind({ fleet: true }, { work: true })).toBe("switch");
-    expect(kind({ verdict: OK }, { verdict: OK, work: true })).toBe("switch");
+  test("moving between the phone's prompt and Fleet is a switch, either way", () => {
+    expect(kind({}, { fleet: true })).toBe("switch");
+    expect(kind({ fleet: true }, {})).toBe("switch");
+    expect(kind({ verdict: OK }, { verdict: OK, fleet: true })).toBe("switch");
+  });
+
+  test("the phone's Work drawer is no screen change: it slides over the screen by its own CSS", () => {
+    expect(kind({}, { work: true })).toBeNull();
+    expect(kind({ work: true }, {})).toBeNull();
+    expect(kind({ fleet: true }, { fleet: true, work: true })).toBeNull();
+    expect(kind({ verdict: OK }, { verdict: OK, work: true })).toBeNull();
+  });
+
+  test("a screen changing under the drawer, or as it closes, is not animated over its slide", () => {
+    expect(kind({ work: true }, { fleet: true })).toBeNull();
+    expect(kind({ fleet: true, work: true }, {})).toBeNull();
+    expect(kind({ work: true, verdict: OK }, {})).toBeNull();
+    expect(kind({ work: true }, { work: true, verdict: OK })).toBeNull();
   });
 
   test("a screen opened over Settings, which closes it, is a pop", () => {
@@ -147,13 +160,12 @@ describe("transitionKind", () => {
     expect(kind({ wide: true, fleet: true }, { wide: true, fleet: true, verdict: OK })).toBe("verdict-in");
   });
 
-  test("closing the Queue and the verdict in one popstate is one switch", () => {
-    expect(kind({ work: true, verdict: OK }, {})).toBe("switch");
-    expect(kind({ work: true, verdict: OK }, { verdict: OK })).toBe("switch");
+  test("closing the Fleet screen and the verdict in one popstate is one switch", () => {
+    expect(kind({ fleet: true, verdict: OK }, {})).toBe("switch");
   });
 
-  test("a verdict landing under a phone layer is not animated", () => {
-    expect(kind({ work: true }, { work: true, verdict: OK })).toBeNull();
+  test("a verdict landing under the phone's Fleet screen is not animated", () => {
+    expect(kind({ fleet: true }, { fleet: true, verdict: OK })).toBeNull();
   });
 });
 
@@ -198,7 +210,6 @@ function fake(
 }
 
 const FORM = screenKey(state());
-const QUEUE = screenKey(state({ work: true }));
 const FLEET = screenKey(state({ fleet: true }));
 const VERDICT = screenKey(state({ verdict: OK }));
 
@@ -206,8 +217,8 @@ describe("TransitionRunner", () => {
   test("unsupported, reduced motion or a hidden page applies at once and starts nothing", () => {
     for (const options of [{ supported: false }, { reduced: true }, { hidden: true }]) {
       const f = fake(options);
-      new TransitionRunner(FORM, f.deps).offer("work", QUEUE);
-      expect(f.applied).toEqual(["work"]);
+      new TransitionRunner(FORM, f.deps).offer("fleet", FLEET);
+      expect(f.applied).toEqual(["fleet"]);
       expect(f.starts).toHaveLength(0);
     }
   });
@@ -221,11 +232,11 @@ describe("TransitionRunner", () => {
 
   test("a screen change waits for the update callback, whose promise is the commit", async () => {
     const f = fake();
-    new TransitionRunner(FORM, f.deps).offer("work", QUEUE);
+    new TransitionRunner(FORM, f.deps).offer("fleet", FLEET);
     expect(f.starts.map((s) => s.types)).toEqual([["switch"]]);
     expect(f.applied).toEqual([]);
     await f.starts[0]?.update();
-    expect(f.applied).toEqual(["work"]);
+    expect(f.applied).toEqual(["fleet"]);
   });
 
   test("offers before the callback collapse into one apply of the latest", async () => {
@@ -243,7 +254,7 @@ describe("TransitionRunner", () => {
   test("update returns the promise apply returned, so the commit is awaitable", async () => {
     const gate = Promise.withResolvers<void>();
     const f = fake({ applyResult: gate.promise });
-    new TransitionRunner(FORM, f.deps).offer("work", QUEUE);
+    new TransitionRunner(FORM, f.deps).offer("fleet", FLEET);
     let settled = false;
     const done = (async (): Promise<void> => {
       await f.starts[0]?.update();
@@ -260,7 +271,7 @@ describe("TransitionRunner", () => {
   test("a collapse into a different screen change skips the transition and still lands the latest", async () => {
     const f = fake();
     const runner = new TransitionRunner(FORM, f.deps);
-    runner.offer("work", QUEUE);
+    runner.offer("fleet", FLEET);
     runner.offer("form", FORM);
     expect(f.skipped).toEqual([0]);
     await f.starts[0]?.update();
@@ -281,36 +292,36 @@ describe("TransitionRunner", () => {
   test("an offer after the callback starts a fresh transition and leaves the first's state alone", async () => {
     const f = fake();
     const runner = new TransitionRunner(FORM, f.deps);
-    runner.offer("work", QUEUE);
+    runner.offer("fleet", FLEET);
     await f.starts[0]?.update();
     runner.offer("form", FORM);
     expect(f.starts.map((s) => s.types)).toEqual([["switch"], ["switch"]]);
     await f.starts[1]?.update();
-    expect(f.applied).toEqual(["work", "form"]);
+    expect(f.applied).toEqual(["fleet", "form"]);
     // The first's callback running again (or late) has nothing left to apply.
     await f.starts[0]?.update();
-    expect(f.applied).toEqual(["work", "form"]);
+    expect(f.applied).toEqual(["fleet", "form"]);
   });
 
   test("a transition that never ran its callback still lands its latest state", async () => {
     const f = fake();
     const runner = new TransitionRunner(FORM, f.deps);
-    runner.offer("work", QUEUE);
     runner.offer("fleet", FLEET);
+    runner.offer("form", FORM);
     f.reject(0);
     await Promise.resolve();
-    expect(f.applied).toEqual(["fleet"]);
+    expect(f.applied).toEqual(["form"]);
   });
 
   test("a late rejection does not flush a newer transition's state before its capture", async () => {
     const f = fake();
     const runner = new TransitionRunner(FORM, f.deps);
-    runner.offer("work", QUEUE);
+    runner.offer("fleet", FLEET);
     await f.starts[0]?.update();
     runner.offer("form", FORM);
     f.reject(0);
     await Promise.resolve();
-    expect(f.applied).toEqual(["work"]);
+    expect(f.applied).toEqual(["fleet"]);
   });
 
   test("a start that throws applies at once", () => {
@@ -326,8 +337,8 @@ describe("TransitionRunner", () => {
         return Promise.resolve();
       },
     });
-    runner.offer("work", QUEUE);
-    expect(applied).toEqual(["work"]);
+    runner.offer("fleet", FLEET);
+    expect(applied).toEqual(["fleet"]);
   });
 });
 

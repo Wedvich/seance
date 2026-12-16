@@ -115,6 +115,7 @@ function state(overrides: Partial<AppState> = {}, form: Partial<PersistedForm> =
     preview: null,
     sessions: {},
     work: false,
+    workColumn: true,
     wide: false,
     queueView: null,
     focusedTask: null,

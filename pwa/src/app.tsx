@@ -7,6 +7,7 @@ import { RelaySettings } from "./components/relay-dot.tsx";
 import { Settings } from "./components/settings.tsx";
 import { PromptHeading, PromptScreen, type PromptActions } from "./components/prompt-screen.tsx";
 import { VerdictView } from "./components/verdict.tsx";
+import { WorkDrawer, WorkToggle } from "./components/work-toggle.tsx";
 import type { PushClient } from "./push.ts";
 import { readRelayUrl } from "./relay/keys.ts";
 import { deriveArchivist, deriveCloseSheet, deriveDrainSheet, deriveFleet, type DrainInputs } from "./fleet-view.ts";
@@ -56,7 +57,7 @@ export function App(props: { store: Store; push: PushClient }): JSX.Element {
         machines={state.relay.machines}
         aliases={state.accounts.aliases}
         now={now}
-        onWork={wide ? undefined : () => store.openWork()}
+        onWork={wide && state.workColumn ? undefined : () => store.openWork()}
         waitingNote={view.autoAvailability.note}
         startNowRefusal={state.startNowRefusal}
         onRetry={() => store.retrySpawn(verdict)}
@@ -78,16 +79,25 @@ export function App(props: { store: Store; push: PushClient }): JSX.Element {
         afterSheet={state.sheet === "after" ? deriveAfterSheet(state, now) : null}
       />
     );
-  const prompt = (): Pane => ({
+  // One toggle, leading whichever heading is leftmost: Work's own while it shows, else the screen's beside it.
+  const workShown = wide ? state.workColumn : state.work;
+  const workToggle = (
+    <WorkToggle shown={workShown} attention={view.workAttention} onToggle={() => store.toggleWork()} />
+  );
+  const prompt = (lead: boolean): Pane => ({
     // The verdict is a full screen of its own, with no header.
-    heading: verdict === null ? <PromptHeading meta={view.meta} /> : null,
+    heading: verdict === null ? <PromptHeading meta={view.meta} lead={lead && workToggle} /> : null,
     body: formOrVerdict,
   });
   const work = (): Pane => {
     const workView = deriveWork(state, now);
     return {
       heading: (
-        <WorkHeading summary={workView.summary} onLimits={workView.limit === null ? null : () => setLimitsOpen(true)} />
+        <WorkHeading
+          summary={workView.summary}
+          onLimits={workView.limit === null ? null : () => setLimitsOpen(true)}
+          lead={workToggle}
+        />
       ),
       body: (
         <WorkScreen
@@ -154,7 +164,7 @@ export function App(props: { store: Store; push: PushClient }): JSX.Element {
     tasks: state.queueView?.kind === "ok" ? state.queueView.tasks : null,
     sessions: state.sessions,
   });
-  const fleet = (): Pane => {
+  const fleet = (lead: boolean): Pane => {
     const fleetView = deriveFleet(
       state.relay.machines,
       now,
@@ -173,6 +183,7 @@ export function App(props: { store: Store; push: PushClient }): JSX.Element {
           relayState={view.relayState}
           settled={state.relay.registrySettled}
           scheduler={fleetView.scheduler}
+          lead={lead && workToggle}
         />
       ),
       body: (
@@ -211,16 +222,19 @@ export function App(props: { store: Store; push: PushClient }): JSX.Element {
   // Settings stays a layer, a dialog over the columns; queue and fleet no
   // longer need to be one.
   if (wide) {
-    const form = prompt();
-    const fleetPane = fleet();
-    const tasks = work();
+    const form = prompt(!state.workColumn);
+    const fleetPane = fleet(false);
+    // Derived only while its column shows.
+    const tasks = state.workColumn ? work() : null;
     // Work, prompt, fleet: the session list left of the composer, as other agent tools lay it out.
     return (
-      <div className="desk">
-        <main key="work" className="screen desk-col">
-          <header className="header">{tasks.heading}</header>
-          {tasks.body}
-        </main>
+      <div className={state.workColumn ? "desk" : "desk desk-work-hidden"}>
+        {tasks !== null && (
+          <main key="work" className="screen desk-col">
+            <header className="header">{tasks.heading}</header>
+            {tasks.body}
+          </main>
+        )}
         <main key="form" className="screen desk-col screen-base-host">
           {form.heading !== null && <header className="header">{form.heading}</header>}
           {form.body}
@@ -240,12 +254,12 @@ export function App(props: { store: Store; push: PushClient }): JSX.Element {
     );
   }
 
-  // One header for the three peer screens, outside the keyed body, so its menu
+  // One header for the two peer screens, outside the keyed body, so its menu
   // never re-mounts and a switch fades only what changed (screen.css, `switch`).
   // Only the current screen's body renders: a view transition's old screen is a
   // snapshot. Under Settings the page is hidden rather than unmounted, so the
   // push captures it giving way and closing Settings finds it as it was.
-  const pane = screen === "work" ? work() : screen === "fleet" ? fleet() : prompt();
+  const pane = screen === "fleet" ? fleet(true) : prompt(true);
   return (
     <div className="stage">
       <main className="screen stage-panel screen-base-host" hidden={settingsOpen}>
@@ -258,9 +272,7 @@ export function App(props: { store: Store; push: PushClient }): JSX.Element {
               <HeaderMenu
                 state={view.relayState}
                 current={screen}
-                workAttention={view.workAttention}
                 onPrompt={() => store.showPrompt()}
-                onWork={() => store.openWork()}
                 onFleet={() => store.openFleet()}
                 onSettings={actions.openSettings}
               />
@@ -271,6 +283,20 @@ export function App(props: { store: Store; push: PushClient }): JSX.Element {
           {pane.body}
         </div>
       </main>
+      {/* Not under Settings: a dialog shown later would stand over it, and the drawer opens beneath (a link). */}
+      <WorkDrawer open={state.work && !settingsOpen} onDismiss={() => store.toggleWork()}>
+        {() => {
+          const tasks = work();
+          return (
+            <>
+              <header className="header phone-header">
+                <div className="phone-heading">{tasks.heading}</div>
+              </header>
+              <div className="screen phone-body">{tasks.body}</div>
+            </>
+          );
+        }}
+      </WorkDrawer>
       {settings}
     </div>
   );

@@ -93,6 +93,7 @@ function state(
     preview: null,
     sessions: {},
     work: true,
+    workColumn: true,
     wide: false,
     queueView: null,
     focusedTask: null,

@@ -221,17 +221,17 @@ function closeTop(state: AppState): Partial<AppState> | null {
   if (state.older.sheet !== null) return { older: { ...state.older, sheet: null } };
   // The modal over every screen (a link opens a screen beneath it), so it closes before any of them.
   if (state.settings) return { settings: false };
-  if (state.fleet) return { fleet: false, history: null };
-  // Opened over a verdict, never under one, so it closes first.
+  // The phone's drawer, over the Fleet screen or a verdict, never under one, so it closes before either.
   // A notification's focus never listed (the task was pruned) must not scroll some later visit.
   if (state.work) return { work: false, workNotice: null, focusedTask: null };
+  if (state.fleet) return { fleet: false, history: null };
   if (state.verdict !== null) return { verdict: null };
   return null;
 }
 
 /**
- * One patch closing every layer over the `base` the prompt flow holds, except `keep`. `keep` is the
- * lowest of them, so closing from the top never reaches it while another remains.
+ * One patch closing every layer over the `base` layers that stay, except `keep`. `keep` is the
+ * lowest of the rest, so closing from the top never reaches it while another remains.
  */
 function closedOver(state: AppState, base: number, keep: "work" | "fleet"): Partial<AppState> {
   if (openLayers(state) - base <= (state[keep] ? 1 : 0)) return {};
@@ -499,6 +499,7 @@ export class Store {
       preview: null,
       sessions: {},
       work: false,
+      workColumn: true,
       wide: false,
       queueView: null,
       focusedTask: null,
@@ -1122,11 +1123,14 @@ export class Store {
    * task, not inherited onto the pins of whatever the form held before.
    */
   followUp(taskId: string): void {
-    const { form, relay, work, verdict } = this.#state;
+    const { form, relay, work, verdict, wide } = this.#state;
     if (!deriveAutoAvailability(relay).available) return;
-    const open = (work ? 1 : 0) + (verdict === null ? 0 : 1);
+    // The phone's drawer may stand over the Fleet screen, which closes with it; a desk's Fleet entry is no screen.
+    const fleet = work && !wide && this.#state.fleet;
+    const open = (work ? 1 : 0) + (fleet ? 1 : 0) + (verdict === null ? 0 : 1);
     this.#patch({
       form: { ...form, machine: null, account: null, after: [{ task: taskId, after: "opened" }] },
+      ...(fleet ? { fleet: false, history: null } : {}),
       work: false,
       workNotice: null,
       focusedTask: null,
@@ -1173,10 +1177,14 @@ export class Store {
     this.#refreshClosedSessions();
   }
 
-  /** The phone's Work screen, from the header menu, a verdict or a link (`#openScreen`). */
+  /**
+   * Shows the Work screen, from its toggle, a verdict, a Fleet row or a link: the phone's drawer (`#openScreen`),
+   * a desk's column.
+   */
   openWork(): void {
-    // Already a column beside the form: a layer there would be an invisible back stop.
+    // A column beside the form: a layer there would be an invisible back stop.
     if (this.#state.wide) {
+      this.setWorkColumn(true);
       void this.refreshQueue();
       this.#readQueueSessions();
       return;
@@ -1184,6 +1192,22 @@ export class Store {
     this.#openScreen("work");
     void this.refreshQueue();
     this.#readQueueSessions();
+  }
+
+  /** The Work toggle: slides the phone's drawer in or out, shows or hides a desk's column. */
+  toggleWork(): void {
+    const { wide, work, workColumn } = this.#state;
+    if (wide) {
+      if (workColumn) this.setWorkColumn(false);
+      else this.openWork();
+    } else if (!work) this.openWork();
+    // The drawer is the top layer but for what opened over it, and its toggle is under those.
+    else if (closeTop(this.#state)?.work === false) this.dismissLayer();
+  }
+
+  /** A desk's Work column; main.tsx restores it at boot and keeps it per browser. */
+  setWorkColumn(workColumn: boolean): void {
+    if (workColumn !== this.#state.workColumn) this.#patch({ workColumn });
   }
 
   /**
@@ -1454,22 +1478,25 @@ export class Store {
   }
 
   /**
-   * Queue and Fleet are the phone's peers of the prompt screen: one entry over its flow (the verdict
-   * included) between them, never one stacked on the other. Whatever sits over that flow — the other
-   * screen, a sheet, a dialog — closes in one patch, so the switch is one screen change, and the lowest
-   * of their entries is kept for the target; back from either lands on Prompt. Settings is the exception:
-   * it stays up over the new screen (unsaved credentials), and back from it lands on that screen first.
+   * Fleet is the phone's peer of the prompt screen: one entry over its flow (the verdict included).
+   * Work is the drawer over either: one entry over the prompt flow, or over Fleet where that shows, so
+   * back from it lands on the screen it slid over. Whatever else sits over the target — the drawer over
+   * a Fleet being opened, a sheet, a dialog — closes in one patch, so the change is one screen change,
+   * and the lowest of their entries is kept for the target. Settings is the exception: it stays up over
+   * the new screen (unsaved credentials), and back from it lands on that screen first.
    */
   #openScreen(screen: "work" | "fleet"): void {
     const opened: Partial<AppState> = screen === "work" ? { work: true } : { fleet: true };
-    const base = this.#state.verdict === null ? 0 : 1;
+    const base = (this.#state.verdict === null ? 0 : 1) + (screen === "work" && this.#state.fleet ? 1 : 0);
     const before = this.#openLayers();
     // Settings holds unsaved credential edits and is the modal over every screen: the screen opens
     // beneath it rather than closing it (closedOver sees the state without it).
     const patch = { ...closedOver({ ...this.#state, settings: false }, base, screen), ...opened };
     const after = openLayers({ ...this.#state, ...patch });
     const workClosed = this.#state.work && screen !== "work";
-    if (after > before) this.#pushLayer();
+    // Counted against the entries left once the backs in flight land: the drawer opening over Fleet as a
+    // dialog's close is still pending needs its own, though no more layers are open than before.
+    if (after > before - this.#pendingBacks) this.#pushLayer();
     this.#patch(patch);
     if (workClosed) this.#older.close();
     const surplus = before - after - this.#pendingBacks;

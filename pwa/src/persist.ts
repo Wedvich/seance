@@ -57,6 +57,9 @@ const LEGACY_HELD_KEY = "seance:held";
 /** Only cleared now — machines are forgotten at the relay, not hidden per browser. */
 const HIDDEN_KEY = "seance:hidden";
 
+/** A desk's hidden Work column; absent while it shows, the default. */
+const WORK_COLUMN_KEY = "seance:work-column-hidden";
+
 function readJson(key: string): unknown {
   try {
     const raw = localStorage.getItem(key);
@@ -448,4 +451,13 @@ export function trackFormFiles(
     writeFormFiles(facts);
   });
   onHide(() => writeFormFiles(facts));
+}
+
+/** Whether a desk shows its Work column: yes until its toggle hid it in this browser. */
+export function readWorkColumn(): boolean {
+  return readJson(WORK_COLUMN_KEY) !== true;
+}
+
+export function writeWorkColumn(shown: boolean): void {
+  writeJson(WORK_COLUMN_KEY, shown ? null : true);
 }
