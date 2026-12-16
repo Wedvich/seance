@@ -27,6 +27,7 @@ import {
   type MachineStatus,
   type QueueResponse,
   type RequestOp,
+  type SessionEntry,
   type Task,
   type TaskSpec,
 } from "@seance/shared";
@@ -3160,7 +3161,7 @@ describe("get_queue", () => {
       `dispatch_unconfirmed: ${taskFailureText("dispatch_unconfirmed")} (the launch ledger no longer reaches back to its reservation)`,
       "repo_not_found: no such repo",
       "session_failed: its session was killed (SIGKILL), possibly out of memory, and reported no pull request",
-      "session_closed: its window was closed before its session ended and it reported no pull request",
+      "session_closed: its session was gone before it exited (its window was closed, or its machine or tmux server stopped) and it reported no pull request",
       "session_failed: its session was killed (SIGKILL), out of memory (the kernel's OOM killer fired as it died), and reported no pull request",
     ]);
     lazy.stop();
@@ -4050,7 +4051,7 @@ describe("find_session", () => {
       });
       expect(found.isError).not.toBe(true);
       expect(toolText(found)).toStartWith("task t-1: failed\n");
-      expect(toolText(found)).toContain("continue_task once failed");
+      expect(toolText(found)).toContain("continue_task once its session ended");
       const refused = await client.callTool({ name: "find_session", arguments: { link: "https://claude.ai/chat/x" } });
       expect(refused.isError).toBe(true);
       expect(toolText(refused)).toStartWith("find_session refused: ");
@@ -4672,15 +4673,56 @@ describe("continue_task", () => {
     const missing = await callContinue([], continuingMachines());
     expect(missing.error).toBe(true);
     expect(missing.text).toContain(`not in the leader's list (pruned, or past the ${QUEUE_MAX_TASKS} most relevant)`);
-    const finished = await callContinue([task({ ...failedTask, state: "done", failure: undefined })]);
-    expect(finished.text).toContain(
-      "only a task whose session failed or whose window was closed, or that was cancelled after it started, can be continued",
-    );
+    const finished = await callContinue([
+      task({ ...failedTask, state: "done", failure: undefined, doneBy: "reported" }),
+    ]);
+    expect(finished.text).toContain("its session reported it done; use Follow up to give it more work");
     const hereRun = await callContinue([task({ ...failedTask, spec: { repo: ORIGIN, mode: "here" } })]);
     expect(hereRun.text).toContain("no worktree of its own");
     const other = await callContinue([task({ ...failedTask, failure: { code: "queue_expired", message: "x" } })]);
     expect(other.error).toBe(true);
     for (const { fake } of [missing, finished, hereRun, other]) expect(fake.creates).toEqual([]);
+  });
+
+  test("a task still listed running is continued only once its machine, read now, lists no session for it", async () => {
+    const listedRunning = task({ ...failedTask, state: "running", failure: undefined });
+    const call = async (sessions: readonly SessionEntry[]) => {
+      const fake = fakeRelay(continuingMachines(), (op, _payload, deviceId) => {
+        if (op === "queue") return { tasks: [listedRunning], at: 6_000 };
+        if (op === "sessions" && deviceId === AT.deviceId) return { sessions, at: 6_000 };
+        return new Error(`unexpected ${op}`);
+      });
+      fake.setState({ scheduler: LEADING });
+      const lazy = new LazyRelay({ create: () => fake });
+      const client = await connectedClient(lazy, null, () => {});
+      try {
+        const result = await client.callTool({ name: "continue_task", arguments: { taskId: "t-1" } });
+        return { text: toolText(result), error: result.isError === true, fake };
+      } finally {
+        lazy.stop();
+      }
+    };
+    const alive = await call([{ id: "%3", window: "fix-it", repo: "seance", path: "/wt/fix-it", taskId: "t-1" }]);
+    expect(alive.error).toBe(true);
+    expect(alive.text).toContain('continue_task refused: its session in window "fix-it" is still alive');
+    expect(alive.fake.creates).toEqual([]);
+    const gone = await call([{ id: "%0", window: "revival", repo: "seance", path: "/r" }]);
+    expect(gone.error).toBe(false);
+    expect(gone.fake.creates[0]?.spec).toMatchObject({ mode: "continue", continues: { task: "t-1" } });
+  });
+
+  test("a task still listed running on an offline machine is refused: its session can't be checked", async () => {
+    // The leader, then the machine the task ran on (`continuingMachines`), that one offline.
+    const [leader, box] = continuingMachines();
+    if (leader === undefined || box === undefined) throw new Error("no machines");
+    const offline = [leader, { ...box, connected: false }];
+    const { text, error, fake } = await callContinue(
+      [task({ ...failedTask, state: "lost", failure: undefined })],
+      offline,
+    );
+    expect(error).toBe(true);
+    expect(text).toContain("its machine is offline, so whether its session is still alive can't be checked");
+    expect(fake.creates).toEqual([]);
   });
 
   test("refuses a task something already continues, in any state past the queue, and queues nothing", async () => {

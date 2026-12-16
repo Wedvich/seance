@@ -62,7 +62,7 @@ describe("continueOffer", () => {
   test("each way it is not offered says why", () => {
     const refusals: readonly (readonly [string, Task, readonly Machine[]])[] = [
       ["not failed", failed({ state: "running" }), able],
-      ["another failure", failed({ failure: { code: "lost_expired", message: "lost" } }), able],
+      ["a failure before it started", failed({ failure: { code: "dispatch_unconfirmed", message: "m" } }), able],
       ["no failure at all", failed({ failure: undefined }), able],
       ["here mode", failed({}, { mode: "here" }), able],
       // With no context there is no verified leader to say it continues Codex (`continueOffer, a Codex task`).
@@ -160,14 +160,91 @@ describe("continueOffer, a cancelled task", () => {
     expect(continueOffer(closed, able, [closed])).toEqual({ ok: true, at: expect.anything() });
   });
 
-  test("done and every failure but session_failed and session_closed are never offered", () => {
-    const refused: readonly Task[] = [
-      failed({ state: "done", failure: undefined }),
-      ...["lost_expired", "merge_expired", "dispatch_unconfirmed", "continue_expired", "pin_expired"].map((code) =>
-        failed({ failure: { code, message: "m" } }),
-      ),
-    ];
-    for (const task of refused) expect(continueOffer(task, both, []).ok, task.failure?.code ?? task.state).toBe(false);
+  test("any failure after its session landed is offered, whatever ended it; one before is refused, saying why", () => {
+    for (const code of ["session_failed", "session_closed", "lost_expired", "merge_expired"]) {
+      expect(continueOffer(failed({ failure: { code, message: "m" } }), both, []).ok, code).toBe(true);
+    }
+    const reasonOf = (code: string): string => {
+      const offer = continueOffer(failed({ failure: { code, message: "m" } }), both, []);
+      return offer.ok ? "" : offer.reason;
+    };
+    expect(reasonOf("dispatch_unconfirmed")).toContain("never confirmed");
+    for (const code of ["continue_expired", "pin_expired", "not_continuable"]) {
+      expect(reasonOf(code), code).toContain("failed before a session started");
+    }
+  });
+});
+
+describe("continueOffer, whatever ended its session", () => {
+  const context = (over: Partial<OfferContext> = {}): OfferContext => ({
+    now: 10,
+    leaderHandoff: false,
+    leaderCodexContinue: false,
+    leaderCodexCheckpoint: false,
+    ...over,
+  });
+  const reasonOf = (offer: ReturnType<typeof continueOffer>): string => (offer.ok ? "" : offer.reason);
+  const placed = (state: Task["state"]): Task => failed({ state, failure: undefined });
+
+  test("a done task whose session ended with no word its work finished is offered", () => {
+    for (const doneBy of ["session", "manual"] as const) {
+      expect(continueOffer(failed({ state: "done", failure: undefined, doneBy }), able, []).ok, doneBy).toBe(true);
+    }
+    // Under `until: "reported"` a merge is not the end: the session had post-merge work left.
+    const merged = failed({ state: "done", failure: undefined, doneBy: "merged" }, { until: "reported" });
+    expect(continueOffer(merged, able, []).ok).toBe(true);
+  });
+
+  test("a done task whose work finished is refused, pointing to Follow up", () => {
+    const reported = failed({ state: "done", failure: undefined, doneBy: "reported" });
+    expect(reasonOf(continueOffer(reported, able, []))).toContain("reported it done; use Follow up");
+    const merged = failed({ state: "done", failure: undefined, doneBy: "merged" });
+    expect(reasonOf(continueOffer(merged, able, []))).toContain("merged, which is what it waited for");
+  });
+
+  test("a task still read as placed is offered once a fresh read of its connected machine lists no session for it", () => {
+    const listed = { deviceId: "dev-a", sessions: [{ taskId: "t-other", window: "other" }, { window: "hand" }] };
+    for (const state of ["running", "needs-input", "lost"] as const) {
+      expect(continueOffer(placed(state), able, [], context({ listed })), state).toEqual({
+        ok: true,
+        at: { deviceId: "dev-a", exclave: "default", clone: "app" },
+      });
+    }
+  });
+
+  test("a task still read as placed is refused while its session is listed, unread, or its machine is offline", () => {
+    const alive = { deviceId: "dev-a", sessions: [{ taskId: "t-old", window: "pen-3721" }] };
+    expect(reasonOf(continueOffer(placed("running"), able, [], context({ listed: alive })))).toBe(
+      'its session in window "pen-3721" is still alive',
+    );
+    expect(reasonOf(continueOffer(placed("running"), able, [], context()))).toContain("sessions weren't read");
+    expect(reasonOf(continueOffer(placed("running"), able, []))).toContain("sessions weren't read");
+    // A read of another machine says nothing of this one.
+    const elsewhere = { deviceId: "dev-b", sessions: [] };
+    expect(reasonOf(continueOffer(placed("running"), able, [], context({ listed: elsewhere })))).toContain(
+      "sessions weren't read",
+    );
+    const offline = [{ ...machine([CAPABILITIES.continueTask, CAPABILITIES.continueSession]), connected: false }];
+    const empty = { deviceId: "dev-a", sessions: [] };
+    expect(reasonOf(continueOffer(placed("lost"), offline, [], context({ listed: empty })))).toBe(
+      "its machine is offline, so whether its session is still alive can't be checked",
+    );
+  });
+
+  test("a task not started, or passed to a successor, is refused saying so", () => {
+    for (const state of ["queued", "blocked", "ready", "reserved"] as const) {
+      expect(reasonOf(continueOffer(placed(state), able, [])), state).toContain("has not started yet");
+    }
+    const passed = failed({ state: "superseded", failure: undefined, successor: "t-next" });
+    expect(reasonOf(continueOffer(passed, able, []))).toContain("passed to task t-next");
+  });
+
+  test("with a context, a session older than the launch ledger keeps is refused, in any state", () => {
+    const late = context({ now: 1 + LAUNCH_LEDGER_MAX_AGE_MS + 1 });
+    for (const task of [failed(), failed({ state: "done", failure: undefined, doneBy: "session" })]) {
+      expect(reasonOf(continueOffer(task, able, [], late)), task.state).toContain("launch ledger keeps (a week)");
+      expect(continueOffer(task, able, [], context({ now: 1 + LAUNCH_LEDGER_MAX_AGE_MS })).ok, task.state).toBe(true);
+    }
   });
 });
 
@@ -223,15 +300,13 @@ describe("continueOffer, once", () => {
     for (const taker of [
       failing("session_failed"),
       failing("session_closed"),
+      failing("lost_expired"),
+      failing("merge_expired"),
       continuation("cancelled", { assignment }),
     ]) {
       expect(reasonOf(taker)).toContain("continue that one instead");
     }
-    for (const taker of [
-      failing("lost_expired"),
-      failing("merge_expired"),
-      continuation("cancelled", { assignment, endedAt: 5 }),
-    ]) {
+    for (const taker of [continuation("cancelled", { assignment, endedAt: 5 })]) {
       const reason = reasonOf(taker);
       expect(reason).toContain("nothing left to continue");
       expect(reason).not.toContain("continue that one instead");

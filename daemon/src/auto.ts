@@ -40,6 +40,9 @@ import {
   type Machine,
   type SchedulerAvailability,
   type SpawnClient,
+  type ErrorResponse,
+  type ListedSessions,
+  type SessionsResponse,
   type Task,
   type TaskRequest,
   type TaskSpec,
@@ -519,6 +522,25 @@ export function leaderTakesReported(lease: SchedulerLease): boolean {
 interface SchedulerLease {
   readonly machines: readonly Machine[];
   readonly scheduler: SchedulerLeg;
+  /** A machine's `sessions`, for continuing a task still read as placed (`OfferContext.listed`); absent, none is read. */
+  readonly sessions?: (deviceId: string) => Promise<SessionsResponse | ErrorResponse>;
+}
+
+/**
+ * A fresh read of a still-placed task's machine, for the offer's `listed`; undefined when the task is not still
+ * placed, its machine is offline or unlisted, or the read failed — the offer then refuses, saying why.
+ */
+async function listedFor(lease: SchedulerLease, task: Task): Promise<ListedSessions | undefined> {
+  if (task.state !== "running" && task.state !== "needs-input" && task.state !== "lost") return undefined;
+  const deviceId = task.assignment?.deviceId;
+  const machine = lease.machines.find((m) => m.deviceId === deviceId);
+  if (deviceId === undefined || lease.sessions === undefined || machine?.connected !== true) return undefined;
+  try {
+    const reply = await lease.sessions(deviceId);
+    return "ok" in reply ? undefined : { deviceId, sessions: reply.sessions };
+  } catch {
+    return undefined;
+  }
 }
 
 /** Whether the verified leader advertises `capability`; none, or an unverified one, cannot say, so it is false. */
@@ -546,10 +568,10 @@ export function continueGateError(availability: SchedulerAvailability, advertise
 }
 
 /**
- * Queues a task that resumes a failed, cancelled or blocked `awaiting-merge` task's session (DESIGN.md,
- * Daemon, "Continuing a session"): the same gates as the app's Continue button — the leader and the machine it
+ * Queues a task that resumes the session of a task whose session ended, whatever ended it, or of a blocked
+ * `awaiting-merge` task (DESIGN.md, Daemon, "Continuing a session"): the same gates as the app's Continue button — the leader and the machine it
  * ran on advertise `continueTask` (and `continueCancelled` for a cancelled task, `continueHandoff` for an
- * `awaiting-merge` one), the task is a failed or cancelled session in a worktree, or a waiting one whose PR is blocked — then a create
+ * `awaiting-merge` one), `continueOffer` allows the task (a still-placed one on a fresh `sessions` read of its machine) — then a create
  * like `spawn_session`'s. `label` names the caller in refusals. Never logs, as `enqueueAuto`.
  */
 export async function continueAuto(
@@ -583,7 +605,9 @@ export async function continueAuto(
       `${label} refused: task ${taskId} is not in the leader's list (pruned, or past the ${QUEUE_MAX_TASKS} most relevant)`,
     );
   }
+  const listed = await listedFor(lease, task);
   const offer = continueOffer(task, lease.machines, reply.tasks, {
+    ...(listed === undefined ? {} : { listed }),
     now: reply.at,
     leaderHandoff: leaderAdvertises(lease, CAPABILITIES.continueHandoff),
     leaderCodexContinue: leaderAdvertises(lease, CAPABILITIES.codexContinue),

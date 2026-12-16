@@ -437,6 +437,7 @@ describe("a window closed from outside", () => {
       closes?: string[];
       listFails?: boolean;
       vanishedFails?: boolean;
+      bootedAt?: number | null;
     } = {},
   ): { events: string[]; run: () => Promise<void> } {
     const events: string[] = [];
@@ -462,6 +463,7 @@ describe("a window closed from outside", () => {
           recorded: () => Promise.resolve({ exits: opts.recorded ?? [], closes: opts.closes ?? [] }),
           clearExit: (taskId) => Promise.resolve(void events.push(`clear ${taskId}`)),
           clearClose: (taskId) => Promise.resolve(void events.push(`unmark ${taskId}`)),
+          bootedAt: () => opts.bootedAt ?? null,
         }),
     };
   }
@@ -654,6 +656,23 @@ describe("a window closed from outside", () => {
     const same = pass([], { server: process.pid, candidateServer: process.pid });
     await same.run();
     expect(same.events).toEqual(["vanished task-9"]);
+  });
+
+  test("a candidate launched before the machine last booted is judged though its server's pid is alive again", async () => {
+    // The pid taken again after a reboot (the test process's own, alive): the boot alone proves the old server gone.
+    const rebooted = pass([], { server: 100, candidateServer: process.pid, bootedAt: 7 + 10 * 60_000 });
+    await rebooted.run();
+    expect(rebooted.events).toEqual(["vanished task-9"]);
+    // A boot within the slack of the launch is clock noise, not a boot after it.
+    const noise = pass([], { server: 100, candidateServer: process.pid, bootedAt: 7 + 60_000 });
+    await noise.run();
+    expect(noise.events).toEqual([]);
+    // A boot before the launch says nothing; neither does an unknown one.
+    for (const bootedAt of [1, null]) {
+      const before = pass([], { server: 100, candidateServer: process.pid, bootedAt });
+      await before.run();
+      expect(before.events).toEqual([]);
+    }
   });
 
   test("parseRecorded reads the hook's value like a pane's status, takes a close mark's id alone, and drops a foreign id", () => {

@@ -12,6 +12,7 @@ import {
   withAutonomy,
   type AmendDraft,
   type DrainStuck,
+  type SessionsResponse,
 } from "@seance/shared";
 import { setAccountOpen, setMachineOpen, waitForDrain, type AvailabilityOutcome } from "./availability-client.ts";
 import { appRelayClient, importAppKeys, LazyRelay } from "./app-relay.ts";
@@ -287,7 +288,11 @@ export async function continueTaskAuto(
   try {
     if (lease.scheduler === null) return failed(`continue unavailable: ${SCHEDULER_NEEDS_NEWER_DAEMON}`);
     return await continueAuto(
-      { machines: lease.machines, scheduler: lease.scheduler },
+      {
+        machines: lease.machines,
+        scheduler: lease.scheduler,
+        sessions: (deviceId) => lease.request<SessionsResponse>(deviceId, "sessions", {}),
+      },
       args.taskId,
       args.prompt,
       audit,

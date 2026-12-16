@@ -143,6 +143,12 @@ export interface SchedulerConfig {
    */
   readonly endingTimeoutMs: number;
   /**
+   * How long a placed task's machine may answer without listing its session or saying how it ended (a trimmed reply
+   * with no entry for it: `unknownEnd`) before the task settles as gone, `failed` and continuable. Several sweeps, so
+   * one trimmed reply never settles it; memory only, so a leader change restarts it and only delays the settle.
+   */
+  readonly unknownEndGraceMs: number;
+  /**
    * Finished tasks kept for `queue` to show; older ones are pruned, so creates
    * stay under the store's `MAX_TASKS`.
    */
@@ -216,6 +222,7 @@ export const DEFAULT_CONFIG: SchedulerConfig = {
   pinExpiryMs: STORE_TOMBSTONE_MS,
   sweepIntervalMs: 120_000,
   endingTimeoutMs: 300_000,
+  unknownEndGraceMs: 10 * 60_000,
   keepFinished: 50,
   pruneAt: 96,
   // docs/scheduler.md, Settled defaults 22.

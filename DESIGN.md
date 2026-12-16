@@ -4706,7 +4706,11 @@ it through the store: an app's `store-put` create, read by the leader on `store-
   reservation as the TTL check settles one, except that a session or an `ended` entry
   carrying its id counts at any age, so one inside its TTL with neither waits it out; a
   running task with no session left has ended while nobody led, and is settled by its PR
-  ("Done detection") — unless a trimmed reply leaves that unknown, when it stays as it was;
+  ("Done detection") — unless a trimmed reply leaves that unknown, when it stays as it was, but only for
+  `unknownEndGraceMs` (10 min) of answered checks that list no session carrying it (`#unlistedSince`, memory only,
+  so a new leader starts it again and only delays): past it the task settles as gone, `failed`, `session_closed`
+  ("its machine stopped listing its session without saying how it ended"), unless a recorded merge or successor
+  settles it first (_amended 2026-12-16_: before, a reply trimmed on every read held a task `running` for good);
   a `lost` task as below. An unanswered machine
   changes nothing, with the TTL check's one exception: a reservation past its TTL on a
   machine no longer connected becomes `lost`. It does not prune (M3 review P2, 2026-10-18):
@@ -4879,7 +4883,11 @@ it through the store: an app's `store-put` create, read by the leader on `store-
   status, M3 review R3; Daemon, "Exit status"). **`until: "reported"`** (#21, 2026-10-23): a merge settles nothing there. It is
   recorded on the task (`merged: true`, which still releases `after: "merged"` dependents) and the
   task stays open, with its slot, until the session's `done` report (`doneBy: "reported"`),
-  `mark-done`, or its exit settles it. Once its session has ended the report can no longer come, so a
+  `mark-done`, or its exit settles it. An end with no exit known and no report there — no entry, or the
+  daemon's own close (custodian, reap, a despawn) with no status — is `failed`, `session_closed` ("its session
+  ended with no exit status and it did not report done"), never `done` by `session` (_amended 2026-12-16_: a
+  custodian close on 10.12 settled a session that never reported `done`, and Continue refused it). A clean exit
+  0 stays `done`. Once its session has ended the report can no longer come, so a
   merge settles it `done` by `merged` as under `until: "merged"`: an `ended` session with a believed or
   recorded merge (and no report), and a merge seen on an `awaiting-merge` one (forge reading or
   `branch-state`). _Amended (2026-11-30, after two tasks whose sessions exited with their PRs open sat
@@ -8834,7 +8842,10 @@ of this section built.
   not, registering or not: `join-pane` and `move-window` keep the pane option), no exit was recorded
   for it, and the listing provably speaks for the server it ran on: the answering server's pid
   (`display-message -p '#{pid}'`, null when none answers) equals the candidate's `server`, or that
-  pid is no live process (`kill(pid, 0)` says `ESRCH`; `EPERM` is alive). Otherwise it is skipped
+  pid is no live process (`kill(pid, 0)` says `ESRCH`; `EPERM` is alive), or the machine booted more than
+  `BOOT_SLACK_MS` (5 min) after the launch was recorded (`Date.now()` less `os.uptime()`, which counts suspend):
+  _amended 2026-12-16_, since after a reboot or WSL VM restart the old pid is often taken again, and one held by
+  root answers `EPERM`, so the pid check alone never noted those launches. Otherwise it is skipped
   that pass: a socket a tmp cleaner unlinked, or a different `TMUX_TMPDIR`, with the old server
   still running, must not fail live sessions. A launch in flight (`EndedTasks.#launches`) is
   excluded. `noteVanished(taskId, recordedAt)` re-checks **synchronously** before staging that the
@@ -9072,6 +9083,37 @@ continue <task-id> [--prompt …]`; all three write the same spec (`continuation
 `shared/src/continue-task.ts`, the one place that says which tasks offer it — `continueOffer` — and which
 fields carry over), under the same gates.
 
+- **Whatever ended it** (2026-12-16, after a WSL restart on 13.12 left two tasks `running` with no session, and a
+  custodian close on 10.12 left one `done`: Continue refused all three with one generic line). `continueOffer` now
+  asks only that a session ran and nothing says its work finished (`ownRefusal`): any failure after the session
+  landed (`session_failed`, `session_closed`, `lost_expired`, `merge_expired`), a cancel after it started, a `done`
+  by `session` or by hand, and a `done` by `merged` under `until: "reported"` (its post-merge work is what that mode
+  is for). Refused, each with its own reason: not started yet; a failure before a session started
+  (`dispatch_unconfirmed` says its spawn may have landed); `done` by `reported`, or by `merged` under `until:
+  "merged"` ("use Follow up"); `superseded` ("continue successor X"); a session older than the launch ledger keeps,
+  now checked for every state with a `context`, not only a blocked PR's. **A task still read as placed**
+  (`running`, `needs-input`, `lost`) is offered only on a fresh `sessions` read of its machine
+  (`OfferContext.listed`) that lists no session carrying it: `continue_task` and `seance continue` read the machine
+  then (`SchedulerLease.sessions`), the PWA uses the Work screen's last read (`listedSessions`). Its machine offline
+  is "its machine is offline, so whether its session is still alive can't be checked": verifiably not alive means
+  a connected machine's own listing, never a guess. A listed session is "its session in window X is still alive".
+  The daemon stays the authority (it refuses `not_continuable` while a pane carries the task, a session is open in
+  the worktree, a later launch noted it, or the worktree and branch are gone), so a read that aged costs one
+  refusal, never a twin. **The leader settles the predecessor** when the continuation's spawn succeeds on the
+  predecessor's machine and the predecessor still reads placed there (`Scheduler#continued`): the daemon ran it only
+  because no pane carried the predecessor, so it ends as `ended` says with cause "its session was found gone when a
+  continuation of it started" (`failed`, `session_closed`, unless a merge or successor is recorded). No new
+  capability: the continuation's spec, spawn and the daemon's guards are unchanged (`paneRunningTask` has refused a
+  live predecessor since `continueTask` shipped), so an older leader places it too and settles the predecessor at
+  its next sweep. `session_closed` is kept as the code for every "found gone" cause rather than a new one: every
+  reader words and continues it, and the record's message names the cause. Readers word it "its session was gone
+  before it exited (its window was closed, or its machine or tmux server stopped)"; `get_queue` adds the record's
+  message when it is not the window's.
+  _Rejected:_ a new `session_gone` code (an older PWA or leader words an unknown code as a spawn refusal and would
+  not continue it, so it needs a capability for no reader gain); harvesting a pane whose `claude` died while a
+  wrapper kept the pane (no such case seen: a spawn's pane command ends when its `claude` does,
+  and an OOM kill of the tree ends both); continuing a placed task on the leader's view alone (a machine that only
+  sleeps would get a twin).
 - **The flow.** An app (or a keyless process through the broker) writes a `task:` record whose spec
   has `mode: "continue"` and `continues: { task: <old id>, at: { deviceId, exclave, clone } }` —
   the old task's `assignment`, copied at enqueue so the old record may be pruned. The leader routes it

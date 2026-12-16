@@ -226,7 +226,8 @@ const TASK_FAILURE_TEXT: Record<TaskFailureCode, string> = {
     "its machine stayed away too long, so the scheduler stopped waiting for it — its session may still be running there",
   merge_expired: "no merge of its pull request was seen in time, so the scheduler stopped waiting for one",
   session_failed: "its session exited with an error and reported no pull request",
-  session_closed: "its window was closed before its session ended and it reported no pull request",
+  session_closed:
+    "its session was gone before it exited (its window was closed, or its machine or tmux server stopped) and it reported no pull request",
   continue_expired: "the continuation was not placed in time, so the scheduler stopped waiting for it",
   pin_expired: `the machine or account it is pinned to did not take it within ${Math.round(STORE_TOMBSTONE_MS / DAY_MS)} days, so the scheduler stopped waiting for it`,
   pass_abandoned: "the task it continues finished without passing to it, so it would run beside work that moved on",
@@ -310,7 +311,8 @@ export function sessionExit(exit?: number, oomKill?: boolean): SessionExit {
 export function taskFailureText(code: string, exit?: number, until?: TaskUntil, oomKill?: boolean): string | null {
   const known = TASK_FAILURE_CODES.find((c) => c === code);
   if (known === undefined) return null;
-  if (known === "session_closed") return `its window was closed before its session ended and it ${missing(until)}`;
+  if (known === "session_closed")
+    return `its session was gone before it exited (its window was closed, or its machine or tmux server stopped) and it ${missing(until)}`;
   if (known !== "session_failed") return TASK_FAILURE_TEXT[known];
   const { clause, hint } = sessionExit(exit, oomKill);
   return `its session ${clause}${hint === undefined ? "" : `, ${hint},`} and ${missing(until)}`;

@@ -22,6 +22,7 @@ import type {
   AutonomyLevel,
   Capability,
   KnownAccount,
+  ListedSessions,
   Machine,
   RelayState,
   Task,
@@ -422,6 +423,19 @@ const DAY = 24 * HOUR;
  * Compact and deliberately coarse: "3d ago" reads faster than a timestamp on a
  * phone. Carries its own "ago" so callers can't pair it with "just now".
  */
+/**
+ * The last `sessions` read held for `task`'s machine, as the continue offer reads it (`OfferContext.listed`): what lets
+ * a task still read as placed be continued once its machine lists no session for it. The daemon refuses the
+ * continuation again while a pane carries the task, so a read that aged meanwhile costs one refusal, never a twin.
+ */
+export function listedSessions(sessions: AppState["sessions"], task: Task): ListedSessions | undefined {
+  const deviceId = task.assignment?.deviceId;
+  const read = deviceId === undefined ? undefined : sessions[deviceId];
+  return deviceId === undefined || read === undefined || read === "unknown"
+    ? undefined
+    : { deviceId, sessions: read.sessions };
+}
+
 export function formatSeen(lastSeen: number, now: number): string {
   const elapsed = Math.max(0, now - lastSeen);
   if (elapsed < MINUTE) return "just now";
