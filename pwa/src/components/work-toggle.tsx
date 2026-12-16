@@ -4,7 +4,8 @@ import { StrokeIcon } from "./icons.tsx";
 
 /**
  * Shows and hides the Work screen: a desk's column, the phone's drawer. It leads the header of whatever is
- * leftmost, so it holds one spot whether Work shows or not. The dot is the header menu's old one: a task
+ * leftmost, so it holds one spot whether Work shows or not, and is the settings pill's track and face, so the
+ * header's two ends match. The dot is the header menu's old one: a task
  * needs you, on a screen that is not showing.
  */
 export function WorkToggle(props: { shown: boolean; attention: boolean; onToggle: () => void }): JSX.Element {
@@ -13,18 +14,20 @@ export function WorkToggle(props: { shown: boolean; attention: boolean; onToggle
   return (
     <button
       type="button"
-      className="work-toggle"
+      className="relay-group work-toggle"
       aria-expanded={shown}
       aria-label={shown ? "Hide Work" : attention ? "Show Work, a queued task needs you" : "Show Work"}
       title={shown ? "Hide Work" : "Show Work"}
       onClick={props.onToggle}
     >
       {/* A window with its side panel marked off. */}
-      <StrokeIcon size={20}>
-        <rect x="3" y="4" width="18" height="16" rx="3" />
-        <path d="M9.5 4v16" />
-      </StrokeIcon>
-      {attention && <span className="work-toggle-badge dot dot-err" />}
+      <span className="relay-cog" aria-hidden="true">
+        <StrokeIcon size={20}>
+          <rect x="3" y="4" width="18" height="16" rx="3" />
+          <path d="M9.5 4v16" />
+        </StrokeIcon>
+        {attention && <span className="work-toggle-badge dot dot-err" />}
+      </span>
     </button>
   );
 }

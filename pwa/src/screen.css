@@ -25,6 +25,18 @@
   padding-top: max(14px, env(safe-area-inset-top));
 }
 
+/* The title block: at least the 44px of the pill and the Work toggle beside it, and centred in that, so a title sits
+   at one height whether or not its header carries either. Takes the room between them. */
+.heading {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  min-width: 0;
+  min-height: 44px;
+}
+
 /* Keeps the back affordance beside the title instead of the header's far edges. */
 .header-lead {
   display: flex;
@@ -3430,18 +3442,10 @@
   background: var(--bg);
 }
 
-/* Top-aligned so a subtitle that wraps (Fleet's) grows the title block alone: the pill
-   keeps one position across the three screens. The title block is at least the pill's
-   height (44px), centred in it, so a short title sits where it did when the header centred. */
+/* Top-aligned so a subtitle that wraps (Fleet's) grows the title block alone: the Work toggle
+   and the pill keep one position across the screens. */
 .phone-header {
   align-items: flex-start;
-}
-
-.phone-heading {
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  min-height: 44px;
 }
 
 /* The phone's screen body, under the one header the three screens share. */
@@ -3473,14 +3477,20 @@
 }
 
 /* A switch between the phone's peer screens moves only what changes: the
-   header's title block and the body. The pill is named so it
-   is held still rather than cross-faded with the header around it. */
-:root:active-view-transition-type(switch) .phone-heading {
+   header's title block and the body. The Work toggle and the pill are named so they
+   are held still rather than cross-faded with the header around them. */
+:root:active-view-transition-type(switch) .phone-header .heading {
   view-transition-name: head-title;
 }
 
-:root:active-view-transition-type(switch) .phone-header .relay-group {
+:root:active-view-transition-type(switch) .phone-header .work-toggle {
+  view-transition-name: head-toggle;
+  view-transition-class: head-still;
+}
+
+:root:active-view-transition-type(switch) .phone-header .header-actions .relay-group {
   view-transition-name: head-pill;
+  view-transition-class: head-still;
 }
 
 :root:active-view-transition-type(switch) .phone-body {
@@ -3498,7 +3508,7 @@
    stretch the old text into it. Each image keeps its own size, top-left. */
 :root:active-view-transition-type(switch)::view-transition-group(head-title),
 :root:active-view-transition-type(switch)::view-transition-group(screen-body),
-:root:active-view-transition-type(switch)::view-transition-group(head-pill) {
+:root:active-view-transition-type(switch)::view-transition-group(.head-still) {
   animation: none;
 }
 
@@ -3524,23 +3534,23 @@
   animation: vt-body-in 0.22s ease-out both;
 }
 
-/* Both images at full opacity would add up under plus-lighter: the new one
-   stands alone. Only a header appearing or leaving (a verdict) fades the pill. */
-:root:active-view-transition-type(switch)::view-transition-new(head-pill) {
+/* The toggle and the pill. Both images at full opacity would add up under plus-lighter: the new one
+   stands alone. Only a header appearing or leaving (a verdict) fades them. */
+:root:active-view-transition-type(switch)::view-transition-new(.head-still) {
   animation: none;
 }
 
-:root:active-view-transition-type(switch)::view-transition-old(head-pill) {
+:root:active-view-transition-type(switch)::view-transition-old(.head-still) {
   animation: none;
   opacity: 0;
 }
 
-:root:active-view-transition-type(switch)::view-transition-old(head-pill):only-child {
+:root:active-view-transition-type(switch)::view-transition-old(.head-still):only-child {
   opacity: 1;
   animation: vt-fade-out 0.2s ease-in both;
 }
 
-:root:active-view-transition-type(switch)::view-transition-new(head-pill):only-child {
+:root:active-view-transition-type(switch)::view-transition-new(.head-still):only-child {
   animation: vt-fade-in 0.2s ease-out both;
 }
 
@@ -4341,52 +4351,10 @@
 
 /* ---- Work toggle and the phone's drawer (work-toggle.tsx) ---- */
 
-/* A heading's title, with the Work toggle before it where that heading is the leftmost. The toggle stands
-   in the title's own line, so the header is no taller for it and the line under the title keeps its width. */
-.header-title-row {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-/* 28px on screen, its icon's edge on the header's padding; ::after makes the tap target 44px. */
-.work-toggle {
-  position: relative;
-  display: grid;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  margin: -3px 0 -3px -4px;
-  border: 0;
-  border-radius: 8px;
-  background: none;
-  color: var(--fg2);
-  flex: none;
-  transition:
-    background 0.18s ease,
-    color 0.18s ease;
-}
-
-.work-toggle::after {
-  content: "";
-  position: absolute;
-  inset: -8px;
-}
-
-@media (hover: hover) {
-  .work-toggle:hover {
-    background: var(--sur2);
-    color: var(--fg);
-  }
-}
-
-.work-toggle:active {
-  background: var(--sur3);
-  color: var(--fg);
-}
+/* Track and face are the settings pill's (.relay-group, .relay-cog): 44px, beside both lines of the title. */
 
 /* Work is showing: the toggle reads as on. */
-.work-toggle[aria-expanded="true"] {
+.work-toggle[aria-expanded="true"] .relay-cog {
   color: var(--fg);
 }
 
@@ -4394,29 +4362,8 @@
 .work-toggle-badge {
   position: absolute;
   top: 1px;
-  right: 0;
-  box-shadow: 0 0 0 2px var(--sur);
-}
-
-/* Depth: the page under the drawer steps back a little as it opens, and comes forward as it closes. Only then is
-   the panel transformed, so at rest it is no containing block for a sheet's fixed scrim. */
-.stage:has(> .drawer) {
-  background: #000;
-}
-
-.stage:has(> .drawer) > .stage-panel {
-  overflow: hidden;
-  transition:
-    transform 0.2s ease-in,
-    border-radius 0.2s ease-in;
-}
-
-.stage:has(> .drawer:not(.drawer-closing)) > .stage-panel {
-  transform: scale(0.97);
-  border-radius: 14px;
-  transition:
-    transform 0.26s cubic-bezier(0.32, 0.72, 0, 1),
-    border-radius 0.26s cubic-bezier(0.32, 0.72, 0, 1);
+  right: 1px;
+  box-shadow: 0 0 0 2px var(--sur2);
 }
 
 /* The dialog only places the two; the scrim dims the page and takes the tap that closes. */
@@ -4819,15 +4766,6 @@
 
 .desk-col + .desk-col {
   border-left: 1px solid var(--line);
-}
-
-/* Only the Fleet header carries the 44px settings pill; without this it is taller than the
-   other two and centres its title lower. Every title block is the pill's height, as .phone-heading is. */
-.desk-col > .header > :first-child {
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  min-height: 44px;
 }
 
 /* Spawn is the one call to action on screen; pausing steps down to an outline. */

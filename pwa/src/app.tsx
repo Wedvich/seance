@@ -94,20 +94,16 @@ export function App(props: { store: Store; push: PushClient }): JSX.Element {
   const workToggle = (
     <WorkToggle shown={workShown} attention={view.workAttention} onToggle={() => store.toggleWork()} />
   );
-  const prompt = (lead: boolean): Pane => ({
+  const prompt = (): Pane => ({
     // The verdict is a full screen of its own, with no header.
-    heading: verdict === null ? <PromptHeading meta={view.meta} lead={lead && workToggle} /> : null,
+    heading: verdict === null ? <PromptHeading meta={view.meta} /> : null,
     body: formOrVerdict,
   });
   const work = (): Pane => {
     const workView = deriveWork(state, now);
     return {
       heading: (
-        <WorkHeading
-          summary={workView.summary}
-          onLimits={workView.limit === null ? null : () => setLimitsOpen(true)}
-          lead={workToggle}
-        />
+        <WorkHeading summary={workView.summary} onLimits={workView.limit === null ? null : () => setLimitsOpen(true)} />
       ),
       body: (
         <WorkScreen
@@ -175,7 +171,7 @@ export function App(props: { store: Store; push: PushClient }): JSX.Element {
     tasks: state.queueView?.kind === "ok" ? state.queueView.tasks : null,
     sessions: state.sessions,
   });
-  const fleet = (lead: boolean): Pane => {
+  const fleet = (): Pane => {
     const fleetView = deriveFleet(
       state.relay.machines,
       now,
@@ -194,7 +190,6 @@ export function App(props: { store: Store; push: PushClient }): JSX.Element {
           relayState={view.relayState}
           settled={state.relay.registrySettled}
           scheduler={fleetView.scheduler}
-          lead={lead && workToggle}
         />
       ),
       body: (
@@ -233,8 +228,8 @@ export function App(props: { store: Store; push: PushClient }): JSX.Element {
   // Settings stays a layer, a dialog over the columns; queue and fleet no
   // longer need to be one.
   if (wide) {
-    const form = prompt(!state.workColumn);
-    const fleetPane = fleet(false);
+    const form = prompt();
+    const fleetPane = fleet();
     // Derived only while its column shows.
     const tasks = state.workColumn ? work() : null;
     // Work, prompt, fleet: the session list left of the composer, as other agent tools lay it out.
@@ -242,17 +237,25 @@ export function App(props: { store: Store; push: PushClient }): JSX.Element {
       <div className={state.workColumn ? "desk" : "desk desk-work-hidden"}>
         {tasks !== null && (
           <main key="work" className="screen desk-col">
-            <header className="header">{tasks.heading}</header>
+            <header className="header">
+              {workToggle}
+              <div className="heading">{tasks.heading}</div>
+            </header>
             {tasks.body}
           </main>
         )}
         <main key="form" className="screen desk-col screen-base-host">
-          {form.heading !== null && <header className="header">{form.heading}</header>}
+          {form.heading !== null && (
+            <header className="header">
+              {!state.workColumn && workToggle}
+              <div className="heading">{form.heading}</div>
+            </header>
+          )}
           {form.body}
         </main>
         <main key="fleet" className="screen desk-col">
           <header className="header">
-            {fleetPane.heading}
+            <div className="heading">{fleetPane.heading}</div>
             {/* The rightmost column, so the settings pill sits in its header. */}
             <div className="header-actions">
               <RelaySettings state={view.relayState} onClick={actions.openSettings} />
@@ -270,13 +273,14 @@ export function App(props: { store: Store; push: PushClient }): JSX.Element {
   // Only the current screen's body renders: a view transition's old screen is a
   // snapshot. Under Settings the page is hidden rather than unmounted, so the
   // push captures it giving way and closing Settings finds it as it was.
-  const pane = screen === "fleet" ? fleet(true) : prompt(true);
+  const pane = screen === "fleet" ? fleet() : prompt();
   return (
     <div className="stage">
       <main className="screen stage-panel screen-base-host" hidden={settingsOpen}>
         {pane.heading !== null && (
           <header className="header phone-header">
-            <div key={screen} className="phone-heading">
+            {workToggle}
+            <div key={screen} className="heading">
               {pane.heading}
             </div>
             <div className="header-actions">
@@ -301,7 +305,8 @@ export function App(props: { store: Store; push: PushClient }): JSX.Element {
           return (
             <>
               <header className="header phone-header">
-                <div className="phone-heading">{tasks.heading}</div>
+                {workToggle}
+                <div className="heading">{tasks.heading}</div>
               </header>
               <div className="screen phone-body">{tasks.body}</div>
             </>
