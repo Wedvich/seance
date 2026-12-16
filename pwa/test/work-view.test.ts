@@ -1619,7 +1619,7 @@ describe("the Start now menu item", () => {
   test("a task the queue's pause alone holds: enabled when the leader lifts the pause, else greyed saying so", () => {
     const paused: Reason = { code: "paused", until: "resume", scope: "queue" };
     expect(item(rejecting(paused), [...CAN, CAPABILITIES.runNowPaused])).toEqual({
-      sub: "Skip the queue — spawn on m · main",
+      sub: "Spawn on m · main",
       enabled: true,
     });
     expect(item(rejecting(paused))).toEqual({ sub: "The queue is paused", enabled: false });
@@ -1750,7 +1750,7 @@ describe("a task deferred by its not-before time", () => {
     const row = rowAt(stale());
     expect(lineText(row?.headline ?? [])).toMatch(/^Queued — until /u);
     expect(lineText(row?.body ?? [])).toMatch(/^Not placed before /u);
-    expect(row?.startNow).toEqual({ sub: "Skip the queue", enabled: true });
+    expect(row?.startNow).toEqual({ enabled: true });
   });
 
   test("a blocked task keeps its dependency headline and still shows the time in its body", () => {
