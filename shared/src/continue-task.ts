@@ -72,7 +72,6 @@ const LANDED_FAILURES: ReadonlySet<string> = new Set<TaskFailureCode>([
  */
 export const WORKTREE_AND_BRANCH_GONE = "and its branch are both gone";
 
-
 /**
  * Whether continuation `y` holds the session of the task it continues. A queued
  * continuation may still fail unplaced, and cancelling it before it was placed frees the

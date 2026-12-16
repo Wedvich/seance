@@ -245,7 +245,10 @@ function processGone(pid: number): boolean {
  * The server a launch ran on is gone: the machine booted since the launch (WSL's VM included), so no process of then
  * survives whatever now holds its pid, or no process holds the pid at all.
  */
-function serverGone(launch: { readonly recordedAt: number; readonly server: number }, bootedAt: number | null): boolean {
+function serverGone(
+  launch: { readonly recordedAt: number; readonly server: number },
+  bootedAt: number | null,
+): boolean {
   if (bootedAt !== null && bootedAt > launch.recordedAt + BOOT_SLACK_MS) return true;
   return processGone(launch.server);
 }

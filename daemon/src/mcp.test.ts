@@ -4673,7 +4673,9 @@ describe("continue_task", () => {
     const missing = await callContinue([], continuingMachines());
     expect(missing.error).toBe(true);
     expect(missing.text).toContain(`not in the leader's list (pruned, or past the ${QUEUE_MAX_TASKS} most relevant)`);
-    const finished = await callContinue([task({ ...failedTask, state: "done", failure: undefined, doneBy: "reported" })]);
+    const finished = await callContinue([
+      task({ ...failedTask, state: "done", failure: undefined, doneBy: "reported" }),
+    ]);
     expect(finished.text).toContain("its session reported it done; use Follow up to give it more work");
     const hereRun = await callContinue([task({ ...failedTask, spec: { repo: ORIGIN, mode: "here" } })]);
     expect(hereRun.text).toContain("no worktree of its own");
@@ -4714,7 +4716,10 @@ describe("continue_task", () => {
     const [leader, box] = continuingMachines();
     if (leader === undefined || box === undefined) throw new Error("no machines");
     const offline = [leader, { ...box, connected: false }];
-    const { text, error, fake } = await callContinue([task({ ...failedTask, state: "lost", failure: undefined })], offline);
+    const { text, error, fake } = await callContinue(
+      [task({ ...failedTask, state: "lost", failure: undefined })],
+      offline,
+    );
     expect(error).toBe(true);
     expect(text).toContain("its machine is offline, so whether its session is still alive can't be checked");
     expect(fake.creates).toEqual([]);

@@ -862,7 +862,10 @@ describe("until: reported", () => {
     for (const entry of [undefined, {}, { branch: "b" }]) {
       expect(ended(running("reported"), entry)).toMatchObject({
         state: "failed",
-        failure: { code: "session_closed", message: "its session ended with no exit status and it did not report done" },
+        failure: {
+          code: "session_closed",
+          message: "its session ended with no exit status and it did not report done",
+        },
       });
     }
     // Under merged nothing changes: a PR-less end with no exit known is done by session, as before.
@@ -881,7 +884,10 @@ describe("until: reported", () => {
       });
     }
     // A known exit outranks the caller's word: the session did end, and how.
-    expect(ended(running("merged"), { exit: 0 }, {}, GONE_UNLISTED)).toMatchObject({ state: "done", doneBy: "session" });
+    expect(ended(running("merged"), { exit: 0 }, {}, GONE_UNLISTED)).toMatchObject({
+      state: "done",
+      doneBy: "session",
+    });
     expect(ended(running("merged", { prUrl: PR }), undefined, {}, GONE_UNLISTED)?.state).toBe("awaiting-merge");
   });
 
