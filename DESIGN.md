@@ -3685,7 +3685,8 @@ as follows, without reopening the decision.
   (`parse.test.ts`); a name bound of 128 left too little. Three-byte text fits less, as it
   already does for the prompt (the sealer's length check refuses it). A `failure` at its
   bound would pass the cap, but only a `failed` record carries one, and the write that
-  finishes a task drops the manifest (`lean`, below). Rejected: dropping the per-file `id`
+  finishes a task drops the manifest (`lean`, below); past the cap, the leader's
+  `too_large` retry cuts the decision to its winner regardless. Rejected: dropping the per-file `id`
   for `<taskId>.<index>` (saves ~40 bytes an entry, but reopens a decided field and ties
   uploads to a task id minted before any upload succeeds), and shorter JSON keys (the
   saving is a few bytes an entry, at the price of a second naming scheme).
@@ -3696,7 +3697,9 @@ as follows, without reopening the decision.
   without its files. **Fix: a dep sentinel**, `ATTACHMENTS_DEP_SENTINEL`
   (`{ task: "", after: "merged" }`), which every `parseDep` since task records began
   refuses, and any malformed dep nulls the whole spec. So every older leader holds the
-  record unreadable, whatever it ignores (mechanics: `.claude/rules/task-records.md`). An
+  record unreadable, whatever it ignores. A sentinel without `attachments` is a record
+  something stripped the files from, and nulls the spec (mechanics:
+  `.claude/rules/task-records.md`). An
   older PWA lists such a record as unreadable and offers **Clear**. That is harmless: the
   new leader reads the record, so its `discard` answers `task_not_found`.
 - **The spawn timing needs a write-ahead order, not only a longer timeout.** The launch
@@ -3798,15 +3801,18 @@ Requirements: `.claude/rules/attachments.md`.
 
 - **Create-only is defence in depth, not integrity.** The hash check is what refuses
   substituted bytes. The binding honours `If-None-Match: *`, so a second `PUT` answers
-  `409 exists` and the stored bytes stay the first's (`e2e/attachments.test.ts`).
+  `409 exists` and the stored bytes stay the first's: held under Miniflare
+  (`e2e/attachments.test.ts`); real R2 is a post-deploy check.
 - **`GET`** streams the object with `Cache-Control: no-store`. No DO, no allowance: the
   Workers free plan's 100,000 requests a day already caps reads below R2's 10 million
   Class B operations a month.
-- **Statuses**: every answer is JSON `{ "code" }` from `ATTACHMENT_HTTP_CODES`
+- **Statuses**: every non-`2xx` answer, and the `PUT`'s `201`, is JSON `{ "code" }` from `ATTACHMENT_HTTP_CODES`
   (`shared/src/types.ts`). The allowance's refusal is the only `429` the route returns, so
   the PWA can name it ("upload limit reached, try again in N minutes"); its body adds
-  `window` and `retryAfter`. A Hub that throws answers `503 storage_error`, never an
-  uncaught `500`.
+  `window` and `retryAfter`. A body shorter than its `Content-Length` is `503
+  storage_error`, untested: Miniflare's front server drops such a request before workerd,
+  so only a post-deploy check can drive it. A Hub that throws answers `503 storage_error`,
+  never an uncaught `500`.
 - **When both windows refuse, `month` answers.** The first hour at which the month window
   admits also opens a fresh hour bucket, so its wait is the longer.
 - **CORS**: the PWA is another origin, and a `PUT` with `Authorization` needs a preflight.
@@ -3905,7 +3911,8 @@ Requirements: `.claude/rules/attachments.md`.
 
   Every failure refuses the spawn `attachment_unavailable`, with a message naming the file
   by index (`attachment 3 of 5: hash mismatch`), and clears any earlier `<taskId>`
-  directory and its sidecar, so a refused task leaves nothing.
+  directory and its sidecar, so a refused task leaves nothing. A file is held whole between
+  download and write, at most `fileBytes` plus overhead, one at a time.
 
 - **Files**: `stateDir()/attachments/` is created 0700, like `runDir()`, since `stateDir()`
   is 0755.
@@ -4063,7 +4070,8 @@ with files queues as soon as its last upload ends, and a refusal shows before th
 - **When**: a file admitted while attaching is offered starts at once; one admitted while
   it isn't (a share at boot, a pick during a re-dial) waits, pending, and starts when the
   relay state next offers it. The paperclip also shows while the socket is down, offline
-  or unreachable: nothing is known about the leader then, so a pick waits on the form.
+  or unreachable: nothing is known about the leader then, so a pick waits on the form;
+  paste and drop admit at any time.
   **An upload is its own HTTP request**, so a dropped or re-dialing socket does not cut
   one in flight (a 25 MiB video must not restart from zero because a ping was late); one
   is aborted only when a settled registry shows a verified leader lacking `attachments`
@@ -4098,7 +4106,10 @@ with files queues as soon as its last upload ends, and a refusal shows before th
   verdict says which (`attachmentsRefusal`). A press made while disconnected doesn't wait:
   it holds the task with its files. The form stays live during the wait, so the task is
   built from the form as it stands once the uploads settle, not as it was at the press.
-  It is created only when every file still listed is stored.
+  One that no longer resolves a repo stops it with a verdict. It is created only when
+  every file still listed is stored; a failed file stops it with its refusal, which names
+  no file (the chip marks which). Removing every file during the wait ends the press with
+  a notice and no task, and a second press during the wait does nothing.
 - **Remove** works at any time except while the create is out: removing a file
   mid-upload aborts its request, and the next starts. Adding is locked from the Queue
   press on; a pick, paste or drop then says so rather than being dropped silently.
@@ -4140,7 +4151,8 @@ can be held offline ("Queue works with the relay unreachable", under Clients).
   age bound (`STORED_MAX_AGE_MS`, applied to every entry) drops a file at boot, and its
   bytes become an orphan. After each restore, an entry no live file names is swept once
   its key is a day old (`ORPHAN_BYTES_MIN_AGE_MS`, the share inbox's rule): another tab
-  may still hold it, and tabs can't be asked. A write the browser refuses (quota) leaves
+  may still hold it, and tabs can't be asked. A path that isn't a key is never touched.
+  A write the browser refuses (quota) leaves
   that file in memory only, and after a reload the form says it didn't come back. No
   Cache Storage at all (an insecure origin) keeps the list but no bytes. Accepted: disk
   use is bounded by the form's 100 MiB plus `HELD_MAX` held tasks' 100 MiB each, all
@@ -4171,18 +4183,21 @@ plain bookmark ignore the manifest member, and nothing replaces it there.
   to `/?shared` whatever happens**: a throw (an unparseable body, no Cache Storage)
   redirects to `/?shared=unreadable`.
 - **The app drains at boot** (`share-inbox.ts`), only once a store exists (Setup drains
-  nothing; the boot its save reloads into takes what waits), after the first render, so a Cache Storage that never answers costs the share, not the app. Files go
+  nothing; the boot its save reloads into takes what waits), after the first render, so
+  a Cache Storage that never answers costs the share, not the app. Files go
   through the same door as a pick; text is appended to the prompt, never over it. A drain
   deletes each meta, so a reload repeats nothing, but not the files, which back the
   form's `File`s; file entries with no meta are swept once a day old (another tab's form
-  may be backed by a newer one, and the worker writes files before the meta). A marker
+  may be backed by a newer one, and the worker writes files before the meta). A delete
+  that rejects keeps what was read and says it may arrive again. A marker
   with an empty inbox, or `unreadable`, says the share was lost. A share posted with no
   controlling worker reaches no handler and is lost: nothing server-side takes a `POST`.
 - **Attaching not offered**: shared files are listed like any others, so the existing
   "Not offered, files listed" rule applies; nothing waits for leadership to settle.
 - **A share reloads the document**, so a submit in flight is cut off; `persist.ts` keeps
-  a submitting flag, stamped on `pagehide` and read only within a minute, and a share
-  boot names it in the notice.
+  a submitting flag, stamped on `pagehide` and read only within a minute (a cold-start
+  share after the app was closed long ago replaced no document), and a share boot names
+  it in the notice.
 - **`/share` must keep answering `303`** even if the feature is ever removed, until every
   installed WebAPK has refreshed its manifest: otherwise a share posts to static assets,
   which won't take a `POST`, and the files are lost without a word.
