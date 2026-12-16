@@ -334,8 +334,6 @@
   display: flex;
   flex: 1;
   min-height: 0;
-  /* Below the fitted textarea is still the prompt: a tap there focuses it. */
-  cursor: text;
 }
 
 /* Shared by the textarea and its backdrop mirror: anything that moves a glyph
@@ -373,11 +371,11 @@
   caret-color: var(--fg);
 }
 
-/* Bounds the fitted height (`fitPrompt`): a long prompt scrolls rather than pushing
-   Queue, which sits under it, off the screen. On the mirror too, which takes the same
-   inline height and must clip where the textarea does. */
-.prompt-field:not(.prompt-field-compact) .prompt-input {
-  max-height: 45dvh;
+/* Floors the textarea at its text (`fitPrompt`), capped: a long prompt scrolls rather
+   than pushing Queue, which sits under it, off the screen. A floor, so the textarea
+   still stretches to fill a card taller than that; the mirror follows the field. */
+.prompt-field:not(.prompt-field-compact) .prompt-text {
+  min-height: min(var(--prompt-fit, 0px), 45dvh);
 }
 
 /* Keyboard up (keyboard.ts): the card takes the whole column above it, Queue at its
@@ -393,8 +391,8 @@
   min-height: 5rem;
 }
 
-:root[data-keyboard] .prompt-field:not(.prompt-field-compact) .prompt-input {
-  max-height: 100%;
+:root[data-keyboard] .prompt-field:not(.prompt-field-compact) .prompt-text {
+  min-height: 0;
 }
 
 /* Colour only: a weight or padding change would reflow the mirror off the caret. */
