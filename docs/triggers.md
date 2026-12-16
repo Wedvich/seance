@@ -60,7 +60,7 @@ no seam:
 
 Nothing of repeat or hooks exists.
 
-# Part 1: Repeat (to build)
+# Part 1: Repeat
 
 A repeating task is an ordinary task carrying `repeat`. When a run finishes, the leader creates the next run, a fresh
 task waiting on its `notBefore`. No schedule record, no new store prefix, no clock outside the leader.
