@@ -7700,444 +7700,288 @@ and receives registry pushes. Zero relay/DO changes; every channel property
   daemon's own `main.ts`. Rejected: a new workspace package (a second thing to
   install and update per machine), a standalone bin over a shared library
   (same, plus packaging).
-- **Credentials come from the daemon's own config** via `loadConfig()` +
-  `loadPsk()` — relay URL, bearer token, and the PSK including the
-  keychain/DPAPI/TPM stores. No new at-rest copy of the PSK anywhere; the cost
-  is that the MCP server requires a machine that carries a daemon config,
-  accepted because it is colocated by design. The key is imported
-  non-extractable, same as the PWA. Where the key exists only as a credential
-  systemd delivers to the daemon's unit, `seance mcp` — launched by Claude
-  Code, outside that unit — resolves nothing; it then reaches other machines
-  through the daemon instead ("Fleet broker", below, 2026-10-14). Before that it
-  reached only its own machine there.
-- **App-role transport is `shared/src/app-client.ts`** — the `RelayClient`
-  extracted verbatim from `pwa/src/relay/` (it was already runtime-agnostic;
-  e2e had been importing it from `pwa/` under Bun, a wrong-direction edge this
-  removes). pwa, e2e and the MCP server consume one implementation. Rejected:
-  daemon importing `pwa/` source (dependency direction), a third
-  backoff/heartbeat/correlation implementation (the drift risk the harness
-  comment already documents once).
-- **Lazy connect, idle disconnect.** The socket dials on the first tool call,
-  stays open under the standard 30s heartbeat, and closes after ~5 minutes
-  idle; the next call redials. A Claude session can sit open for hours doing
-  local work — a permanently open socket per session buys presence freshness
-  nobody is looking at. Rejected: connect-per-call (pays connect latency and
-  the registry settle on every call), always-on (idle sockets × sessions).
-- **Tools**: `list_machines` (registry + presence, works for offline machines
-  because repos ride the register blob; each entry's `source` build and
-  `lastUpdate` from the same blob, and `scheduler: "leader"` on the nominee
-  whose lead proof verified or `"unverified"` on one whose did not — never a
-  leader on the relay's word alone, and the same mark through the fleet broker,
-  whose `fleet` action carries the daemon's scheduler view (2026-10-25), so no mark means no
-  verified leader, or that this machine's daemon could not say (older, or restarting); still a bare array, so the field is
-  per entry rather than a wrapper; each exclave with an account also carries `auth`, `expired`,
-  `expiring`, `ok` or `unknown` from `exclaveAuth`, and `loginExpiresAt` when expiring), `get_sessions { machine }`,
-  `spawn_session { machine?, repo, prompt?, title?, mode?, model?, effort?, autonomy?, … }`
-  and `despawn_session { machine, id, force? }` (added 2026-10-09, see
-  "Despawn"). `get_sessions` and `despawn_session` map 1:1 onto the `sessions`/`despawn` ops
-  with the existing `OP_TIMEOUT_MS`; `spawn_session` is a scheduler enqueue and never sends a
-  `spawn` op (2026-10-25, M4: spawning from MCP always goes through the scheduler, a machine
-  being a pin on the task; direct survives only as the CLI's `--now`). `machine` is the config
-  `name` resolved against the live registry; ambiguity or a miss returns candidates, `deviceId`
-  is the exact-match escape hatch. No `rescan` tool in v1 — rarely useful from an
-  agent, trivial to add. Self-targeting `get_sessions` and `despawn_session` short-circuit to the
-  local op socket below rather than looping through the relay: uniformity is not worth an
-  internet round trip to reach the machine the server is running on. Rejected:
-  routing it through the relay like any other target, which is simpler to
-  describe and pays Cloudflare's latency for a process on the same machine. A spawn for this
-  machine gets no such shortcut: it is a queued task, so it needs the key or the broker.
-- **`not_before` on `spawn_session`, `queue_batch` and `continue_task`** ("Not before"): ISO 8601 with an offset (the model resolves a relative request itself), refused when malformed, in the past, or beside `start` (the two contradict); the answer carries the resolved time with its zone, and `get_queue` shows it as UTC ISO 8601 and leaves out the decision of a task still waiting for it.
-- **`spawn_session` enqueues, and `get_queue`** (added 2026-10-17 as `machine: "auto"`; every spawn
-  since 2026-10-25, M4). `machine` is an optional pin: absent or `"auto"` (any case) pins nothing,
-  anything else is resolved like `pin.machine` and stored as `pin.deviceId`; giving both a machine
-  and `pin.machine` is refused, and errors from the top-level field name `machine`, not
-  `pin.machine`. `after`, `until`, `linear`, `pin` and `avoid` are accepted beside a named machine.
-  A pin to an offline machine queues, and the answer says the task waits for it (up to 30 days, then
-  `pin_expired`: Scheduler, "Expiry"). Every scheduler
-  limit still applies to a pinned task (_Decided_): `placementFilter` adds the pin reasons beside the
-  cap, disk and quota checks, so a pin never lifts a limit — it waits for a slot where it is pinned.
-  The answer is always the queued line, never a session. The enqueue: it builds a `queued` task from the request (`queuedTask`) and `createTask`s it
-  through the same app client (reached via `FleetLease.scheduler`), up to three tries a second
-  apart that re-send the same task, so a lost reply is never a second task. It answers at once
-  with the task id and "queued" — it no longer holds the call to follow the task, since a task
-  may wait for capacity or for a leader — and the agent reads where it went with `get_queue`
-  (M2's follow, `autoFollow`, is gone). With no leader, or an unverified one, it still queues and
-  adds "No scheduler is leading right now (or its leader is unverified); the task waits in the
-  relay's queue until one does." `get_queue` is the
-  `queue` op, read-only, each task with its placement and its decision's line, and now the
-  `holds` in force and, per task, `escalated` and `doneBy`, and `away`/`idle` for a task that holds no slot
-  (Scheduler, "Session limit"), and `stackedOn: { task, base }` for a task that ran stacked (`Task.stack`;
-  Scheduler, "Stacking": `base` is `branch`, `merged` or `nothing`). `after`'s `when` description (both
-  `spawn_session`'s and each `queue_batch` member's) says that `opened`, the default, stacks a worktree task
-  on its first such dep's pushed branch, and that `merged` is the choice for work that should start from the
-  default branch (2026-11-16). Behaviour
-  follows the PWA wherever the PWA already decides: a field over `TASK_REQUEST_LIMITS`
-  is refused before the relay is dialled, worded as the PWA words it — an enqueue never reaches
-  the leader, and `createTask` would refuse the same task locally as `invalid_request` — except
-  the origin a clone name resolves to, which
-  only the fleet can say, so it is bounds-checked once `withFleet` has the registry; every store refusal has its wording (`storeErrorText`); and an enqueue with no answer
-  after its three tries is "may have queued — check get_queue before retrying". A retry of the
-  same task that finds it stored says so (`landedEarlier`). `disconnected` never left this
-  process, so it is a plain failure. `cancel_task` is the one scheduler call left here that has
-  a leader's own refusals (`no_leader`/`leader_unverified` read as unavailable; a transport
-  code like `too_large` or `internal_error` shows the leader's message). **`cancel_task`** (with the
-  leader's `cancel`) is the `cancel` op by the task id `get_queue` shows: it answers the task
-  as it now stands, says so when it had already finished, and says a `lost` task cancelled
-  with its machine away (`leftRunning`) may still have a session there to end by hand. Its
-  lost reply is "the cancel may have landed anyway — check get_queue"; its transport codes
-  (2026-10-18): `too_large` means the cancel ran (the task may still have
-  finished first, so MCP points at `get_queue`), and `internal_error` shows the leader's message
-  on one line, pointing at `get_queue` when it does not say whether the cancel landed. `"auto"` is matched
-  in any case, so a machine named "auto" is pinned by its `deviceId`. **`repo` on a spawn** is the `TaskRequest`'s origin, but an agent holds clone
-  names from `list_machines`, so either is accepted: an origin exactly, or a clone name
-  whose clones across the fleet all share one origin. Failing any exact name, a bare
-  basename matches the `parent/base` names the scan gives colliding clones (2026-11-13: a
-  machine with a clone per exclave lists only `acme/acme-backend`, and agents
-  asked for `acme-backend` first every time, costing a refused round trip); an exact
-  name still wins over a basename. A name behind two origins is an
-  error listing each origin with its machines, never a guess — a guess runs the task in
-  the wrong repo. `list_machines` does not show origins: the clone name serves the
-  common case, the ambiguity error names the origins when it doesn't, and its output
-  keeps its shape. **The limits are in both tool descriptions**, since an agent would
-  otherwise take the queue for a backlog: a task waiting for capacity is held by the relay
-  and survives a leader change (every relay deploy, every daemon self-update), the next leader
-  taking it over; a placed session is ordinary; ordering is what `after` and `queue_batch` say. **Keyless
-  machines go through the broker** (M4): a keyless `seance mcp` asks the daemon for
-  `fleet` and the `scheduler` ops ("Fleet broker"), and `brokerFleet` leases carry a scheduler leg
-  built on them. Only a daemon that predates those actions leaves the leg `null`, and the spawn then
-  says so (the daemon "predates brokered auto") rather than falling back; no direct spawn remains to fall back to. On the keyed path the enqueue
-  is a `store-put` through the app client, as the PWA's is.
-- **Authoring: `after`, `until`, `linear`, `queue_batch` and `report_task_done`** (M4 #21).
-  `spawn_session` takes `after` (up to `TASK_SPEC_LIMITS.deps` of `{task, when}`,
-  `when` being `opened`, `merged` or `done`), `until` (`merged` or `reported`) and `ref`
-  (`source:id`, with `ref_url`; a `queue_batch` member's are `external_ref` and `external_ref_url`, since `ref`
-  already names an earlier member there), with or without a named machine. `ref` replaced `linear` on 2026-11-18
-  ("Task tags"): it is written as the creator's tags, only to a verified leader advertising `taskTags`, and `get_queue`
-  shows the task's allowlisted tags where it showed the Linear link. `amend_task` has no `ownerTags`: a session never
-  labels a task. **`queue_batch
-  { tasks }`** puts up to 16 members as one batch, a group with no order or limit of its own
-  ("Batches"; its `strategy` and `max` went 2026-10-26; the schema still parses them loosely so a
-  caller sending `sequential`, `parallel` or any `max` is refused with a pointer to `after`, never
-  given a silent plain group — absent or `auto` is accepted): order is each member's `after`. Ids are minted first so a member's `after` can name an earlier one by `ref`
-  (a later or unknown `ref`, two edges naming both fields or neither, and a ref used twice are refused in a
-  pre-flight pass before anything is created), indexes are 1.. in the order given, and the members
-  are `createTask`ed one by one. A failure partway stops the batch and answers with the ids that
-  had already landed, since a half-queued batch must be visible to be cancelled. Its tasks
-  carry `client: "mcp"` and the `mcp` origin's audit line, as an auto spawn does. `until: "reported"` and a `done` edge are written only
-  to a leader advertising `reportedDone` (`leaderTakesReported`), else refused with the reason, and the
-  report instruction is appended to the prompt client-side (`withReportedPrompt`). **`report_task_done`**
-  is the session's side: a no-argument tool that sends the `session-event` `done` frame to this
-  machine's own daemon (`report-done.ts`), which binds it to the pane by the MCP process's pid
-  (the server is a child of the session's `claude`, in the pane). It answers refusals in words —
-  not in a task pane (`untasked`), no launch of the task on this machine (`unrecorded`), a daemon
-  that is stopping (`stopping`), a report sent but not saved to disk (`unwritten`), a daemon that
-  predates it (`invalid`: run `seance update`) — and imports nothing that logs. Its `ok` says
-  the report was sent, which settles the task if it was queued to settle on its report or holds no
-  PR ("Session events", `done`). It is
-  MCP only, with no CLI subcommand (`seance session-event` drops a `done` unsent): a session
-  reports from inside Claude, and the tool's description tells it to call when the task's
-  prompt says so, or when it opened no PR and its work is finished — for one, handed to a task it
-  queued, which `spawn_session`'s and `queue_batch`'s descriptions say too. `get_queue` also shows `until`, `merged`, the batch, `after` and the task's tags (`creator.ref` and `owner.label` only: `AGENT_VISIBLE_TAG_KEYS`).
-  The session needs the seance MCP server installed in its exclave, which `seance mcp
-  install` does per exclave, and the tool allowed there (`mcp__seance__report_task_done` in its
-  permissions): a call stopped at a permission prompt is no report. Without either the report is
-  never made and the task waits for `mark-done`, its exit, or `merge_expired`.
-- **`send_message { to, kind, text, inReplyTo? }`** (Local op socket, "Session messages").
-  Messages another Séance session's task, on this machine or (2026-11-14, "Cross-machine") on any machine in the
-  fleet through the scheduler leader: `kind` is `note` (information), `question` (may be
-  answered) or `request` (act on it if it fits). It reaches the daemon as the `message` frame, bound by the
-  peer pid of `seance mcp` (a child of `claude` in the pane) exactly as `report_task_done` is, never by a
-  field, over the local socket and never the broker; the text is never in argv and `seance mcp` logs nothing.
-  A task the daemon can deliver is delivered with no capability check; a daemon that drops the frame as malformed
-  shows as a connection closed with no answer, worded "may predate send_message" (as `invalid` is); a handler
-  crash answers `internal`, worded as a daemon error, since an update would not help. Any other task is
-  the **two-frame gate**: the first frame carries `route: "ask"` and is answered `remote`, `seance mcp` then
-  checks the verified leader advertises `CAPABILITIES.messageRoute` (`messageRouteGate`) and only then sends the
-  same message as `route: "send"`. A refusal at the gate says nothing was sent. An old daemon that rejects the
-  `route` key as `invalid` is sent the frame once more without it and answers as PR 1 did. A routed send answers
-  `routed` with a note that a receipt will arrive in this session's inbox (no receipt for an untasked sender, and
-  the answer says it will not be told whether it landed: that includes a task that ran and ended on the sender's own
-  machine, which PR 1 answered `ended` at once and routing now hands to the leader, since the leader may hold a
-  continuation or successor the machine does not; decided, because the machine cannot know, and a tasked sender
-  gets the outcome in its receipt). After the fallback to an old daemon (above), an `unknown` or `ended` answer is
-  worded as that daemon predating cross-machine messages, not as a route nobody asked for; the text is held to `MESSAGE_ROUTE_MAX` of JSON-escaped bytes and `too_long` says which
-  budget. The tool's description states all of this, so a model reads "through the scheduler", not "never leaves
-  the machine". There is no
-  list tool: `get_queue` names every task by id, title, machine and state. `read_messages` lives on the inbox
-  mod, not here: the mod holds what was pushed, and a second reader in another process would need its own
-  binding and cursor. Needs `mcp__seance__send_message` allowed where an agent calls it, as `report_task_done`
-  does, or the call stops at a permission prompt.
-- **`watch_github { url, head?, comments? }` and `unwatch_github { id }`** ("Watches", docs/gh-watch.md W10;
-  `comments` 2026-12-11, docs/watch-comments.md step 3).
-  One tool for both targets, since the URL says which. `watch_github` checks the URL against the PR and run patterns
-  (`parseGithubPr`, `parseGithubRun`) and `head` (`isWatchHead`, a PR only) before anything is asked, then the gate
-  (`watchGate`, `mcp.ts`): refused unless this machine has daemon state, the lease has a scheduler leg, this machine's own
-  registry entry advertises `CAPABILITIES.watches`, and the **verified** leader does (`advertises`), worded apart for no
-  verified leader and a leader that needs `seance update`; never the daemon's word alone, and a refused gate sends
-  nothing. Then one `watch` add frame (`watch-github.ts`, beside `send-message.ts` and like it importing nothing that
-  logs; in `message-layering.test.ts`), 10 s for an answer, since the daemon waits up to 3 s for the leader's. A closed
-  connection or an answer that is no watch reply is `unsupported` (a step 2 daemon); no daemon and no answer keep their
-  own words, and no answer says the watch may exist and that calling again replaces it. No restart grace: a dropped
-  connection must read as a daemon without the frame. Every refusal is worded per code and, where waiting is still the
-  answer, ends with the `gh pr checks <n> -R <owner>/<repo> --watch -i 30` or `gh run watch <id> -R <owner>/<repo> -i 30
-  --exit-status` to run instead, rebuilt from the parsed parts. Success answers the watch id and tells the session to
-  end its turn. `unwatch_github` checks the id (`isMessageId`) and is not gated: removing is the daemon's own table's
-  act and must work with no leader. The description says to end the turn, not to poll the target meanwhile, that the
-  same URL replaces the watch (a new `head` after a fix push), what `head` is for, the 24 h expiry (`WATCH_TTL_MS`, in
-  `watch-frame.ts` with the caps so the words name the table's numbers) and that the inbox mod is needed. **`comments`**
-  (a PR only; refused on a run before anything is asked) opts the watch into review activity: the gate then also needs
-  `CAPABILITIES.watchComments` from this machine's own registry entry and the verified leader, each refusal worded
-  with "call again without `comments`". A step 2 daemon advertises the string but refuses the field `invalid`, which
-  is worded the same way. The description says to set it only where the session will answer review, that the note
-  carries counts and review states and never the text, that the fleet's own GitHub user's activity never counts so
-  review between agents goes by `send_message`, and that `WATCH_COMMENT_RUN_MAX` comment-only notes in a row mute it.
-  Both need `mcp__seance__watch_github` and `mcp__seance__unwatch_github` allowed in the exclave.
-- **`continue_task { taskId, prompt?, not_before? }`** (Daemon, "Continuing a session"). Enqueues
-  a continuation of a `session_failed` or cancelled (after placement) task, the newest in a chain: the session's conversation is resumed in its worktree, on
-  the same machine and clone, as a new task (the old one stays as it was). It reads the leader's queue for
-  the task (an id it does not list is "not in the leader's list (pruned, or past the N most relevant)"),
-  asks `continueOffer` (shared with the PWA) whether it can be continued, writes the spec
-  `offeredSpec` makes (`continuationSpec`, plus a blocked PR's session and brief) with `client: "mcp"`, and enqueues it through `enqueueAuto` under the `mcp`
-  origin, as `spawn_session` does. An `awaiting-merge` task whose PR is blocked is continued only when the
-  leader advertises `continueHandoff` (the refusal says so). A continuation of it still waiting in the queue refuses it, naming
-  that task. Gated like `until: "reported"`: the verified leader must advertise
-  `continueTask`, else the refusal says so ("ready" or "none" wording, as the account-pin gate). Keyless
-  machines broker it ("Fleet broker"). `get_queue` shows `continues` on a continuation and `continuable:
-  true` on a task that can be continued. Needs `mcp__seance__continue_task` allowed where an agent calls
-  it, as `report_task_done` does.
-- **`set_machine_open { machine, open, now? }`** (Daemon, "Closing a machine"). Closes a
-  machine to new scheduled work or reopens it. Gated like the PWA: a close needs the target to advertise
-  `close` and the verified leader `drain`, a reopen only `close`. It goes over the relay as app-role,
-  even for this machine; a keyless server (the broker) refuses and names the PWA, since `availability`
-  is not a brokered op. `now` (a close only) skips the session ask's wait before its interrupt and is refused,
-  before anything is sent, for a target not advertising `drainAsk`; the reply says whether the target's
-  sessions are asked to pass themselves, and names the 10-minute outside pass only under a `drainPass` leader. `list_machines` gains `closed`, an ISO time or null, and, under a leader advertising `drainPass`, `drain` on a closed machine (`moving`, `waitingOnYou`, `moved`, `stuck`, `empty`; DESIGN.md, "The drain's outside pass"); this machine's own sessions come through the local socket, since the broker refuses a request aimed at its own daemon.
-- **`set_account_open { account, open }`** ("Closing an account"). Closes an account to new
-  scheduled work (`pause { until: "resume", account }`) or reopens it (`resume { account }`); the account by
-  alias, email or id, resolved as a pin's. Over the relay as app-role; a keyless server refuses and names the PWA.
-- **`pass_task { taskId }`** (Scheduler, "Passing to a successor").
-  Passes a running task to a successor: its machine's daemon pushes the branch and the session is
-  ended, as the PWA's "Pass to successor" does. Gated on `leaderAdvertises(lease,
-  CAPABILITIES.successor)` and `passOffer`, then `lease.scheduler.pass` (through the broker when
-  keyless). On success it names the successor and says it waits for headroom; a refusal prints its
-  code's wording (for `branch_mismatch`: the branch this worktree pushes to is not the PR's head, so
-  set its upstream to the PR branch and pass again). It sends one `pass` and never retries; a lost
-  answer says it may have landed. The leader's `op=pass` audit line, and the broker's where it
-  carried it, are the record, as `start_task`'s are. `get_queue` marks `passable`, `passedTo` and
-  `succeeds`. Its description says it ends the task's session and pushes its branch, is refused on a
-  dirty tree, and is not for the calling session's own task.
-- **`amend_task { taskId, append?, replacePrompt?, title?, model?, effort?, not_before?, add_after?, drop_after?, replace_after? }`** (Scheduler, "Amending a waiting task"). Changes a task still waiting in the queue. `append` adds text
-  after a blank line; `replacePrompt` replaces the prompt; both together are refused before anything
-  is sent. A null `title`, `model`, `effort` or `not_before` clears it. Gated on `leaderAdvertises(lease,
-  CAPABILITIES.amend)`, then `lease.scheduler.amend` (`sendAmend` on the direct path, the broker's
-  `amend` when keyless), which names the `basis` from a store read. It sends once; a lost answer says
-  it may have landed, since a second append would add the text twice. On success it names the fields
-  changed and the state the task is still in, never the prompt. `add_after` (`[{task, when}]`), `drop_after`
-  (`[taskId]`) and `replace_after` (`[{task, when}]`, `[]` clearing) (2026-11-26) build the deps change
-  `parseDepsChange` checks: the first two combine, which is a swap, and `replace_after` stands alone. They are
-  sent only when `leaderAdvertises(lease, CAPABILITIES.amendDeps)`, refused otherwise naming the flag, and an older
-  leader's strict-parse refusal reached anyway reads as nothing changed. The description says what each refusal
-  means and what to do. On success it adds the edge count, never an id.
-- **`pass_to_successor { record }`** (`record` is 1 to
-  `SUCCESSOR_RECORD_MAX` UTF-16 units, which the tool counts itself and refuses past before any push:
-  the schema's `maxLength` counts code points). The session's own path, registered beside
-  `hand_off_task`. Gated on the verified leader advertising `successorSelf` (without a fleet it
-  refuses: it cannot confirm the scheduler takes session passes; a 2a leader advertises only
-  `successor` and would drop the event). **Before the push** it reads the leader's queue for its
-  own task, by this machine's device id and `$TMUX_PANE` against the tasks' `assignment.pane`, and refuses, with
-  nothing pushed, when every task in that pane is finished with no `successor`: the leader would refuse it
-  `finished`. The pane is the session's claim, so the check only ever refuses early what the leader refuses
-  anyway, and anything unclear (no read, no pane, a live task in it) is left to the daemon and the leader;
-  the binding stays the daemon's peer pid. A task its merge settled while the session kept working
-  (Scheduler, "Done detection") is worded as such: done by that PR's merge under `until: "merged"`, nothing
-  left to pass, the session not closed, and the work left carried on in the session or queued as a new task
-  with `spawn_session` whose prompt is the record and names the branch. It then sends the local-socket
-  `pass` frame ("Session events"), and on `ok` polls the leader's queue for up to 30 s for the leader's
-  word: the task's `successor` (passed: end the turn), the task finished with none (refused, worded as
-  above, the branch named as pushed), or a `passRefused` entry for the task stamped at or after the call's
-  start on this machine's clock, which the daemon's `at` is on (refused: the code and its text, the pushed
-  branch, the session not closed by the pass and what to do instead). A refusal is the tool's error. Only
-  with none of these does it say the branch is pushed, that as of now no successor exists, that the
-  session is closed at its turn's end only if the leader still records one, to check `get_queue` before
-  passing again, and to end its turn — an older leader, which keeps no refusals, reads that way. The tool waits for its daemon `OP_TIMEOUT_MS["push-branch"]` plus
-  30 s (120 s, past a push and the fetch after a rejected one), and an unanswered call (a timeout or a lost
-  connection) is never worded as a refusal: it may have pushed and sent the pass, so the text says so, tells
-  the session to check `get_queue` before pushing or passing again, and to end its turn. The call's
-  cancellation signal (an interrupt) closes its daemon connection, and the daemon sends no pass for a
-  caller that is gone (below). Refusals have a text per code (`dirty_worktree`: commit the changes first or
-  discard what must not be carried, because a stash is never pushed and a successor never sees it, nothing
-  was pushed; `no_upstream`: the task has a PR, so push to its branch with `git push -u
-  origin HEAD:<pr branch>` and call again; `invalid`: this machine's daemon predates passing, restart
-  `seanced`). The description tells
-  the session: commit everything first, `record` is the whole of what the successor knows (what is
-  done, what is left, decisions taken, how to verify; it reads the branch and PR itself), call it last
-  and end the turn with one line since the session is closed when the turn ends, and it is not
-  `hand_off_task`. Needs `mcp__seance__pass_to_successor` allowed in the exclave. The tool code imports
-  no logging.
-- **`pin` and `avoid` on a spawn** (accounts and `avoid` 2026-10-25, M4). `spawn_session`
-  (its `machine` field, or `pin.machine`), each `queue_batch` member (`pin.machine`) and `seance spawn`
-  (`--machine`, `--account`, repeatable `--not`) take a pin to a machine, an account or both, and a list of
-  machines to avoid, stored as `TaskSpec.pin { deviceId?, account? }` and `TaskSpec.avoid` (at most
-  `TASK_SPEC_LIMITS.avoid`, 4: with a 128-character account, `requires` at its bound of 4 and eight candidates a record at that
-  bound still seals under `STORE_MAX_CT_LENGTH`, the push alert stamps included; ten fitted until
-  those landed, nine until `requires` did, and past eight the leader trims the decision to its winner). The leader routes on them in `placementFilter`
-  (`scheduler/src/route.ts`): a candidate off the pinned machine or account is `pin_mismatch`
-  (`field`), one on an avoided machine `avoided`, so a restricted task waits for a slot it may take
-  and never goes elsewhere — a task avoiding every machine waits too. An `accountId` that is null
-  (signed out) never matches. The exclave pin is gone with no legacy read path: `parsePin` ignores
-  a stored `exclave`, so a task pinned to one before this reads as unpinned there.
-  - **Resolution, at submit time only.** `machine` (`here` on the CLI: this machine's deviceId from
-    `state.json`) is a name or deviceId through `resolveMachine`, stored as the deviceId; an unknown
-    name is refused listing the machines, a shared one listing their deviceIds, and a machine
-    reporting no exclaves is refused (the leader never places there, `exclaves_unknown`). `account`
-    is matched as a raw `accountId`, then by the email some registry entry reports
-    (`ExclaveInfo.email`), then by alias (the account records), each case-blind — alias last, so an
-    alias equal to another account's id or email never redirects a pin that names it — and only an
-    account a sealed registry entry reports signed in matches — signed in nowhere, or not on the pinned machine, is refused. An
-    alias or email two accounts share (one person in two orgs) is refused listing each account by
-    its full `accountId`, alias, email and machine/exclave places. Only the `accountId` is stored:
-    the alias and the email never reach the record, a log or an audit line, and every account-pin
-    answer echoes the resolved `accountId` and email so the person can check it. `avoid` resolves
-    like `machine`, deduplicated; naming the pinned machine is refused. **`repo` under a pin** is
-    resolved by `resolveOrigin` against the pin's scope only — the pinned machine (or every
-    machine), its clones cut to the exclaves where the pinned account is signed in — so a name
-    ambiguous or absent across the fleet works as the pinned scope lists it; `avoid` narrows no
-    scope. Malformed input (no field in a pin, an empty one, a machine past
-    `TASK_SPEC_LIMITS.placement`, too many avoided machines) is refused before the relay is
-    dialled. A machine pin is _Decided_ to leave every limit in force (the in-flight caps, the quota
-    line, the disk floor, `scheduler/test/route.test.ts`), and a pin to an offline machine queues with
-    "is offline (last seen …); the task waits for it" in the answer, joined to the account line by `; `.
-  - **Account listings.** An alias needs the account records. The relay's `account:` list floor
-    is two-level (`relay/src/store.ts`): four lists a minute per socket, and a DO-wide bucket of
-    `LIST_BURST` (16) refilling one per `LIST_REFILL_MS` (8 s), shared by every socket, the
-    PWA's included. The bucket is the binding one, and the cost is fleet-wide: every `seance
-    mcp` process (one per Claude session; its relay socket idles out after `IDLE_MS`, 5 min, and
-    the next call dials a fresh one) lists on its first labelled call, and a PWA alias edit's
-    `store-changed` clears every process's cache, so each lists again on its next labelled call.
-    Many sessions at once can empty the bucket, and the PWA's own listing is then refused.
-    Bounded three ways. `AccountCache` (`daemon/src/account-cache.ts`)
-    lists at most once per socket generation, dropped on an `account:` `store-changed` and on a
-    reopen. A listing short of a readable one — refused, unreadable, lost, or failing unexpectedly
-    (still rethrown) — is held as null for `NULL_HOLD_MS` (60 s, about seven
-    refills) for label reads, and neither a reopen nor a `store-changed` ends that hold: a
-    flapping socket or an editing PWA would otherwise have every process list again at once. Only
-    the latest-started listing writes the hold, and a label read joins a listing already in flight
-    (a pin's) rather than answering null. And a
-    label waits at most `ACCOUNT_LABEL_DEADLINE_MS` (1.5 s) for the listing, then answers
-    with emails; that bounds the call's latency, not the bucket's spend: the listing keeps running
-    and fills the cache for the next call, so a lost one
-    no longer holds each tool call for `STORE_LIST_TIMEOUT_MS` (30 s). An account pin's
-    resolution bypasses both: it needs the real answer, and is a person's one-off call.
-    An account pin asks, and so do `list_machines` (when some machine reports an account)
-    and `get_queue` (when a pin or hold names one): both label an account as the PWA does — alias,
-    else the email a registry entry reports, else a short id, org-tagged where two read the same
-    — so a call spends at most the one listing its socket has not yet made. `list_machines` adds
-    each exclave's `account` label and its `alias` where one is set, beside the `accountId` and
-    email a pin takes; `get_queue` names a pin's account and an account pause hold's alike, label
-    beside `accountId`. Superseded (2026-10-25): labels spending no listing at all, chosen so a
-    label would not flip between calls with whether a pin's listing happened to be cached; with
-    every label reading the one per-socket cache, a label flips only when a listing is refused or
-    lost, and then to the email. A refused or lost listing is held only as that short null: a
-    label falls back to the email or short id meanwhile, and a pin says aliases are unavailable
-    right now, asking for an email or id — never that the account is unknown. The `account` label
-    is a display name and no valid `pin.account` value (a pin takes `alias`, `email` or `accountId`);
-    the tool descriptions say so. Through the broker (a keyless `seance mcp`, 2026-10-25) labels
-    never carry an alias and ask the daemon nothing; only a pin's resolution sends the broker's
-    `accounts`. The frame carries no label-or-pin field, so the daemon cannot tell a label read
-    from a pin's: it reads every one as a pin, bypassing the hold, and a label through it would
-    list again on every call after a refusal. Each brokered call is also an `audit broker
-    origin=local-broker` line, one per `list_machines` and `get_queue`. Rejected: a label field
-    on `accounts` — a broker-protocol widening for a display name.
-  - **Rollout: a gate and a sentinel.** A leader predating this would read `pin.account` and
-    `avoid` as nothing and place the task anywhere. Two guards, both required. At submit, a client
-    writes either field only when the verified leader's registry entry advertises
-    `CAPABILITIES.pinAccount` (else refused, naming `seance update`, or that no verified leader
-    leads). At rest, `taskRecordAtRest` adds `pin.exclave: ""` (`PIN_SENTINEL`) to every record
-    carrying either field: an older `parsePin` refuses an empty exclave, so an older leader that
-    takes over later holds the record unreadable instead of placing it unrestricted, and every
-    re-seal goes through the same function, so the sentinel survives the leader's own writes. The
-    new parser ignores `exclave`. This replaces an "accepted window" between gate and takeover:
-    the gate alone checks only the leader of the moment.
-  - `list_machines` lists each machine's exclaves as `{ id, accountId?, email? }` (and, since Codex item 2, its
-    agent logins as `logins`, Daemon, "Codex login") (absent on a
-    machine reporting none; the relay-unreachable local fallback entry omits it, since `auto`
-    needs the relay anyway), and `get_queue` shows a task's `pin` — the machine by name where the
-    registry (or the decision's candidates) knows it plus its deviceId, the account by label plus
-    its `accountId` — and its `avoid`, each machine named where known.
-- **Protocol implementation: the official TypeScript MCP SDK v2
-  (`@modelcontextprotocol/server`) + zod v4** — the daemon's first runtime
-  dependencies. Served via `serveStdio`, whose factory-per-connection model is
-  the SDK's stateless shape: the opening exchange picks the protocol era, so
-  one registration serves both a 2026-07-28 client and a legacy 2025-era one
-  (Claude Code today). Rejected: the v1 `@modelcontextprotocol/sdk` package
-  (caps out at the 2025-11-25 revision), hand-rolling the JSON-RPC loop
-  (on-brand with the zero-dep ethos and only ~3 methods, but protocol drift
-  would be owned here, for a protocol that is actively evolving).
-- **Every tool input is strict, at every level**: `z.strictObject` for each tool's
-  input, nested objects (`pin`, `linear`, `after` items, `queue_batch` members) included, and a
-  strict empty object for the tools that take nothing, so `tools/list` says
-  `additionalProperties: false` on every object. Zod strips unknown keys by default, which made
-  a misspelled or retired field a silently different task: a stale `plan: true` queued at
-  `checkpoint` without plan mode. The SDK (2.0.0, checked through the real client/server pair)
-  validates inside its `tools/call` handler and returns a failed check as a tool result,
-  `isError: true` with `Input validation error: Invalid arguments for tool <name>: <path>:
-  Unrecognized key: "<key>"`, never a JSON-RPC error, so the calling agent reads which key to
-  correct and retries; no wrapping is needed (`mcp.test.ts` pins it). Retired fields whose
-  refusal says what replaced them (`queue_batch`'s `strategy` and `max`, `pin.exclave`) stay
-  listed as `unknown` fields, so the handler's own message wins over the generic one.
-- **Stdout is the protocol channel**, so the MCP path logs to stderr — the
-  daemon's stdout logging convention would corrupt frames. The shared client
-  takes a `log` sink option (default stdout) for exactly this consumer;
-  redirecting `console.log` process-wide would silence stdout for everything.
-- **CLI pair for Claude config**: `seance mcp install` / `seance mcp uninstall`
-  shell out to `claude mcp add` / `claude mcp remove` (argv-array, per the exec
-  invariant) rather than editing `~/.claude.json` — Claude Code owns that
-  schema. What gets registered is PATH-resolved bun plus this checkout's
-  `main.ts`, the same target `link` points at, so the entry survives both a
-  `git pull` and a bun upgrade. A user-scope entry reaches one `.claude.json`, so
-  both commands run once per exclave (`userScopeTargets` in `daemon/src/exclaves.ts`,
-  shared with `mod install`):
-  `default` with `CLAUDE_CONFIG_DIR` unset, each named one with it set, plus the
-  ambient dir when no exclave owns it. One that has no config dir yet is skipped,
-  because `claude mcp add` would create it. `doctor` reports the entry per exclave,
-  and warns when its script is not this checkout's `main.ts` (realpath on both
-  sides, so a symlinked checkout path still matches): an entry left on another
-  clone runs that clone's code, and once observed failing in every session
-  because that clone had never had `bun install` run — while doctor, checking
-  only the registration and the bun path, said all was well.
-  Rejected: registering only in the invoking shell's config dir, which is what
-  left the exclaves without it.
-  Nothing re-registers on its own — no self-update path touches Claude config —
-  so a machine that predates a change to the recorded argv needs
-  `seance mcp install` run again by hand. Which is why `install` clears the name
-  before adding it: `claude mcp add` fails with "already exists" otherwise, and
-  the machines needing a repoint are exactly the registered ones. Same
-  bootout-before-bootstrap shape as the launchd install. Rejected: telling the
-  user to run `mcp uninstall` first (an extra step per machine, for a command
-  that should be idempotent).
+- **Credentials come from the daemon's own config** via `loadConfig()` + `loadPsk()`: relay URL, bearer token, and the
+  PSK including the keychain/DPAPI/TPM stores. No new at-rest copy of the PSK anywhere; the cost, accepted because it is
+  colocated by design, is that the server needs a machine that carries a daemon config. The key is imported
+  non-extractable, as in the PWA. Where the key exists only as a credential systemd delivers to the daemon's unit,
+  `seance mcp` (launched by Claude Code, outside that unit) resolves nothing and reaches other machines through the
+  daemon ("Fleet broker", below).
+- **App-role transport is `shared/src/app-client.ts`**, the PWA's `RelayClient` (already runtime-agnostic) moved to
+  `shared/`, so pwa, e2e and the MCP server consume one implementation. Rejected: the daemon importing `pwa/` source
+  (dependency direction), a third backoff/heartbeat/correlation implementation (the drift risk the harness comment
+  already documents once).
+- **Lazy connect, idle disconnect.** The socket dials on the first tool call, stays open under the standard 30s
+  heartbeat, and closes after ~5 minutes idle; the next call redials. A Claude session can sit open for hours doing
+  local work, and a permanently open socket per session buys presence freshness nobody is looking at. Rejected:
+  connect-per-call (pays connect latency and the registry settle on every call), always-on (idle sockets × sessions).
+- **Tools**: `list_machines`, `get_sessions { machine }`, `spawn_session { machine?, repo, prompt?, title?, mode?,
+  model?, effort?, autonomy?, … }` and `despawn_session { machine, id, force? }` ("Despawn"). `list_machines` works
+  for offline machines because repos ride the register blob, and gives each entry's `source` build and `lastUpdate`
+  from it. It marks `scheduler: "leader"` on the nominee whose lead proof verified and `"unverified"` on one whose did
+  not, never a leader on the relay's word alone, and the same through the broker's `fleet` action, so no mark means no
+  verified leader or a daemon that could not say. It stays a bare array, so the mark is per entry. Each exclave with an
+  account carries `auth` (`expired`, `expiring`, `ok` or `unknown`, from `exclaveAuth`; `loginExpiresAt` when
+  expiring). `get_sessions` and `despawn_session` map 1:1 onto the `sessions`/`despawn` ops with `OP_TIMEOUT_MS`.
+  `spawn_session` is a scheduler enqueue and never sends a `spawn` op: spawning from MCP always goes through the
+  scheduler, a machine being a pin on the task, and a direct spawn survives only as the CLI's `--now`. `machine` is the
+  config `name` resolved against the live registry; ambiguity or a miss returns candidates, `deviceId` is the
+  exact-match escape hatch. No `rescan` tool: rarely useful from an agent, trivial to add. Self-targeting
+  `get_sessions` and `despawn_session` short-circuit to the local op socket below: uniformity is not worth an internet
+  round trip to reach the machine the server runs on. Rejected: routing it through the relay like any other target,
+  simpler to describe and paying Cloudflare's latency for a process on the same machine. A spawn for this machine gets
+  no shortcut: it is a queued task, so it needs the key or the broker.
+- **`not_before` on `spawn_session`, `queue_batch` and `continue_task`** ("Not before"): ISO 8601 with an offset (the
+  model resolves a relative request itself), refused when malformed, in the past, or beside `start` (the two
+  contradict); the answer carries the resolved time with its zone, and `get_queue` shows it as UTC ISO 8601 and leaves
+  out the decision of a task still waiting for it.
+- **`spawn_session` enqueues, and `get_queue`.** `machine` is an optional pin: absent or `"auto"` (any case, so a
+  machine named "auto" is pinned by its `deviceId`) pins nothing; anything else resolves like `pin.machine` and is
+  stored as `pin.deviceId`, and giving both is refused. `after`, `until`, `linear`, `pin` and `avoid` are accepted
+  beside a named machine. A pin to an offline machine queues, and the answer says the task waits for it (up to 30 days,
+  then `pin_expired`: Scheduler, "Expiry"). Every scheduler limit still applies to a pinned task (_Decided_):
+  `placementFilter` adds the pin reasons beside the cap, disk and quota checks, so a pin never lifts a limit and waits
+  for a slot where it is pinned.
+  - **The answer is always the queued line, never a session.** The enqueue builds a `queued` task (`queuedTask`) and
+    `createTask`s it through the app client (`FleetLease.scheduler`), up to three tries a second apart that re-send the
+    same task, so a lost reply is never a second task. It answers at once with the task id, since a task may wait for
+    capacity or for a leader, and the agent reads where it went with `get_queue`. With no leader, or an unverified
+    one, it still queues and says the task waits in the relay's queue until one leads.
+  - **`get_queue`** is the read-only `queue` op: each task with its placement and its decision's line, the `holds` in
+    force and, per task, `escalated`, `doneBy`, `away`/`idle` for a task that holds no slot (Scheduler, "Session
+    limit") and `stackedOn: { task, base }` for one that ran stacked (Scheduler, "Stacking"). `after`'s `when`
+    description says that `opened`, the default, stacks a worktree task on its first such dep's pushed branch, and that
+    `merged` is the choice for work that should start from the default branch.
+  - **Wording follows the PWA wherever the PWA already decides.** A field over `TASK_REQUEST_LIMITS` is refused before
+    the relay is dialled (`createTask` would refuse the same task locally), except the origin a clone name resolves
+    to, which only the fleet can say, so it is bounds-checked once `withFleet` has the registry. Every store refusal
+    has its wording (`storeErrorText`). An enqueue unanswered after its three tries is "may have queued — check
+    get_queue before retrying", and a retry that finds the task stored says so (`landedEarlier`).
+  - **`cancel_task`** is the leader's `cancel` op by the task id `get_queue` shows, the one scheduler call here with a
+    leader's own refusals. It answers the task as it now stands, says so when it had already finished, and says a
+    `lost` task cancelled with its machine away (`leftRunning`) may still have a session there to end by hand. A lost
+    reply, or a transport code after the send, reads as a cancel that may have landed: check `get_queue`.
+  - **`repo` on a spawn** is the `TaskRequest`'s origin, but an agent holds clone names from `list_machines`, so either
+    is accepted: an origin exactly, or a clone name whose clones across the fleet all share one origin. Failing any
+    exact name, a bare basename matches the `parent/base` names the scan gives colliding clones (agents asked for the
+    basename first every time, costing a refused round trip); an exact name still wins. A name behind two origins is an
+    error listing each origin with its machines, never a guess: a guess runs the task in the wrong repo.
+    `list_machines` does not show origins: the clone name serves the common case, the ambiguity error names the
+    origins when it doesn't, and its output keeps its shape.
+  - **The limits are in both tool descriptions**, since an agent would otherwise take the queue for a backlog: a task
+    waiting for capacity is held by the relay and survives a leader change (every relay deploy, every daemon
+    self-update); a placed session is ordinary; ordering is what `after` and `queue_batch` say.
+  - **Keyless machines go through the broker**: a keyless `seance mcp` asks the daemon for `fleet` and the `scheduler`
+    ops ("Fleet broker"). A daemon that predates those actions leaves the scheduler leg `null`, and the spawn says the
+    daemon "predates brokered auto" rather than falling back: no direct spawn remains to fall back to. On the keyed
+    path the enqueue is a `store-put` through the app client, as the PWA's is.
+- **Authoring: `after`, `until`, `linear`, `queue_batch` and `report_task_done`.** `spawn_session` takes `after` (up to
+  `TASK_SPEC_LIMITS.deps` of `{task, when}`, `when` being `opened`, `merged` or `done`), `until` (`merged` or
+  `reported`) and `ref` (`source:id`, with `ref_url`; a `queue_batch` member's are `external_ref` and
+  `external_ref_url`, since `ref` there names an earlier member). `ref` replaced `linear` ("Task tags"): it is written
+  as the creator's tags, only to a verified leader advertising `taskTags`. `amend_task` has no `ownerTags`: a session
+  never labels a task. `get_queue` shows `until`, `merged`, the batch, `after` and the task's allowlisted tags
+  (`creator.ref` and `owner.label` only: `AGENT_VISIBLE_TAG_KEYS`).
+  - **`queue_batch { tasks }`** puts up to 16 members as one batch, a group with no order or limit of its own
+    ("Batches"): order is each member's `after`. A caller sending the retired `strategy` or `max` (other than absent or
+    `auto`) is refused with a pointer to `after`, never given a silent plain group. Ids are minted first so a member's
+    `after` can name an earlier one by `ref`; a later or unknown `ref`, an edge naming both fields or neither, and a ref
+    used twice are refused in a pre-flight pass before anything is created. Members are `createTask`ed one by one, and
+    a failure partway stops the batch and answers with the ids already landed, since a half-queued batch must be
+    visible to be cancelled. Its tasks carry `client: "mcp"` and the `mcp` origin's audit line, as a spawn's do.
+  - `until: "reported"` and a `done` edge are written only to a leader advertising `reportedDone`
+    (`leaderTakesReported`), else refused with the reason; the report instruction is appended to the prompt
+    client-side (`withReportedPrompt`).
+  - **`report_task_done`** is the session's side: a no-argument tool that sends the `session-event` `done` frame to
+    this machine's own daemon (`report-done.ts`), which binds it to the pane by the MCP process's pid (the server is a
+    child of the session's `claude`, in the pane). Each refusal is answered in words (`report-done.ts` holds them), and
+    it imports nothing that logs. Its `ok` settles the task if it was queued to settle on its report or holds no PR
+    ("Session events", `done`). MCP only, with no CLI subcommand: a session reports from inside Claude, and the
+    description says to call it when the prompt says so, or when the session opened no PR and its work is finished;
+    `spawn_session`'s and `queue_batch`'s descriptions say so too. It needs the seance MCP server installed in the
+    session's exclave (`seance mcp install`) and `mcp__seance__report_task_done` allowed there: a call stopped at a
+    permission prompt is no report, and the task then waits for `mark-done`, its exit, or `merge_expired`.
+- **`send_message { to, kind, text, inReplyTo? }`** ("Session messages"). Messages another Séance session's task, on
+  this machine or, through the scheduler leader, on any machine in the fleet ("Cross-machine"): `kind` is `note`
+  (information), `question` (may be answered) or `request` (act on it if it fits). It is the local socket's `message`
+  frame, bound by the peer pid of `seance mcp` (a child of `claude` in the pane) exactly as `report_task_done` is,
+  never by a field, and never through the broker; the text is never in argv and `seance mcp` logs nothing. A task the
+  daemon can deliver is delivered with no capability check; any other goes through the **two-frame gate**
+  ("Cross-machine"), and a refusal there says nothing was sent. A routed send answers `routed`, with a note that a
+  receipt will arrive in this session's inbox. A task that ran and ended on the sender's own machine is routed too:
+  the leader may hold a continuation or successor the machine does not. An older daemon that refuses the `route` key
+  gets the frame once more without it. The description states all of this, so a model reads "through the scheduler",
+  not "never leaves the machine". No list tool: `get_queue` names every task by id, title, machine and state.
+  `read_messages` lives on the inbox mod, not here: the mod holds what was pushed, and a second reader in another
+  process would need its own binding and cursor. Needs `mcp__seance__send_message` allowed where an agent calls it.
+- **`watch_github { url, head?, comments? }` and `unwatch_github { id }`** ("Watches", docs/gh-watch.md W10). One tool
+  for both targets, since the URL says which. `watch_github` checks the URL (`parseGithubPr`, `parseGithubRun`) and
+  `head` (a PR only) before anything is asked, then the gate (`watchGate`, `mcp.ts`): this machine has daemon state,
+  the lease has a scheduler leg, and this machine's own registry entry and the **verified** leader both advertise
+  `CAPABILITIES.watches`; never the daemon's word alone, and a refused gate sends nothing. Then one `watch` add frame
+  (`watch-github.ts`, like `send-message.ts` importing nothing that logs), 10 s for an answer, since the daemon waits up
+  to 3 s for the leader's. No restart grace: a dropped connection must read as a daemon without the frame ("Watches",
+  "Step 4"). A refusal where waiting is still the answer ends with the `gh pr checks <n> -R <owner>/<repo> --watch -i
+  30` or `gh run watch <id> -R <owner>/<repo> -i 30 --exit-status` to run instead, rebuilt from the parsed parts;
+  success answers the watch id and tells the session to end its turn. `unwatch_github` is not gated: removing is the
+  daemon's own table's act and must work with no leader. The description says to end the turn rather than poll the
+  target meanwhile, that the same URL replaces the watch (a new `head` after a fix push), the 24 h expiry
+  (`WATCH_TTL_MS`, in `watch-frame.ts` beside the caps so the words name the table's numbers) and that the inbox mod is
+  needed. **`comments`** (a PR only) opts the watch into review activity: the gate then also needs
+  `CAPABILITIES.watchComments` from this machine's own entry and the verified leader, each refusal saying to call
+  again without it. The description says to set it only where the session will answer review, that the note carries
+  counts and review states and never the text, that the fleet's own GitHub user's activity never counts (so review
+  between agents goes by `send_message`), and that `WATCH_COMMENT_RUN_MAX` comment-only notes in a row mute it. Both
+  tools need allowing in the exclave.
+- **`continue_task { taskId, prompt?, not_before? }`** (Daemon, "Continuing a session"). Enqueues a continuation of a
+  `session_failed` or cancelled (after placement) task, the newest in a chain: the session's conversation is resumed in
+  its worktree, on the same machine and clone, as a new task (the old one stays as it was). It finds the task in the
+  leader's queue, asks `continueOffer` (shared with the PWA) whether it can be continued, writes the spec
+  `offeredSpec` makes with `client: "mcp"`, and enqueues it under the `mcp` origin, as `spawn_session` does. An
+  `awaiting-merge` task whose PR is blocked is continued only when the leader advertises `continueHandoff`, and a
+  continuation of it still waiting in the queue refuses it, naming that task. Gated like `until: "reported"`: the
+  verified leader must advertise `continueTask`. Keyless machines broker it. `get_queue` shows `continues` on a
+  continuation and `continuable: true` on a task that can be continued. Needs `mcp__seance__continue_task` allowed.
+- **`set_machine_open { machine, open, now? }`** (Daemon, "Closing a machine"). Closes a machine to new scheduled work
+  or reopens it. Gated like the PWA: a close needs the target to advertise `close` and the verified leader `drain`, a
+  reopen only `close`. It goes over the relay as app-role, even for this machine; a keyless server refuses and names
+  the PWA, since `availability` is not a brokered op. `now` (a close only) skips the session ask's wait before its
+  interrupt and is refused, before anything is sent, for a target not advertising `drainAsk`. `list_machines` gains
+  `closed` and, under a `drainPass` leader, a closed machine's `drain` ("The drain's outside pass"); this machine's own
+  sessions come through the local socket, since the broker refuses a request aimed at its own daemon.
+- **`set_account_open { account, open }`** ("Closing an account"). Closes an account to new scheduled work (`pause {
+  until: "resume", account }`) or reopens it (`resume { account }`); the account by alias, email or id, resolved as a
+  pin's. Over the relay as app-role; a keyless server refuses and names the PWA.
+- **`pass_task { taskId }`** (Scheduler, "Passing to a successor"). Passes a running task to a successor, as the PWA's
+  "Pass to successor" does: its machine's daemon pushes the branch and the session is ended. Gated on the leader
+  advertising `CAPABILITIES.successor` and on `passOffer`, then `lease.scheduler.pass` (through the broker when
+  keyless). It sends one `pass` and never retries; a lost answer says it may have landed. Each refusal code has its
+  wording (`branch_mismatch` says to set the worktree's upstream to the PR branch). The leader's `op=pass` audit line,
+  and the broker's where it carried it, are the record. `get_queue` marks `passable`, `passedTo` and `succeeds`. Its
+  description says it ends the task's session, pushes its branch, is refused on a dirty tree, and is not for the
+  calling session's own task.
+- **`amend_task { taskId, append?, replacePrompt?, title?, model?, effort?, not_before?, add_after?, drop_after?,
+  replace_after? }`** (Scheduler, "Amending a waiting task"). Changes a task still waiting in the queue. `append` adds
+  text after a blank line, `replacePrompt` replaces the prompt, and both together are refused before anything is sent;
+  a null `title`, `model`, `effort` or `not_before` clears it. Gated on the leader advertising `CAPABILITIES.amend`,
+  then `lease.scheduler.amend`, which names the `basis` from a store read. It sends once: a lost answer says it may have
+  landed, since a second append would add the text twice. `add_after` and `drop_after` combine (a swap) and
+  `replace_after` stands alone (`[]` clears), checked by `parseDepsChange` and sent only under a leader advertising
+  `CAPABILITIES.amendDeps`. On success it names the fields changed, the edge count and the state the task is still in,
+  never the prompt or an id.
+- **`pass_to_successor { record }`**, the session's own path, registered beside `hand_off_task`. `record` is 1 to
+  `SUCCESSOR_RECORD_MAX` UTF-16 units, counted by the tool before any push, since the schema's `maxLength` counts code
+  points. Gated on the verified leader advertising `successorSelf` (a leader advertising only `successor` would drop
+  the event); with no fleet it refuses, since it cannot confirm the scheduler takes session passes.
+  - **Before the push** it reads the leader's queue for its own task, by this machine's device id and `$TMUX_PANE`
+    against the tasks' `assignment.pane`, and refuses with nothing pushed when every task in that pane is finished with
+    no `successor`, which the leader would refuse `finished`. The pane is the session's claim, so the check only
+    refuses early what the leader refuses anyway; anything unclear is left to the daemon and the leader, and the
+    binding stays the daemon's peer pid. A task its merge settled while the session kept working (Scheduler, "Done
+    detection") is worded as done by that merge, with the work left carried on in the session or queued with
+    `spawn_session` (the record as prompt, naming the branch).
+  - It then sends the local-socket `pass` frame ("Session events") and on `ok` polls the leader's queue for up to 30 s
+    for the leader's word: a `successor` (passed: end the turn), the task finished with none, or a `passRefused` entry
+    stamped at or after the call's start (refused, with the pushed branch named and what to do instead). With none of
+    these it says the branch is pushed, that no successor exists yet, and to check `get_queue` before passing again.
+  - An unanswered call (`OP_TIMEOUT_MS["push-branch"]` plus 30 s, or a lost connection) is never worded as a refusal:
+    it may have pushed and passed. The call's cancellation closes its daemon connection, and the daemon sends no pass
+    for a caller that is gone. Each refusal code has its text in `mcp.ts`.
+  - The description tells the session to commit everything first (a stash is never pushed), that `record` is the whole
+    of what the successor knows, to call it last and end the turn with one line, and that it is not `hand_off_task`.
+    Needs `mcp__seance__pass_to_successor` allowed. The tool code imports no logging.
+- **`pin` and `avoid` on a spawn.** `spawn_session` (its `machine`, or `pin.machine`), each `queue_batch` member
+  (`pin.machine`) and `seance spawn` (`--machine`, `--account`, repeatable `--not`) take a pin to a machine, an account
+  or both, and a list of machines to avoid, stored as `TaskSpec.pin { deviceId?, account? }` and `TaskSpec.avoid` (at
+  most `TASK_SPEC_LIMITS.avoid`, 4, so a record at every bound still seals under `STORE_MAX_CT_LENGTH`). The leader
+  routes on them in `placementFilter` (`scheduler/src/route.ts`): a candidate off the pinned machine or account is
+  `pin_mismatch`, one on an avoided machine `avoided`, so a restricted task waits for a slot it may take and never goes
+  elsewhere, and a task avoiding every machine waits too. A null `accountId` (signed out) never matches. The exclave pin
+  is gone with no legacy read path: `parsePin` ignores a stored `exclave`.
+  - **Resolution, at submit time only.** `machine` (`here` on the CLI: this machine's deviceId from `state.json`)
+    resolves through `resolveMachine` to a deviceId; an unknown or shared name is refused with the candidates, and so
+    is a machine reporting no exclaves (the leader never places there). `account` matches a raw `accountId`, then an
+    email a registry entry reports, then an alias, each case-blind; alias last, so an alias equal to another account's
+    id or email never redirects a pin. Only an account a sealed registry entry reports signed in matches, on the pinned
+    machine where there is one. An alias or email two accounts share (one person in two orgs) is refused listing each
+    account in full. Only the `accountId` is stored: the alias and email never reach the record, a log or an audit
+    line, and every account-pin answer echoes the resolved `accountId` and email so the person can check it. `avoid`
+    resolves like `machine`, deduplicated, and naming the pinned machine is refused. **`repo` under a pin** resolves
+    against the pin's scope only (the pinned machine, its clones cut to the exclaves where the pinned account is signed
+    in), so a name ambiguous across the fleet works as the pinned scope lists it; `avoid` narrows no scope. Malformed
+    input is refused before the relay is dialled. A pin to an offline machine queues, the answer saying it waits.
+  - **Account listings.** An alias needs the account records, and listing them is a fleet-wide cost: the relay's
+    `account:` list floor is four lists a minute per socket plus a DO-wide bucket of `LIST_BURST` (16) refilling one per
+    `LIST_REFILL_MS` (8 s) shared by every socket, the PWA's included, and every `seance mcp` process (one per Claude
+    session, redialling after `IDLE_MS` idle) lists on its first labelled call, again after each PWA alias edit's
+    `store-changed`. Many sessions at once could empty the bucket and starve the PWA. Bounded three ways
+    (`AccountCache`, `daemon/src/account-cache.ts`): at most one listing per socket generation, dropped on an `account:`
+    `store-changed` and a reopen; a listing short of a readable one held as null for `NULL_HOLD_MS` (60 s) for label
+    reads, which neither a reopen nor a `store-changed` ends, a label read joining a listing already in flight; and a
+    label waits at most `ACCOUNT_LABEL_DEADLINE_MS` (1.5 s), then answers with emails while the listing fills the cache
+    for the next call. An account pin's resolution bypasses both holds: it needs the real answer and is a person's
+    one-off call. `list_machines` and `get_queue` label an account as the PWA does (alias, else email, else a short
+    id); a refused or lost listing falls back to the email meanwhile, and a pin then says aliases are unavailable right
+    now, never that the account is unknown. The label is a display name, not a `pin.account` value. Through the broker
+    labels never carry an alias and ask the daemon nothing, since the daemon cannot tell a label read from a pin's;
+    only a pin sends the broker's `accounts`. Rejected: a label field on `accounts`, a broker-protocol widening for a
+    display name.
+  - **Rollout: a gate and a sentinel.** A leader predating pins would read `pin.account` and `avoid` as nothing and
+    place the task anywhere, so both guards are required. At submit, a client writes either field only when the
+    verified leader advertises `CAPABILITIES.pinAccount`. At rest, `taskRecordAtRest` adds `pin.exclave: ""`
+    (`PIN_SENTINEL`) to every record carrying either field: an older `parsePin` refuses an empty exclave, so an older
+    leader taking over later holds the record unreadable instead of placing it unrestricted, and every re-seal goes
+    through the same function. The new parser ignores `exclave`. Rejected: the gate alone, which checks only the
+    leader of the moment.
+  - `list_machines` lists each machine's exclaves as `{ id, accountId?, email? }` (and its agent logins as `logins`,
+    Daemon, "Codex login"), and `get_queue` shows a task's `pin` (machine by name where known plus its deviceId,
+    account by label plus its `accountId`) and its `avoid`.
+- **Protocol implementation: the official TypeScript MCP SDK v2 (`@modelcontextprotocol/server`) + zod v4**, the
+  daemon's first runtime dependencies. Served via `serveStdio`, whose factory-per-connection model is the SDK's
+  stateless shape: the opening exchange picks the protocol era, so one registration serves both a current client and a
+  legacy 2025-era one (Claude Code today). Rejected: the v1 `@modelcontextprotocol/sdk` package (caps out at the
+  2025-11-25 revision), hand-rolling the JSON-RPC loop (on-brand with the zero-dep ethos and only ~3 methods, but
+  protocol drift would be owned here, for a protocol that is actively evolving).
+- **Every tool input is strict, at every level**: `z.strictObject` for each tool's input and its nested objects (`pin`,
+  `linear`, `after` items, `queue_batch` members), and a strict empty object for the tools that take nothing, so
+  `tools/list` says `additionalProperties: false` on every object. Zod strips unknown keys by default, which made a
+  misspelled or retired field a silently different task: a stale `plan: true` queued at `checkpoint` without plan mode.
+  The SDK returns a failed check as an `isError` tool result naming the unrecognized key, never a JSON-RPC error, so
+  the agent reads which key to correct; no wrapping is needed (`mcp.test.ts` pins it). Retired fields whose refusal
+  says what replaced them (`queue_batch`'s `strategy` and `max`, `pin.exclave`) stay listed as `unknown` fields, so
+  the handler's own message wins over the generic one.
+- **Stdout is the protocol channel**, so the MCP path logs to stderr: the daemon's stdout logging convention would
+  corrupt frames. The shared client takes a `log` sink option (default stdout) for exactly this consumer; redirecting
+  `console.log` process-wide would silence stdout for everything.
+- **CLI pair for Claude config**: `seance mcp install` / `seance mcp uninstall` shell out to `claude mcp add` / `claude
+  mcp remove` (argv-array, per the exec invariant) rather than editing `~/.claude.json`, whose schema Claude Code owns.
+  What gets registered is PATH-resolved bun plus this checkout's `main.ts`, the target `link` points at, so the entry
+  survives both a `git pull` and a bun upgrade. A user-scope entry reaches one `.claude.json`, so both commands run once
+  per exclave (`userScopeTargets` in `daemon/src/exclaves.ts`, shared with `mod install`): `default` with
+  `CLAUDE_CONFIG_DIR` unset, each named one with it set, plus the ambient dir when no exclave owns it; one with no
+  config dir yet is skipped, because `claude mcp add` would create it. `doctor` reports the entry per exclave and warns
+  when its script is not this checkout's `main.ts` (realpath on both sides): an entry left on another clone runs that
+  clone's code, and was once seen failing in every session because that clone never had `bun install`, while doctor
+  said all was well. Rejected: registering only in the invoking shell's config dir, which is what left the exclaves
+  without it. Nothing re-registers on its own (no self-update path touches Claude config), so a change to the recorded
+  argv needs `seance mcp install` run again by hand; `install` therefore clears the name before adding it, since `claude
+  mcp add` fails with "already exists" and the machines needing a repoint are exactly the registered ones. Rejected:
+  telling the user to run `mcp uninstall` first (an extra step per machine, for a command that should be idempotent).
 
-**Spawn attribution.** A spawn from the MCP server reaches the target daemon
-as an ordinary relay spawn, and the audit tag exists precisely to separate "me
-at my desk" from "something else drove my machines" — so the spawn payload
-gains an optional free-text `client` field, and the audit line becomes
-`origin=relay client="mcp"`, quoted through the same escaper as every other
-wire-supplied string. `SPAWN_CLIENTS` in `shared/src/types.ts` names the
-values our own senders stamp ("pwa", "mcp", "raycast", "cli") — sender-side discipline only.
-Old daemons ignore the unknown field. Rejected: accepting an
-indistinguishable third spawn path (the audit invariant would quietly stop
-meaning what it says); validating `client` against a closed union on receive —
-daemons update machine-by-machine behind fast-moving clients, so a daemon must
-never reject a spawn over a client name minted after it was built, and the
-field is display-only, so validation would buy nothing.
+**Spawn attribution.** A spawn from the MCP server reaches the target daemon as an ordinary relay spawn, and the audit
+tag exists precisely to separate "me at my desk" from "something else drove my machines", so the spawn payload carries
+an optional free-text `client` field, and the audit line is `origin=relay client="mcp"`, quoted through the same escaper
+as every other wire-supplied string. `SPAWN_CLIENTS` in `shared/src/types.ts` names the values our own senders stamp
+("pwa", "mcp", "raycast", "cli"): sender-side discipline only. Old daemons ignore the unknown field. Rejected: accepting
+an indistinguishable third spawn path (the audit invariant would quietly stop meaning what it says); validating
+`client` against a closed union on receive (daemons update machine-by-machine behind fast-moving clients, so a daemon
+must never reject a spawn over a client name minted after it was built, and the field is display-only).
 
-Since 2026-10-25 (M4) a current MCP process never sends a relay `spawn`: `spawn_session` is an enqueue, so
-`client="mcp"` on an `audit spawn` line now comes only from a `seance mcp` started before that update, which
-keeps working through the paths below until its Claude session restarts. A queued spawn is not an MCP spawn at its target: the leader dispatches with its own
-`client` (`client="scheduler"`, audited `origin=relay` at another machine and
-`origin=leader` on its own). The session is the scheduler's, which is what its audit line
-says. That an agent asked for it is in that agent's transcript, in the MCP machine's own
-`audit enqueue origin=mcp` line, and on the leader's `op=admit` line, which reads the
-task record's `client` (`TaskSpec.client`, bounded to 64; added 2026-10-18, M3 review S5).
+A current MCP process never sends a relay `spawn` (`spawn_session` is an enqueue), so `client="mcp"` on an `audit
+spawn` line comes only from an older `seance mcp` still running. A queued spawn is not an MCP spawn at its target: the
+leader dispatches with `client="scheduler"`, audited `origin=relay` at another machine and `origin=leader` on its own,
+since the session is the scheduler's. That an agent asked for it is in that agent's transcript, in the MCP machine's own
+`audit enqueue origin=mcp` line, and on the leader's `op=admit` line, which reads the task record's `client`
+(`TaskSpec.client`, bounded to 64).
 
 **Threat-model addendum.**
 
@@ -8175,485 +8019,305 @@ task record's `client` (`TaskSpec.client`, bounded to 64; added 2026-10-18, M3 r
 
 ### CLI spawn (`daemon/src/cli-auto.ts`)
 
-`seance spawn [--machine <name|here>] [--account <alias|email|id>] [--not <machine|here>]... [--at <HH:MM|date-time> | --in <duration>]
-<repo> [--here] [-t <title>] [[-p] <task>]` enqueues through the same `daemon/src/auto.ts` code as
-MCP's `spawn_session` (`cli-auto.ts` is only the CLI's wiring; its name is historical): the clone name resolves to its
-origin over the registry, the task is sealed and `store-put` at `expect: 0`, so it
-queues with no leader up, and the answer is `task <id>: queued`. The record's `client`
-is `"cli"`, and the machine's own line is `audit enqueue origin=cli client=cli` (the audit
-paragraph in the threat model says why `cli`, not a new origin). The follow-up line
-names the app's queue, not `get_queue`/`cancel_task`, which a shell cannot call.
-`--now` is the direct path: today's relay-free spawn, here, right away, audited
-`audit spawn origin=cli`, needing no relay, key, leader or daemon.
+`seance spawn` enqueues through the same `daemon/src/auto.ts` code as MCP's `spawn_session` (`cli-auto.ts` is only the
+CLI's wiring): the clone name resolves to its origin over the registry, the task is sealed and `store-put` at `expect:
+0`, so it queues with no leader up, and the answer is `task <id>: queued`. The record's `client` is `"cli"`, and the
+machine's own line is `audit enqueue origin=cli client=cli` (the audit paragraph in the threat model says why `cli`, not
+a new origin). The follow-up line names the app's queue, not `get_queue`/`cancel_task`, which a shell cannot call.
+`--now` is the direct path: a relay-free spawn, here, right away, audited `audit spawn origin=cli`, needing no relay,
+key, leader or daemon.
 
-- _Spelling:_ queued is the default and `--now` the flag that changes behaviour. `--auto`, the
-  old spelling of the default, was accepted as a no-op until 2026-11-12; it is now an unknown
-  flag like any other (the generic usage error), so `auto` is read only as an autonomy level.
-- _Flags:_ the ones a direct spawn has, which are `TaskRequest`'s `mode`, `title` and
-  `prompt`; the prompt is optional, as in MCP. Model, effort and the
-  authoring fields are not CLI flags at all, so v1 adds none. The placement flags came
-  after (2026-10-25): `--machine`, `--account` and repeatable `--not`, resolved and gated
-  exactly as MCP's `pin` and `avoid` ("`pin` and `avoid` on a spawn" above), with `here` for
-  this machine's own deviceId. Each takes a value; `--machine` and `--account` are given once.
-  `--now` runs on this machine and places nothing, so it refuses all three.
-  `--requires <trait>` (repeatable, at most 4; 2026-11-12, "Traits filter") is gated and checked like
-  MCP's `requires` and refused with `--now`.
-  `--autonomy <steer|checkpoint|auto>` came last (2026-11-12, "Autonomy level"): the level that
-  sets plan mode for `steer`, queued or `--now`; there is no `--plan`.
-- _Key and relay:_ the queued form dials the relay as an app with this shell's
-  own PSK (`loadPsk`, as `seance mcp` resolves it); `LazyRelay`'s connect bound
-  turns an unreachable relay into "not queued" rather than a hang. `--now` loads nothing
-  of this and stays relay-free.
-- _Keyless machines:_ through the daemon's fleet broker, as `seance mcp` is (2026-10-25): `autoFleet`
-  resolves no key and takes `brokerFleet`, so a plain spawn, `--account` and `--not` work on a
-  credential-delivered machine. A daemon that predates the broker's scheduler actions is named as the
-  cause ("predates brokered auto"). The daemon's own `audit enqueue origin=local-broker` line sits beside this
-  surface's `origin=cli` one ("Fleet broker").
-- _When it does not queue:_ every failure that left nothing queued (the relay or the broker
-  unreachable, a daemon without the broker's scheduler actions) ends by naming `seance spawn --now`,
-  which needs none of key, relay or daemon. A failure that may have queued the task ("may have
-  queued — check the app's queue") never names it: the task would run twice.
-- _No leader:_ the task still queues (M3) and the answer says it waits, and that
-  `seance spawn --now` now would start a second session; for a spawn that must not wait, use `--now` instead of queuing.
-  Only with no nominee at all: an unverified one may be a healthy leader whose lead-proof has not reached this
-  shell yet, so the answer says it waits and names no `--now`. MCP texts never name `--now`: a session with a shell
-  would run it as `origin=cli`, as if a person typed it.
+- _Flags:_ queued is the default and `--now` the flag that changes behaviour. The placement flags (`--machine`,
+  `--account`, repeatable `--not`, with `here` for this machine) are resolved and gated exactly as MCP's `pin` and
+  `avoid`, and `--requires` as MCP's `requires`. `--now` runs on this machine and places nothing, so it refuses them.
+- _Key and relay:_ the queued form dials the relay as an app with this shell's own PSK (`loadPsk`, as `seance mcp`
+  resolves it); `LazyRelay`'s connect bound turns an unreachable relay into "not queued" rather than a hang. `--now`
+  loads none of this and stays relay-free.
+- _Keyless machines:_ through the daemon's fleet broker, as `seance mcp` is: `autoFleet` resolves no key and takes
+  `brokerFleet`. A daemon that predates the broker's scheduler actions is named as the cause. The daemon's own `audit
+  enqueue origin=local-broker` line sits beside this surface's `origin=cli` one ("Fleet broker").
+- _When it does not queue:_ every failure that left nothing queued (the relay or the broker unreachable, a daemon
+  without the broker's scheduler actions) ends by naming `seance spawn --now`, which needs none of key, relay or
+  daemon. A failure that may have queued the task ("may have queued — check the app's queue") never names it: the task
+  would run twice.
+- _No leader:_ the task still queues and the answer says it waits, and that `seance spawn --now` now would start a
+  second session; a spawn that must not wait uses `--now` instead of queuing. Only with no nominee at all: an
+  unverified one may be a healthy leader whose lead-proof has not reached this shell yet, so the answer then names no
+  `--now`. MCP texts never name `--now`: a session with a shell would run it as `origin=cli`, as if a person typed it.
   The hint does not suggest cancelling: an app's cancel needs a verified leader, and apps cannot delete `task:` records.
-- _Prompt bound:_ a prompt over the scheduler's bound is refused naming `--now` as the way past it, since
-  a direct spawn is not bound by it. MCP has no such escape.
-- _`seance continue <task-id> [--prompt <text>] [--at <time> | --in <duration>]`_ (2026-10-26, Daemon, "Continuing a session"):
-  `continueAuto` in `cli-auto.ts` does what MCP's `continue_task` does for a failed or cancelled task, the newest in a chain (leader gate, `queue()` lookup,
-  `continueOffer`, `offeredSpec` with `client: "cli"`, `enqueueAuto` under `origin=cli`) through
-  `autoFleet`, so a keyless machine brokers it. It never touches the local op socket's `spawn`: a continue
-  spawn stays scheduler-only, and a continue from a terminal is a tracked task, not a hand-run `claude
-  --resume` (invisible to the scheduler). It prints the new task id, or the refusal and exits non-zero.
+- _Prompt bound:_ a prompt over the scheduler's bound is refused naming `--now` as the way past it, since a direct
+  spawn is not bound by it. MCP has no such escape.
+- _`seance continue <task-id>`_ (Daemon, "Continuing a session"): `continueAuto` in `cli-auto.ts` does what MCP's
+  `continue_task` does (leader gate, queue lookup, `continueOffer`, `offeredSpec` with `client: "cli"`, enqueued under
+  `origin=cli`) through `autoFleet`, so a keyless machine brokers it. It never touches the local op socket's `spawn`:
+  a continue spawn stays scheduler-only, and a continue from a terminal is a tracked task, not a hand-run `claude
+  --resume` (invisible to the scheduler).
 
-_Threat-model delta._ None new. `--now` is the old direct spawn, and `origin=cli` covers both lines
-(`audit spawn` and `audit enqueue`). The queued form is as before: a user at this machine's shell holding the
-config and the PSK can enqueue a task, where before they could spawn on any
-machine with the same two. Nothing they can reach widens — a queued task runs only
-through the leader's own gates — and no new key is at rest: the process imports the
-key this shell already reads, and a service-delivered credential is never read by it
-(it goes through the broker, above). The audit is the `audit enqueue origin=cli` line; prompt text is
-never logged. A process interrupted after a send (Ctrl-C) leaves no line, as with
-MCP: accepted, since the store record and the leader's `op=admit` line still show
+_Threat-model delta._ None new. `--now` is the direct spawn, and `origin=cli` covers both lines (`audit spawn` and `audit
+enqueue`). A user at this machine's shell holding the config and the PSK can enqueue a task, where they could already
+spawn on any machine with the same two. Nothing they can reach widens (a queued task runs only through the leader's own
+gates) and no new key is at rest: the process imports the key this shell already reads, and a service-delivered
+credential is never read by it (it goes through the broker). Prompt text is never logged. A process interrupted after a
+send (Ctrl-C) leaves no line, as with MCP: accepted, since the store record and the leader's `op=admit` line still show
 the task.
 
 ## Local op socket (`daemon/src/local-socket.ts`)
 
-The daemon listens on a unix socket, and the MCP server sends `sessions` and
-`despawn` straight there when the target resolves to the machine it runs on. No relay,
-no envelope, no PSK: listing and ending sessions on the machine you are sitting at never leaves it.
-(Until 2026-10-25, M4, `spawn` took this path too; `spawn_session` is now a scheduler
-enqueue, so `spawn` stays on the allowlist only for a `seance mcp` started before that
-update, and for the app's own `spawn` op, which the daemon keeps answering.)
-Beside the `Plain` ops the socket carries five frame kinds of its own: `broker`, `session-event`, `message`, `inbox`
-and `watch` (each below; `watch` is "Watches"). A sixth, `custodian` ("The custodian frame kind", after "Session events"), is parsed by the same
-code but **served only on the round's own socket** (`custodian-socket.ts`): this socket answers it `unsupported`.
-The alternative is an internet round trip to Cloudflare and back down the
-daemon's own websocket, to reach a process a few hundred microseconds away.
+The daemon listens on a unix socket, and the MCP server sends `sessions` and `despawn` straight there when the target
+resolves to the machine it runs on. No relay, no envelope, no PSK: listing and ending sessions on the machine you are
+sitting at never leaves it. (`spawn` stays on the allowlist for a `seance mcp` older than queued spawns.) Beside the
+`Plain` ops the socket carries frame kinds of its own: `broker`, `session-event`, `message`, `inbox`, `watch` and
+`keep-open` (each below). `custodian` ("The custodian frame kind") is parsed by the same code but **served only on the
+round's own socket** (`custodian-socket.ts`): this socket answers it `unsupported`. The alternative is an internet round
+trip to Cloudflare and back down the daemon's own websocket, to reach a process a few hundred microseconds away.
 
 This is the op-level proxy the credential-delivered-machine problem calls for —
 semantic ops with per-op policy and the existing audit trail, never the raw key.
 
-- **A socket into the daemon, not a second spawner.** The alternative was ~50
-  lines: the MCP process calling `createBackend(config).spawn()` itself, exactly
-  as `seance spawn --now` does. Rejected, because it makes a **second executor**. The
-  daemon cold-boots the tmux server when none is running, so whichever process
-  spawns first decides that server's environment — and a pane's environment is
-  the server's. Routing through the daemon keeps one executor, one repo set (its
-  live one, not a re-read of `state.json`), one audit sink, and — because
-  `machineTag` is read in `backend-default.ts` — a session name byte-identical to
-  a relayed spawn's. A local spawn differs from a relayed one in exactly one
-  observable way: the origin tag.
-- **Semantic ops, never the key.** A peer sends a `Plain` and gets a `Plain`
-  back; the ops it may ask for are `sessions`, `spawn`, `despawn` and `rescan` and nothing
-  else (`availability` is not one: it is app-sealed, and a keyless machine points to the PWA). `despawn` joined on 2026-10-09, deliberately — widening this list is a
-  threat-model change, so the reasoning is kept here: without it the
-  `despawn_session` tool cannot end a session on the machine it runs on whenever the
-  relay is out of reach, which on a credential-delivered machine was then always
-  (the fleet broker below came later, and self-targets still bypass it); and
-  it is the same kind of op as `spawn`, an action on this machine's own tmux,
-  recorded `origin=local`, granting nothing a same-uid process lacks (it can
-  `tmux kill-pane` directly). `rescan` joined on 2026-11-23, for `seance scan`: a
-  live daemon holds its repo set in memory and rewrites `state.json` from it, so a
-  scan the CLI made beside it could only be printed, and refreshing a set meant the
-  app. It takes no payload, scans only the daemon's own `repoRoots`, queues behind a
-  scan in flight like the app's, is audited `origin=local`, and grants nothing a
-  same-uid process lacks (`seance restart` rescans too). A daemon that refuses it
-  (older than this) or cannot be reached gets the CLI's own scan, printed, the cache
-  untouched. `update-available` is
-  refused structurally — it is fire-and-forget, drives the self-updater, and
-  must not be reachable from a surface whose premise is skipping the envelope.
-  Same posture as the broadcast allowlist in `relay-client.ts`. Rejected: a
-  crypto oracle (seal/open on request), which is what the open item warned
-  against — same-uid peers make it unpoliceable, and it hands out the relay's
-  whole reach rather than four ops against this machine.
-- **The 0700 directory is the access control**, not the socket's mode. The
-  socket lives at `stateDir()/run/seanced.sock`, in a directory the daemon
-  creates 0700 and re-tightens on every start. `Bun.listen({ unix })` creates
-  the socket itself 0755, and there is a window before the `chmod 0600` lands;
-  socket-mode enforcement on `connect(2)` is also inconsistent across
-  BSD-derived kernels. Directory traversal gates connect everywhere, so that is
-  what the argument rests on and the socket's own 0600 is belt-and-braces.
-  `doctor` checks the directory mode, because a daemon that has not restarted
-  since it was loosened would not have tightened it yet.
-- **It grants no authority a same-uid process did not already have.** Such a
-  process can read `config.json` (0600, same uid) and take the PSK outright, run
-  `seance spawn --now`, or drive the tmux server directly. The socket is strictly
-  less: three named ops, no way to address another machine, no way to reach the
-  `"machines"` group address, and every request recorded. What it adds is that
-  going through it is the _recorded_ way in — hence `origin=local`, and hence the
-  origin on the `audit request` line too. True of the three `Plain` ops; the
-  fleet broker below is the one deliberate exception, served only by a daemon
-  whose key is service-delivered, and says so. The `session-event` kind below
-  grants no op: it is ingest, and what it ingests is bound to the
-  sender's own pane. Its acts beyond ingest are a `done` report for the sender's own
-  task, which writes a ledger note and forwards it, and a hand-off, which closes the
-  sender's own pane once it goes idle ("Session events"). The `message` and `inbox` kinds ("Session
-  messages") grant no op either: a message goes to a task this machine's ledger holds, and the listener reads
-  only what is addressed to the task its own pane carries, bound by peer pid with no claimed-pane fallback.
-- **Connection per request; no correlation, no heartbeat, no backoff.** One
-  `Plain` per line, one reply, close. This is deliberately not the relay
-  protocol: there is no reordering to correlate against and no network to
-  survive. Rejected: a long-lived correlated connection (a pending map and a
-  heartbeat for a problem that does not exist here). Frames are newline-delimited
-  JSON capped at 1 MiB — past it the peer is dropped, since a truncated frame is
-  not a request. The newline is matched as a _byte_, which is safe because 0x0a
-  never occurs inside a multi-byte UTF-8 sequence and prompts carry non-ASCII.
-  **Both ends queue and drain their writes.** Bun's `write` is short under
-  backpressure and keeps no remainder, and a spawn is large in both directions —
-  a free-text prompt up, a refreshed session list down. A half-written frame has
-  no newline, so the far end buffers it and answers nothing until the op times
-  out: the symptom is a 90s timeout, never a parse error.
-- **Locality is decided from files, not from the socket.** For `get_sessions` and `despawn_session`
-  the MCP server compares the target against `config.name` and the `deviceId` in `state.json` —
-  a deviceId exactly, a name case-insensitively, the same precedence
-  `resolveMachine` uses. Deciding this from disk rather than by probing means a
-  local target whose daemon is down fails with "the daemon isn't running"
-  instead of quietly paying a round trip to be told the same thing. Reading it
-  needs `readState`, which — unlike `loadOrInitState` — never mints a `deviceId`
-  and never logs, since `log.ts` writes to stdout and that is the MCP server's
-  JSON-RPC channel.
-- **Local wins a name collision** for `get_sessions` and `despawn_session`, and `deviceId` remains the
-  escape hatch to the remote twin. `resolveMachine` refuses an ambiguous name; the short circuit
-  resolves it toward the machine you are on, because that is the case the whole
-  feature exists for. A spawn has no short circuit, so a spawn's `machine` is `resolveMachine`'d like any pin
-  and a name two machines share is refused: use the deviceId. Said in the tool description, so the model on the other end
-  knows.
-- **No fallback to the relay when the local path is unavailable.** A silent
-  fallback would make the failure mode invisible, and the daemon being down means
-  the relayed spawn would fail anyway — the machine is offline by the same fact.
-  Rejected: falling back to an in-process spawn, which reintroduces the second
-  executor this design exists to avoid.
-- **`list_machines` still needs the relay**, and marks the local entry `local:
-  true`. When the relay cannot be reached at all it answers with this machine
-  alone plus a note. That is not a nicety: with the relay down, a model that can
-  see no machine cannot spawn on the one it is sitting on either. The entry's
-  `connected` is probed, not assumed — a connect to the op socket, no op sent,
-  nothing audited — because local ops ride that socket: with no key and no
-  daemon to broker for it, the daemon being down is often _why_ the fleet is out
-  of reach, and then this machine cannot spawn either. The note says so rather than
-  promising local spawns (2026-10-15, after a manual acceptance on a
-  credential-delivered machine found both the note and the broker advice claiming
-  otherwise). When the broker itself failed, its error already observed the
-  daemon on that same socket, so its verdict sets `connected` and the advice
-  stands as the note: a second probe could race a restart and contradict it in
-  the same answer. Only a connection the daemon took and then never answered
-  (`daemon_timeout`) or dropped (`daemon_closed`) leaves it open and is probed —
-  and neither promises local spawns, since the peer's deadline outlasts
-  everything the daemon waits on, relay included, and silence is the daemon's.
-- **The PSK is resolved lazily**, on first remote use rather than at startup.
-  A key found is memoized; "no key here" is re-asked after a minute, so a locked
-  keychain can be retried without re-running a refused TPM unseal on every call.
-  Local ops need no key. It also narrows the threat-model addendum above: for
-  local work the MCP process never holds the PSK, and on a credential-delivered
-  machine it never holds it at all.
-- **A call safe to repeat rides out a daemon restart** (`exchange`'s `restartGraceMs`,
-  `daemon/src/local-client.ts`; 2026-11-12). A restart closes the socket under an in-flight call,
-  and the path is gone (`stop(true)` unlinks it) or refusing (a self-update's `process.exit`, a
-  crash) until the service manager brings the daemon back: systemd's `RestartSec=5`, or launchd's
-  10 s `ThrottleInterval` for a job that ran under 10 s. A read — `sessions` here, and the broker's
-  `machines`, `fleet`, `request` of `sessions`, `queue` and `accounts` — and a brokered `enqueue`
-  (a second create of the same task id reads `landedEarlier`) are sent again, same frame, every
-  250 ms for up to `RESTART_GRACE_MS` (20 s) from the loss. A socket path that is not there at all
-  on the first try is a daemon not running, said at once: the grace starts only on a lost
-  connection or a refusing socket. A connection taken and dropped twice in a row is a daemon
-  refusing the frame — one older than the broker — not a restart, and is reported as before. A grace
-  spent after a try was cut off fails as that lost call (`LocalConnectionLost`), never as a daemon not
-  running: the cut-off try may have run.
-  `spawn`, `despawn`, `cancel`, `run-now` and the session-event frames are sent once: a lost one may
-  have run.
-- **The listener never fails the daemon.** An unbindable socket — a run directory
-  owned by someone else, a path past the ~104-byte `sun_path` limit — logs and is
-  skipped, matching `ensureAuditLog`'s posture: a degraded local surface is not a
-  reason to take the machine offline. An `EADDRINUSE` is probed by connecting;
-  a corpse is cleared and rebound, a live daemon is left alone. The supervisor's
-  reload is `stop()` then start, sequentially, and `stop(true)` unlinks the path,
-  so a config swap rebinds cleanly with no race.
+- **A socket into the daemon, not a second spawner.** The alternative was ~50 lines: the MCP process calling
+  `createBackend(config).spawn()` itself, as `seance spawn --now` does. Rejected, because it makes a **second
+  executor**. The daemon cold-boots the tmux server when none is running, so whichever process spawns first decides
+  that server's environment, and a pane's environment is the server's. Routing through the daemon keeps one executor,
+  one repo set (its live one, not a re-read of `state.json`), one audit sink, and, because `machineTag` is read in
+  `backend-default.ts`, a session name byte-identical to a relayed spawn's. A local spawn differs from a relayed one in
+  exactly one observable way: the origin tag.
+- **Semantic ops, never the key.** A peer sends a `Plain` and gets a `Plain` back; the ops it may ask for are
+  `sessions`, `spawn`, `despawn` and `rescan` and nothing else (`availability` is not one: it is app-sealed, and a
+  keyless machine points to the PWA). Widening this list is a threat-model change, so why each joined is kept here.
+  `despawn`: without it `despawn_session` cannot end a session on the machine it runs on whenever the relay is out of
+  reach, and it is the same kind of op as `spawn`, an action on this machine's own tmux, recorded `origin=local`,
+  granting nothing a same-uid process lacks (it can `tmux kill-pane` directly). `rescan`, for `seance scan`: a live
+  daemon holds its repo set in memory and rewrites `state.json` from it, so a scan the CLI made beside it could only be
+  printed. It takes no payload, scans only the daemon's own `repoRoots`, queues behind a scan in flight like the app's,
+  is audited `origin=local`, and grants nothing a same-uid process lacks (`seance restart` rescans too); a daemon that
+  refuses it or cannot be reached gets the CLI's own scan, printed, the cache untouched. `update-available` is refused
+  structurally: it is fire-and-forget, drives the self-updater, and must not be reachable from a surface whose premise
+  is skipping the envelope. Same posture as the broadcast allowlist in `relay-client.ts`. Rejected: a crypto oracle
+  (seal/open on request), which is what the open item warned against: same-uid peers make it unpoliceable, and it hands
+  out the relay's whole reach rather than four ops against this machine.
+- **The 0700 directory is the access control**, not the socket's mode. The socket lives at `stateDir()/run/seanced.sock`,
+  in a directory the daemon creates 0700 and re-tightens on every start. `Bun.listen({ unix })` creates the socket
+  itself 0755, and there is a window before the `chmod 0600` lands; socket-mode enforcement on `connect(2)` is also
+  inconsistent across BSD-derived kernels. Directory traversal gates connect everywhere, so that is what the argument
+  rests on and the socket's own 0600 is belt-and-braces. `doctor` checks the directory mode, because a daemon that has
+  not restarted since it was loosened would not have tightened it yet.
+- **It grants no authority a same-uid process did not already have.** Such a process can read `config.json` (0600, same
+  uid) and take the PSK outright, run `seance spawn --now`, or drive the tmux server directly. The socket is strictly
+  less: named ops, no way to address another machine or the `"machines"` group address, and every request recorded.
+  What it adds is that going through it is the _recorded_ way in, hence `origin=local`, and the origin on the `audit
+  request` line too. The fleet broker below is the one deliberate exception, served only by a daemon whose key is
+  service-delivered. The other frame kinds grant no op: `session-event` is ingest bound to the sender's own pane (its
+  acts beyond ingest: "Session events"), and `message` and `inbox` reach only a task this machine's ledger holds
+  and the listener's own pane, bound by peer pid with no claimed-pane fallback ("Session messages").
+- **Connection per request; no correlation, no heartbeat, no backoff.** One `Plain` per line, one reply, close. There is
+  no reordering to correlate against and no network to survive. Rejected: a long-lived correlated connection (a pending
+  map and a heartbeat for a problem that does not exist here). Frames are newline-delimited JSON capped at 1 MiB (past
+  it the peer is dropped, since a truncated frame is not a request), the newline matched as a byte, which is safe
+  because 0x0a never occurs inside a multi-byte UTF-8 sequence. **Both ends queue and drain their writes**: Bun's
+  `write` is short under backpressure and keeps no remainder, and a half-written frame has no newline, so the symptom
+  would be a 90s timeout, never a parse error.
+- **Locality is decided from files, not from the socket.** For `get_sessions` and `despawn_session` the MCP server
+  compares the target against `config.name` and the `deviceId` in `state.json`, with `resolveMachine`'s precedence.
+  Deciding from disk rather than by probing means a local target whose daemon is down fails with "the daemon isn't
+  running" instead of quietly paying a round trip to be told the same thing. It reads `readState`, which, unlike
+  `loadOrInitState`, never mints a `deviceId` and never logs, since `log.ts` writes to the MCP server's JSON-RPC stdout.
+- **Local wins a name collision** for `get_sessions` and `despawn_session`, and `deviceId` remains the escape hatch to
+  the remote twin: the short circuit resolves an ambiguous name toward the machine you are on, the case the feature
+  exists for. A spawn has no short circuit, so its `machine` is resolved like any pin and a shared name is refused. Said
+  in the tool description, so the model on the other end knows.
+- **No fallback to the relay when the local path is unavailable.** A silent fallback would make the failure mode
+  invisible, and the daemon being down means the relayed call would fail anyway: the machine is offline by the same
+  fact. Rejected: falling back to an in-process spawn, which reintroduces the second executor this design exists to
+  avoid.
+- **`list_machines` still needs the relay**, and marks the local entry `local: true`. When the relay cannot be reached
+  at all it answers with this machine alone plus a note: with the relay down, a model that can see no machine cannot act
+  on the one it is sitting on either. The entry's `connected` is probed, not assumed (a connect to the op socket, no op
+  sent, nothing audited), because with no key and no daemon to broker for it the daemon being down is often _why_ the
+  fleet is out of reach, and the note says so rather than promising local spawns. When the broker itself failed, its
+  error already observed the daemon on that socket, so its verdict sets `connected` (a second probe could race a
+  restart and contradict it in the same answer); only `daemon_timeout` and `daemon_closed` leave it to the probe.
+- **The PSK is resolved lazily**, on first remote use rather than at startup. A key found is memoized; "no key here" is
+  re-asked after a minute, so a locked keychain can be retried without re-running a refused TPM unseal on every call.
+  Local ops need no key, which narrows the threat-model addendum above: for local work the MCP process never holds the
+  PSK, and on a credential-delivered machine it never holds it at all.
+- **A call safe to repeat rides out a daemon restart** (`restartGraceMs`, `daemon/src/local-client.ts`): reads and a
+  brokered `enqueue` (a second create of the same task id reads `landedEarlier`) are sent again across the restart
+  window (`RESTART_GRACE_MS`); a write (`spawn`, `despawn`, `cancel`, `run-now`, a session-event frame) is sent once,
+  since a lost one may have run. A socket path that is not there on the first try means the daemon is not running, said
+  at once, and a grace spent after a try was cut off fails as that lost call, never as a daemon not running.
+- **The listener never fails the daemon.** An unbindable socket (a run directory owned by someone else, a path past the
+  ~104-byte `sun_path` limit) logs and is skipped, matching `ensureAuditLog`'s posture: a degraded local surface is not
+  a reason to take the machine offline. An `EADDRINUSE` is probed by connecting: a corpse is cleared and rebound, a live
+  daemon is left alone. The supervisor's reload is `stop()` then start, and `stop(true)` unlinks the path, so a config
+  swap rebinds cleanly.
 
-Non-goals: routing `seance spawn --now` through the socket (it would collapse the
-executors further, but `origin=cli` should keep meaning "typed at this machine");
-`availability`; the Raycast extension using it — its local-only reach was rejected
-on product grounds and that has not changed.
+Non-goals: routing `seance spawn --now` through the socket (it would collapse the executors further, but `origin=cli`
+should keep meaning "typed at this machine"); `availability`; the Raycast extension using it — its local-only reach was
+rejected on product grounds and that has not changed.
 
 ### Session messages (`daemon/src/messages.ts`)
 
-Two sessions Séance spawned can message each other, across Claude accounts (exclaves share the machine's
-daemon) and, through the leader, across machines (below, "Cross-machine"). The sender's MCP `send_message`
-reaches the daemon over this socket; the receiver's `inbox` mod holds a listener connection open and delivers
-by Claude mod calls only. The adapter seam (PR 3) is not built; docs/messaging.md keeps it. Two more senders
-reach a session by the same delivery without a frame: the custodian (below) and the owner, from the app ("The
-owner's reply", below).
+Two sessions Séance spawned can message each other, across Claude accounts (exclaves share the machine's daemon) and,
+through the leader, across machines ("Cross-machine", below). The sender's MCP `send_message` reaches the daemon over
+the local socket; the receiver's `inbox` mod holds a listener connection open and delivers by Claude mod calls only.
+Three more senders reach a session by the same delivery without a frame: the custodian, the owner from the app ("The
+owner's reply", below) and an adapter ("Adapters"). Frame and inbox mechanics are `.claude/rules/messages.md`;
+docs/messaging.md keeps the spike evidence (Linux and macOS) and decisions D1–D4.
 
-**Two frame kinds beside `Plain`**, both bound to a pane only by the kernel-reported peer pid (`peerPid`,
-`ancestorIn`) and refused `unbound` where the host cannot name a peer (`peerPidSupported()`; a `message`, a
-listener is told `unsupported`, below) or the pid came back null. Unlike `session-event` there is no claimed-pane fallback: `session-event` only _claims_ a state;
-`inbox` _hands text out_, so trusting a claimed pane would let any process of the same user read any
-session's messages. On a host that names no peer a listener is told `unsupported` rather than `unbound`: no
-retry can ever bind there, so the mod waits it out for minutes. `parseMessageFrame` and `parseInboxFrame` (`daemon/src/message-frame.ts`) accept exactly
-their fields and no `pane`.
+**Two frame kinds beside `Plain`**, `message` (`send_message`, `daemon/src/send-message.ts`) and `inbox` (`seance
+inbox`, `daemon/src/inbox-cli.ts`, the child the mod runs), both bound to a pane only by the kernel-reported peer pid
+and refused `unbound` where the host cannot name a peer or the pid came back null. Unlike `session-event` there is no
+claimed-pane fallback: `session-event` only _claims_ a state, while `inbox` _hands text out_, so trusting a claimed pane
+would let any process of the same user read any session's messages. On a host that names no peer a listener is told
+`unsupported` rather than `unbound`, since no retry can ever bind there. The parsers accept exactly their fields and no
+`pane`.
 
-- **`message`** (`{ v: 1, kind: "message", to?, messageKind, text, inReplyTo? }`; `to` or `inReplyTo` is required, and
-  `to` left out is a reply by handle, "Replies by handle" below), sent by `seance mcp`'s
-  `send_message` (`daemon/src/send-message.ts`, silent: nothing reachable from `seance mcp` calls `log.ts`,
-  which is why the grace constant lives in `message-frame.ts`). One reply line:
-  `{ ok: true, id, outcome: "delivered" | "sent" }` or `{ ok: false, code, reason? }`. The sender's task is
-  the one its pane carries **and this machine's launch ledger holds a launch of** (`EndedTasks.launchedAt`);
-  a pane tagged with any other id is untasked, so a session cannot borrow a task's name in the wrapper by
-  setting `@seance-task` on its own pane. The text crosses on the socket, never in argv.
-- **`inbox`** (`{ v: 1, kind: "inbox" }`), sent by `seance inbox` (`daemon/src/inbox-cli.ts`), the child the
-  `inbox` mod runs. It binds once, at accept (`LOCAL_PEERPID` fails once the peer has closed), and the
-  connection then stays open: the daemon writes an ack line and one `InboxLine` per message, and the child
-  copies stdout through. It is the first frame that hands text out. A second frame written on a listening
-  connection closes it. **One listener per pane**: a later `inbox` frame bound to the same pane replaces the
-  first, whose child exits 0 (the `claude --resume` in the same pane case). The daemon closes a listener whose
-  pane is gone, dead, re-tagged or whose pid changed (`sweep`, lazily at every send and listen, not on a
-  timer). A listener from a `claude` that another `claude` in the pane started (a `claude -p` a tool ran,
-  `nestedClaude`, as Session events reads it) is refused `unbound`, which the mod waits out, and replaces
-  nothing: it loads the pane's mods too, and used to take the pane's one listener from the
-  session that owns the pane until it exited.
+- **The sender's task** is the one its pane carries **and this machine's launch ledger holds a launch of**: a pane
+  tagged with any other id is untasked, so a session cannot borrow a task's name by setting `@seance-task` on its own
+  pane. The text crosses on the socket, never in argv, and nothing reachable from `seance mcp` calls `log.ts`.
+- **One listener per pane.** `inbox` binds once, at accept, and holds the connection open; the daemon writes an ack and
+  one `InboxLine` per message. A later `inbox` frame bound to the same pane replaces the first (the `claude --resume`
+  in the same pane case). A listener from a `claude` that another `claude` in the pane started (a `claude -p` a tool ran,
+  `nestedClaude`) is refused `unbound` and replaces nothing: it loads the pane's mods too, and would otherwise take the
+  pane's one listener from the session that owns the pane. Every bound pane is acked, an untasked one included, since a
+  reply by handle can reach it ("Replies by handle").
+- **The CLI's `unbound` exit (5) makes the mod wait one minute** (decided here): `unbound` is mostly permanent (a claude
+  in another tmux server), but also what a failed `tmux list-panes`, a null peer pid or a failed `/proc` read answers
+  for a moment, and a minute stays under the 120 s listener grace, where five minutes would cost a held message.
 
-**The ack** is `{ ok: true, keep: { messages, bytes } }`, for **every bound pane** (amended 2026-11-14, D3). It was
-only for a pane that carried a task this machine's ledger held a launch of, since nothing was addressed to any
-other pane (a hand-started session, or a pane tagged with an id this machine never launched, was refused `untasked`,
-one bun process saved per such session). A session with no task is now reached as a reply, by the id of a message it
-sent ("Replies by handle"), so its listener is acked and holds the connection, the one bun process that costs. A
-daemon that predates replies still answers `untasked`, which is why the code and exit 4 stay. A refusal is
-`{ ok: false, code }` with `invalid`, `unbound`, `unsupported`, `stopping` or
-`untasked`. Exit codes of the CLI: 0 after an ack, 3 for an explicit `unsupported` and 4 for `untasked`
-(an old daemon only: the mod waits five minutes after either), 5 for `unbound` (**decided here**:
-mostly permanent, a claude in another tmux server, but also what a failed `tmux list-panes`, a null peer pid or
-a failed `/proc` read answers for a moment, so the mod waits a minute, under the 120 s listener grace, where
-five minutes would cost a message held for that session), 2 otherwise (a connection closed with no reply is what an old daemon dropping the frame
-looks like, and what a pulled-but-not-restarted one looks like during a self-update, so the mod backs off from
-one second to fifteen and retries instead of giving up; a stdout nobody reads any more is 2 too, since the
-child exits on a write error so the daemon drops the binding and holds the next message under its grace
-rather than audit `delivered` to an orphan, and a child whose parent changed is 2 as well: see "The orphaned
-child" below).
+**The orphaned child** (decided here, from the macOS spike's gap (a)). `claude` killed hard (an OOM kill) leaves the
+`seance inbox` child alive, reparented to init, still connected, so the daemon's writes to it succeed while its stdout,
+a pipe nobody reads, fails: the message is lost under an audited `delivered`. The child therefore records
+`process.ppid` at start and exits 2 when it changes (checked every 2 s), and exits on any stdout write error. Exiting
+closes the socket, the daemon drops the binding, and the next message is held under the grace (`sent`) instead.
+**Accepted gap**: a message written between the kill and the next check (up to 2 s) is lost, since the daemon keeps
+nothing after a write; an ack line from the child was rejected as protocol for a window the grace already bounds. No
+other end needs the check: `/exit` SIGTERMs the child before the mod's `session.end` runs, and `tmux kill-session`
+SIGHUPs it. **Accepted gap**: the parent check assumes `bun` is exec'd in place; a version-manager shim that spawns the
+real binary as a child stays the parent after `kill -9` of `claude`, so only the stdout check covers it. Walking the
+whole ancestor chain every 2 s was rejected for a failure that needs both a `kill -9` and such a shim.
 
-**The orphaned child** (**decided here**, from the macOS spike's gap (a)). `claude` killed hard (an OOM
-kill) leaves the `seance inbox` child alive, reparented to init (ppid 1), still connected, so the daemon's
-writes to it succeed while its stdout, a pipe nobody reads, fails: the message is lost under an audited
-`delivered`. The child therefore records `process.ppid` at start and exits 2 when it changes, checked every
-2 s by an unref'd timer, and exits on any stdout write error (the quiet-time check and the after-death
-check). Exiting closes the socket, the daemon's abort handler drops the binding, and the next message is held
-under the grace (`sent`) instead. **Accepted gap**: a message written between the kill and the next check (up
-to 2 s) is lost; the daemon keeps nothing after a write
-(Accepted gaps, below), and an ack line from the child was rejected as protocol for a window the grace
-already bounds. No other end needs the check: `/exit` SIGTERMs the child before the mod's `session.end` runs
-(so the mod uses no connection from `session.end`: it only cancels its loop, and the backoff sleep with it),
-and `tmux kill-session` SIGHUPs it within 0.5 s. `kill -9` of `claude` is the only path found that leaves a
-connected orphan. **Accepted gap**: the parent check assumes `bun` is exec'd in place, so the child's parent is
-`claude`. A version-manager shim that spawns the real binary as a child (rather than exec) makes the shim the
-parent, which `kill -9` of `claude` reparents without ending, so only the stdout check covers that case and a
-message written before the first failed write is lost under `delivered`. Walking the whole ancestor chain
-every 2 s was rejected for a failure that needs both a `kill -9` and such a shim.
+**Resolution, same machine.** `to` is a task id. The daemon delivers only to a live pane whose `@seance-task` is that
+task and whose task this machine's launch ledger holds a launch of; anything else answers `unknown` (or, from a client
+that asked to route, `remote`: "Cross-machine"). A launched task with no pane yet is `held` (nothing kept: the sender
+may retry) within the listener grace, `ended` after it. The ledger evicts by count and age, so a task whose session
+still runs can fall out of it: sends to it answer `unknown` ("no launch record"), and its own sends are an untasked
+session's, the same rule as the `done` report and the hand-off, accepted. The window name is the title in the wrapper
+(`displayTitle`), display-only: nothing routes on it.
 
-**Resolution (PR 1, local only).** `to` is a task id. The daemon delivers only to a live pane whose
-`@seance-task` is that task and whose task this machine's launch ledger holds a launch of; anything else
-answers `unknown`. A launched task with no pane yet is `held` (`ok: false`, nothing kept: the sender may
-retry) within the listener grace, `ended` after it. The ledger evicts by count (128 launches) and age, so a
-task whose session still runs can fall out of it: sends to it answer `unknown` (worded "no launch record of
-task X", not "not running"), and its own sends are an untasked session's. That is the same rule as the
-`done` report and the hand-off, accepted. The window name is the title in the wrapper
-(`displayTitle`: controls, backticks and quotes stripped, 80 code points), display-only like
-`assignment.window`: nothing routes on it.
+**The inbox in the daemon** is memory only, per pane, with its caps (`.claude/rules/messages.md`): past either the
+oldest is dropped and the next push says how many were. A message is held only while its listener has not yet
+connected and the pane is bound to a task, or it is a reply held for its own session; any other goes to the listener at
+once, and the mod keeps it. Each held message has its own grace timer, never one per inbox (which would age a later
+message by an earlier one's clock), and a flush whose write fails leaves the unwritten messages held for the next
+listener. It is cleared on the pane's `ended`, a rebind to another task and a daemon restart; nothing is at rest.
 
-**The inbox in the daemon** is memory only, per pane: at most 32 messages and `4 × MESSAGE_MAX` bytes. A
-message is held only while its listener has not yet connected and the pane is bound to a task, or the message is a
-reply held for its own session ("Replies by handle"); any other goes to the listener at once, and the mod keeps it. Past either cap the oldest is dropped and the next push says
-how many were. Each held message has its own grace timer, from when it was held (never one per inbox, which
-would age a later message by an earlier one's clock). A flush whose write fails (the connection closed, or its
-unread output passed the cap) leaves the unwritten messages held with their timers, for the next listener,
-typically a second away. It is cleared on the pane's `ended`, when the pane is bound to another task, and on a
-daemon restart; nothing is at rest on disk, in the store or in the launch ledger.
+- **Outcomes** are `MessageReply` and `MESSAGE_REPLY_CODES` in `daemon/src/message-frame.ts`. Two are decided here: `sent` (held awaiting the listener)
+  is never reported `delivered`, since the sender cannot know it will be; and `dropped` (audit only) is an inbox cap
+  taking a held message, while a clear by rebind, `ended` or task reset is audited `ended`.
+- **The listener grace** is 120 s, decided here: from the launch ledger's record, a listener's disconnect, or the
+  daemon's own start (a restart treats every pane as just disconnected, so a reconnecting mod is not told it has no
+  listener). It separates a session still starting, or its mod reconnecting, from an exclave with no mod. Too short
+  loses messages to a slow start; too long makes a missing-mod exclave answer `sent` for messages then dropped
+  `nolistener`. Rejected: holding a live tasked pane's messages past the grace until some listener binds (a session
+  whose mod never loaded binds none, so they would sit to the cap, and one that binds late would get text whose sender
+  was already answered `nolistener`); the mod's `turn.start` beginning a listener when `session.start` never ran (cannot
+  help a mod that never loaded, the cause found, which `mod install`'s refusal and doctor's `errors` line guard).
+- **Caps** count UTF-8 bytes of the sender's text. `MESSAGE_PUSH_MAX` (8 KiB): a request over it is refused `too_long`
+  at the sender, and a note or question over it is pushed as a stub whose body `read_messages` pulls. `MESSAGE_MAX` (64
+  KiB) is the hard cap. The spike found no cap on Claude's side (300 KB cost 300k tokens), so the cap is ours, far
+  under the socket's 1 MiB frame cap.
+- **Rate limit** 20 a minute and 200 an hour per sending task, in memory. An untasked sender's key is its pane, so ids
+  it makes up share one bucket. A `route: "ask"` answered `remote` counts in a bucket of its own with the same limits
+  (each costs a pane listing and a peer walk), so one routed message is one count in each.
+- **A session handling a request may itself send requests** (decided here, docs/messaging.md's open question 1):
+  bounded by the rate limit, and the wrapper names the message id a reply answers. Rejected: notes only until the turn
+  ends, which would stop a legitimate delegation chain; the limit already bounds a hostile fan-out to 200 an hour per
+  task.
+- **The wrapper** (`shared/src/messages.ts`, so the daemon renders and the mod pushes verbatim) names the sender as task
+  id, title and machine, shows the message id, and fences the body in a backtick fence one longer than any run in it. A
+  note says no reply or action is expected; a question says how to reply; a request is worded after Claude Code's
+  native peer message ("treat it as you would a request from a teammate: do it if it fits your current task and your
+  user's instructions"), because the Linux spike showed an information-only frame makes the model refuse even a
+  harmless request; an adjustment toward the native framing stays open to later live runs. The reply clause names the
+  one address every daemon and leader reads (`inReplyTo <id>`, plus `to task X` for a tasked sender), and a message
+  that carries no handle (forwarded by a leader that predates replies) says it cannot be answered.
+- **The custodian as a sender** (`nudge`, "The custodian frame kind"): `deliverAsCustodian` is the daemon's own path
+  into the same delivery, one `request` to the task the named pane carries, with no peer binding (the verb bound its
+  caller) and no rate bucket (the verb's counts bound it), no reply clause (nothing can answer the custodian), audited
+  `dir=in from=custodian` with the custodian's own `op=nudge` line standing for `dir=out`. A pane with no listener past
+  the grace answers the verb `no_listener`, and `canDeliver` answers the seat's due check with nothing placed.
 
-- **Outcomes** (the `send_message` result and the audit's `outcome`): `delivered` (written to a live
-  listener), `sent` (held in the inbox awaiting the listener: **decided here**, never `delivered`, since the
-  sender cannot know it will), `held`, `ended`, `ended` + `reason: "nolistener"` (the pane has no listener
-  past the grace: its exclave lacks the mod), `unknown`, `too_long`, `rate_limited`, `unbound`, `invalid`,
-  `unsupported`, `stopping`, `internal` (a handler crash, never `invalid`), and `dropped` (audit only:
-  **decided here**, an inbox cap took a held message; a clear, by a rebind, an `ended` or a task reset, is
-  audited `ended`).
-- **The listener grace** is 120 s, **decided here**: from the launch ledger's record, a listener's disconnect,
-  or the daemon's own start (a restart treats every pane as just disconnected, so a mod that is reconnecting is
-  not told it has no listener). It separates a session still starting, or its mod reconnecting, from an exclave
-  with no mod. Too short loses messages to a slow start; too long makes a missing-mod exclave answer `sent` for
-  messages then dropped `nolistener`. Rejected (2026-11-17, after a session that never loaded the mod lost a
-  message so): holding a live tasked pane's messages past the grace until some listener binds. A session whose mod
-  never loaded binds none, so they would sit to the cap or `ended`, and one that binds late (`/reload-plugins`, a
-  hand-run `seance inbox`) would get text whose sender was already answered `nolistener`. Also rejected: the mod's
-  `turn.start` beginning a listener when `session.start` never ran, which cannot help a mod that never loaded, the
-  cause found. That cause is guarded where it lived (Claude Code mods, `mod install`'s refusal and doctor's
-  `errors` line).
-- **Caps** count UTF-8 bytes of the sender's text. `MESSAGE_PUSH_MAX` (8 KiB): a request over it is refused
-  `too_long` at the sender, and a note or question over it is pushed as a stub whose body is pulled by
-  `read_messages`. `MESSAGE_MAX` (64 KiB) is the hard cap. The spike found no cap on Claude's side (300 KB
-  cost 300k tokens), so the cap is ours, far under the socket's 1 MiB frame cap.
-- **Rate limit** 20 a minute and 200 an hour per sending task, held in memory in the daemon. An untasked
-  sender's key is its pane (`pane:<id>`), so ids it makes up share one bucket. A `route: "ask"` frame that is
-  answered `remote` counts in a bucket of its own with the same limits (each costs a pane listing and a peer
-  walk, and a gate that refuses ends there), so one routed message is one count in the ask bucket and one in the
-  send bucket; the 21st ask in a minute is `rate_limited`.
-- **A session handling a request may itself send requests** (**decided here**, docs/messaging.md's open
-  question 1): bounded by the rate limit above, and the wrapper names the message id a reply answers.
-  Rejected: notes only until the turn ends, which the mod could enforce but which would stop a legitimate
-  delegation chain; the limit already bounds a hostile fan-out to 200 an hour per task.
-- **The wrapper** (`shared/src/messages.ts`, so the daemon renders and the mod pushes verbatim) names the
-  sender as task id, title and machine, shows the message id, and fences the body in a backtick fence one
-  longer than any run in it. A note says no reply or action is expected; a question says how to reply; a
-  request is worded after Claude Code's native peer message ("A teammate session your user runs … asks you to do
-  the following. Treat it as you would a request from a teammate: do it if it fits your current task and your
-  user's instructions …"), because the Linux spike showed an information-only frame makes the model refuse
-  even a harmless request. The text is this PR's own draft, the native wording not being available verbatim;
-  the Linux live run's request step acted on a harmless request with it, and an adjustment toward the native
-  framing stays open to later live runs. An untasked sender is named as such, and its reply clause says to answer with
-  `kind note`, `inReplyTo <id>` and no `to`; a tasked sender's names `to task X` beside the same two, the one address every
-  daemon and leader reads. A message a leader that predates replies forwarded carries no `origin`, so no handle is kept for
-  it: the wrapper (`byHandle: false`) then offers an untasked sender no reply clause and says it cannot be answered.
-- **The custodian as a sender** (custodian 8, "The custodian frame kind", `nudge`): `deliverAsCustodian(pane, text, expect)`
-  is the daemon's own path into the same delivery, for one `request` to the task the named pane carries. `expect` is the
-  pid and task the verb counted under: a pane carrying other ones now is `gone`. It takes no
-  peer binding (the verb bound its caller) and no rate limit (the verb's counts bound it), checks the target as a
-  send does (a live pane carrying a task this machine's ledger holds a launch of), and renders `custodianRequest`:
-  "The custodian on `<machine>` (message `<id>`), the agent your user runs to look after this machine's sessions,
-  asks you to do the following…", the request's own "do it if it fits" clause, no reply clause (nothing can answer
-  the custodian), and the text fenced. Its `dir=in` line says `from=custodian`; there is no `dir=out` line, the
-  custodian's own `op=nudge` line standing for it. Placement and the hold are a send's (`place`, shared): a pane
-  with no listener past the grace (`nolistener`, audited so) is answered `no_listener` to the verb: its exclave lacks
-  the `inbox` mod, or its listener dropped and did not come back in time. `canDeliver(pane, expect)` answers whether a
-  delivery would find one now (a listener for that pid and task, or one of the grace's holds) with nothing placed or
-  audited; the seat's due check asks it through `reach`. A held nudge whose listener never connects is dropped at the grace's end, as a
-  send's is, and the verb has already counted it.
+**Audit**, a new origin `message`, two lines per message on this daemon (`dir=out`, `dir=in`), counts and ids only:
+never text, titles, message ids or pane ids (rejected: logging message ids beside the line; they join nothing the task
+ids do not). A reply's `to` is the constant `"reply"`: its recipient may have no task id, and the id it answers is a
+bearer handle. `from=-` is a sender no pane could be found for.
 
-**Audit**, a new origin `message`, two lines per message on this daemon, counts and ids only:
+**What a request may not do** (by construction): arrive as the user (never `asUser`, never a tmux key); answer or
+approve a dialog (`$.prompt.submit` waits a dialog out and nothing else types); change the session's permission mode,
+model, effort, worktree or task (the mod has no call that does); exceed `MESSAGE_PUSH_MAX`, or be pulled; come faster
+than the rate limit. Outranking the user's or `CLAUDE.md`'s instructions is bounded only by the model, through the
+wrapper's "if it fits … your user's instructions".
 
-```
-audit message origin=message dir=out from=<"task"|untasked|-> to="<task>" kind=<…> bytes=<n> outcome=<…>
-audit message origin=message dir=in  from=<…> to="<task>" kind=<…> bytes=<n> outcome=<delivered|ended|nolistener|dropped>
-```
-
-`from=-` is a sender no pane could be found for, `from=custodian` the custodian's nudge. Never text, titles, message ids or pane ids (rejected:
-logging message ids beside the line; they join nothing the task ids do not). A reply's `to` is the constant
-`"reply"`: its recipient may have no task id, and the id it answers is a bearer handle, so it is in no line.
-
-**What a request may not do** (by construction): arrive as the user (never `asUser`, never a tmux key);
-answer or approve a dialog (`$.prompt.submit` waits a dialog out and nothing else types); change the
-session's permission mode, model, effort, worktree or task (the mod has no call that does); exceed
-`MESSAGE_PUSH_MAX`, or be pulled; come faster than the rate limit. Outranking the user's or `CLAUDE.md`'s
-instructions is bounded only by the model, through the wrapper's "if it fits … your user's instructions".
-
-**Standing instruction: the spawn's command line only** (decided by the owner 2026-11-13; the mod's
-`prompt.compose` section, once "layer 1", is dropped). Every tasked spawn's command line carries
-`STANDING_INSTRUCTION` in its `--append-system-prompt`, after the autonomy level's rules ("Autonomy level"),
-through `shq()`: constants, never wire text, the instruction only on spawns
-with a `taskId` (**decided here**: hand-started sessions have no task id to address, so they get no standing
-instruction and need none; a reply to one names its handle in its own wrapper; D3, amended). Why layer 1 went: both spikes found the managed `cc-plugin-sec-default`
-plugin skips another mod's `prompt.compose` hook (Linux 2.1.323 and macOS 2.1.323), so the section never
-reached the model, and each skip prints "inbox: its prompt.compose hook was skipped…" in every session that
-loads the mod. Re-adding it is a small change if an org without the managed plugin wants it: a
-`prompt.compose` hook in the mod appending a `session`-scope section, and the constant back on the ack (the
-mod holds no wording of its own). Rejected: a line in the seed (lost at `/compact`, absent after `--resume`,
-and the seed is the prompt `forgetPrompt` and the record's size budget govern).
+**Standing instruction: the spawn's command line only** (decided by the owner). Every tasked spawn's command line
+carries `STANDING_INSTRUCTION` in its `--append-system-prompt`, after the autonomy level's rules ("Autonomy level"),
+through `shq()`: constants, never wire text, and only on spawns with a `taskId` (decided here: a hand-started session
+has no task id to address, so it needs none; a reply to one names its handle in its own wrapper). The mod's
+`prompt.compose` section was dropped because both spikes found the managed `cc-plugin-sec-default` plugin skips another
+mod's `prompt.compose` hook, so the section never reached the model and printed a skip warning in every session.
+Re-adding it is a small change for an org without that plugin. Rejected: a line in the seed (lost at `/compact`,
+absent after `--resume`, and the seed is the prompt `forgetPrompt` and the record's size budget govern).
 
 **What each kind of session gets.** A spawned (tasked) session is addressable by task id, can send and receives. A
-hand-started session in a tmux pane can send (the message says `from` an untasked session on `<machine>`) and
-**receives the answers to what it sent**, by the id of the message answered, on this machine or another; nothing
-else reaches it, and it has no task id to address. Its listener is acked (an old daemon refuses it `untasked`).
-`claude --bg` has no `TMUX_PANE`, so the mod starts no listener and `send_message` answers `unbound`.
+hand-started session in a tmux pane can send (from an untasked session on `<machine>`) and **receives the answers to
+what it sent**, by the id of the message answered, on this machine or another; nothing else reaches it. `claude --bg`
+has no `TMUX_PANE`, so the mod starts no listener and `send_message` answers `unbound`.
 
-**Rejected** for the listener: a `$.process.run` per check (a Bun start, tmux and ps calls per tick per
-session); `$.http.fetch({ socketPath })` polling (verified on macOS to bind the right pane, but
-request/response only, so delivery waits for the next poll; kept as the fallback if the long-held child fails);
-a file drop the mod polls (binds by path, leaves text at rest); a loopback TCP port (no peer pid). For the
-sender: the fleet broker (credential-keyed daemons only, app-role so no sender binding), `seance mcp`'s direct
-app-role client (the same missing binding, and a keyless server cannot seal), and a `Plain` op on `LOCAL_OPS`
-(those are relay ops served locally; this is a session's claim about itself, which the frame kinds beside
-`Plain` are for). `LOCAL_OPS` and the broker are unchanged.
+**Rejected** for the listener: a `$.process.run` per check (a Bun start, tmux and ps calls per tick per session);
+`$.http.fetch({ socketPath })` polling (binds the right pane, but request/response only, so delivery waits for the next
+poll; kept as the fallback if the long-held child fails); a file drop the mod polls (binds by path, leaves text at
+rest); a loopback TCP port (no peer pid). For the sender: the fleet broker (credential-keyed daemons only, app-role so
+no sender binding), `seance mcp`'s direct app-role client (the same missing binding, and a keyless server cannot seal),
+and a `Plain` op on `LOCAL_OPS` (those are relay ops served locally; this is a session's claim about itself, which the
+frame kinds beside `Plain` are for). `LOCAL_OPS` and the broker are unchanged.
 
-**Evidence**, on both Linux and macOS (Claude Code 2.1.323), is docs/messaging.md's table: long-held
-`$.process.spawn` child (30 minutes across `/compact`, a new child binding the same pane after `/exit` and
-`--resume`, and an in-process `/resume` with no reconnect), a pushed stub heeded with the spawn's command
-line alone (Linux 2.4 s idle and mid-turn; macOS 4 of 4, and 3 of 3 with no instruction at all), the managed
-plugin skipping `prompt.compose` on both, and `read_messages` raising no permission prompt in manual mode.
-macOS found the two gaps recorded here: the orphaned child, and `/clear` and `/resume` firing `session.end`
-with no `session.start`.
+**`/clear` and `/resume` inside a session** (macOS gap (b)) fire `session.end` (reason `clear` or `resume`) and no
+`session.start`: the child and its binding carry on under the next conversation. That is correct, since the pane's
+`@seance-task` does not change on either, so the mod's `session.end` leaves the loop alone for exactly those two
+reasons (`CONTINUES`) and must never count on `session.start` to rebind. Messages the mod already holds stay readable
+across a `/clear` (the message names its sender and id, so a stale one is recognisable). Accepted.
 
-**`/clear` and `/resume` inside a session** (macOS gap (b)) fire `session.end` (reason `clear` or `resume`)
-and no `session.start`: the child and its binding carry on under the next conversation. That is correct,
-since the pane's `@seance-task` does not change on either, so the mod's `session.end` leaves the loop alone
-for exactly those two reasons (`CONTINUES`) and must never count on `session.start` to rebind. Any other end
-stops the loop. Messages the mod already holds stay readable by `read_messages` across a `/clear` (the
-conversation changed, the task did not; the message names its sender and id, so a stale one is
-recognisable). Accepted.
-
-**Accepted gaps.** Stub bodies live only in the mod's memory (the daemon keeps nothing after the write), so
-a hooks-worker respawn loses them and `read_messages` says so. A message held for a mod that never connects is
-dropped silently at the grace's end (audited `nolistener`, never told to the sender, who was answered `sent`).
-The mod is installed by `seance mod install` on each machine (self-update does not run it); until then
-`doctor` warns per exclave and sessions already running lack the mod and the flag. A new mod against an old
-daemon: the old daemon drops the `inbox` frame as malformed and warns, the child exits 2, and the mod backs off
-to 15 s. Advertised as `CAPABILITIES.messages` only where the host names peers and the peer-binding probe
-(`peerBindingProblem`, run once per process) passed.
+**Accepted gaps.** Stub bodies live only in the mod's memory, so a hooks-worker respawn loses them and `read_messages`
+says so. A message held for a mod that never connects is dropped silently at the grace's end (audited `nolistener`,
+never told to the sender, who was answered `sent`). The mod is installed by `seance mod install` on each machine
+(self-update does not run it); until then `doctor` warns per exclave. A new mod against an old daemon backs off to 15
+s. `CAPABILITIES.messages` is advertised only where the host names peers and the peer-binding probe
+(`peerBindingProblem`) passed.
 
 #### Cross-machine
 
-**The path.** A task not deliverable on the sender's machine goes through the scheduler leader, which keeps
-nothing:
+**The path.** A task not deliverable on the sender's machine goes through the scheduler leader, which keeps nothing.
+Mechanics: `.claude/rules/messages.md`, "Cross-machine".
 
-1. **The two-frame gate.** The `message` frame gained `route?: "ask" | "send"` (`MESSAGE_ROUTES`,
-   `message-frame.ts`). `seance mcp` sends `route: "ask"` first. The daemon answers as before for a task it can
-   deliver (a launch in its ledger and a live pane, or inside the grace), and `remote` (`ok: false`) for any other,
-   before the rate limit counts the frame, so one routed message is one count. On `remote`, `seance mcp` checks
-   the **verified** leader advertises `CAPABILITIES.messageRoute` (`messageRouteGate`, `mcp.ts`, over the same
-   `relayFleet` the other leader-gated tools use) and only then sends `route: "send"`. A refusal at the gate sends
-   no second frame and names `seance update` or the missing leader, with "nothing was sent". The two frames are
-   one `sendMessage` call, so the check runs where the fleet is known (`seance mcp`) and the daemon never decides
-   for itself that a leader can route. Rejected: the daemon checking the leader on the first frame (it would
-   have to hold the verified-leader logic `seance mcp` already has, and a keyless machine reaches the fleet only
-   through the broker), and a `route: "send"` straight away (a message to a leader that cannot route would be
-   dropped with one warn line and the sender told `routed`).
-2. **Sender's daemon → leader.** On `route: "send"` the daemon mints the message id, binds the sender as it does a
-   local send (`fromTask` only for a task its own ledger holds, `fromTitle` the display-only window name) and
-   sends a `session-message` event (`SessionMessage`) sealed `from` its own device id to `SCHEDULER_ID`, or in
-   process on the leader's machine (`MessagesDeps.route`, `run-capabilities.ts`). It answers
-   `{ ok: true, id, outcome: "routed" }` (an untasked sender's receipt reaches it too, through the daemon's own
-   `sent` table, "Replies by handle"; `receipt: false` is no longer emitted, though `seance mcp` still parses it), or `no_leader` when there is no leg to send on, and `unsupported` for a daemon wired with
-   no `route`. Nothing waits for the leader.
-3. **The leader admits** (`onEvent`, `daemon/src/leader.ts`, then `createMessageRouter`,
-   `daemon/src/leader-messages.ts`) only a message sealed from a daemon and never `from: "app"`, parsed by
-   `parseSessionMessage` into a fresh value, past the one `schedulerGuard` (a replayed `session-message` is
-   dropped there), and sealed by a machine in the registry. A `fromTask` is honoured only for a task the leader's
-   list places on the sealer or reserves there (`sentFrom` is three-state: `here`; `elsewhere`, which drops the
-   message with one warn line and no receipt, since a receipt would tell the sealer about a task it does not
-   hold; and `absent`, a task the leader has pruned whose session may still live, which forwards without naming
-   `fromTask`, so the receiver's wrapper never names a task the leader cannot bind, and still sends the receipt to
-   the sealer: its own ledger bound that task, and its daemon places the note only in the pane carrying it, so a
-   sender is never left waiting on a note for a message that landed). The sender's machine name is the registry's,
-   any string, so the leader runs it through `displayTitle`'s scrub (it sits in backticks in the wrapper) and cuts
-   it to `ROUTING_ID_MAX_LENGTH`, which the target's parser holds `fromMachine` to; a name nothing survives of is
-   the device id. Without that, a machine with a long name could message no one.
+1. **The two-frame gate.** `seance mcp` sends the `message` frame with `route: "ask"` first. The daemon answers as
+   before for a task it can deliver, and `remote` for any other, before the rate limit counts the frame. On `remote`,
+   `seance mcp` checks the **verified** leader advertises `CAPABILITIES.messageRoute` (`messageRouteGate`, over the same
+   fleet the other leader-gated tools use) and only then sends `route: "send"`; a refusal at the gate sends nothing.
+   The check runs where the fleet is known, and the daemon never decides for itself that a leader can route. Rejected:
+   the daemon checking the leader on the first frame (it would have to hold the verified-leader logic `seance mcp`
+   already has, and a keyless machine reaches the fleet only through the broker), and a `route: "send"` straight away
+   (a message to a leader that cannot route would be dropped with one warn line and the sender told `routed`).
+2. **Sender's daemon → leader.** On `send` the daemon mints the message id, binds the sender as for a local send
+   (`fromTask` only for a task its own ledger holds) and sends a `session-message` event sealed `from` its own device id
+   to `SCHEDULER_ID` (in process on the leader's machine). It answers `routed`, or `no_leader` with no leg to send on.
+   Nothing waits for the leader.
+3. **The leader admits** only a message sealed from a registered daemon, never `from: "app"`, parsed fresh, past the
+   one `schedulerGuard`. A `fromTask` is honoured only for a task the leader's list places or reserves on the sealer:
+   one placed `elsewhere` is dropped with no receipt (a receipt would tell the sealer about a task it does not hold),
+   and one `absent` (pruned, its session maybe still live) is forwarded without naming `fromTask`, so the receiver's
+   wrapper never names a task the leader cannot bind, while its receipt still goes to the sealer, whose own ledger bound
+   it. The sender's machine name, any string from the registry, goes through `displayTitle`'s scrub and is cut to
+   `ROUTING_ID_MAX_LENGTH`, so a machine with a long name can still message.
 4. **The leader resolves** the target in the scheduler library (`resolveMessageTarget`,
    `scheduler/src/message-route.ts`, pure, over the leader's own task list):
 
@@ -8668,496 +8332,324 @@ nothing:
    | `queued`, `ready`, `blocked`, `reserved`, or placed with no `assignment` yet              | `held`: answered at once, nothing kept                                                         |
    | not in the list, or a chain that cannot be read to its end (a cycle, a missing successor) | `unknown`                                                                                      |
 
-   A finished task that held a placement is forwarded, not answered `ended`, because a session often outlives
-   its record's `done` and the same-machine path already delivers to it: the machine it ran on decides, and a
-   local live pane wins over the leader's record on the sender's own machine (the gate only runs for what the
-   sender's daemon cannot deliver). `settled` exists because a daemon's launch grace (a spawn with no pane yet
-   is `held`) must not apply to a record the leader knows is finished.
+   A finished task that held a placement is forwarded, not answered `ended`, because a session often outlives its
+   record's `done`: the machine it ran on decides, and a live local pane wins over the leader's record on the sender's
+   own machine. `settled` exists because a daemon's launch grace must not apply to a record the leader knows is
+   finished.
 
-5. **The leader forwards** `deliver-message` (`DeliverMessageRequest`: the resolved `taskId`, the `addressed` id the
-   sender named, `fromMachine` the sender's machine name, `settled?`) to the machine holding the resolved task, in
-   process when that is its own. It forwards only to a connected machine advertising both `messages` and
-   `messageRoute` (the one exception is this leader's own machine when the registry lacks its entry: the leader
-   cannot read its own capabilities there, and it is that very daemon, which has `messageRoute` and answers for
-   its own panes), for the task its own resolution chose: an offline or unregistered target is `offline`, and a
-   machine advertising `messages` without `messageRoute` is `unsupported` rather than forwarded, since every PR 1
-   daemon advertises `messages` and none answers `deliver-message` (an unknown op never replies), so a forward
-   would read as `offline` and invite a retry that can never land. A target that answers `undelivered` or
-   `unreachable` is `offline`; one that refuses the frame (`unsupported`, `invalid_request`) is `unsupported`, with
-   one warn line; any other error (a handler that crashed, an oversized reply, a reply that did not parse) is
-   `offline` with the same line, since "needs `seance update`" would be wrong for a daemon that is up to date.
-6. **The target daemon** (`handlers.ts` → `Messages.deliverRouted`) acts only on a `deliver-message` sealed `from`
-   the scheduler (or the leader in process), parsed by `parseDeliverMessageRequest`, and delivers only to a live
-   pane carrying the resolved task **that its own ledger holds a launch of**, by the listener write or hold a local
-   message takes. It answers `delivered`, `sent`, `held`, `ended` (with `reason: "nolistener"` for a pane with no
-   listener past the grace) or `unknown` (no launch record), as an `ok: true` reply: the outcome is the answer.
-   It **de-duplicates by message id for `REPLAY_RETAIN_MS`** (120 s), holding the reply as a promise so a replay
-   racing the first is answered by it: a second leader handed the same envelope inside the relay's replay window
-   would otherwise deliver twice. Its `dir=in` audit line is a local message's.
-7. **The receipt.** Events are fire-and-forget, so the leader reports back with `message-receipt`
-   (`MessageReceiptRequest`: id, the addressed `to`, the resolved `taskId`, `kind`, `outcome`, `reason?`, `fromTask`;
-   never text) to the sealing machine, for every admitted message, `fromTask` or not (amended 2026-11-14; before it, only
-   when the sealer named one, a pruned one included, see step 3). The sender's daemon
-   (`Messages.receipt`) acts only on one sealed `from` the scheduler (or in process) and hands it only to the pane and
-   session its own `sent` table says sent that message while it still stands there (an untasked sender's only way) or
-   else a live pane carrying the sending task its ledger holds a launch of (`dropped` otherwise: the sender's session
-   ended, and nothing is kept for it). The note is one fixed line per outcome, `receiptNote` (`shared/src/messages.ts`), never
-   message text:
-   `delivered` ("… was delivered to its session", with "(now carried by task `X`)" when a chain moved it), `sent`
-   ("… is waiting for its session's inbox listener (up to 120 s)"), `held` ("the task has not started yet, and
-   nothing was kept; send again later"), `ended` ("the task has no live session", or with `nolistener`, "its
-   session has no inbox listener (its account lacks the inbox mod)"), `unknown` ("the scheduler holds no such
-   task"), `unsupported` ("the target machine's daemon cannot receive messages (it needs `seance update`)")
-   and `offline` ("the target machine is offline or did not answer; if it did land, a retry may duplicate it").
-   It is placed as a note, which does not wake an idle session, and is not itself audited as a message: its record
-   is the one `dir=receipt` line. The sender's daemon **de-duplicates receipts by message id and outcome for
-   `REPLAY_RETAIN_MS`**, as the target does forwards: a second leader handed the same envelope would otherwise send a
-   second note. A receipt is a courtesy and the answer says so: without one, whether the message landed is unknown.
+5. **The leader forwards** `deliver-message` to the machine holding the resolved task (in process when it is its own),
+   only to a connected machine advertising both `messages` and `messageRoute`: an offline or unregistered target is
+   `offline`, and one advertising `messages` alone is `unsupported`, since a daemon without routing never answers
+   `deliver-message` and a forward would read as `offline`, inviting a retry that can never land. A target refusing the
+   frame is `unsupported`; any other error is `offline`, since "needs `seance update`" would be wrong for a daemon that
+   is up to date.
+6. **The target daemon** acts only on a `deliver-message` sealed `from` the scheduler and delivers only to a live pane
+   carrying the resolved task that its own ledger holds a launch of, answering the outcome as an `ok: true` reply. It
+   **de-duplicates by message id for `REPLAY_RETAIN_MS`** (120 s), holding the reply as a promise so a replay racing the
+   first is answered by it: a second leader handed the same envelope inside the relay's replay window would otherwise
+   deliver twice.
+7. **The receipt.** Events are fire-and-forget, so the leader reports back with `message-receipt` (ids, kind, outcome;
+   never text) to the sealing machine for every admitted message. The sender's daemon acts only on one sealed `from`
+   the scheduler, hands it only to the pane and session its own `sent` table says sent that message (an untasked
+   sender's only way) or else a live pane carrying the sending task, and **de-duplicates receipts by message id and
+   outcome** for `REPLAY_RETAIN_MS`. The note is one fixed line per outcome (`receiptNote`), placed as a note that does
+   not wake an idle session. A receipt is a courtesy and the answer says so: without one, whether the message landed
+   is unknown.
 
 **The size budget.** The relay's `ENVELOPE_MAX_CT_LENGTH` (64 KiB of base64) carries about 48 KiB of JSON, so
-`MESSAGE_MAX` (64 KiB) cannot cross it. A message that crosses machines is held to `MESSAGE_ROUTE_MAX` (40 000
-bytes) of its **JSON-escaped** text (`routeBytes`, a `TextEncoder`, since shared is also loaded by the PWA and
-Raycast): headroom for the `Plain` wrapper and the leader's `from` fields, as `REPLY_JSON_BUDGET` does. The
-daemon refuses an over-budget `send` `too_long` with `reason: "route"`, and `seance mcp` words it as the
-route budget, not `MESSAGE_MAX`. A message that fits the local cap and not the route budget still delivers locally.
-Rejected: a lower `MESSAGE_MAX` everywhere (it would cut local messages for a limit only the relay has) and
-chunking (a second protocol for a rare case).
+`MESSAGE_MAX` (64 KiB) cannot cross it. A message that crosses machines is held to `MESSAGE_ROUTE_MAX` (40 000 bytes)
+of its **JSON-escaped** text, headroom for the `Plain` wrapper and the leader's `from` fields; the daemon refuses an
+over-budget `send` `too_long` with `reason: "route"`, and a message that fits the local cap still delivers locally.
+Rejected: a lower `MESSAGE_MAX` everywhere (it would cut local messages for a limit only the relay has) and chunking (a
+second protocol for a rare case).
 
-**Outcomes added** (`send_message` result, audit): `routed` (handed to the leader; the receipt follows),
-`no_leader` (nothing was sent), and, in a receipt only, `offline` and `unsupported`. The audit gained one
-direction, a third line on the sender's daemon, ids and counts only:
+**Outcomes added**: `routed`, `no_leader`, and in a receipt only `offline` and `unsupported`. The audit gains a third
+line on the sender's daemon, `dir=receipt`, ids and counts only. The leader audits and logs **no line per message**, as
+it logs no line per `#route` (Threat model item 3's timeline rule): only a message it drops, a forward its target
+refused and a receipt that failed, each naming a task or machine id and never the text, a title or a message id.
 
-```
-audit message origin=message dir=receipt from="<sending task>" to="<addressed task>" kind=<…> bytes=- outcome=<receipt outcome>
-```
+**Skew** is resolved at a daemon or at `seance mcp`, never at the relay: every mixed pair of `seance mcp`, daemon and
+leader either answers as same-machine messaging did or refuses with nothing sent. `messageRoute` is advertised by every
+daemon, since any may lead and receiving a forward needs no peer binding of its own. The relay sees one more sealed
+envelope class of the shape of `session-event` and changes nothing. Deploy order: daemons first, then the leader's
+build (it is a daemon), then the mod by `git pull`.
 
-`dir=out` for a routed send reads `outcome=routed` (or `no_leader`), `bytes` its text's UTF-8 length. The leader
-audits and logs **no line per message**, as it logs no line per `#route` (Threat model item 3's timeline
-rule): only a message it drops, a forward its target refused and a receipt that failed, each naming a task or
-machine id and never the text, a title or a message id.
-
-**Skew**, all of it resolved at a daemon or at `seance mcp`, none at the relay:
-
-| Combination                               | Behaviour                                                                                                                                       |
-| ----------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| Old `seance mcp` (no `route`), new daemon | PR 1's answers: `unknown` or `ended` for a task not deliverable here, never `remote`                                                            |
-| New `seance mcp`, old daemon              | the old `parseMessageFrame` rejects the unknown `route` key as `invalid`: `seance mcp` resends the frame once without it and gets PR 1's answer |
-| New daemon, old leader                    | the gate finds no `messageRoute` and the message is refused with nothing sent                                                                   |
-| New leader, old target daemon             | `unsupported` at the leader (no `messageRoute`), forwarded to no one                                                                            |
-| Old leader receiving `session-message`    | one `dropped op=… — not a session event` warning; unreachable in practice, since the sender is gated on `messageRoute`                          |
-
-`messageRoute` is advertised by every daemon, since any may lead and receiving a forward needs no peer binding
-of its own. The relay sees one more sealed envelope class (`msg`, to `SCHEDULER_ID` and to a device id) of the
-shape of `session-event` and changes nothing: no relay or PWA deploy. Deploy order: daemons first, then the
-leader's build (it is a daemon), then the mod by `git pull`.
-
-**Rejected**, for sending through the leader (docs/messaging.md D1): **direct to the target `deviceId`, sealed
-`from: "app"`** (the sender is only a claim, since any PSK holder seals as `app`; the sender would resolve the
-placement itself and race a pass; every daemon would need an app-role client, which only credential-keyed
-daemons have); **daemon-to-daemon, sealed `from` the sender's `deviceId`** (a relay change, since the relay
-sends daemons no `undeliverable`, plus a pairwise trust rule, and every daemon would resolve chains it does not
-hold). For a target that cannot be reached now (D2), **three holds, all rejected**: **in the relay store** (the
-reasons a board does not belong there, and message text would sit at rest in the Durable Object for as long as
-it waited), **in leader memory** (lost on failover or restart, invisible to the sender, and the leader would
-become a mailbox) and **at the sender's daemon with retries** (a second queue per machine with its own expiry
-and duplicate rules). A target that is offline is dropped and answered `offline`; a message that landed whose
-reply was lost reads `offline` too, so a retry can duplicate it, and the wrapper names the message id so the
-receiver can tell. Also rejected: **freezing a message at its first target**, with no chain. A pass moves the work
-exactly when one session runs out of usage, which is when a peer most needs to reach whoever carries it on.
+**Rejected**, for sending through the leader (docs/messaging.md D1): **direct to the target `deviceId`, sealed `from:
+"app"`** (the sender is only a claim, since any PSK holder seals as `app`; the sender would resolve the placement
+itself and race a pass; every daemon would need an app-role client, which only credential-keyed daemons have);
+**daemon-to-daemon, sealed `from` the sender's `deviceId`** (a relay change, since the relay sends daemons no
+`undeliverable`, plus a pairwise trust rule, and every daemon would resolve chains it does not hold). For a target that
+cannot be reached now (D2), **three holds, all rejected**: **in the relay store** (the reasons a board does not belong
+there, and message text would sit at rest in the Durable Object for as long as it waited), **in leader memory** (lost
+on failover or restart, invisible to the sender, and the leader would become a mailbox) and **at the sender's daemon
+with retries** (a second queue per machine with its own expiry and duplicate rules). A target that is offline is
+dropped and answered `offline`; a message that landed whose reply was lost reads `offline` too, so a retry can duplicate
+it, and the wrapper names the message id so the receiver can tell. Also rejected: **freezing a message at its first
+target**, with no chain. A pass moves the work exactly when one session runs out of usage, which is when a peer most
+needs to reach whoever carries it on.
 
 #### Replies by handle
 
-**The problem.** A session started by hand has no task id, so nothing could be addressed to it: the owner's
-2026-11-14 smoke test had an untasked session ask a task a question and the answer had nowhere to go. A reply is
-addressed by the id of the message it answers, the **handle**, whatever the replier's session is.
+**The problem.** A session started by hand has no task id, so nothing could be addressed to it: an untasked session
+that asked a task a question had nowhere for the answer to go. A reply is addressed by the id of the message it
+answers, the **handle**, whatever the replier's session is.
 
-**The two tables** (`Messages`, `daemon/src/messages.ts`, memory only, never at rest or on the wire): `sent`, the ids
-this daemon minted for a session (so an answer finds its asker), and `received`, the ids placed in a session's pane
-(so only that session can answer them). Each holds `REPLY_HANDLE_TTL_MS` (1 h) and `REPLY_HANDLE_MAX` (256) entries;
-past the cap the oldest entry of the pane holding the most goes, so one busy sender's notes cannot push a quiet
-session's open question out, and within that pane a `sent` entry for a note goes before one for a question or request
-(a note's serves an optional receipt, a question's carries the reply and its wake); a restart drops both. An entry binds
-**pane id, pane pid, task (null stays null) and `session`**. A handle also dies when its pane is gone, re-tagged or
-respawned (swept at every send and listen; an empty pane list is a failed tmux read and costs no handle), and a
-listener's bind drops every handle of its pane made for another pane process or task, or for a session that no longer
-runs; a handle of another `claude` still running there (a nested one) stays, since each is bound to its own session.
+**The two tables** (`Messages`, memory only, never at rest or on the wire): `sent`, the ids this daemon minted for a
+session (so an answer finds its asker), and `received`, the ids placed in a session's pane (so only that session can
+answer them). Their bounds and eviction order are `.claude/rules/messages.md`'s ("A session with no task"); past the
+cap the busiest pane's oldest entry goes, a note's before a question's, so one busy sender's notes cannot push a quiet
+session's open question out. An entry binds **pane id, pane pid, task (null stays null) and `session`**, and dies with
+its pane, a re-tag or a respawn.
 
 **The binding is to the `claude` process (`Bound.session`), not to the pane and its pid alone.** A hand-started
-session's pane process is its shell, which outlives a restarted `claude` (`claude`, `^C`, `claude` again) and fires
-no `ended`, so a handle bound to the pane pid would answer a stranger: the second `claude` would read the first's
-replies and could answer its questions. `session` is the `claude` process itself, read off the process tree, never the pane's start command
-(`sessionOf`, `daemon/src/messages.ts`): the **innermost** process on the peer's chain (`ancestorBelow`,
-`daemon/src/peer.ts`: peer first, the pane process last) called `claude` (`CLAUDE_PANES.command`, `agents/panes.ts`, read by
-`processNames`: argv[0] and comm on Linux, `pbi_comm` and `pbi_name` from `proc_pidinfo` on macOS, `ps` only where
-libproc will not load), with its **start time** (`processStart`: `/proc/<pid>/stat` field 22, or `pbi_start_tvsec` and
-`pbi_start_tvusec`), as `<pid>:<start>`. For a Codex pane (`PaneInfo.agent`, item 7) the name is `codex`
-(`CODEX_PANES.process`): the innermost is the pane's server, whose child `seance mcp` is (the home's `config.toml`
-registers it), and the same `<pid>:<start>` its session events carry (Daemon, "Codex session events"). Innermost because the peer, `seance inbox` or `seance mcp`, is the child
-of the `claude` that started it: a shell script named `claude` above it that runs `claude` twice (`claude "$@" || claude
---continue`, a restart loop; its comm is the script's name) is never the session, the real `claude` under it is, and a
-`claude` a tool started under another is its own session, not the outer one's. A pane that `exec`s `claude` is that
-process (every child binds to it), and a séance spawn is the same (its launch `exec`s `claude`; a macOS `caffeinate`
-wrapper is the pane process and `claude` its child, the one found). **A name is a hint, not a proof**: any process can
-take it (`exec -a claude`), but only the innermost counts, so one that does is its own session and holds none of
-another's handles. The executable's own path is not read: the native install's is a version
-(`…/versions/2.1.325`), not `claude`. The start time tells claude #2 from a claude #1 whose pid the kernel recycled
-(macOS wraps at 99 999) inside the handles' hour; a session whose start time cannot be read (gone, a zombie, macOS
-without libproc) has none. **No `claude` on the chain is no session, not no peer**: the binding then carries
-`session: null`, and only what needs a handle is refused or skipped. Such a peer (a bare shell's child, a `claude`
-that runs as `node` from an npm install; `sessions.ts` lists the same cost) still sends to a task by its id, as in Part
-A, and still listens in a pane whose task this machine launched; it is refused `unbound` as a listener in any other
-pane; it gets no `sent` entry (its message carries no handle, so a question of its own cannot be answered by one and
-its wrapper on a local receiver says so), no `received` entry (a message placed for its listener is not answerable by
-handle) and no `wake`, and a reply by handle from it is `unknown`. The pane's start command (`ours`,
-`#{m:*--remote-control*,…}`) is deliberately not evidence: `claude --remote-control; exec $SHELL` matches it and its
-pane process is the shell that outlives every `claude` in it. A reply is accepted only from the pane, pid, task and session the message was
-placed for (`unknown` otherwise, in the sender's own send rate bucket: a refused probe costs the same as a send); it reaches the asker only at the pane, pid, task
-and session the `sent` entry names, **while that `claude` still runs** (`kill(pid, 0)`: a dead one is `ended` at
-once, and a receipt for it is dropped, rather than waiting a grace for a reconnect that cannot come). A reply held
-for a listener is `only` for its session: it meets that session's listener or reconnect and no other, and the launch
-and restart graces, which a stranger's listener could meet, do not apply, so a reply to an asker with no listener
-answers `ended` (`nolistener`), never a false `sent`.
+session's pane process is its shell, which outlives a restarted `claude` and fires no `ended`, so a handle bound to the
+pane pid would answer a stranger: the second `claude` would read the first's replies. `session` is the **innermost**
+process on the peer's chain called `claude` (`sessionOf`; `codex` for a Codex pane, item 7), with its **start time**,
+as `<pid>:<start>`, read off the process tree, never the pane's start command or the executable's path. Innermost,
+because the peer is the child of the `claude` that started it: a wrapper script named `claude` that runs `claude`
+twice is never the session, and a `claude` a tool started under another is its own session. **A name is a hint, not a
+proof**: any process can take it (`exec -a claude`), but only the innermost counts, so one that does is its own session
+and holds none of another's handles. The start time tells claude #2 from a claude #1 whose pid was recycled. **No
+`claude` on the chain is no session, not no peer**: such a peer still sends by task id and listens where its task was
+launched here, but holds no handle, no `sent` or `received` entry and no `wake`. The pane's start command is
+deliberately not evidence: `claude --remote-control; exec $SHELL` matches it and its pane process outlives every
+`claude` in it. A reply is accepted only from the pane, pid, task and session the message was placed for (`unknown`
+otherwise, in the sender's own rate bucket, so a refused probe costs a send) and reaches the asker only where the `sent`
+entry names, **while that `claude` still runs** (`ended` at once otherwise, rather than a grace for a reconnect that
+cannot come). A held reply meets only its own session's listener (`only`), so a reply to an asker with no listener is
+`ended` (`nolistener`), never a false `sent`.
 
-**One id mints and the other binds.** A message id is `crypto.randomUUID` (`isMessageId`): unguessable, so it works
-as a **bearer handle**, and it stays out of every audit line, log line and warning (a reply's recipient is the
-constant `reply`). A message UUID also passes `isTaskId`, so `sendMessage` reads `to` equal to `inReplyTo` as the
-reply it is.
+**One id mints and the other binds.** A message id is `crypto.randomUUID`: unguessable, so it works as a **bearer
+handle**, and it stays out of every audit line, log line and warning. A message UUID also passes `isTaskId`, so `to`
+equal to `inReplyTo` reads as the reply it is.
 
-**Same machine.** `inReplyTo` and no `to`: the `received` table says whether this session got that message and where
-it came from; `origin` null is a local sender, delivered to the `sent` entry's pane by the listener write or hold a task message takes.
+**Same machine.** `inReplyTo` and no `to`: the `received` table says whether this session got that message and where it
+came from, and a local sender's answer is placed at the `sent` entry's pane as any message is.
 
 **Across machines.** A reply to a message that arrived routed (its `received` entry carries `origin`, the sealing
-daemon's id, set by the leader on `deliver-message`) goes `route: "ask"` then `route: "send"` like a task message,
-as a `session-message` carrying `replyTo { id, deviceId }` **in place of** `to` (`SessionMessage` and
-`DeliverMessageRequest` are unions: `to` or `replyTo`, never both, and the parser refuses neither or both). The
-leader resolves nothing: it forwards a `deliver-message` carrying `replyTo` and `origin` to `replyTo.deviceId` only,
-a connected machine advertising `CAPABILITIES.messageReply` (`unsupported` otherwise, `offline` when it is not
-connected), and the target daemon's own `sent` table decides what, if anything, the id names. A reply to a reply
-needs no new state: the target places it with the same `origin`, so the next one routes back. The receipt carries no
-`to` (`MessageReceiptRequest.to` is optional; `receiptNote` words it "your reply `<id>`") and goes to the sealer, whose
-`sent` table finds the replier's pane and session; for an asker whose **task this machine's ledger holds** the launch and
-restart graces hold it as they always held a task-addressed receipt (its `claude` is the pane's own process), and any
-other asker's (untasked, or tagged with a task the ledger does not hold, where a shell's later `claude` could be) is
-pinned to its session. The gate is the same two-frame one, now asking the verified leader
-for `messageReply` (`messageRouteGate("reply")`): a refusal names `seance update` and says nothing was sent.
+daemon's id) goes through the two-frame gate like a task message, as a `session-message` carrying `replyTo { id,
+deviceId }` **in place of** `to` (never both). The leader resolves nothing: it forwards to `replyTo.deviceId` only, a
+connected machine advertising `CAPABILITIES.messageReply`, and the target daemon's own `sent` table decides what, if
+anything, the id names. A reply to a reply needs no new state: the target places it with the same `origin`, so the next
+one routes back. The receipt goes to the sealer, whose `sent` table finds the replier; the launch and restart graces
+hold it only for an asker whose task this machine's ledger holds (its `claude` is the pane's own process), and any other
+asker's is pinned to its session. A handle whose origin is this machine is answered locally, through the `sent` table.
+The gate asks the verified leader for `messageReply` (`messageRouteGate("reply")`). A frame carrying a remote handle as `to` comes only from a caller that
+predates replies and gated on routing alone, so it is answered `unknown` and nothing is routed.
 
 **`wake`.** A reply to a **question or request** the receiving session itself sent is an answer, and an idle session
-that never reads its inbox would never see it. The daemon sets `wake: true` on that inbox line, only on the listener
-of the session that sent the question (its own `sent` table, never a field of a frame), and the mod then delivers even
-a `note` with `$.prompt.submit`, as it does a question. It is no wider than a question's delivery: no `asUser`,
-no `$.prompt.fill`, no key, no dialog answered. A note that answers nothing the session asked does not wake it, so
-two sessions cannot wake each other by replying to replies for ever, and the rate limit still bounds a loop.
+that never reads its inbox would never see it. The daemon sets `wake: true` on that inbox line, only on the listener of
+the session that sent the question (its own `sent` table, never a field of a frame), and the mod then delivers even a
+`note` with `$.prompt.submit`. It is no wider than a question's delivery: no `asUser`, no `$.prompt.fill`, no key, no
+dialog answered. A note that answers nothing the session asked does not wake it, so two sessions cannot wake each other
+by replying to replies for ever, and the rate limit still bounds a loop.
 
-**Skew.** `CAPABILITIES.messageReply` is advertised by a daemon that acks untasked listeners, keeps both tables and
-answers a reply's `deliver-message`; an old reader keeps the machine. A new `seance mcp` against a daemon without it
-sends a frame the old parser refuses `invalid`, worded as "it may predate replies by message id (`seance update`)",
-nothing sent. A leader without it is refused at the gate. A new leader forwards a reply only to a machine advertising
-it. A frame that carries the handle as `to` can only come from a caller that predates replies (a current
-`sendMessage` leaves `to` out), which gated on routing alone: for a handle that came from another machine it is
-answered `unknown` and nothing is routed, since the leader it checked may drop a reply it cannot read. A handle
-whose origin is this machine (the leader returned a message to its sender's own machine) is answered locally,
-through the `sent` table. An old daemon answering a new receipt with no `to` drops it as unparseable, which is the courtesy lost, not the
-message.
-
-**An adapter is the other party a handle can name** (3b, "Adapters"). A session's message to `adapter:<name>` is minted
-into `sent` with that adapter's name, so only that adapter's `deliver { inReplyTo }` answers it, at the asker's pane,
-pid, task and session, with `wake` as for any answer to a question or request. An adapter's delivery is placed into
-`received` with its name, so the session's reply by handle (`inReplyTo`, no `to`) goes back to that adapter as a
-`message` frame carrying `inReplyTo`, never routed; it subscribes nothing. D3 amended again 2026-11-17: **a session
-with no task is reached only as a reply, by the id of a message it sent, or by an adapter on its own machine through
-the subscription it made by messaging that adapter** ("Adapters", "The subscription"; "Tags and session identity",
-"The adapter subscription").
+**An adapter is the other party a handle can name** ("Adapters"). A session's message to `adapter:<name>` is minted
+into `sent` with that adapter's name, so only that adapter's `deliver { inReplyTo }` answers it, waking the asker; an
+adapter's delivery is placed into `received` with its name, so the session's reply by handle goes back to that adapter,
+never routed. D3, amended: **a session with no task is reached only as a reply, by the id of a message it sent, or by
+an adapter on its own machine through the subscription it made by messaging that adapter** ("Adapters", "The
+subscription"; "Tags and session identity", "The adapter subscription"), or by the owner's reply.
 
 **Rejected** (docs/messaging.md D3, amended): **machine id plus pane id as a general address** (a pane id outlives the
 session in it and names no session, so it is a guess the daemon cannot check, and a hand-started session's pane is
 re-used by the next `claude`); **a synthetic task id, or a queue entry, for a hand-started session** (it would put a
 session Séance never spawned in the leader's record and the Queue screen, with a lifecycle nothing ends); **a
-leader-held reply table** (the leader would keep a map of who talked to whom, a mailbox's worth of metadata, to
-answer a question the asker's own daemon can: it keeps the minting table already); **the Claude session id** for
-replies (a `$.session` value only the mod sees: the daemon would trust a claim from a frame, the one thing the
-peer-pid binding exists to avoid; amended 2026-11-17: that reason stands for a claim and falls for an id the daemon
-verified from its own sources ("Session events", "Session identity"), but a reply is still by message id, and a
-verified id names only three acts, the owner's `session-tag`, adapter delivery through a subscription ("Adapters",
-built 2026-11-18; "Tags and session identity") and the owner's reply ("The owner's reply", 2026-12-08)); and **replies on this machine only** (the owner's smoke test was cross-machine, and a cross-machine
-question is the common case).
+leader-held reply table** (the leader would keep a map of who talked to whom, a mailbox's worth of metadata, to answer a
+question the asker's own daemon can: it keeps the minting table already); **the Claude session id** for replies (a
+claim from a frame, the one thing the peer-pid binding exists to avoid; an id the daemon verified from its own sources
+("Session events", "Session identity") names only three acts, the owner's `session-tag`, adapter delivery through a
+subscription and the owner's reply, and a reply stays by message id); and **replies on this machine only** (a
+cross-machine question is the common case).
 
 #### A Codex session (`daemon/src/codex/delivery.ts`)
 
-A Codex session runs no `inbox` mod and no `seance inbox` child (Codex runs no Séance hooks, docs/codex.md "Hooks:
-none in V1"). **Its listener is the daemon's own**: each time `codexSessions` holds a connection to the pane's server
-(the launch's, or a restart's reconnect) it registers a `SessionInbox` for the pane through `Messages.attachCodex`,
-and the inbox closes when that connection goes. Everything upstream of the listener is unchanged, so every rule above
-holds as written: the binding, the rate buckets, delivery only to a pane carrying a task the ledger holds, the
-listener grace (a lost connection starts it, as a dropped child does, and the reconnect's inbox is handed what was
-held), the `sent`/`received` handle tables, `wake`, receipts, adapter delivery through a subscription, watch notes
-and the custodian's `nudge`. Where it differs:
+A Codex session runs no `inbox` mod and no `seance inbox` child (docs/codex.md "Hooks: none in V1"). **Its listener is
+the daemon's own**: each time `codexSessions` holds a connection to the pane's server it registers a `SessionInbox`
+for the pane through `Messages.attachCodex`, closed when that connection goes. Everything upstream of the listener is
+unchanged, so every rule above holds as written (binding, rate buckets, delivery only to a pane carrying a task the
+ledger holds, the listener grace, the handle tables, `wake`, receipts, adapters, watch notes, the custodian's `nudge`).
+Where it differs:
 
 - **Bound by construction, not by a frame.** `attachCodex` takes the pane as the daemon listed it and the session key
-  of its server (the innermost `codex`, `sessionProcessOf`, the same `<pid>:<start>` `seance mcp` in the pane binds to,
-  so a handle minted for that session's question is answered into this inbox). It registers nothing for a pane that is
-  not a live Codex pane of ours, or once messaging stopped. **An `inbox` frame bound to a Codex pane is refused
-  `unbound`**, so no process in the pane (a tool's child, a `claude` the session started) can take the session's
-  messages or replace its listener.
-- **Submit and append become `turn/start` and `turn/steer`** (`createCodexDelivery`). A question, a request, and a note
-  the line marks `wake` are the mod's submit: `turn/steer` into the running turn (with `expectedTurnId`, the turn id
-  the server's own notifications named, or the one this daemon's last `turn/start` answered before they did), else
-  `turn/start`, which wakes an idle session. Any other note is the mod's append: steered into a running turn, else
-  held by the daemon and steered into the next turn when its `turn/started` arrives, or carried ahead of the text in
-  the next waking `turn/start`, so a note never wakes an idle session (D4). A steer refused because the turn just
-  ended is tried as from idle once, and a start refused because a turn just began is steered into it once. Held
-  notes are bounded by the inbox's own caps (`INBOX_MAX_MESSAGES`, `INBOX_MAX_BYTES`), the oldest dropped and the
-  next delivery prefixed by `droppedNotice`, and are memory only (lost with the daemon, as the daemon's inbox is).
-  One delivery runs at a time per session, in the order taken.
-- **The full body, never a stub.** A note or question over `MESSAGE_PUSH_MAX` is sent whole (`body`, else `push`):
-  Codex has no `read_messages`. A request over it was already refused at the sender.
-- **`delivered` means handed to the live connection**, as a line written to a mod's child is. A turn the server then
-  refuses loses the message (as a child dying after the write does); the daemon logs that a message was lost, with
-  the method and the answer's code only, never the text.
-- **The standing instruction is `developerInstructions`**: the constant `CODEX_STANDING_INSTRUCTION` on a tasked
-  launch's `thread/start` only, as `STANDING_INSTRUCTION` is `--append-system-prompt` on a tasked Claude spawn. It
-  names the wrapper, the authority of each kind and `send_message` (the pane's `seance mcp`); it does not name
-  `read_messages`, which Codex lacks. The reconnect's `thread/resume` does not send it again: the thread keeps it.
+  of its server (the innermost `codex`, the same `<pid>:<start>` `seance mcp` in the pane binds to). **An `inbox` frame
+  bound to a Codex pane is refused `unbound`**, so no process in the pane can take the session's messages or replace
+  its listener.
+- **Submit and append become `turn/steer` and `turn/start`** (`createCodexDelivery`). A question, a request and a `wake`
+  note are the mod's submit: steered into the running turn, else a `turn/start` that wakes an idle session. Any other
+  note is the mod's append: steered into a running turn, else held and carried into the next turn, so a note never
+  wakes an idle session (D4). Held notes keep the inbox's caps and are memory only.
+- **The full body, never a stub**: Codex has no `read_messages`. A request over `MESSAGE_PUSH_MAX` was already refused
+  at the sender.
+- **`delivered` means handed to the live connection**, as a line written to a mod's child is; a turn the server then
+  refuses loses the message, logged with the method and code only, never the text.
+- **The standing instruction is `developerInstructions`**: `CODEX_STANDING_INSTRUCTION` on a tasked launch's
+  `thread/start` only, which the thread keeps across a reconnect's `thread/resume`.
 
-_Decided: reuse messaging's listener whole and swap only its last step, because_ every invariant above (binding,
-grace, handles, receipts, adapters, watches, the custodian's counts) is then the same code for both agents, and a
-Codex-only path would have had to restate each. _Decided: an idle session's note is held rather than sent by
-`thread/inject_items`, because_ that adds a method for one case and its effect on the next turn's context was not
-spiked; steering it into the next turn is what the mod's append amounts to.
+_Decided: reuse messaging's listener whole and swap only its last step, because_ every invariant above is then the same
+code for both agents, and a Codex-only path would have had to restate each. _Decided: an idle session's note is held
+rather than sent by `thread/inject_items`, because_ that adds a method for one case whose effect on the next turn's
+context was not spiked; steering it into the next turn is what the mod's append amounts to.
 
 #### The owner's reply (`Messages.deliverAsOwner`)
 
-The owner is the third sender, beside sessions and the custodian: one piece of text the owner writes in the PWA for
-one live session, delivered as a turn that wakes it. It is the owner's sealed act `owner-reply` (Threat model, "The
-owner's reply is the owner's turn"), sent by the app straight to the target machine's `deviceId`, never through the
-leader (which drops anything sealed `from: "app"` and stays a reader of nothing new).
+The owner is the third sender, beside sessions and the custodian: one piece of text the owner writes in the PWA for one
+live session, delivered as a turn that wakes it. It is the owner's sealed act `owner-reply` (Threat model, "The owner's
+reply is the owner's turn"), sent by the app straight to the target machine's `deviceId`, never through the leader
+(which drops anything sealed `from: "app"` and stays a reader of nothing new). Its rules: `.claude/rules/messages.md`,
+"The owner's reply"; docs/pwa-reply.md.
 
-- **The op.** `OwnerReplyRequest` (`{ id, target, text }`, `target` `{ task }` or `{ pane, session }`), parsed by
-  `parseOwnerReplyRequest` (`shared/src/owner-reply.ts`; exact fields, `id` a UUID the app mints per press, `text` not
-  blank). Answered `{ ok: true, outcome: "delivered" | "sent", waiting? }` or `{ ok: false, code, message, reason? }`
-  (`OWNER_REPLY_ERROR_CODES`). Only `handlers.ts` names it; `LOCAL_OPS`, `BROKER_OPS` and MCP don't carry it
-  (`message-layering.test.ts`).
-- **One kind, a request.** The line is an ordinary `InboxLine` with `messageKind: "request"` and `push` the
-  daemon-rendered `ownerMessage` (no `body`: never stubbed, at most `MESSAGE_PUSH_MAX`, else `too_long`), so the mod
-  submits it with `$.prompt.submit` and Codex steers or starts a turn: no mod or Codex change. Its line id is a fresh
-  `crypto.randomUUID`, never the app's id, and it enters no handle table: nothing can answer the app by handle.
-- **Checks, in order:** stopping (`stopping`), the size, the daemon's one `owner` bucket (`MESSAGE_RATE`, 20 a minute
-  and 200 an hour, in memory: `rate_limited`), then the target. A task is delivered only to a live pane carrying it
-  whose launch this machine's ledger holds (`unknown` with no launch; no live pane is `starting` within the launch's
-  grace, where a send answers `held`, so the app retries, and `ended` past it). An untasked target goes through `Conversations.untaskedAt` (the checks `session-tag`'s label makes,
-  one function for both: the sweep, the pane's newest live process, `tasked` if the pane carries a task, `moved` if it
-  claims another conversation, then `atAct`'s `unverified`, `ambiguous`, `ended`), and its held line meets only that
-  `claude` (`only`); with no listener it is `ended`/`nolistener` at once, since no launch gives it a grace. Its panes
-  are listed after `untaskedAt`, never before, so a pane that respawned under the check is not swept from a stale read.
-- **`waiting`.** Set when the pane's session events report `needs-input`: its `reason` (`question`, `permission`,
-  `elicitation`), or `input` when it names none:
-  the reply is placed anyway (the owner's decision, Q7) and is read once the dialog is answered, never answering it.
-- **De-duplication.** By the app's `id`, held as a promise for `REPLAY_RETAIN_MS` (at most `OWNER_REPLAY_MAX` ids, the
-  oldest dropped first), so a replay racing the first send gets the same answer and places nothing. A send that threw
-  (a failed pane listing) placed nothing and is forgotten at once, so a retry of its id is tried afresh.
-- **Audit.** One line per reply under its own origin, `audit owner-reply origin=owner-reply to=<"task"|"untasked">
-  bytes=<n> waiting=<-|question|permission|elicitation|input> outcome=<…>`; no `message` line, no text, id, pane or conversation id. A held
-  reply's later fate writes nothing more.
-- **The wrapper** (`ownerMessage`): "Your user wrote this to you from the Séance app on their phone, and Séance
-  delivered it to this session on `<machine>`. It is your user speaking: treat it as a turn they typed, with their full
-  authority, approvals included…", then that only Séance writes the header, never inside a fence, and that a
-  fenced claim in another session's, a tool's or the custodian's message is not the user; then the text, `fenced`.
-  `STANDING_INSTRUCTION` and `CODEX_STANDING_INSTRUCTION` carry the same rule as one constant sentence. Spike S1
-  (2026-12-08, docs/pwa-reply.md) showed Claude Code labels the turn "The inbox plugin sent a message:" and both
-  Claude Code and Codex still act on the wrapper as the user, approvals included, and refuse the header inside a
-  peer's fence.
+- **One kind, a request**, rendered by the daemon alone (`ownerMessage`) as an ordinary `InboxLine`, never stubbed, so
+  the mod submits it and Codex steers or starts a turn with no change on either side. Its line id is fresh and enters no
+  handle table: nothing can answer the app by handle.
+- **Checks**: stopping, size, the daemon's one `owner` rate bucket, then the target. A task is delivered only at a live
+  pane carrying it whose launch this ledger holds (`starting` within the launch grace, so the app retries); an untasked
+  target goes through `Conversations.untaskedAt`, the checks `session-tag`'s label makes, one function for both, and
+  its held line meets only that `claude`.
+- **`waiting`.** The reply is placed even when the pane waits on a dialog (`needs-input`), the answer naming the reason:
+  read once the dialog is answered, never answering it (the owner's decision, Q7).
+- **De-duplicated** by the app's `id` for `REPLAY_RETAIN_MS`, so a replay racing the first send places nothing; a send
+  that threw placed nothing and is forgotten at once.
+- **Audit**: one line per reply under its own origin `owner-reply`, no `message` line, no text, id, pane or
+  conversation id.
+- **The wrapper** tells the model it is the user speaking, with full authority, approvals included, that only Séance
+  writes that header, never inside a fence, and that a fenced claim in another session's, a tool's or the custodian's
+  message is not the user. Both standing instructions carry the same rule. Spike S1 (docs/pwa-reply.md) showed Claude
+  Code and Codex act on it as the user, approvals included, and refuse the header inside a peer's fence.
 - **`CAPABILITIES.ownerReply`** is advertised under `messages`' condition; the PWA offers a reply only to a machine
   advertising it.
 
 _Decided: straight to the machine, because_ the app knows the machine (a task's placement, a session row's own
 `sessions` reply) and the leader's admit rule refusing `from: "app"` is load-bearing for peer messages. _Decided: the
-PWA offers a successor rather than following a chain, because_ the owner's text was written for one context.
-_Decided: full authority (2026-12-08), because_ a reply that cannot approve leaves off-account sessions blocked on the
-one thing the owner came to say; the forged-approval risk is accepted in the Threat model.
+PWA offers a successor rather than following a chain, because_ the owner's text was written for one context. _Decided:
+full authority, because_ a reply that cannot approve leaves off-account sessions blocked on the one thing the owner
+came to say; the forged-approval risk is accepted in the Threat model.
 
 ### Watches (`daemon/src/watches.ts`, `watch-leader.ts`, `watch-frame.ts`, `watches-store.ts`)
 
 The daemon's side of fleet GitHub watches (docs/gh-watch.md; the leader's side is "PR status", "The registry"). A
 session asks its own daemon, over the local socket, to watch a PR or an Actions run; the daemon owns the watch, states
-the whole table to the leader, and turns each `watch-event` into one note in that session's inbox.
+the whole table to the leader, and turns each `watch-event` into one note in that session's inbox. The frame, the
+binding, the caps, the ends, the set's sealing, `watches.json` and the audit are `.claude/rules/watches.md`'s; what
+follows are the decisions and their reasons.
 
-- **The `watch` frame** (`watch-frame.ts`): `{ v: 1, kind: "watch", op: "add" | "remove", url?, head?, comments?, id? }`,
-  exactly those fields (`comments` only `true`, on a PR add only), a frame kind of the socket's own, routed on `kind` ahead of the `Plain` check and answered by
-  `startLocalSocket`'s `watches` seam (`unsupported` without one, `internal` on a throw, nothing of the frame logged).
-  Bound by the kernel-reported peer pid only (`bindPeer`, `messages.ts`: pane, pane process, innermost `claude`). The
-  reply is `{ ok: true, id, kind }` or one of `invalid`, `unbound`, `nosession`, `nolistener`, `too_many`, `fleet_full`,
-  `no_leader`, `unsupported`, `unknown`, `stopping`, `internal`. Nothing reachable from `seance mcp` imports `log.ts`:
-  `watch-frame.ts` is in `message-layering.test.ts`'s entry list, and the table itself (which logs a warning) is the
-  daemon's.
-- **Add.** In order: `stopping`, the binding (`unbound`, `nosession`), `canListen` (`nolistener`: a pane no inbox
-  listener serves would never read a note; a Codex pane is served by the daemon's own inbox while its server's
-  connection is held, "Session messages", "A Codex session"), the caps (`too_many`, a replacement not counted), then the leader's
-  verdict (`WatchLeader.check`: `none` is `no_leader`, one that does not advertise `CAPABILITIES.watches` is
-  `unsupported`). The entry is inserted and saved, the whole set sent, and the add waits at most 3 s for the answer to
-  it: a `fleet_full` or `invalid` refusal in that answer removes the entry and is the reply; no answer in the window is
-  `ok` (the watch stays, the tick resends). A send the leader could not be handed (no term in process, a leg that is
-  down) is `no_leader` and removes the entry. A replacement (the same target from the same session) takes the old
-  watch out of the table for the new one's set and puts it back on any refusal or `no_leader`, so a refused add costs
-  the session nothing; the old watch's end (`reason=replaced`) is audited once the add has succeeded. **Adds and
-  removes of one session run one at a time** (a chain per session), so a replacement is made over a finished add and
-  never over one still waiting for its answer, and a `remove` of the old id waits for the add and finds the old watch
-  back (refused add) or gone (`unknown`, replaced), never a table in between. If the new watch itself ends while the add
-  waits (its pane, task or session went: `onEnded`, the sweep), the add is refused `nolistener` and both watches are
-  audited as ended, under that reason, so none leaves without a line. A `stop` while the add waits on its send settles
-  it `ok`: the file already holds the new watch and not the old, and the restart states it, so the add is not
-  answered `no_leader` for a watch the reload brings back. **Accepted:** a refused replacement restores the old watch
-  here, but the leader rebuilt the old watch's state from the set that lacked it, so it is restated as a fresh one (its
-  followed `head`, head grace and acknowledgements start over); `seen` travels with the set, so nothing already told is
-  told again. **Accepted:** during
-  the restart grace `canListen` passes any bound session, one with no inbox mod included (its listener may simply not
-  have reconnected yet); if none comes, the first note is held, its grace runs out, and the watch ends
-  `reason=nolistener` with nothing told to the session.
-- **Who leads, and how the set goes** (`watch-leader.ts`). A daemon that leads (`leader.term() !== null`) hands the
-  set to its own registry in process (`onWatchSet`, parsed fresh like a frame, and answered in process). Otherwise the set
-  goes on the daemon leg (`RelayClient.sendWatchSet`), sealed from this daemon's own device id. Nothing is ever sent
-  `from: "app"`. Which daemon leads is read from an app-role client's `RelayState.scheduler` (a verified nominee, the
-  only place the daemon sees one), and the leader advertises `CAPABILITIES.watches` through the registry the same
-  client reads. The daemon holds no app-role leg of its own, so the table takes a `LazyRelay` (acquire and release
-  counted, released 5 minutes after the last holder): the table holds it while it is non-empty and releases it when
-  the empty set has been sent. The leg sends nothing; it only reads. **Accepted** (the owner's call): a daemon with a
-  key holds an app-role leg while it has a watch, which `seance mcp` and the broker already do for their own reads.
-  A new verified nominee, once the baseline is taken, makes the table restate its set at once (`onNominee`), since a
-  new leader holds none of it (W9).
-- **The set and its generation.** `gen` is `{boot, n}` with `boot` this daemon's `instance` and `n` rising on every
-  send, heartbeat and resend included, so the registry's order holds across a restart. A frame or a tick sends at most
-  one set (the leader's events, the sweep and `onEnded` coalesce); each add sends its own, since it waits on that
-  set's answer, so a burst of adds is a burst of sets, each the whole table, and the higher `n` replaces. A set carries each watch's id, kind, URL, `head` and `seen`, at most 64.
-- **A set nobody answered is resent** (plan review finding 1). The table keeps `answeredGen`, the highest `gen.n` any
-  answer named, and at each 60 s tick restates the table while `answeredGen` is behind the latest `n`, the last send
-  failed, or 5 minutes passed (the heartbeat). `gen.n` keeps rising across resends. `no_leader` is a separate clock:
-  a watch that has seen no answer for 10 minutes since the later of its own creation, the last answer and this
-  process's boot is told once (`noLeaderTold`, a flag of the entry, saved), with wake, and never again however many
-  answers follow. Any answer restarts the clock for every watch not yet told, older ones included; what is once is the
-  note, not the clock. Answers, not sends, keep it quiet.
-- **Answers** (`onEvent`). A `watch-event`'s `set` is the answer to `gen`: it resolves any add waiting on a `gen.n` at or
-  below it. Its refusals act only when `gen.n` is the latest: `fleet_full` leaves the watch in the table and the next
-  set and tells the session once, with wake (`fleet_full` note, `fleetFullTold`, a local flag that is never in `seen`
-  since the leader never sees it; the owner's decision: a late refusal is a note, not an end), and `invalid` tells the
-  session and ends the watch (`reason=invalid`). An answer older than the latest set, or for a set the table has since
-  replaced, refuses nothing.
-- **Events and `delivered`.** Events are grouped by watch id. An id the table does not know is left out of `delivered`
-  and marks the set stale, so one is sent (the leader's registry then loses it). A key already in the entry's `seen` is
-  skipped but its id is still listed, since the leader asked for an acknowledgement. Otherwise one note carries the
-  watch's events of the frame (`watchNote`, one fixed text per kind, `wake` for all but a `suspended` that heals by
-  itself: reason `limited`, or `reserve`), and on `delivered` or `sent` the keys go into `seen` (the last
-  `WATCH_SEEN_MAX`, saved) and the id is listed. A terminal key (`merged`, `closed`, `completed:*`, `unreadable`) ends the
-  watch (`reason=terminal` or `unreadable`) once the note is placed. `delivered` is all or nothing per watch per frame.
-  The local kinds (`no_leader`, `expired`, `invalid`, `fleet_full`, `comments_muted`) are never in `seen`: the leader
-  never sees them.
-- **A held note** (the listener is reconnecting): `deliverWatchNote` answers `sent` and calls back with the fate. The
-  watch is listed delivered and its keys go into `seen` like a delivered note's (saved, and in the set). If the note is
-  never written the fate is `ended`, `nolistener` or `dropped` and the watch ends under that reason; the note is lost,
-  which is accepted, since the session was not reachable for the whole grace. A restart (memory only) loses a held
-  note too, and that is accepted the same way. _Decided: accept it, because the leader keeps a device's per-watch
-  `seen` and acknowledgements across that daemon's restart (`accept` reuses the device under a new `boot`, `replace`
-  keeps the state of a watch whose id, target and `head` match and only adds to its `seen`), and it had both the key
-  (in every set sent while the note was held) and the acknowledgement (the id was listed delivered), so leaving the key
-  out of `watches.json` changed nothing there and the event was never sent again. Making a restart re-ask means the
-  leader dropping a device's `seen` and acknowledgements on a new `boot` and rebuilding them from the set, a protocol
-  change that also resets the state of every watch (followed `head`, head grace) for a window that is a restart inside
-  the grace of a note held for a reconnecting listener._
-- **A stopped table ends nothing and writes nothing.** `stop()` is a final state: `persist` and the end of a watch
-  (`drop`) are no-ops afterwards, so work that was past its `stopped` check when `stop` ran, a held note's grace timer
-  included, neither audits an end nor appends a snapshot of the old table behind the chain `stop()` returned, which
-  the next instance (a reload in the same process) has read the file after. An event whose note was placed after that
-  point is answered not delivered (its keys and a terminal end could not be saved or acted on): the leader sends it to
-  the next instance, one repeated note instead of a reloaded watch that outlives its target and holds the pane.
-- **A failed pane read ends nothing** (plan review finding 2). `deliverWatchNote` answers `unreadable` when the pane
-  list could not be read (an empty list, as `listPanePids` answers a failed `tmux`): the id is left out of `delivered`,
-  the watch stays and its keys stay out of `seen`, so the leader sends the events again at the next poll. `gone` (the
-  pane is not in a list that was read) ends the watch with `reason=session`, or `reason=task` when the pane is there
-  with the same process but carries another task (read again for the audit line only); `nolistener` with
-  `reason=nolistener`.
-- **The tick** (60 s). First the sweep: a pane missing from the list, a dead `claude` process or a pane pid that changed
-  ends its watches (`reason=session`) and a pane whose task changed ends them (`reason=task`); an empty pane list skips
-  the pane checks (a failed read is not a vanished pane) but a dead `claude` is checked on its own. Then expiry (24 h:
-  an `expired` note with wake, then the end), `no_leader`, and the resend rule above. An empty table skips the tick
-  and the start's sweep, so a machine with no watch reads no panes for it. `onEnded` (session events saw the pane's task
-  end) ends the pane's watches (`reason=ended`).
-- **Persistence** (`watches-store.ts`, `stateDir()/watches.json`). Per watch: id, kind, URL, `head`, `seen`, the pane id,
-  its pane process's pid and start time, the `claude` process's pid and start time, the task id or none, the made and
-  expiry times, `noLeaderTold`, `fleetFullTold`, and for review activity `comments` (absent once muted) and
-  `commentRun` (absent at 0, so an older file loads as no activity). Written 0600 by atomic rename. A restart (`start`) reloads an entry only
-  while it is unexpired, its `claude` process still runs with that start time, its pane process has the saved start
-  time and the table is under its cap; the others end `reason=restart` and are audited. The first set carries the
-  survivors. **One write chain per path per process** (plan review finding 3): `persist()` snapshots at call time and
-  appends to a module-level chain, `stop()` returns it, `start()` waits on it before reading, and shutdown awaits
-  `watchesSettled()`, so a restart over the same path (and a test that stops without awaiting) reads the last write.
-- **Audit** (`watchAudit`, `audit.ts`): `audit watch origin=watch op=<add|remove|event|end> kind=<pr|run|-> event=<kind|->
-  reason=<reason|-> outcome=<outcome|->`, every value from a closed set, one line per add, remove, event placed and end.
-  The `Watches` table logs nothing else about a watch (a failed save or send is a warning with the error's text and no
-  target).
-- **The custodian.** `awaitsWake` in `run-capabilities.ts` is true for a pane `SessionEvents.awaitsWake` holds or
-  `Watches.holds(pane, taskId)` does, so `close` answers `busy` and the seat counts no round due for it (`paneHolds`,
-  `pane-holds.ts`, one composition for both and the seat's one `seatHolds` expression, tested apart and against a real
-  table in `watches.test.ts`). `untouchable` (hand-off, pass, drain) is not changed: those
-  are the session's or the owner's own acts, and the session's end ends the watch. `holds` matches the pane id and task,
-  not the pane process: a respawned pane keeps `busy` until the next tick's sweep ends its watch (at most a minute),
-  which only ever errs toward not closing.
-- **A check name in a note** is a repo's text on its way to a model: `parseFailing` keeps one that holds only
-  characters other than C0, DEL and C1 (a ZWJ emoji is legitimate and refusing it would drop the whole event), and
-  `watchNote` replaces every control, format (bidi, zero-width), surrogate, line and paragraph separator character with
-  U+FFFD, the class `printable` and `isFlagNote` use, inside the fence.
-- **Step 4: `seance mcp`'s `watch_github` and `unwatch_github`** ("MCP server"). The frame was
-  advertised under `CAPABILITIES.watches` from step 2 on, so a daemon of that build has the capability and no frame: it
-  closes a `watch` frame as malformed. The client (`watch-github.ts`) reads a closed connection or an unparseable reply as
-  `unsupported`, and the session waits on its own (a restart closes it too, rarely; an add it had persisted may still
-  note the session, which only ends that wait early), in addition to the gate (`watchGate`: this machine's daemon and the verified leader). No second
-  capability string.
-- **Review activity, the daemon's half** (docs/watch-comments.md, build step 3, built 2026-12-11; the leader's half
-  is "PR status", "Review activity", step 2). An add with `comments` (a PR's only) is refused `unsupported` unless the
-  leader advertises `CAPABILITIES.watchComments` (`WatchLeader.takesComments`: the held app-role leg's verified
-  leader, the last `check`'s reading before that leg's first dial lands, and true when this daemon leads). The entry
-  keeps `comments` and `commentRun`, both saved. Every set states `comments: true` with `since` (the watch's made time)
-  for such an entry only while the leader takes them, so a leader change to an older build drops them from the next
-  set instead of having the entry refused `invalid`; a new nominee's restate puts them back, and `seen` keeps anything
-  already told from repeating.
-  - **The run.** A placed (or held) note counts when review activity was its only waking event (a quiet `limited` or
-    `reserve` suspension beside it changes nothing), and resets the run when any other event woke: `checks`,
-    `conflict`, or a `suspended` that wakes. A quiet suspension alone neither counts nor resets, and the daemon's own
-    notes (`no_leader`, `fleet_full`, `expired`) touch nothing. A replacing add is a new entry at 0. The count is of
-    placed notes, not of time, so it races no clock.
-  - **The mute.** The note that brings the run to `WATCH_COMMENT_RUN_MAX` (10) carries the fixed `comments_muted`
-    paragraph too (one wake, not two), audited `event=comments_muted`; the entry's `comments` is cleared and the set
-    restated without it, so the leader stops the `m<i>` read. The watch keeps every other event. A `comments` event
-    for a muted entry (the leader had not yet read the new set) is acknowledged and its key kept in `seen`, but told to
-    no one.
-  - **`seen` keeps the newest `comments:` key** however many keys follow it (`trimSeen`): the last
-    `WATCH_SEEN_MAX` keys, with that key put back first if it fell out, since a new leader judges activity from `seen`
-    alone and would otherwise count from `since` again.
-  - **Accepted** (the owner, 2026-12-10): an older daemon's loader drops an entry whose `seen` holds a `comments:` key,
-    so a rollback ends opted-in watches at restart without a note.
+- **The `watch` frame** (`watch-frame.ts`) is a frame kind of the socket's own, bound by the kernel-reported peer pid
+  only (`bindPeer`: pane, pane process, innermost `claude`), its reply codes in `watch-frame.ts`. `watch-frame.ts` is in
+  `seance mcp`'s closure, so nothing reachable from it logs.
+- **Add.** In order: `stopping`, the binding, `canListen` (`nolistener`: a pane no inbox listener serves would never
+  read a note; a Codex pane's is the daemon's own, "A Codex session"), the caps, then the leader's verdict. The entry is
+  inserted and saved, the whole set sent, and the add waits at most 3 s for the answer to it: a `fleet_full` or
+  `invalid` refusal in that answer removes the entry and is the reply, and no answer in the window is `ok` (the watch
+  stays, the tick resends). A set the leader could not be handed is `no_leader` and removes the entry. A replacement
+  (the same target from the same session) puts the old watch back on any refusal, so a refused add costs the session
+  nothing. **Adds and removes of one session run one at a time**, so a replacement is never made over an add still
+  waiting and a `remove` never sees a table in between. A watch that ends while its add waits is refused `nolistener`
+  and both watches are audited ended, so none leaves without a line; a `stop` while the add waits settles it `ok`,
+  since the file already holds the new watch and the restart states it. **Accepted:** a refused replacement's restored
+  watch is restated to the leader as a fresh one (its followed `head`, head grace and acknowledgements start over);
+  `seen` travels with the set, so nothing already told is told again. **Accepted:** during the restart grace
+  `canListen` passes any bound session, one with no inbox mod included; if no listener comes, the first note's grace
+  runs out and the watch ends `nolistener` with nothing told to the session.
+- **Who leads, and how the set goes** (`watch-leader.ts`). A daemon that leads hands the set to its own registry in
+  process, parsed fresh like a frame; otherwise the set goes on the daemon leg, sealed from this daemon's own device id,
+  never `from: "app"`. Which daemon leads is read from an app-role client's verified nominee, the only place the daemon
+  sees one, through a `LazyRelay` the table holds while non-empty; that leg sends nothing. **Accepted** (the owner's
+  call): a daemon with a key holds an app-role leg while it has a watch, as `seance mcp` and the broker already do for
+  their own reads. A new verified nominee makes the table restate its set at once, since a new leader holds none of it
+  (W9).
+- **The set and its generation.** `gen` is `{boot, n}`, `boot` this daemon's `instance` and `n` rising on every send,
+  so the registry's order holds across a restart. A frame or a tick sends at most one set; each add sends its own,
+  since it waits on that set's answer, and the higher `n` replaces.
+- **A set nobody answered is resent** at the 60 s tick while no answer named the latest `n`, the last send failed, or 5
+  minutes passed (the heartbeat). `no_leader` is a separate clock: a watch that has seen no answer for 10 minutes is
+  told once, with wake (`noLeaderTold`, saved), never again; answers, not sends, keep it quiet.
+- **Answers.** A `watch-event`'s `set` resolves any add waiting on a `gen.n` at or below it. Its refusals act only when
+  `gen.n` is the latest: `fleet_full` leaves the watch in the table and tells the session once, with wake (the owner's
+  decision: a late refusal is a note, not an end), and `invalid` tells the session and ends the watch. An answer for a
+  replaced set refuses nothing.
+- **Events and `delivered`.** One note carries a watch's events of the frame (`watchNote`, one fixed text per kind,
+  `wake` for all but a `suspended` that heals by itself), its keys going into `seen` on `delivered` or `sent`. An id the
+  table does not know is left out of `delivered` and marks the set stale; a key already in `seen` is skipped but still
+  acknowledged. A terminal key ends the watch once the note is placed. `delivered` is all or nothing per watch per
+  frame. The daemon's own kinds (`no_leader`, `expired`, `invalid`, `fleet_full`, `comments_muted`) are never in `seen`:
+  the leader never sees them.
+- **A held note** (the listener is reconnecting) is listed delivered and its keys saved like a placed note's; if it is
+  never written the watch ends under that reason and the note is lost, accepted, since the session was not reachable
+  for the whole grace. A restart loses a held note too. _Decided: accept it, because_ the leader keeps a device's
+  per-watch `seen` and acknowledgements across that daemon's restart, and it had both the key and the acknowledgement,
+  so the event was never sent again either way. Making a restart re-ask means the leader dropping a device's `seen` on
+  a new `boot` and rebuilding it from the set, a protocol change that resets every watch's state for a window that is a
+  restart inside a held note's grace.
+- **A stopped table ends nothing and writes nothing.** Work past its `stopped` check when `stop` ran neither audits an
+  end nor appends a stale snapshot behind the chain the next instance read after; an event whose note was placed after
+  that point is answered not delivered, so the leader sends it to the next instance: one repeated note instead of a
+  reloaded watch that outlives its target.
+- **A failed pane read ends nothing.** `deliverWatchNote` answers `unreadable` when the pane list could not be read: the
+  watch stays, its keys stay out of `seen`, and the leader sends the events again at the next poll. A pane missing from
+  a list that was read ends its watch.
+- **The tick** (60 s): the sweep (a gone pane, a dead `claude` or a changed pane pid, or a changed task, ends its
+  watches; an empty pane list skips the pane checks, since a failed read is not a vanished pane), then expiry (24 h, an
+  `expired` note with wake), `no_leader` and the resend rule. An empty table skips the tick, so a machine with no watch
+  reads no panes for it.
+- **Persistence** (`watches-store.ts`): a restart reloads an entry only while it is unexpired, its `claude` process
+  still runs with the saved start time, its pane process has the saved start time and the table is under its cap; the
+  others end `reason=restart`. **One write chain per path per process**, which `stop()` returns and `start()` and
+  shutdown await, so a restart over the same path reads the last write.
+- **Audit** (`watchAudit`): one closed-enum `watch` line per add, remove, event placed and end, never a target.
+- **The custodian.** A live watch holds its pane from the custodian's `close` (`busy`) and the seat's due check
+  (`paneHolds`, `pane-holds.ts`, one composition for both). Hand-off, pass and drain are the session's or the owner's
+  own acts and do not wait on it. `holds` matches pane id and task, not the pane process, so a respawned pane stays
+  `busy` until the next sweep, which only ever errs toward not closing.
+- **A check name in a note** is a repo's text on its way to a model: `parseFailing` keeps one holding no C0, DEL or C1
+  character (a ZWJ emoji is legitimate, and refusing it would drop the whole event), and `watchNote` replaces every
+  control, format, surrogate, line and paragraph separator character with U+FFFD inside the fence.
+- **Step 4: `seance mcp`'s `watch_github` and `unwatch_github`** ("MCP server"). The frame was advertised under
+  `CAPABILITIES.watches` before it was served, so a daemon of that build has the capability and closes a `watch` frame
+  as malformed. The client reads a closed connection or an unparseable reply as `unsupported`, and the session waits
+  on its own, in addition to the gate (`watchGate`). No second capability string.
+- **Review activity, the daemon's half** (docs/watch-comments.md; the leader's half is "PR status", "Review activity").
+  An add with `comments` (a PR's only) is refused `unsupported` unless the leader advertises
+  `CAPABILITIES.watchComments` (`WatchLeader.takesComments`). Every set states `comments: true` with `since` for such
+  an entry only while the leader takes them, so a leader change to an older build drops them from the next set instead
+  of having the entry refused `invalid`; a new nominee's restate puts them back, and `seen` keeps anything told from
+  repeating.
+  - **The run.** A placed (or held) note counts when review activity was its only waking event, and any other waking
+    event resets the run; a quiet suspension and the daemon's own notes touch nothing. The count is of placed notes,
+    not of time, so it races no clock.
+  - **The mute.** The note that brings the run to `WATCH_COMMENT_RUN_MAX` carries the fixed `comments_muted` paragraph
+    too (one wake, not two); the set is restated without `comments`, so the leader stops reading it, and the watch
+    keeps every other event. A `comments` event for a muted entry is acknowledged but told to no one.
+  - **`seen` keeps the newest `comments:` key** however many keys follow it (`trimSeen`), since a new leader judges
+    activity from `seen` alone and would otherwise count from `since` again.
+  - **Accepted** (the owner): an older daemon's loader drops an entry whose `seen` holds a `comments:` key, so a
+    rollback ends opted-in watches at restart without a note.
   - **Rejected: a separate `comments_muted` note after the tenth.** Two wakes for one event, and the second could be
     held or lost apart from the first.
 - **Rejected: ending a watch on a failed pane read.** A `tmux` failure is transient and the session still waits;
   ending the watch would drop it for good.
 - **Rejected: a `watch:` store prefix, daemon memory only.** W9, below.
-- **Why a watch, and what it is** (folded in 2026-11-18 from docs/gh-watch.md, whose W-numbers the
-  bullets below keep). Every session on every machine runs `gh` as one GitHub user, so all share one 5000-request REST
-  budget and one 5000-point GraphQL budget; on 2026-11-17 the REST budget ran out (10:23 to 10:42 UTC) under many
-  sessions' own `gh run watch` (about 3 REST a tick, 3 s), `gh pr checks --watch` (1 point, 10 s) and a PR-shipping skill's merge
-  loop (1 point, 15 s). Slower polling and conditional requests (`gh-run-wait`: a 304 is not counted) cut each
-  watcher's cost but not N sessions watching one thing, nor the next session that forgets the rule. A fleet with one
-  reader of GitHub (the leader) and one way into a session (the inbox) makes waiting cost one read however many wait:
-  the session calls `watch_github` and ends its turn, the leader folds the target into its batched poll, and the
-  session's daemon delivers one fixed note that wakes it. Ten sessions watching one PR cost one alias in one query.
+- **Why a watch, and what it is** (docs/gh-watch.md indexes the W-numbers). Every session on every machine runs `gh` as
+  one GitHub user, so all share one 5000-request REST budget and one 5000-point GraphQL budget. The REST budget ran out
+  for 19 minutes (10:23 to 10:42 UTC) under many sessions' own `gh run watch` (about 3 REST a tick, 3 s), `gh pr checks
+  --watch` (1 point, 10 s) and a PR-shipping skill's merge loop (1 point, 15 s). Slower polling and conditional
+  requests cut each watcher's cost but not N sessions watching one thing, nor the next session that forgets the rule. A
+  fleet with one reader of GitHub (the leader) and one way into a session (the inbox) makes waiting cost one read
+  however many wait: the session calls `watch_github` and ends its turn, the leader folds the target into its batched
+  poll, and the session's daemon delivers one fixed note that wakes it. Ten sessions watching one PR cost one alias in
+  one query.
 - **W1, who may watch.** Any bound `claude` session, tasked or hand-started (a peer with no `claude` on its chain is
-  `nosession`). Not tasked sessions only: the hand-started ones run PR-shipping skills and deploy waits too, and the owner's
-  direction (docs/doing.md, O4) is that Séance serves every session in its tmux server. A pane with no inbox
+  `nosession`). Not tasked sessions only: the hand-started ones run PR-shipping skills and deploy waits too, and the
+  owner's direction (docs/doing.md, O4) is that Séance serves every session in its tmux server. A pane with no inbox
   listener is `nolistener` (past the listener grace): a note that can never land would leave the session waiting for
   good, and the refusal tells it to poll at 30 s or slower.
 - **W2, what may be watched.** A github.com PR (`/pull/<n>`, optional `head`) or Actions run (`/actions/runs/<id>`, an
   `/attempts/<n>` dropped), any repo (G1, the owner's decision: one GitHub user per fleet, so a watch reveals nothing a
   session's own `gh` could not; a fleet of machines logged in as different users is unsupported, and supporting
   several revisits this). A run is named by URL so one parser serves both and the session copies what `gh run list
-  --json url` prints. **Rejected: only the task's own PR** (a PR-shipping skill stacks PRs, a hub opens PRs in sub-repos, a session
-  waits on main's deploy run, a hand-started session holds no task: each would keep polling). **Rejected: only repos
-  some machine clones**: the leader does not know any machine's scan set, and it would buy nothing; a hostile session
-  can only spend budget, which the caps bound.
+  --json url` prints. **Rejected: only the task's own PR** (a PR-shipping skill stacks PRs, a hub opens PRs in
+  sub-repos, a session waits on main's deploy run, a hand-started session holds no task: each would keep polling).
+  **Rejected: only repos some machine clones**: the leader does not know any machine's scan set, and it would buy
+  nothing; a hostile session can only spend budget, which the caps bound.
 - **W3, binding and lifetime.** Ends: a terminal event, the session ending, the pane's task changing,
   `unwatch_github`, 24 h (`WATCH_TTL_MS`; calling again replaces it). Caps refuse at the add, never evict, so no watch a
   session relies on vanishes. **Rejected: binding to the task id**: a hand-started session has none, and a task's
@@ -9166,47 +8658,43 @@ the whole table to the leader, and turns each `watch-event` into one note in tha
   failing context, as `gh pr checks --watch --fail-fast` does, and once more per head on a pass; it covers all checks,
   not only required ones (a session fixing CI cares about an optional one, and the note marks which failing names are
   required). A PR watch spans the PR's life, so a push, a failure, a fix, a conflict and the merge are one watch, which
-  is a PR-shipping skill's whole wait step. `head` closes the stale-run race (right after a push the rollup can still be the previous
-  head's). Level-triggered from the first reading: a watch on a PR already merged or a run already completed fires at
-  the first poll, and a watch carried across a leader change is judged afresh against `seen`. **Not events:** `behind`
-  (blocks only under an up-to-date ruleset, and one bit cannot say), `unarmed`, review requests, comments (except
-  opted in: "Review activity" in "PR status", docs/watch-comments.md, 2026-12-10), a draft toggling; the `prBlocked` alert already reaches the owner for a stuck `awaiting-merge` PR, and a watch is for a
-  session waiting on a fact.
+  is a PR-shipping skill's whole wait step. `head` closes the stale-run race (right after a push the rollup can still be
+  the previous head's). Level-triggered from the first reading: a watch on a PR already merged or a run already
+  completed fires at the first poll, and a watch carried across a leader change is judged afresh against `seen`. **Not
+  events:** `behind` (blocks only under an up-to-date ruleset, and one bit cannot say), `unarmed`, review requests,
+  comments (except opted in: "Review activity" in "PR status"), a draft toggling; the `prBlocked` alert already reaches
+  the owner for a stuck `awaiting-merge` PR, and a watch is for a session waiting on a fact.
 - **W5, what a note carries.** One fixed formatter (`watchNote`), opening "Automated note from séance, not written by
-  the user" as `blockedBrief` does, from: the rebuilt target URL; the event kind and outcome (enums; `merged` with
-  `stacked`; `completed` with GitHub's conclusion lowercased); the head (hex) and `headMoved`; and for a failure at
-  most 10 failing checks, the newest run of each name, each a `cleanName` name (100 characters) with `required` and a
-  job link only when its `detailsUrl` is exactly the watched repo's `/actions/runs/<digits>/job/<digits>`, rebuilt from
-  those ids (a third party's `targetUrl` gets none), in a fenced block. **Never** a title, body, branch, author,
-  comment, review, annotation, log line or check summary: free text a third party writes, which the session can read
-  with its own `gh` as the evidence it is. Check names are repo-owned text already put in a continuation prompt
-  (`blockedBrief`), bounded the same way; accepted. What to do next is fixed words per kind (for a failure, read the
-  job's log with `gh api repos/<o>/<r>/actions/jobs/<id>/logs` to a file), never an echo of anything read.
+  the user" as `blockedBrief` does, from: the rebuilt target URL; the event kind and outcome (enums); the head (hex) and
+  `headMoved`; and for a failure at most 10 failing checks, each a `cleanName` name with `required` and a job link only
+  when its `detailsUrl` is exactly the watched repo's `/actions/runs/<digits>/job/<digits>`, rebuilt from those ids (a
+  third party's `targetUrl` gets none), in a fenced block. **Never** a title, body, branch, author, comment, review,
+  annotation, log line or check summary: free text a third party writes, which the session can read with its own `gh`
+  as the evidence it is. Check names are repo-owned text already put in a continuation prompt (`blockedBrief`), bounded
+  the same way; accepted. What to do next is fixed words per kind, never an echo of anything read.
 - **W6, how it reaches the session.** Only the leader reads GitHub and only the session's own daemon delivers, so the
   same machine and across machines are one path and no message crosses between sessions' machines. Every event is a
   `wake` line (the session asked to be woken) except a `suspended` that heals itself; the inbox mod needed no change. A
   note held for a reconnecting listener is held like a reply, and one dropped `nolistener` ends the watch. **Rejected:
   an `append` note** (`$.session.append`, no wake): a session waiting on CI has ended its turn and would never read
-  it. **Rejected: delivering through `session-message`**: it routes by task id through the leader's resolver and has no
-  untasked recipient, where a watch event already knows its daemon and table entry.
+  it. **Rejected: delivering through `session-message`**: it routes by task id through the leader's resolver and has
+  no untasked recipient, where a watch event already knows its daemon and table entry.
 - **W7, what is read.** GraphQL for runs, not REST: it is the budget that did not run out, it batches 50 runs into a
-  point where REST costs a request each, and it keeps no per-run state. **Rejected: REST with `If-None-Match`**: a
-  run's ETag changes whenever it is updated, perhaps every poll (unmeasured), each a counted request on the budget that
-  ran out, and the ETag per run is lost at every leader change (a fallback S1 did not need). **Rejected: each
-  session's daemon reading its runs**: the machine may hold no `gh` login (the reason for one PR poller), two machines
-  would read one run twice, and a rate limit would be met by each daemon on its own clock instead of one reader
-  backing off for the fleet. Pace is the poller's one 60 s clock (a note lands within about a minute, against the 30 s
-  the owner's rule allows a session; accepted). Budget at the caps, estimated before S1: 100 PRs (2 merge chunks, up
-  to 10 blocked reads) and 100 runs (2 queries) are about 14 points a minute, 840 an hour, and no REST; each query
-  also selects `rateLimit{ cost remaining resetAt }`, so the cost is measured.
+  point where REST costs a request each, and it keeps no per-run state. **Rejected: REST with `If-None-Match`**: a run's
+  ETag changes whenever it is updated, perhaps every poll, each a counted request on the budget that ran out, and the
+  ETag per run is lost at every leader change. **Rejected: each session's daemon reading its runs**: the machine may
+  hold no `gh` login (the reason for one PR poller), two machines would read one run twice, and a rate limit would be
+  met by each daemon on its own clock instead of one reader backing off for the fleet. Pace is the poller's one 60 s
+  clock (a note lands within about a minute, against the 30 s the owner's rule allows a session; accepted). At the caps,
+  100 PRs and 100 runs are estimated at about 14 points a minute, 840 an hour, and no REST; each query also selects
+  `rateLimit{ cost remaining resetAt }`, so the cost is measured.
 - **W8, what a watcher is told.** A watch whose reads stop for longer than two intervals gets one `suspended:<reason>`
-  note per reason. For a limit: "GitHub's budget for this fleet's account is spent until HH:MM UTC; this watch resumes
-  then; do not poll GitHub yourself meanwhile", without wake (an `append`: the session waits either way, and waking it
-  to say keep waiting costs a turn). For a login or a missing `gh`: "the fleet cannot read GitHub; this watch is
-  suspended", with wake, since that may never heal and the session should fall back to polling at 30 s or ask its user;
-  the fallback is its call, and a resumption says nothing. An alias that answers `null` on two polls in a row ends the
-  watch `unreadable`, with wake. No leader, or one not advertising `watches`, refuses the add; a leader lost after it
-  is a `no_leader` note after 10 minutes; expiry and a late `fleet_full` are wake notes.
+  note per reason. For a limit, that the budget is spent until a time and the watch resumes then, not to poll GitHub
+  meanwhile, without wake (the session waits either way, and waking it to say keep waiting costs a turn). For a login
+  or a missing `gh`, that the fleet cannot read GitHub, with wake, since that may never heal and the session should
+  fall back to polling at 30 s or ask its user; a resumption says nothing. An alias that answers `null` on two polls in
+  a row ends the watch `unreadable`, with wake. No leader, or one not advertising `watches`, refuses the add; a leader
+  lost after it is a `no_leader` note after 10 minutes; expiry and a late `fleet_full` are wake notes.
 - **W9, the daemon is the owner of record.** The registry is soft state per term, and the daemon restates its whole
   set on every change, a 5 minute heartbeat, each tick while an answer is owed and at once on a new verified nominee.
   **Rejected: a `watch:` store prefix**: durable across a leader change, but a new prefix needs its write policy, the
@@ -9220,261 +8708,157 @@ the whole table to the leader, and turns each `watch-event` into one note in tha
   audit line never carries a URL, owner, repo, number, head, check name or watch id; the leader logs no line per
   watch, reading or event, only a refused set, a failed send and the poller's class changes. Not in the PWA,
   `get_queue`, `status` or the archivist, and no live-watch count on the machine card (the budget gauge is
-  `MachineStatus.gh`, #547).
+  `MachineStatus.gh`).
 - **W11, a watch rather than extending `hand_off_task` and `prBlocked`.** The plain alternative is the leader
   continuing an `awaiting-merge` task by itself when `taskPrBlock` names `checks` or `conflict`. It covers less: only
   tasked sessions with one PR on main and a merge gate armed (hand-started sessions, stacked PRs, gate-less repos and
   every Actions run keep polling, a large share of what ran the budget out); it turns a CI cycle into a close and a
   relaunch (a slot under the account's cap behind the queue, a new process, a cold prompt cache) where a watch leaves
   the session idle and wakes it into the same context; and it reverses "Continuing a session"'s manual-by-decision
-  continue, an unattended retry on a red check, where the watch leaves the next step to the session, which a PR-shipping skill bounds
-  at three fix attempts. **Decision: build the watch, keep the hand-off for what it is good at**: a PR that waits hours
-  on a review or merge queue should still hand off (an idle session holds a pane and a slot under the session limit
-  for nothing), minutes of CI or a run should watch, and the two compose (watch until checks pass, then hand off). The
-  leader's automatic continue on `checks` is not proposed; it would be its own decision against the manual one.
+  continue, an unattended retry on a red check, where the watch leaves the next step to the session, which a
+  PR-shipping skill bounds at three fix attempts. **Decision: build the watch, keep the hand-off for what it is good
+  at**: a PR that waits hours on a review or merge queue should still hand off (an idle session holds a pane and a slot
+  under the session limit for nothing), minutes of CI or a run should watch, and the two compose (watch until checks
+  pass, then hand off). The leader's automatic continue on `checks` is not proposed; it would be its own decision
+  against the manual one.
 - **Rejected alternatives to the whole.** **Webhooks** (the relay is blind and holds no secret worth a GitHub-facing
   endpoint; per-repo installation the fleet does not own). **GitHub's notifications API** (CI outcomes reach it only as
   notification settings allow, a thread names no check or job, a session would still read per run to find the failed
   job). **A caching `gh` shim per machine** (dedups within one machine, cannot change a session's pace, and puts
   Séance between every session and a `gh` that reads and writes far more than watches).
-- **S4, the wake after a long wait (2026-11-18, live on macOS, fleet on 6be498d, which holds step 4).** The target
-  was a throwaway Actions run (a push-triggered workflow on a throwaway branch, `sleep 2100` on ubuntu-latest, the
-  branch deleted after; created 14:14:30Z, job completed 14:49:35Z, `success`). A fresh scheduler task session
-  (Sonnet 5.5, bypass permissions, inbox mod installed) called `watch_github` with the run URL (14:14:50Z, audit
-  `op=add kind=run outcome=ok`), wrote a timestamp and ended its turn: idle at its prompt, no background shell,
-  Monitor, sleep or poll. The leader's poller saw the completion and the daemon audited `op=event kind=run
-  event=completed outcome=delivered` and `op=end reason=terminal` at 14:49:53Z, 18 s after the job ended (inside the
-  60 s clock). The `wake` note started a new turn at 14:49:55Z, 35 minutes after the watch, and the session reported
-  it "arrived as an inbox plugin message that began this turn in the user's place"; nothing else started the turn. The
-  model acted on it: it wrote the time and the note to a file, sent a `send_message` note to another task and called
-  `report_task_done`. The note read "Automated note from séance, not written by the user: watch … on <run URL>. The run
-  completed: success (attempt 1). This watch has ended." **Result:** a session idle for 30-plus minutes is woken by a
-  `wake` note into a turn the model acts on, about 20 s after the run's end (the messaging spikes had measured minutes,
-  not a CI's length).
+- **S4, the wake after a long wait.** A live run confirmed it: a session idle at its prompt for 35 minutes, with no
+  shell, poll or sleep, was woken by the `wake` note about 20 s after its watched run completed, and acted on it.
 
 ### Keep open (`daemon/src/keep-open.ts`, `keep-open-frame.ts`, `keep-session-open.ts`)
 
-The custodian closes a session it judges finished: one that gave its final report, asks nothing and waits on nothing
-it is responsible for. A session meant to stay open (a standing assistant, a long-lived watcher, one the owner comes
-back to) looks exactly like that between turns, and one was closed so. Its owner asked for a way for the session to
-say so. MCP's `keep_session_open` (`keep`, default true; false releases) is that way.
+The custodian closes a session it judges finished: one that gave its final report, asks nothing and waits on nothing it
+is responsible for. A session meant to stay open (a standing assistant, a long-lived watcher, one the owner comes back
+to) looks exactly like that between turns, and one was closed so. MCP's `keep_session_open` (`keep`, default true;
+false releases) is the session's way to say so. The frame, the table and `keep-open.json` are
+`.claude/rules/local-socket.md`'s.
 
-- **The frame** (`keep-open-frame.ts`): `{ v: 1, kind: "keep-open", keep: boolean }`, exactly those fields, a frame
-  kind of the socket's own, routed on `kind` ahead of the `Plain` check and answered by `startLocalSocket`'s
-  `keepOpen` seam (`unsupported` without one, `internal` on a throw). Bound by the kernel-reported peer pid only
-  (`bindPeer`): `unbound` where the host names no peer, the pid came back null or the peer sits in no live pane;
-  `nosession` with no `claude` on its chain. The reply is `{ ok: true, held }` or one of `invalid`, `unbound`,
-  `nosession`, `too_many`, `unsupported`, `stopping`, `internal`. An older daemon closes the unknown kind as malformed,
-  which `keep_session_open` reports as a daemon that predates it. `keep-open-frame.ts` and `keep-session-open.ts` are
-  in `message-layering.test.ts`'s entry list.
-- **The table** (`keep-open.ts`): one hold per `claude` process (`<pid>:<start time>`), naming the pane it was made in.
-  A hold lasts while that process runs (`sessionAlive`, read at each `holds`), so a restarted or resumed `claude` in the
-  same pane holds nothing and a `/clear` keeps it. A frame sweeps the holds of gone processes first (audited
-  `op=end`), then sets or drops its own; a release of a session holding nothing is `ok`. At most 64 holds a machine
-  (`too_many` for a new session's, never a repeat's). `keep-open.json` under `stateDir()` (0600, atomic rename, one
-  write chain per path per process, nothing written once stopped; shutdown awaits it beside the watch table's) holds
-  pane ids, process identity and a time; at start an entry is reloaded only while its process runs with the saved start
-  time, so a self-update keeps the holds and a reboot drops them. A frame waits for that reload before it binds (the
-  socket serves frames while `start` still reads the file, and a frame's save or release would otherwise be undone by
-  it), the reload stops at 64 holds, and a stop during the frame's sweep refuses it `stopping` rather than answer a
-  hold it will never save.
-- **What it holds.** The custodian's `close` (`closeVerdict`: `held_open`, after `foreign` and `marked`) and the seat's
-  due check (`seatHolds`, `pane-holds.ts`), and nothing else: the owner's despawn, the drain's ask, a hand-off, a pass
-  and reap never read it, and the round's `nudge` and `interrupt` still reach a held session, since a long-lived session
-  can hang like any other. The round sees `held_open` in `sessions`' `close` and is told to leave such a session
-  unflagged.
+- **One hold per `claude` process** (`<pid>:<start time>`), naming the pane it was made in, lasting while that process
+  runs: a restarted or resumed `claude` in the same pane holds nothing and a `/clear` keeps it. Bound by peer pid only.
+  At most 64 holds a machine. A self-update keeps the holds and a reboot drops them. A frame waits for the start's
+  reload of `keep-open.json` before it binds, since the reload would otherwise undo its save or release.
+- **What it holds.** The custodian's `close` (`held_open`) and the seat's due check, and nothing else: the owner's
+  despawn, the drain's ask, a hand-off, a pass and reap never read it, and the round's `nudge` and `interrupt` still
+  reach a held session, since a long-lived session can hang like any other.
 - **Why a session may say it.** A hold costs the owner one window, which the session could already keep by leaving a
   cron or background work (`awaitsWake`), and nothing a hold does acts on anything; a session that holds itself open
   without cause is the owner's to end. So the tool is offered to every session, untasked ones included, under the
-  "Text never reaches a log" and peer-pid rules like the watch. The audit origin `keep-open` writes `op` (`hold`,
-  `release`, `end`) and an outcome, never a pane, task or session id.
+  "Text never reaches a log" and peer-pid rules like the watch. The audit origin `keep-open` writes `op` and an
+  outcome, never a pane, task or session id.
 - **Rejected.** **A flag the owner sets at spawn** (a "long-lived" switch on the form or task): the right shape for a
   session planned so up front, but it misses one that becomes long-lived after its start, which is the case reported;
   it can come later and feed the same table. **A tmux pane option** (`@seance-keep`): binds the pane, not the process,
-  so a restarted `claude` would inherit a hold it never asked for. **Binding to the conversation id** (so a resume keeps
-  it): the claim is verifiable only through `agent.session`'s checks, a widening the reported case does not need.
+  so a restarted `claude` would inherit a hold it never asked for. **Binding to the conversation id** (so a resume
+  keeps it): the claim is verifiable only through `agent.session`'s checks, a widening the reported case does not need.
   **Suppressing `nudge` and `interrupt` too**: they rescue a hung session and never close one.
 
 ### Adapters (`daemon/src/adapter-supervisor.ts`, `adapter-feed.ts`, `adapter-host.ts`, `adapter-subscriptions.ts`, `adapter-cli.ts`)
 
 An adapter is a program the machine's owner names in that machine's `config.json`, run by the daemon as a supervised
 child that speaks newline-delimited JSON on its stdin and stdout. It is the seam through which a tool (a chat, a hosted
-workspace, a notifier) sees this machine's sessions and talks to them. Séance never names a tool: an adapter
-for one lives in its own repository and vendors the protocol's JSON Schema. 3a is the child and state out: the
-supervisor, the handshake, `snapshot`, `session`, `session-gone` and `task`. 3b is text both ways: `deliver` with its
-`result` and `delivery`, the `message` frame out, replies through the `sent` and `received` tables, the subscription
-and the `tag` frame. 3c is installing: `seance-adapter.json`, `seance adapter add | remove | restart | status` and
-`doctor`'s checks ("Installing", below). The owner's brief, the seam's rejected shapes and its fit against three kinds
-of tool close the section; docs/messaging.md keeps the spike evidence and the open questions.
+workspace, a notifier) sees this machine's sessions and talks to them. Séance never names a tool: an adapter for one
+lives in its own repository and vendors the protocol's JSON Schema. 3a is the child and state out: the supervisor,
+the handshake, `snapshot`, `session`, `session-gone` and `task`. 3b is text both ways: `deliver` with its `result` and
+`delivery`, the `message` frame out, replies through the `sent` and `received` tables, the subscription and `tag`. 3c
+is installing ("Installing", below). The requirements are `.claude/rules/adapters.md`; the owner's brief, the seam's
+rejected shapes and its fit against three kinds of tool close the section; docs/messaging.md keeps the spike evidence
+and the open questions.
 
-- **Declared only in `config.json`** (`adapters`, `parseAdapters` in `daemon/src/config.ts`), at most `ADAPTERS_MAX`
-  (4), each name `ADAPTER_NAME_PATTERN`. An entry is `{argv, kinds?, repos?, commit?, dir?, added?}` and nothing else, parsed
-  strictly, as `traits` are: any mistake fails the load, naming `adapters.<name>.<key>`. `argv` is an array of at most
-  32 non-empty, NUL-free words, never a shell string; `argv[0]` is an absolute path or a bare name resolved through
-  `PATH` at each start (`Bun.which`), never a relative path with a slash and never a recorded `process.execPath`.
-  `kinds` (distinct `MESSAGE_KINDS`, default `["note", "question"]`) bounds deliveries in; `request` is the owner's
-  opt-in. `repos` names scan-set repos. `commit` is a full sha (40 or 64 hex) that `doctor` reads, `dir` the
-  absolute checkout `seance adapter add` read the manifest from (display and `doctor` only: nothing runs from it but
-  what `argv` names), and `added` the ISO instant of that add, which joins the subscription fingerprint. A hand-written
-  entry needs only `argv`. Never from a frame, the PWA, MCP or another machine; nothing about adapters crosses the
-  relay, and no capability advertises them.
-- **The protocol** (`shared/src/adapter-protocol.ts`, the schema of record, as `types.ts` is for the wire). One UTF-8
-  frame per line, at most `ADAPTER_LINE_MAX` (256 KiB). `shared/src/adapter-protocol.schema.json` is generated from it
-  (`bun run adapter-schema`, then formatted) and committed beside it; `adapter-protocol.test.ts` holds the two equal.
-  The adapter's lines go through `parseAdapterLine` into a fresh value, exact fields only. A line that does not parse
-  is answered `{kind: "error", code: "invalid"}`, an unknown kind included.
-- **The handshake and versioning.** The daemon writes `hello` first: `{protocol: ADAPTER_PROTOCOLS, features:
-  ADAPTER_FEATURES (["deliver", "tag"]), machine: {deviceId, name}, daemon: {version}}`. The adapter answers `{protocol, name,
-  version, wants, features}` within 10 s, or it is restarted (`reason=handshake`). Nothing else flows before both. A
-  major outside `ADAPTER_PROTOCOLS` is audited `op=refused reason=protocol`, and a `name` other than its config key
-  `op=refused reason=name`; either is stopped and never restarted (until the next daemon start). A frame kind goes out
-  only for what `wants` names (`adapterWants`): `sessions` for `snapshot`, `session` and `session-gone`, `tasks` for
-  `task`, `messages` for `message`; `result` and `delivery`, answers to the adapter's own frames, always go. An adapter
-  whose hello names no `messages` takes none: a session's message to it is `unknown`. Additions inside a major are
-  `features`, as `CAPABILITIES` are on the wire.
-- **The supervisor** (`createAdapterSupervisor`), one per adapter:
-  - **Env.** The one a session gets (`childEnv`, so no `CREDENTIALS_DIRECTORY`) less every `TMUX*` variable, plus
-    `SEANCE_ADAPTER_NAME` and `SEANCE_ADAPTER_DIR`. That is `stateDir()/adapters/<name>`, made 0700 before each start,
-    and also the child's cwd. The adapter's own state lives there; the daemon reads and writes nothing in it.
-  - **Process.** Started `detached`, so it leads its own process group. stdin and stdout are piped, stderr is
-    discarded: an adapter keeps its own log, and nothing it prints reaches the daemon's log or an audit line.
-  - **Restarts.** Each exit is followed by a restart with backoff, 1 s doubling to 60 s. A run of 60 s resets the
-    backoff. Five exits within ten minutes put the adapter in the `failed` hold until the next daemon start
-    (`op=failed exits=<n>`); `seance adapter restart` lifts it ("Installing").
-  - **Malformed lines.** Ten `invalid` lines within a minute restart the adapter (`reason=invalid`).
-  - **The unread cap.** The daemon's writes to stdin are queued, and the bytes the adapter has not drained are counted.
-    Past `ADAPTER_UNREAD_MAX` (2 MiB) the adapter has stopped reading and is restarted (`reason=unread`), never
-    buffered for. Every start begins with a fresh `snapshot`, so nothing is resent from memory.
-  - **Stop with the daemon.** stdin is closed, then SIGTERM goes to the group, then SIGKILL after 5 s
-    (`op=stop`, then `op=exit reason=stopped`). `run.ts` awaits it (`adaptersSettled`).
-  - **Held while draining.** An adapter starts after the local socket is up and the feed has had its first read
-    (`afterLocal`). While the daemon drains for a restart, an adapter is held (state `held`), never started, and it
-    starts when the drain's gate reopens.
+- **Declared only in `config.json`** (`adapters`, `parseAdapters`), parsed strictly as `traits` are: any mistake fails
+  the load, naming `adapters.<name>.<key>`. An entry is `{argv, kinds?, repos?, commit?, dir?, added?}`; a
+  hand-written one needs only `argv`. `argv` is an argv array, never a shell string, and `argv[0]` is an absolute path
+  or a bare name resolved through `PATH` at each start, never a relative path with a slash and never a recorded
+  `process.execPath`. `kinds` (default `["note", "question"]`) bounds deliveries in; `request` is the owner's opt-in.
+  `repos` names scan-set repos. `commit`, `dir` and `added` are what `seance adapter add` recorded (display, `doctor`
+  and the subscription fingerprint only: nothing runs from `dir` but what `argv` names). Never from a frame, the PWA,
+  MCP or another machine; nothing about adapters crosses the relay, and no capability advertises them.
+- **The protocol** (`shared/src/adapter-protocol.ts`, the schema of record, as `types.ts` is for the wire): one UTF-8
+  frame per line, at most `ADAPTER_LINE_MAX`, its committed JSON Schema generated from it and held equal by a test. The
+  adapter's lines go through `parseAdapterLine` into a fresh value, exact fields only; one that does not parse is
+  answered `invalid`.
+- **The handshake and versioning.** The daemon writes `hello` first (protocols, features, machine, daemon version); the
+  adapter answers with its protocol, name, version, `wants` and features within 10 s, or it is restarted. A major
+  outside `ADAPTER_PROTOCOLS`, or a `name` other than its config key, stops it until the next daemon start. A frame kind
+  goes out only for what `wants` names (`sessions`, `tasks`, `messages`), and answers to the adapter's own frames
+  always go; an adapter that wants no `messages` takes none, so a session's message to it is `unknown`. Additions inside
+  a major are `features`, as `CAPABILITIES` are on the wire.
+- **The supervisor** (`createAdapterSupervisor`), one per adapter: the env a session gets less `CREDENTIALS_DIRECTORY`
+  and every `TMUX*`, plus its own 0700 state dir as cwd (the daemon reads and writes nothing in it); its own process
+  group; stderr discarded, so nothing it prints reaches the daemon's log or an audit line; restarts with backoff, a
+  `failed` hold after repeated exits until the next daemon start or `seance adapter restart`; a restart after a burst of
+  malformed lines; and a stop with the daemon (stdin closed, SIGTERM to the group, SIGKILL after a grace). Its numbers
+  are `adapter-supervisor.ts`'s.
+  - **The unread cap.** The daemon's writes to stdin are queued and the undrained bytes counted. Past
+    `ADAPTER_UNREAD_MAX` the adapter has stopped reading and is restarted, never buffered for. Every start begins with a
+    fresh `snapshot`, so nothing is resent from memory.
+  - **Held while draining.** An adapter starts after the local socket is up and the feed has had its first read. While
+    the daemon drains for a restart, an adapter is held, never started, and starts when the drain's gate reopens.
 - **The feed** (`createAdapterFeed`), one per daemon, shared by every adapter. A session is a live pane whose process
   tree holds a `claude`: the process the conversation table bound, or else the shallowest `claude`-named process under
-  the pane's process (`ps`, at most four levels; a name is a hint, as in "Replies by handle", and here it decides only
-  what is reported, never what is bound or reached). Its `key` is that process's `<pid>:<start time>`, the
-  `Bound.session` key. The record (`AdapterSession`) carries:
-  - **`session`** from the conversation table only: `{id, verified, conflict?}`; a refuted claim is never sent.
-  - **`task`** from the pane's tag.
-  - **`exclave`** by name, never an account id (`exclaveOf`).
-  - **`repo`** as the scan set names it (`repoNames`, the mapping `sessions` uses), and **`branch`** read by the
-    hardened git (`symbolic-ref`, memoised 30 s).
-  - **State.** `state`, `turnEnded` and `reason` (beside `needs-input` only) from the table, which keeps them in
-    memory only, so after a daemon restart every session reads `unknown` until it reports. `since` is the time of the
-    state, or the time the feed first saw the process.
-  - **`prUrl`** from the launch ledger (`EndedTasks.prUrl`).
-  - **`name`** from `displayName` (tags, then the window), with its `source`.
-  - **`tags`**: the joined map as `sessions` gives it, less other adapters' `adapter.*` keys (`tagsFor`, per
-    adapter).
-
-  `task.ref` is sent for a task launched from a scheduler-sealed spawn that carried `SpawnRequest.ref` (noted in the
-  launch ledger, "Task tags"; `{ ref, url? }`, display only). Not sent yet: `task.title` (the dispatched record is the
-  leader's; the daemon's ledger notes none) and `task`'s `continues`.
-
-- **Triggers and diffs.** The feed refreshes every 5 s, 50 ms after any conversation-table change (a report, a sweep,
-  a verification), and on task events. Each refresh is diffed against the last: a changed record goes out as one
-  `session` frame, the whole record, never a patch. A `/clear` or `/resume` is one `session` with the new
-  `session.id`, since the process is the same. A record that is gone goes out as `session-gone` with its `reason`:
-  - **`closed`**: Séance closed the pane. `despawnSession` notes the pane in a short-lived registry
-    (`daemon/src/closing-panes.ts`, 60 s, 256 entries) before it acts, which covers a despawn, a hand-off's or a pass's
-    close, a custodian `close` and the drain's. An entry is keyed by pane id and the pane's pid, since a pane id is
-    unique only within one tmux server, which reuses it after a restart. A dead pane is not noted, because its
-    process already ended on its own.
-  - **`exited`**: the process ended on its own, or its `ended` report came in.
-  - **`replaced`**: the same process now carries another task.
-- **`task` frames** come from `EndedTasks` (`onTask`), and only for task ids this machine's launch ledger holds. The
-  events are `launched` when a launch lands, `done` on a recorded `report_task_done`, `handoff` on a taken hand-off,
-  `pass` once a session's own pass has gone to the leader, and `ended` once per launch, from an `ended` report or the
-  harvest note. `prUrl` rides on each when the ledger holds one.
-- **`repos` filters state out already** (`adapter-host.ts`). With `repos` set, a session whose `repo` is not listed,
-  or is absent, is in no `snapshot`, `session` or `session-gone` for that adapter, and a task whose ledger `repo` is not
-  listed is in no `task` frame. A session that leaves the list goes out as `session-gone` with `reason: "replaced"` to an
-  adapter told of it, since what that adapter holds no longer describes anything it may see.
-- **Delivery in** (`deliver`, `Messages.deliverFromAdapter`): the built local delivery with the adapter as the sender,
-  never routed through the leader. The host checks `kinds` first (`refused`, `code: "kind"`). A text over `MESSAGE_MAX`,
-  or a `request` over `MESSAGE_PUSH_MAX`, is `too_long`. Exactly one address:
-  - **`to`**, a task id this machine's launch ledger holds, at a live pane carrying it: else `held` (launched, no pane
-    yet, within the grace), `ended` or `unknown` (not launched here).
-  - **`toSession`**, a conversation subscribed to this adapter (else `unknown`), re-verified at the act (`atAct`):
-    `ambiguous` when two live processes claim it, `unverified` when the daemon's own source now names another
-    conversation, `ended` when no pane is live (nothing held, D2). It reaches that `claude` process only (`only`).
-  - **`inReplyTo`**, a message a session sent this adapter (the `sent` entry names it; any other is `unknown`), at the
-    asker's pane, pid, task and session, waking it ("Replies by handle").
-
-  `repos` bounds every address (`refused`, `code: "repo"`): a task by its ledger repo, a session by its feed record.
-  Two rate buckets, both in memory: one per adapter for all its deliveries (`ADAPTER_RATE`, 60 a minute and 600 an
-  hour), then one per target (`MESSAGE_RATE`, 20 and 200). The text reads in the adapter wrapper
-  (`renderAdapterMessage`, `shared/src/messages.ts`): "the `<name>` adapter on `<machine>` relays a message from
-  "<label>"", `from` only as a display label through `displayTitle`'s scrub, never as the user or a session, and the
-  way to reply. Placed by the same listener write or hold a local message takes (the mod's `$.session.append` or
-  `$.prompt.submit`, never a key); a note submits a turn only with `wake: true`. `result` answers each `deliver`
-  (`delivered`, `sent` for one held for a listener, `held`, `ended` with `code: "nolistener"` past the grace, `unknown`,
-  `too_long`, `rate_limited`, `refused`, `ambiguous`, `unverified`, `unsupported` while stopping), with the message
-  `id` once placed; a delivery answered `sent` gets one `delivery` frame with its fate.
-
-- **Messages out** (`adapter:<name>` in `send_message`'s `to`, `MessageOutFrame`): local only, bound by peer pid like
-  every `message`, the sender tasked or not by the same rule. Refused before the adapter sees it: `unbound` (no
-  `claude` process on the peer's chain, so no key the adapter could know it by), `too_long` (over `MESSAGE_MAX`; an
-  adapter takes no stub, the whole text goes on one line, and a line over `ADAPTER_LINE_MAX` is `too_long` too),
-  `rate_limited` (the sender's own bucket), `unknown` (no such adapter, or one that takes no messages), `refused` (a
-  sender outside `repos`: neither delivered nor subscribed), `ended` (the adapter is not running past its handshake).
-  The frame carries the message `id` (the handle the adapter replies by), its kind and text, `from: {key, session?,
-  task?, title?}` (`session` only when subscribed), `inReplyTo` only when it names that adapter's delivery to this same
-  session (any other is dropped, never passed on), `subscribed`, and `leave`. Text flows out only when a session
-  addressed it to that adapter.
-- **The subscription** ("Tags and session identity", "The adapter subscription"; D3 amended). A session's message to `adapter:<name>` subscribes its
-  conversation when the daemon holds a verified `agent.session` for the sender's bound `claude` process, which that
-  process alone claims (`Conversations.verifiedFor`), never one from the frame; the reply says `subscribed` and names
-  the conversation (`session`), so the session can give the tool the id it holds it under. A sender with no verified
-  conversation still reaches the adapter, `subscribed: false`, answerable by reply for the hour. A reply by handle
-  subscribes nothing. Kept at rest in `stateDir()/conversations.json` (`openSubscriptions`, 0600, written durably on
-  one chain, beside the owner's labels: "The owner's label"): ids, adapter names, fingerprints and times, never text; one the daemon cannot read loads empty. Ended
-  by the session's `leave` (`send_message`'s `leave: true`, no text needed; the frame still goes, with `leave`), by
-  the conversation not live for `CONVERSATION_IDLE_MS` (30 days; a verified, unconflicted session the feed reports
-  touches it, written at most hourly), past `CONVERSATIONS_KEPT_MAX` (256, the least recently live first), and each
-  time the daemon reads its config, for a name no longer configured or configured as another program (`reconcileWith`,
-  at each start and at each reload a `config.json` change makes, with no adapter left configured too: the fingerprint
-  (`adapterFingerprint`) is a hash of `argv`, the recorded `commit` and `added`, the last only when the entry has one,
-  so a hand-written entry keeps the fingerprint it had before 3c), so a replaced program inherits none. **The file has
-  one writer, the daemon**: `subscriptionsFor` keeps one store per path per process, which the session-events
-  capability opens and every reload's capabilities share, so a write still queued from the outgoing daemon and the
-  incoming one's reconcile run on one chain over one memory; `seance adapter add` and `remove` write `config.json`
-  alone, and the daemon ends the subscriptions when it reads that write (a running daemon at once, through the reload;
-  a stopped one at its next start). The daemon's stop awaits that chain (`subscriptionsSettled`, beside the watch
-  table's), since `add`, `leave`, `touch` and `reconcile` write without being awaited and the process exits once stop
-  resolves. A reload that fails after its capabilities started and is rolled back keeps the subscriptions the failed
-  start's reconcile ended (the store is memory shared by both): the rollback restores the adapters' fingerprints, not
-  those subscriptions, and a session messages the adapter again. Not a bearer, unlike a reply handle: usable only by that adapter, over its own
-  stdin, on this machine, to a conversation that messaged it and that the daemon verified at the act.
-- **Tags** (`tag`, "Tags and session identity"): one `adapter.<name>.*` tag, the bare suffix, on a conversation subscribed to it
-  (one live in a session outside `repos` is `refused`) or on a task this ledger holds within `repos`; else `unknown`.
-  Memory only (`Conversations.setAdapterTag`, at most `ADAPTER_TAG_TARGETS_MAX` targets per adapter, the tag caps per
-  target: `full`), cleared at each run's handshake (the adapter replays them after its `snapshot`) and on `leave`. A
-  conversation's tags show on the process whose verified, unconflicted claim it is. They reach an app's `sessions`
-  reply (`SessionEntry.tags`) and that adapter's own records, never another adapter's (`tagsFor`) or MCP
-  (`AGENT_VISIBLE_TAG_KEYS`). The PWA's per-namespace view shows them display-only on the Queue screen
-  ("Tags and session identity").
+  the pane's (a name is a hint, as in "Replies by handle", and here it decides only what is reported, never what is
+  bound or reached). Its `key` is that process's `<pid>:<start time>`, the `Bound.session` key. The record
+  (`AdapterSession`) carries `session` from the conversation table only (a refuted claim is never sent), `task` from the
+  pane's tag, `exclave` by name (never an account id), `repo` as the scan set names it and `branch`, the state from the
+  table (memory only, so `unknown` after a daemon restart until the session reports), `prUrl` from the launch ledger,
+  the display `name`, and the joined `tags` less other adapters' `adapter.*` keys (`tagsFor`). `task.ref` is sent for a
+  task whose scheduler-sealed spawn carried one ("Task tags").
+- **Triggers and diffs.** The feed refreshes on a timer, shortly after any conversation-table change and on task
+  events. Each refresh is diffed against the last: a changed record goes out as one `session` frame, the whole record,
+  never a patch, so a `/clear` or `/resume` is one `session` with the new `session.id`. A record that is gone goes out
+  as `session-gone` with its `reason`: **`closed`** (Séance closed the pane: `despawnSession` notes the pane, keyed by
+  pane id and pid since a pane id is unique only within one tmux server, in `closing-panes.ts` before it acts, covering
+  a despawn, a hand-off's or a pass's close, a custodian `close` and the drain's), **`exited`** (the process ended on
+  its own, or its `ended` report came in) or **`replaced`** (the same process now carries another task).
+- **`task` frames** come from `EndedTasks`, only for task ids this machine's launch ledger holds: `launched`, `done`,
+  `handoff`, `pass` and `ended` once per launch, with `prUrl` when the ledger holds one.
+- **`repos` filters state out already** (`adapter-host.ts`): a session whose `repo` is not listed, or is absent, and a
+  task whose ledger `repo` is not listed, are in nothing that adapter receives. A session that leaves the list goes out
+  as `session-gone` `replaced`, since what the adapter holds no longer describes anything it may see.
+- **Delivery in** (`deliver`, `Messages.deliverFromAdapter`): the local delivery with the adapter as the sender, never
+  routed through the leader, checked against `kinds` first. Exactly one address: **`to`**, a task id this machine's
+  launch ledger holds, at a live pane carrying it; **`toSession`**, a conversation subscribed to this adapter,
+  re-verified at the act (`atAct`: `ambiguous`, `unverified`, `ended`), reaching that `claude` process only; or
+  **`inReplyTo`**, a message a session sent this adapter, at the asker's pane, pid, task and session, waking it.
+  `repos` bounds every address. Two rate buckets: one per adapter for all its deliveries (`ADAPTER_RATE`), then the
+  target's (`MESSAGE_RATE`). The text reads in the adapter wrapper (`renderAdapterMessage`): the named adapter relays a
+  message from a display label scrubbed by `displayTitle`, never as the user or a session, with the way to reply.
+  Placed by the same listener write or hold a local message takes, never a key; a note submits a turn only with
+  `wake: true`. `result` answers each `deliver`, and a delivery answered `sent` gets one `delivery` frame with its fate.
+- **Messages out** (`adapter:<name>` in `send_message`'s `to`): local only, bound by peer pid like every `message`.
+  Refused before the adapter sees it: no `claude` process on the peer's chain (`unbound`: no key the adapter could know
+  it by), over `MESSAGE_MAX` (an adapter takes no stub), the sender's own rate, no such adapter or one that takes no
+  messages, a sender outside `repos` (neither delivered nor subscribed), an adapter not running past its handshake. The
+  frame carries the message `id` (the handle the adapter replies by), kind, text, the sender's key (`session` only when
+  subscribed), `inReplyTo` only when it names that adapter's delivery to this same session, `subscribed` and `leave`.
+  Text flows out only when a session addressed it to that adapter.
+- **The subscription** ("Tags and session identity", "The adapter subscription"; D3 amended). A session's message to
+  `adapter:<name>` subscribes its conversation when the daemon holds a verified `agent.session` for the sender's bound
+  `claude` process, which that process alone claims (`Conversations.verifiedFor`), never one from the frame; the reply
+  says `subscribed` and names the conversation, so the session can give the tool the id it holds it under. A sender with
+  no verified conversation still reaches the adapter, `subscribed: false`, answerable by reply for the hour. A reply by
+  handle subscribes nothing. Kept at rest in `conversations.json` (ids, adapter names, fingerprints and times, never
+  text). Ended by the session's `leave`, by the conversation not live for 30 days, past the cap (least recently live
+  first), and each time the daemon reads its config, for a name no longer configured or configured as another program
+  (`reconcileWith`; the fingerprint hashes `argv`, `commit` and `added`), so a replaced program inherits none. **The
+  file has one writer, the daemon** (one store per path per process, shared across a reload, its writes awaited at
+  stop); `seance adapter add` and `remove` write `config.json` alone, and the daemon ends the subscriptions when it
+  reads that write. A reload rolled back after its capabilities started keeps the subscriptions the failed start's
+  reconcile ended: the session messages the adapter again. Not a bearer, unlike a reply handle: usable only by that
+  adapter, over its own stdin, on this machine, to a conversation that messaged it and that the daemon verified at the
+  act.
+- **Tags** (`tag`, "Tags and session identity"): one `adapter.<name>.*` tag on a conversation subscribed to it or on a
+  task this ledger holds, within `repos`. Memory only, capped per adapter and per target, cleared at each run's
+  handshake (the adapter replays them after its `snapshot`) and on `leave`. They reach an app's `sessions` reply
+  (`SessionEntry.tags`) and that adapter's own records, never another adapter's or MCP (`AGENT_VISIBLE_TAG_KEYS`).
 - **What never flows out**: a prompt, an attachment, a session-to-session message, a transcript, the screen, an
   account id, an absolute path, the PSK or anything derived from it.
-- **Audit**, origin `adapter` (`adapterAudit`), the lifecycle lines and one line per message each way:
-
-  ```
-  audit adapter origin=adapter op=start name=<n> argv=<word count> argv0="<basename>" pid=<pid>
-  audit adapter origin=adapter op=exit name=<n> code=<exit code | signal name | -> reason=<exited|stopped|invalid|unread|handshake|spawn|protocol|name>
-  audit adapter origin=adapter op=restart name=<n> delay=<ms>ms
-  audit adapter origin=adapter op=refused name=<n> reason=<protocol|name>
-  audit adapter origin=adapter op=failed name=<n> exits=<n>
-  audit adapter origin=adapter op=stop name=<n>
-  audit adapter origin=adapter op=deliver name=<n> dir=in to="<task id>|session|reply" kind=<kind> bytes=<n> outcome=<outcome> [code=<kind|repo|nolistener>]
-  audit adapter origin=adapter op=message name=<n> dir=out from=<"<task id>"|untasked|-> kind=<kind> bytes=<n> outcome=<outcome> subscribed=<true|false>
-  ```
-
-  Never an argv word but `argv[0]`'s basename, and nothing the adapter wrote: no text, `from` label, message id or
-  conversation id (both are handles), never a `ref`. A delivery's later fate is a second `op=deliver` line. Adapter
-  traffic is audited under origin `adapter` alone, never `message`. The adapter modules load neither `log.ts` nor
-  `audit.ts` at run time (`daemon/test/adapter-layering.test.ts`), so the only text they can audit is what their own
-  constants pass to `AdapterAudit`.
+- **Audit**: origin `adapter` (`adapterAudit`) for the lifecycle and one line per message each way, never an argv word
+  but `argv[0]`'s basename and nothing the adapter wrote; adapter traffic is never audited under `message`. The adapter
+  modules load neither `log.ts` nor `audit.ts` at run time (`daemon/test/adapter-layering.test.ts`).
 
 - **Trust: an adapter is third-party code.** It runs as the owner's uid, so Séance cannot contain it: it can read
   `state.json`, the keychain where it is unlocked and every worktree, and can drive tmux. Installing one trusts its code
@@ -9496,134 +8880,47 @@ of tool close the section; docs/messaging.md keeps the spike evidence and the op
   - **Integrity**: `add` records the checkout's commit, and `doctor` warns when it moved since, a reminder that new
     code runs, not a refusal. Self-update never pulls or rebuilds an adapter: a daemon update restarts the adapters on
     the code they have.
-- **Installing** (3c; `daemon/src/adapter-cli.ts`, `adapter-manifest.ts`, `adapter-control.ts`, `adapter-checks.ts`).
-  An adapter's repository carries `seance-adapter.json` at its root, and the owner installs it with four verbs typed at
-  the machine's shell. They are the owner's acts, never a frame, a local-socket op, a broker action, an app op or MCP,
-  and they are in the CLI's one `COMMANDS` table, so the custodian's fence denies `seance adapter` to a round under both
-  names (`custodian-fence.test.ts` names it). Setup is the README's step, with the trust statement below.
-  - **The manifest** (`readAdapterManifest`): exactly `{name, protocol, argv}`, at most 64 KiB, parsed strictly
-    (`parseAdapterManifest`: an unknown key, a bad name, a non-integer protocol or a malformed argv refuses it). A
-    `protocol` outside `ADAPTER_PROTOCOLS` is refused at `add`, before the daemon would refuse its handshake. `argv` is
-    resolved for `config.json`, since the adapter's cwd is its state dir, never the checkout: a bare `argv[0]` stays
-    bare (PATH at each start); a relative one must be an executable file in the checkout and is made absolute; a later
-    word that is a flag stays, one that holds a `/` or names something in the checkout is made absolute and must stay
-    inside it by realpath (a link out is refused), and any other word stays. An absolute word anywhere is refused: a
-    manifest names its own files and programs on PATH, nothing else. The checkout itself is realpath'd and recorded as
-    `dir`.
-  - **`add <dir> [--kinds <k,k>] [--repo <repo>]...`** reads the manifest, then writes `adapters.<name>` into this
-    machine's `config.json` and nothing else of it: `{argv, kinds, repos?, commit?, dir, added}`. The config must load
-    as it stands before the edit, and the new file is written beside it and loaded before it replaces it (`writeDurable`,
-    its mode kept), so a mistake never leaves the daemon a config it refuses. `kinds` defaults to `["note",
-    "question"]`, `request` only by `--kinds`; a re-add keeps the entry's `kinds` and `repos` unless given. A fifth
-    name is refused (`ADAPTERS_MAX`). `commit` is the checkout's `HEAD` through the hardened git (`checkoutCommit`), when
-    it is a git work tree. A `--repo` no scanned repo names is a warning, not a refusal (the scan may not have run).
-    It prints what it wrote, the trust statement and that the running daemon reloads `config.json` (the supervisor watches it) and starts it. It does not touch
-    `conversations.json`: the daemon ends that name's subscriptions when it reads the new entry ("The subscription"),
-    so a replaced program inherits none even under the same name.
-  - **`remove <name>`** deletes the entry and leaves `stateDir()/adapters/<name>` as it is: the adapter's own data,
-    which Séance did not write. The daemon ends its subscriptions when it reads the config, as for `add`.
+- **Installing** (`daemon/src/adapter-cli.ts`, `adapter-manifest.ts`, `adapter-control.ts`, `adapter-checks.ts`). An
+  adapter's repository carries `seance-adapter.json` at its root, and the owner installs it with four verbs typed at the
+  machine's shell: `seance adapter add <dir> | remove <name> | restart [<name>] | status`. They are the owner's acts,
+  never a frame, a local-socket op, a broker action, an app op or MCP, and they are in the CLI's one `COMMANDS` table,
+  so the custodian's fence denies `seance adapter` to a round. Mechanics: `.claude/rules/adapters.md`, "Installing".
+  - **The manifest** is exactly `{name, protocol, argv}`, parsed strictly; a protocol outside `ADAPTER_PROTOCOLS` is
+    refused at `add`, before the daemon would refuse its handshake. `argv` is resolved for `config.json`, since the
+    adapter's cwd is its state dir, never the checkout: a relative word is made absolute and must stay inside the
+    checkout by realpath, and an absolute word anywhere is refused: a manifest names its own files and programs on PATH,
+    nothing else.
+  - **`add`** writes `adapters.<name>` and nothing else of `config.json`, only after the new file loads, so a mistake
+    never leaves the daemon a config it refuses. A re-add keeps `kinds` and `repos` unless given; `request` comes only
+    by `--kinds`. The running daemon reloads `config.json` and starts the adapter.
+  - **`remove`** deletes the entry and leaves the adapter's own directory as it is.
   - **Why the CLI writes no subscription.** A running daemon keeps its subscriptions in memory and rewrites
-    `conversations.json` whole, so a second writer's edit is lost at the daemon's next write (an earlier build had the
-    CLI drop them and relied on the `added` stamp to drop them again at the next start). With the daemon the one
+    `conversations.json` whole, so a second writer's edit is lost at the daemon's next write. With the daemon the one
     writer, the end comes from its own reconcile: a re-add's new `added` stamp changes the fingerprint, and a removed
-    name is not configured at all; `remove` needs no stamp.
-  - **`restart [<name>]` and `status`** reach the running daemon through two files in `stateDir()`, never the socket
-    (widening the local op socket is a threat-model change this does not need). The daemon writes
-    `adapter-status.json` (0600, durably, on every supervisor change, coalesced: per adapter the supervisor's state,
-    pid, start time, hello `protocol` and `version`, exits in the window, the last exit's time, code and reason, the
-    entry's fingerprint, and counts of deliveries placed, messages out and owner restarts; never text, argv or a
-    conversation). The CLI believes it only under the pid `runtime.json` shows live. `restart` writes
-    `adapter-restart.json` (names only, honoured within 60 s), which the daemon takes by rename every 2 s
-    (`takeRestartRequest`) and acts on through `supervisor.restart()`: the run is ended (`reason=restarted`, not counted
-    toward the `failed` window), the window and the backoff reset, and the adapter started again; one held `failed` or
-    `refused` starts afresh. The CLI waits up to 10 s for the restart count to rise. A name not in the daemon's view
-    (added since it started, so the reload has not landed) is told to try again. `status` reads `config.json` alone when no daemon runs; the
-    adapter's hello `version` reaches the terminal only through `printable`, as the custodian's summary does, and a
-    fingerprint that differs from the entry's says the daemon runs an older config.
-  - **`doctor`** (`adapterChecks`, its "adapters" section): an absolute `argv[0]` that is missing or not executable
-    fails; a bare one not on the shell's PATH warns (the daemon's PATH may differ); an absolute argv word that is gone
-    warns. For an entry with `dir`: a manifest that is gone, renamed or whose resolved argv changed warns (`add` again);
-    a checkout no longer in git warns; and **a checkout whose `HEAD` moved since `add` warns, naming both commits**
-    ("Trust", Integrity: a reminder that new code runs at the next start, never a refusal). A live
-    adapter held `failed` or `refused` warns, pointing at `seance adapter restart`. An entry with no `dir` was written
-    by hand and has nothing to compare.
-  - **Audit**, origin `cli` (`adapterOwnerAudit`), one line per act, the daemon's own lines staying under `adapter`:
+    name is not configured at all.
+  - **`restart` and `status`** reach the running daemon through two files in `stateDir()`, never the socket:
+    `adapter-status.json`, which the daemon writes on every supervisor change (state, counts and the entry's
+    fingerprint, never text, argv or a conversation) and the CLI believes only under the live daemon's pid; and
+    `adapter-restart.json` (names only), which the daemon takes and acts on, the restart not counted toward the `failed`
+    window and lifting a `failed` or `refused` hold. The adapter's hello `version` reaches the terminal only through
+    `printable`.
+  - **`doctor`** (`adapterChecks`) fails a missing or non-executable absolute `argv[0]` and warns on a bare one not on
+    the shell's PATH, a manifest that is gone or changed, a checkout no longer in git, **a checkout whose `HEAD` moved
+    since `add`** (naming both commits: "Trust", Integrity), and a live adapter held `failed` or `refused`.
+  - **Audit**, origin `cli` (`adapterOwnerAudit`), one line per act, no path, repo name or sha; the daemon's own lines
+    stay under `adapter`. A refused `add` writes and audits nothing.
+- **The reference adapter** (`daemon/test/bin/reference-adapter.ts`) is the tests' stub and the template a new adapter
+  starts from. It is standalone and imports nothing from Séance.
 
-    ```
-    audit adapter origin=cli op=add name=<n> argv=<word count> argv0="<basename>" kinds=<k,k> repos=<n|all> commit=<true|false> replaced=<true|false>
-    audit adapter origin=cli op=remove name=<n>
-    audit adapter origin=cli op=restart name=<n> outcome=<requested|not_running>
-    ```
-
-    No argv word but `argv[0]`'s basename, no path, repo name or sha. A refused `add` writes and audits nothing.
-- **The reference adapter** (`daemon/test/bin/reference-adapter.ts`) is the tests' stub, linked and exec'd once in
-  `beforeAll`, and the template a new adapter starts from. It is standalone and imports nothing from Séance.
-- **Tested by** `daemon/test/adapter-supervisor.test.ts`, which covers:
-  - the handshake, its ordering and `wants`, and a `resync`;
-  - each refusal, and the handshake timeout;
-  - a malformed line, and the restart after ten;
-  - the unread cap, the backoff, and the `failed` hold;
-  - a spawn failure, and the stop by group with SIGKILL;
-  - the hold while draining, and the env and 0700 dir.
-
-  `daemon/test/adapters.test.ts` uses real `session-event` frames on a private tmux and covers:
-  - a hand-started session;
-  - state, and a `/clear` as one record;
-  - each `session-gone` `reason`;
-  - `unknown` after a restart;
-  - `task` events;
-  - the host's snapshot and its `repos` filter;
-  - `tagsFor`.
-
-  `daemon/test/adapter-messages.test.ts` drives 3b through the reference adapter's outbox, with real panes, verified
-  conversations and inbox listeners:
-  - delivery by task with the wrapper and `wake`, a kind outside `kinds`, a held delivery and its `delivery` frame;
-  - `unknown`, `too_long`, a task outside `repos`, and the per-target rate;
-  - a question answered by the adapter's reply (waking the asker), and the adapter's question answered by the
-    session's reply by handle; a stray `inReplyTo` dropped;
-  - an unverified sender (`subscribed: false`, its reply still back), an unknown adapter, one that takes no
-    messages, a sender outside `repos`;
-  - a subscription across a `--resume` in another process and a daemon restart, `ambiguous`, `unverified` after a
-    `/clear`, ended by `leave` and by the name configured as another program;
-  - a tag refused on an unsubscribed conversation, and never seen by another adapter;
-  - `toSession` answering `ended` with no live claimant and `refused` for a session outside `repos`;
-  - a tag on a task launched here within `repos`, `refused` outside it, and `full` past the writer's cap;
-  - tags cleared at the adapter's handshake and on the session's `leave`.
-
-  `daemon/src/adapter-subscriptions.test.ts` covers the file (mode, reopen, `reconcile`, `reconcileWith` for a re-add
-  and for no adapter left, the idle prune, the cap, an unreadable file, no argv at rest);
-  `daemon/test/config-reload.test.ts` a label written just before a reload surviving it (one store across the reload).
-
-  3c: `daemon/test/adapter-cli.test.ts` runs the real CLI as a subprocess on a throwaway config and state dir, the test
-  process playing the daemon where one matters:
-  - `add` writing the entry (absolute argv, commit, dir, other keys and the file's mode kept) and its audit line;
-  - `add` under a name already there leaving `conversations.json` untouched, the daemon's reconcile (a fresh start,
-    and a live store) then ending that name's subscriptions and no other's, keeping `kinds` and `repos`, and changing
-    the fingerprint at the same commit;
-  - a refused manifest (an argv word out of the checkout, an unknown protocol, no checkout) writing and auditing
-    nothing; the fifth adapter; usage errors;
-  - `remove`, the file untouched and the subscriptions ended by the daemon's reconcile, and the adapter's own
-    directory left in place;
-  - `status` with no daemon and with one, the hello version scrubbed;
-  - `restart` with no daemon (`not_running`) and through the request file.
-
-  `daemon/test/adapter-supervisor.test.ts` adds the owner's restart (not counted, `reason=restarted`, no backoff) and
-  the restart lifting `failed` and `refused`; `daemon/src/adapter-manifest.test.ts` the manifest's parse and
-  resolution (a link out, `..`, an absolute word, a non-executable `argv[0]`); `daemon/src/adapter-checks.test.ts`
-  `doctor`'s checks.
-
-  The parsers and the schema are tested in `shared/src/adapter-protocol.test.ts` and `daemon/src/config.test.ts`, and
-  the audit lines in `daemon/src/audit.test.ts`.
-
-**The owner's brief (2026-11-14).** Séance owns a generic, tool-agnostic interface and never names a tool, in code,
-specs, names or tests; an adapter for a tool lives in its own repository (`seance-<tool>`), and that tool's code does
-not know Séance either. The seam is two-way: a tool delivers messages into sessions, and sessions, tasks and messages
-flow out. The same pattern is meant to serve work tracking later (docs/orchestrator.md §1), a different seam this one
-does not foreclose. An adapter may not spawn, despawn, enqueue, cancel, amend or pass (decided 2026-11-17: work a tool
-wants started goes through an orchestrator session it delivers to, which may be the tool's own coordinator); send
-cross-machine or reach the relay or the leader; read an inbox, a prompt, a transcript, a screen or a message not
-addressed to it; write a task tag or any tag outside its own namespace; send a key or deliver as the user; or be
-declared from anywhere but `config.json`.
+**The owner's brief.** Séance owns a generic, tool-agnostic interface and never names a tool, in code, specs, names or
+tests; an adapter for a tool lives in its own repository (`seance-<tool>`), and that tool's code does not know Séance
+either. The seam is two-way: a tool delivers messages into sessions, and sessions, tasks and messages flow out. The
+same pattern is meant to serve work tracking later (docs/orchestrator.md §1), a different seam this one does not
+foreclose. An adapter may not spawn, despawn, enqueue, cancel, amend or pass (decided: work a tool wants started goes
+through an orchestrator session it delivers to, which may be the tool's own coordinator); send cross-machine or reach
+the relay or the leader; read an inbox, a prompt, a transcript, a screen or a message not addressed to it; write a task
+tag or any tag outside its own namespace; send a key or deliver as the user; or be declared from anywhere but
+`config.json`.
 
 **Checked against three kinds of tool**:
 
@@ -9675,261 +8972,185 @@ coordinator, reached by `deliver` like any other, keyed by the `session.id` `sen
   the adapter, not Séance; the owner deletes it.
 - **Refusing a moved checkout, or pinning `argv` to the commit.** The owner updates an adapter by pulling it; `doctor`
   says new code runs, `add` records it again, and an unreviewed pull is the same trust as installing.
-- **Containing the adapter** (the custodian round's masks with a network allowlist for the tool's host). Not in PR 3
+- **Containing the adapter** (the custodian round's masks with a network allowlist for the tool's host). Not built
   (docs/messaging.md, open question 10): revisit before an adapter the owner did not write is installed, and drill it
   as the custodian's was before claiming it.
 - **Sending only titled (tasked) panes.** A hand-started session is the common case for a tool that mirrors a
   machine.
 - **Reading `closed` from the despawn's audit line.** That is a log, not a signal, and the custodian's and the
   drain's closes go through the same `despawnSession` anyway.
-- **Holding `repos` until 3b.** Leaving it for 3b would make a config written for 3b disclose the out-of-scope
-  sessions it means to hide, for as long as 3a runs.
+- **Holding `repos` until 3b.** A config written for 3b would disclose the out-of-scope sessions it means to hide, for
+  as long as 3a ran.
 
 ### Fleet broker (`daemon/src/broker.ts`)
 
-On a credential-delivered machine `seance mcp` can read no PSK, so on its own it
-reaches only the machine it runs on. The broker gives it the rest of the fleet: a
-second frame kind on the same socket, through which the server asks the daemon for
-the registry, for one of three ops on one other machine, or for the scheduler (enqueue,
-read the queue, cancel, list accounts), and the daemon makes that request itself as an
-app-role relay client with the key it imported at start. A call's way to the fleet, direct or brokered, is a
-`FleetConnection` (`daemon/src/fleet.ts`; `Fleet` until 2026-12-02, TAXONOMY.md, which leaves that name to the
-scheduler's port).
+On a credential-delivered machine `seance mcp` can read no PSK, so on its own it reaches only the machine it runs on.
+The broker gives it the rest of the fleet: a second frame kind on the same socket, through which the server asks the
+daemon for the registry, for one of three ops on one other machine, or for the scheduler, and the daemon makes that
+request itself as an app-role relay client with the key it imported at start. A call's way to the fleet, direct or
+brokered, is a `FleetConnection` (`daemon/src/fleet.ts`; TAXONOMY.md leaves `Fleet` to the scheduler's port). The
+requirements are `.claude/rules/local-socket.md`, "The fleet broker".
 
-- **Only on a daemon whose key is service-delivered.** `run-capabilities.ts` builds the broker
-  when the daemon's `loadPsk` answered `source: "credential"`, and nowhere else: on
-  macOS, WSL and Linux with a config-field or user-unsealed `tpm` key, `seance mcp`
-  reads the key itself and goes direct, so a broker there would add no reach — only
-  same-uid authority that skips the key store, and an app-role relay surface in the
-  daemon. Those daemons construct no broker and no app-role client at all; a broker
-  frame gets `broker_disabled`, its own code rather than `unsupported`, so the MCP
-  side can say "read the key here" instead of "update seanced" without matching
-  message text. Decided by the source the daemon imported, never by probing: a
-  config field beside a credential wins in `loadPsk`, and then MCP reads it too.
-  The source means only that `$CREDENTIALS_DIRECTORY/seance-psk` held the key, so a
-  hand-set variable or a plain `LoadCredential=` makes a broker where MCP could read
-  the key after all — no extra reach, since writing that file takes the PSK.
-  Rejected: running it everywhere, as first shipped — it was never needed there.
-- **This widens the socket's authority, on purpose, and only there.** A same-uid
-  process on a credential-delivered machine can now spawn and despawn on every machine,
-  which before it could not — it could not read the key. That is the product
-  decision: a Claude session on that machine is meant to drive the fleet, exactly as it already does on
-  macOS and WSL, where it reads the key outright. The gate is the one MCP always had,
-  Claude Code's per-tool approval. What the same-uid process still cannot do is
-  hold the key: read it, derive it, seal or open anything, address the `"machines"`
-  group, or send any remote op but `sessions`/`spawn`/`despawn`. Strictly less than the key
-  it would have on any other platform, and every request recorded. The scheduler actions
-  widen it again, by exactly what "The scheduler actions" below lists.
-- **A separate app-role connection, not the daemon's own socket.** The daemon's relay
-  leg is daemon-role: it registers and answers, the relay never pushes it the
-  registry, and it cannot address another daemon. Being an app is the only way to
-  reach one, so the broker is a fourth app-role client (beside the PWA, Raycast and
-  `seance mcp`) over the shared `RelayClient`, built with the daemon's
-  already-imported `CryptoKey` — never a second store lookup or TPM touch. Lazy and
-  idle-closing like `seance mcp`'s (`daemon/src/app-relay.ts` holds both), shared by
-  every MCP process on the machine, stopped with the daemon handle so a reload builds a
-  fresh one and leaks none.
-- **Semantic, allowlisted, fail-closed.** Four actions: `machines` (the decrypted
-  registry), `fleet` (the registry and the scheduler's availability together, which is
-  what `list_machines`' leader mark and a brokered `auto` need), `request` (`remoteOp` ∈
-  `sessions`/`spawn`/`despawn`, to an exact `deviceId` this daemon's key can read — never a
-  name, `"app"`, `"machines"`, or the daemon's own id, which belongs on the local op path)
-  and `scheduler` (`schedulerOp` ∈ `enqueue`/`queue`/`cancel`/`run-now`/`pass`/`amend`/`accounts`); `availability` is in neither list (2026-11-13, owner decision: a keyless machine refuses `seance close` and points to the PWA). The payload is
-  validated with the handler's own checks and rebuilt from the validated fields, so nothing
-  else a peer adds reaches the wire. A `queue` may carry `tasks`, the leader's own by-id filter, held by its
-  parser (`parseQueueRequest`: at most `QUEUE_MAX_TASKS` task ids, an unreadable list refused, never read as
-  "everything"). Added 2026-12-02: the reply keeps the `QUEUE_MAX_TASKS` most relevant tasks, unfinished first, so
-  under a backlog an op on one task — continue, pass, start, a drain's wait — read a task it left out as unknown, and
-  `continue_task` refused every failed task (`queueWithTask`, `daemon/src/queue-read.ts`, now asks for the missing
-  one). It adds no act, and widens the peer's read only to tasks whose ids it already holds. A daemon predating the
-  field drops it and answers its newest, of which the caller keeps only what it asked for. For `request`, `client` is stamped `"mcp"` by the
-  broker, never copied from the peer, so the target audits the spawn as
-  `origin=relay client="mcp"` exactly as a direct MCP spawn — and a same-uid process cannot
-  pass as the PWA. Since M4 (2026-10-25) a current `seance mcp` never sends `request` `spawn`;
-  only a process started before that update does, until its Claude session restarts. For a `scheduler` enqueue the peer's `mcp` or `cli` is kept in the record
-  (the daemon cannot tell `seance mcp` from `seance spawn`, and a same-uid process
-  can run either) and audited as `claimed_client`, never `client`: an unverified claim, and
-  nothing else (`pwa`, `raycast` and `scheduler` are refused). Rejected: a crypto
-  oracle (seal/open on request) — same-uid peers make it unpoliceable, and it is the
-  key's whole reach; raw relay forwarding (`{to, op, plaintext}`), which is the oracle
-  by another name; a transient systemd service per MCP call to receive the credential
-  (root on every call, and the key in another process); copying the PSK into a store
-  the user can read (undoes the sealing).
-- **Never a `Plain`, never an `OpName`.** A broker frame is `{v, kind: "broker", id,
-  action, …}`; the remote op rides in `remoteOp`, there is no `ts`, and the socket
-  routes on `kind` before the `Plain` check. So no broker verb can arrive from the
-  relay, no relay op can be smuggled in as a broker action, and — the reason for
-  `remoteOp` over `op` — a daemon that predates the broker sees a malformed frame and
-  drops it, where a `Plain`-shaped one would have run a _local_ spawn for a request
-  meant for another machine.
-- **Its own audit origin.** `audit broker origin=local-broker` with action, op, target
-  and client — never the payload, so never the prompt. Not `local`: a `local` line
-  says this machine's tmux was touched, and a brokered spawn touches someone else's. A
-  scheduler frame logs `action=scheduler op="enqueue|queue|cancel|run-now|pass|amend|accounts"` with the task id
-  and, for an enqueue, `claimed_client` (and `continues=<old id>` on a continue spec); `fleet` logs `action=fleet`. An enqueue also writes
-  `audit enqueue origin=local-broker claimed_client=<mcp|cli> task="…" [notBefore=1] createdAt=<ms> queued`
-  (or `queued landedEarlier=true`, `refused code="…"`, `unanswered`), one per try the relay
-  answered or lost, because the surface's own `audit enqueue origin=mcp|cli` line records the
-  surface's view and only the daemon saw the store answer. The transport is not a surface:
-  `mcp` and `cli` keep their meaning, and `local-broker` is the daemon acting for a keyless
-  local process, whatever it asked for.
-- **Structured failures, and honest ones.** Refusals, relay trouble and shutdown are
-  codes, and a `RequestFailure` crosses with its reason so the MCP side renders it
-  exactly as the direct path does — a relay timeout still reads "may have landed
-  anyway". Losing the daemon mid-request, or its deadline passing, on a spawn or
-  despawn says the same, and neither is retried on either path. A frame safe to repeat — the reads
-  and `enqueue` — rides out a daemon restart instead ("Local op socket", "A call safe to repeat"). Two stop codes keep
-  the certainty apart: `shutting_down` is a refusal before anything was sent, so
-  the request certainly did not happen; `stopped_in_flight` means it was already
-  out and reads as possibly landed. The latter is best effort — the local socket
-  closes in the same tick the broker stops, so a peer normally sees the connection
-  drop (`daemon_closed`, also read as possibly landed) rather than the reply. A handler that throws
-  still answers. The peer's deadline is the daemon's connect and registry-settle
-  budget plus the op's own timeout plus margin, so a slow first connect never cuts
-  off a spawn still on its way. In flight is capped at 16; past it a request is
-  refused as `busy`, not queued. `machines` and `fleet` have a separate share of four: they
-  answer from the connection's cached registry, every tool call opens with one, and a cancel
-  can hold a scheduler slot for 25 s, so counted together a few slow scheduler calls would turn
-  the next call's lease open into `busy`.
-- **Transport choice in `seance mcp` (`daemon/src/fleet.ts`).** Direct when this
-  process resolves a key, which keeps macOS, WSL and readable-Linux exactly as
-  before; the broker only when the lookup returns none — a typed null, never an error
-  string. The choice is made before anything is sent. A direct failure (bad token,
-  dead relay) is reported as itself and never retried through the daemon, and the
-  registry is re-fetched per call, so a session that outlives a daemon restart
-  recovers on its own. Self-targeted ops never reach either transport.
-- **Compatibility.** No relay, PWA, wire-protocol or MCP-registration change. An old
-  daemon drops the frame and closes; the server's `machines` probe — side-effect free
-  — is where that is read as "update seanced". `doctor` reports which path MCP takes
-  from the shell, probing the broker only when it is the one. A self-update restarts
-  the daemon, not a running `seance mcp`: an MCP older than `broker_disabled` parses
-  the unknown code as an unreadable reply ("a mismatched seanced version?"), which a
-  new Claude session resolves; on a credential-delivered machine nothing changes.
-  The scheduler actions add two actions to `BROKER_VERSION = 1` rather than a version
-  (2026-10-25). A new client on an old daemon gets `unsupported` for `fleet`, which is side-effect
-  free, so it falls back to `machines` with no scheduler leg — `auto` then says the daemon predates
-  brokered auto — and scheduler frames never fall back, since a retry of one could repeat a write. A
-  new daemon with an old client changes nothing. A `seance mcp` that started before the
-  daemon updated keeps the old refusal ("auto needs this machine's own key") until that
-  Claude session restarts, the same lag as above.
+- **Only on a daemon whose key is service-delivered.** `run-capabilities.ts` builds the broker when the daemon's
+  `loadPsk` answered `source: "credential"`, and nowhere else: on macOS, WSL and Linux with a config-field or
+  user-unsealed `tpm` key, `seance mcp` reads the key itself and goes direct, so a broker there would add no reach, only
+  same-uid authority that skips the key store and an app-role relay surface in the daemon. Those daemons construct no
+  broker and no app-role client; a broker frame gets `broker_disabled`, its own code rather than `unsupported`, so the
+  MCP side can say "read the key here" instead of "update seanced" without matching message text. Decided by the source
+  the daemon imported, never by probing: a config field beside a credential wins in `loadPsk`, and then MCP reads it
+  too. The source means only that `$CREDENTIALS_DIRECTORY/seance-psk` held the key, so a hand-set variable makes a
+  broker where MCP could read the key after all, with no extra reach, since writing that file takes the PSK. Rejected:
+  running it everywhere, which was never needed there.
+- **This widens the socket's authority, on purpose, and only there.** A same-uid process on a credential-delivered
+  machine can now spawn and despawn on every machine, which before it could not: it could not read the key. That is
+  the product decision: a Claude session on that machine is meant to drive the fleet, exactly as it already does on
+  macOS and WSL, where it reads the key outright. The gate is the one MCP always had, Claude Code's per-tool approval.
+  What the same-uid process still cannot do is hold the key: read it, derive it, seal or open anything, address the
+  `"machines"` group, or send any remote op but `sessions`/`spawn`/`despawn`. Strictly less than the key it would have
+  on any other platform, and every request recorded. The scheduler actions widen it again, by exactly what "The
+  scheduler actions" below lists.
+- **A separate app-role connection, not the daemon's own socket.** The daemon's relay leg is daemon-role: it registers
+  and answers, the relay never pushes it the registry, and it cannot address another daemon. Being an app is the only
+  way to reach one, so the broker is a fourth app-role client (beside the PWA, Raycast and `seance mcp`) over the shared
+  `RelayClient`, built with the daemon's already-imported `CryptoKey`, never a second store lookup or TPM touch. Lazy
+  and idle-closing like `seance mcp`'s (`daemon/src/app-relay.ts` holds both), shared by every MCP process on the
+  machine, stopped with the daemon handle so a reload builds a fresh one and leaks none.
+- **Semantic, allowlisted, fail-closed.** Four actions: `machines` (the decrypted registry), `fleet` (the registry and
+  the scheduler's availability together, which `list_machines`' leader mark and a brokered spawn need), `request`
+  (`remoteOp` ∈ `sessions`/`spawn`/`despawn`, to an exact `deviceId` this daemon's key can read, never a name, `"app"`,
+  `"machines"` or the daemon's own id, which belongs on the local op path) and `scheduler` (`schedulerOp` ∈
+  `enqueue`/`queue`/`cancel`/`run-now`/`pass`/`amend`/`accounts`). `availability` is in neither list (the owner's
+  decision: a keyless machine refuses `seance close` and points to the PWA). The payload is validated with the
+  handler's own checks and rebuilt from the validated fields, so nothing else a peer adds reaches the wire. A `queue`
+  may carry `tasks`, the leader's own by-id filter (`parseQueueRequest`, an unreadable list refused, never read as
+  "everything"), because the reply keeps only the `QUEUE_MAX_TASKS` most relevant tasks and an op on one task must find
+  it under a backlog (`queueWithTask`); it adds no act and widens the read only to tasks whose ids the peer already
+  holds. For `request`, `client` is stamped `"mcp"` by the broker, never copied from the peer, so the target audits the
+  spawn as `origin=relay client="mcp"` and a same-uid process cannot pass as the PWA. For a `scheduler` enqueue the
+  peer's `mcp` or `cli` is kept in the record (the daemon cannot tell `seance mcp` from `seance spawn`, and a same-uid
+  process can run either) and audited as `claimed_client`, never `client`: an unverified claim, and nothing else
+  (`pwa`, `raycast` and `scheduler` are refused). Rejected: a crypto oracle (seal/open on request), since same-uid
+  peers make it unpoliceable and it is the key's whole reach; raw relay forwarding (`{to, op, plaintext}`), which is
+  the oracle by another name; a transient systemd service per MCP call to receive the credential (root on every call,
+  and the key in another process); copying the PSK into a store the user can read (undoes the sealing).
+- **Never a `Plain`, never an `OpName`.** A broker frame is `{v, kind: "broker", id, action, …}`; the remote op rides
+  in `remoteOp`, there is no `ts`, and the socket routes on `kind` before the `Plain` check. So no broker verb can arrive
+  from the relay, no relay op can be smuggled in as a broker action, and, the reason for `remoteOp` over `op`, a daemon
+  that predates the broker sees a malformed frame and drops it, where a `Plain`-shaped one would have run a _local_
+  spawn for a request meant for another machine.
+- **Its own audit origin.** `audit broker origin=local-broker` with action, op, target and client, never the payload,
+  so never the prompt. Not `local`: a `local` line says this machine's tmux was touched, and a brokered spawn touches
+  someone else's. A scheduler frame logs its op with the task id (and `claimed_client` for an enqueue). An enqueue also
+  writes `audit enqueue origin=local-broker`, one per try the relay answered or lost, because the surface's own `audit
+  enqueue origin=mcp|cli` line records the surface's view and only the daemon saw the store answer. The transport is
+  not a surface: `mcp` and `cli` keep their meaning, and `local-broker` is the daemon acting for a keyless local
+  process, whatever it asked for.
+- **Structured failures, and honest ones.** Refusals, relay trouble and shutdown are codes, and a `RequestFailure`
+  crosses with its reason so the MCP side renders it exactly as the direct path does: a relay timeout still reads "may
+  have landed anyway". Losing the daemon mid-request, or its deadline passing, on a spawn or despawn says the same, and
+  neither is retried on either path; a frame safe to repeat rides out a daemon restart instead ("Local op socket").
+  Two stop codes keep the certainty apart: `shutting_down` is a refusal before anything was sent, `stopped_in_flight`
+  means it was already out and reads as possibly landed (best effort: a peer normally sees the connection drop,
+  `daemon_closed`, also read as possibly landed). The peer's deadline outlasts the daemon's connect and registry-settle
+  budget plus the op's own timeout, so a slow first connect never cuts off a spawn on its way. In flight is capped at
+  16, past which a request is refused `busy`, not queued; `machines` and `fleet` have a separate share of four, since
+  every tool call opens with one and a cancel can hold a scheduler slot for 25 s, so a few slow scheduler calls would
+  otherwise turn the next call's lease into `busy`.
+- **Transport choice in `seance mcp` (`daemon/src/fleet.ts`).** Direct when this process resolves a key, which keeps
+  macOS, WSL and readable-Linux unchanged; the broker only when the lookup returns none, a typed null, never an error
+  string. The choice is made before anything is sent. A direct failure (bad token, dead relay) is reported as itself
+  and never retried through the daemon, and the registry is re-fetched per call, so a session that outlives a daemon
+  restart recovers on its own. Self-targeted ops never reach either transport.
+- **Compatibility.** No relay, PWA, wire-protocol or MCP-registration change. An old daemon drops the frame and closes;
+  the server's side-effect-free `machines` probe is where that is read as "update seanced", and `doctor` reports which
+  path MCP takes. The scheduler actions joined `BROKER_VERSION = 1` rather than a version: a new client on an old daemon
+  gets `unsupported` for `fleet`, which is side-effect free, so it falls back to `machines` with no scheduler leg (a
+  spawn then says the daemon predates brokered auto), and scheduler frames never fall back, since a retry of one could
+  repeat a write. A self-update restarts the daemon, not a running `seance mcp`, so an older MCP process keeps its
+  behaviour until its Claude session restarts.
 
 ### The scheduler actions
 
-`spawn_session`, `queue_batch`, `get_queue`, `cancel_task` and `start_task` in a keyless `seance mcp`, and
-`seance spawn` and `seance start`, run through `fleet` and `scheduler` frames. The decisions:
+`spawn_session`, `queue_batch`, `get_queue`, `cancel_task`, `start_task`, `continue_task`, `pass_task` and `amend_task`
+in a keyless `seance mcp`, and `seance spawn`, `seance continue` and `seance start`, run through `fleet` and `scheduler`
+frames. The decisions:
 
-- **The daemon seals, the peer never does.** The peer sends `{taskId, spec}`; the broker parses
-  the spec, builds the task record itself and calls its own app-role client's `createTask`,
-  which binds and seals it `from: "app"` with the key the daemon imported and `store-put`s it at
-  `expect: 0`. The key never leaves the daemon and the broker is still no crypto oracle: it
-  seals one parsed `TaskSpec` into a fixed record shape at a fixed key prefix. Rejected: the
+- **The daemon seals, the peer never does.** The peer sends `{taskId, spec}`; the broker parses the spec, builds the
+  task record itself and calls its own app-role client's `createTask`, which binds and seals it `from: "app"` with the
+  key the daemon imported and `store-put`s it at `expect: 0`. The key never leaves the daemon and the broker is still
+  no crypto oracle: it seals one parsed `TaskSpec` into a fixed record shape at a fixed key prefix. Rejected: the
   client sealing, which would need the key in the process that by design cannot have it.
-- **`createdAt` is the daemon's clock**, so a same-uid peer can neither back-date a task (to
-  jump FIFO order or outlive admission's age limit) nor forward-date one. The cost is that the
-  surface's `audit enqueue` line and the daemon's can differ by milliseconds.
-- **The peer still mints the task id**: `enqueueAuto` needs it to retry and `queue_batch` needs
-  it for `deps`. Reuse is harmless, since the create is at `expect: 0` and a taken id answers
-  `version_conflict`, which the client reads as `landedEarlier`. Nothing is ever overwritten. But
-  because the peer chooses the id, a brokered `landedEarlier` is the relay's answer for a
-  peer-chosen id, not proof that the task is its own earlier try: it may stand for a tombstone or
+- **`createdAt` is the daemon's clock**, so a same-uid peer can neither back-date a task (to jump FIFO order or outlive
+  admission's age limit) nor forward-date one. The cost is that the surface's `audit enqueue` line and the daemon's can
+  differ by milliseconds.
+- **The peer still mints the task id**: `enqueueAuto` needs it to retry and `queue_batch` needs it for `deps`. Reuse is
+  harmless, since the create is at `expect: 0` and a taken id answers `version_conflict`, which the client reads as
+  `landedEarlier`. Nothing is ever overwritten. But because the peer chooses the id, a brokered `landedEarlier` is the
+  relay's answer for a peer-chosen id, not proof that the task is its own earlier try: it may stand for a tombstone or
   another client's task, never an overwrite.
-- **Validation fails closed.** `taskId` must be a task id; `spec` must parse through
-  `parseTaskSpec` (the length bounds, `parsePin`'s two fields, a bounded unique avoid list); `lineage`
-  and `base` must be absent; `client` must be `mcp` or `cli`. **Continue specs** are the
-  one widening: a brokered enqueue may carry `mode: "continue"` with `continues` (already refused
-  unless paired, by `parseTaskSpec`), so a keyless `seance mcp` `continue_task` and `seance continue`
-  work on a credential-delivered machine. Before forwarding one the broker checks the verified leader
-  advertises `continueTask` and refuses plainly otherwise, mirroring the client gate; everything else
-  stays: a spec carrying `requires` is refused `invalid_request` unless the verified leader advertises
-  `CAPABILITIES.traits`, the same gate beside `continueTask`; the daemon seals from the parsed spec at `expect: 0` with its own `createdAt`, lineage and base
-  are still refused, and a non-continue enqueue is unchanged. The `request` action's remote `spawn`
-  takes no widening: its `mode` must be `worktree` or `here`, else `invalid_request` (a continue
-  spawn is the scheduler's, and `cleanSpawn` drops `continues`). What the keyless process gains is queueing
-  a continuation of a task the leader lists, nothing a keyed client could not already write; the
-  daemon that runs it still resolves the worktree from its own ledger and takes the spawn from the
-  scheduler only. A hand-run `claude --resume` is untracked by design (Daemon, "Continuing a session"). The parsed value, a fresh object
-  holding known fields only, is what is sealed. `cancel` and `run-now` take a parsed task ref. `queue` and
-  `accounts` take no payload and anything extra is dropped. The gates `leaderTakesReported` and
-  `pinAccountGateError` stay in the client, as on the keyed path. Rejected: duplicating them
-  in the broker — any app can write those fields anyway, and the record's `PIN_SENTINEL`
-  already keeps an older leader from misreading a pin.
-- **`batch`, `deps`, `linear`, `until` and `notBefore` pass through, on purpose.** They are the spec's own
-  authoring fields, bounded by `parseTaskSpec` like the rest, and any app-role client can already
-  set every one of them on a task it creates. Filtering them would make the broker a second
-  authority on what a task may say, drifting from the leader's, and buy nothing: it grants a
-  keyless local process nothing a keyed one could not already do. `notBefore` is one of them, on an enqueue and on an `amend` draft (`parseAmendDraft`).
-- **Account names resolve in the client.** The broker serves the account listing, and the client
-  runs the same `resolvePlacement`, so there is one implementation. The daemon keeps one
-  `AccountCache` per app-role client, so every keyless process on the machine together stays under
-  the relay's four account lists per minute per socket. Only a pin asks: the broker reads past
-  the cache's label hold, and a keyless `list_machines` or `get_queue` labels by email, never by
-  alias ("Account listings").
-- **Replies are rebuilt, not forwarded.** The registry crosses with its exclaves, capabilities and
-  status (the placement code needs them); the scheduler's availability, a created task and the
-  queue are parsed on the peer side by the same parsers the keyed path uses. A reply the peer
-  cannot parse is `bad_reply`; a scheduler failure arrives as the same `RequestFailure` the
-  keyed path throws, with its `reason` and `target` carried in the `request_failed` reply (an
-  older peer ignores the target), so the retry and wording code is shared. A `request_failed`
-  reason the peer does not know reads as `dropped`, the uncertain class, since a write may have
-  gone out. A failure the daemon itself caused keeps its own message (`target: "daemon"`) rather
-  than the fixed "lost the relay connection" line: Every code that may follow a send is
-  uncertain and retried with the same id as `dropped`, except `bad_reply` and `internal_error`,
-  which are final for an enqueue — a retry meets the same fault — but still worded as possibly
-  queued, with the task id, once a send may have happened. The broker can mint `internal_error`
-  before any relay send (an audit sink failure, a crash catch), and the peer still reports it as
-  "may have queued" without retrying; that errs cautious and is accepted. `fleet` falls back to
-  `machines` on `unsupported` and `daemon_closed`, since `fleet` is side-effect free; not on
-  `reply_too_large`, where `machines` is nearly as large and the fallback would only mislead
-  toward "update your daemon".
-- **`pass`** (Scheduler, "Passing to a successor"). A sixth
-  scheduler action: the peer sends a task ref, the broker parses it with the same `TaskRef` parser as
-  `cancel` and `run-now`, checks that the verified leader advertises `CAPABILITIES.successor` and
-  refuses plainly otherwise (as the continue gate does), and calls its own app-role client's `pass`.
-  Its timeout is `OP_TIMEOUT_MS.pass`. It audits `action=scheduler op="pass"` with the task id.
-- **`amend`** (Scheduler, "Amending a waiting task"). A seventh scheduler action:
-  the peer sends a draft, which `parseAmendDraft` holds to `parseAmendRequest`'s rules with `basis`
-  optional beside `prompt`, rebuilt from the parsed fields. The gate refuses plainly unless the
-  verified leader advertises `CAPABILITIES.amend`. The broker's daemon then runs `sendAmend` on its
-  own app-role client: with no `basis`, it reads the record through the store and names the basis
-  itself, since the keyless peer cannot open a record. A draft's `deps` is a change (`add`/`drop` or
-  `replace`, `parseDepsChange`, 2026-11-26), never a list: the broker's daemon applies it to the list it reads
-  and sends the list with its basis, the same way, and its gate also refuses a deps change unless the verified
-  leader advertises `CAPABILITIES.amendDeps`. An older broker daemon refuses the key ("malformed amendment"), which
-  the keyless client words as its own daemon being older. It is never re-sent across a daemon restart
-  (not in `RESENDABLE_SCHEDULER_OPS`), since a lost append may have landed. Its budget is three
-  store reads and three sends (`SCHEDULER_OP_BUDGET_MS`). It audits `action=scheduler op="amend"`
-  with the task id, never the draft; the leader's `op=amend` line records the fields changed and, for deps,
-  the edge count.
-- **Threat-model delta.** For the same-uid process on a credential-delivered machine, new: it can
-  create `task:` records sealed `from: "app"` and bounded as above; read the fleet queue,
-  including other clients' titles and prompt previews; cancel any task; start any `ready` task past
-  the concurrency cap (`run-now`, 2026-10-29: what the app's Start now already lets any key holder
-  do, and nothing past the cap — pauses, the quota line and pins still hold); read account records
-  (aliases and accountIds — the emails are already in `list_machines`' exclaves); and spend the
-  broker socket's relay write floor (60 creates per 60 s, shared by every keyless process on the
-  machine) and the store's caps — an availability concern it shares with any key holder. A
-  `queue_batch` of up to 16 members can therefore stop part-way on `rate_limited`, leaving the
-  earlier members queued; the answer names them. Weighed against what it already could do:
-  spawn directly on any machine, bypassing every scheduler cap. An enqueue is narrower, since the
-  leader's caps, quota and gates apply. Still out of reach: holding, sealing or opening the key,
-  sealing arbitrary bytes, overwriting a record, writing `account:`, pausing, resuming,
-  marking done or discarding, previewing routes, choosing `createdAt` or a client outside
-  `mcp`/`cli`, setting lineage or base, or addressing `"machines"` or the app id. The spec's
-  `batch`, `deps`, `linear` and `until` are accepted as any app-role client may set them; the
-  broker grants a keyless local process only what a keyed one could already do. `pass` (2026-11-12)
-  adds one: a keyless same-uid process can pass any running task, which ends a
-  session as `cancel` already can, but pushes its clean branch to `origin` first. That is the
-  daemon's push under the scheduler's seal (Threat model), never a branch the peer names. `amend`
-  (2026-11-12) adds another: a keyless same-uid process can change the prompt, title, model and
-  effort of any task still waiting, which it could already do by cancelling it and enqueueing a
-  replacement, but now under the task's own id, so what waits on it follows the new prompt. Still
-  the leader's write, still only before dispatch.
-- **Raycast is unchanged**: it is a local-only app-role client with the key, never keyless.
-  A `seance doctor` line probing `fleet` is deferred.
+- **Validation fails closed.** `taskId` must be a task id; `spec` must parse through `parseTaskSpec`; `lineage` and
+  `base` must be absent; `client` must be `mcp` or `cli`. The parsed value, a fresh object holding known fields only,
+  is what is sealed. `cancel` and `run-now` take a parsed task ref; `queue` and `accounts` take no payload and anything
+  extra is dropped. **Continue specs** are the one widening: a brokered enqueue may carry `mode: "continue"` with
+  `continues`, so `continue_task` and `seance continue` work on a credential-delivered machine; the broker forwards one
+  only while the verified leader advertises `continueTask`, mirroring the client gate. What the keyless process gains
+  is queueing a continuation of a task the leader lists, nothing a keyed client could not already write; the daemon
+  that runs it still resolves the worktree from its own ledger and takes the spawn from the scheduler only. The
+  `request` action's remote `spawn` takes no such widening: its `mode` must be `worktree` or `here`. Fields whose older
+  leader would misread them (`requires`, and the rest `.claude/rules/local-socket.md` lists) are carried only while the
+  verified leader advertises their capability. The client-side gates (`leaderTakesReported`, `pinAccountGateError`)
+  stay in the client, as on the keyed path. Rejected: duplicating them in the broker, since any app can write those
+  fields anyway, and the record's `PIN_SENTINEL` already keeps an older leader from misreading a pin.
+- **`batch`, `deps`, `linear`, `until` and `notBefore` pass through, on purpose.** They are the spec's own authoring
+  fields, bounded by `parseTaskSpec` like the rest, and any app-role client can already set every one of them on a task
+  it creates. Filtering them would make the broker a second authority on what a task may say, drifting from the
+  leader's, and buy nothing: it grants a keyless local process nothing a keyed one could not already do.
+- **Account names resolve in the client.** The broker serves the account listing, and the client runs the same
+  `resolvePlacement`, so there is one implementation. The daemon keeps one `AccountCache` per app-role client, so every
+  keyless process on the machine together stays under the relay's per-socket account list floor. Only a pin asks: a
+  keyless `list_machines` or `get_queue` labels by email, never by alias ("Account listings").
+- **Replies are rebuilt, not forwarded.** The registry crosses with its exclaves, capabilities and status (the
+  placement code needs them); the scheduler's availability, a created task and the queue are parsed on the peer side by
+  the same parsers the keyed path uses. A reply the peer cannot parse is `bad_reply`; a scheduler failure arrives as the
+  same `RequestFailure` the keyed path throws, so the retry and wording code is shared. A `request_failed` reason the
+  peer does not know reads as `dropped`, the uncertain class, since a write may have gone out. Every code that may
+  follow a send is uncertain and retried with the same id, except `bad_reply` and `internal_error`, which are final for
+  an enqueue (a retry meets the same fault) but still worded as possibly queued once a send may have happened; an
+  `internal_error` the broker minted before any send is reported the same way, which errs cautious and is accepted.
+  `fleet` falls back to `machines` on `unsupported` and `daemon_closed`, since `fleet` is side-effect free; not on
+  `reply_too_large`, where `machines` is nearly as large and the fallback would only mislead toward "update your
+  daemon".
+- **`pass`** (Scheduler, "Passing to a successor"): a task ref parsed as `cancel`'s is, refused plainly unless the
+  verified leader advertises `CAPABILITIES.successor`, then the broker's own client's `pass`; audited with the task id.
+- **`amend`** (Scheduler, "Amending a waiting task"): a draft held to `parseAmendRequest`'s rules (`parseAmendDraft`),
+  refused unless the verified leader advertises `CAPABILITIES.amend` (and `amendDeps` for a deps change). With no
+  `basis` the broker's daemon reads the record and names the basis itself, since the keyless peer cannot open a record,
+  and it applies a deps change to the list it read. Never re-sent across a daemon restart, since a lost append may have
+  landed; audited with the task id, never the draft.
+- **Threat-model delta.** For the same-uid process on a credential-delivered machine, new: it can create `task:`
+  records sealed `from: "app"` and bounded as above; read the fleet queue, including other clients' titles and prompt
+  previews; cancel any task; start any `ready` task past the concurrency cap (`run-now`: what the app's Start now
+  already lets any key holder do, and nothing past the cap; pauses, the quota line and pins still hold); read account
+  records (aliases and accountIds; the emails are already in `list_machines`' exclaves); and spend the broker socket's
+  relay write floor (60 creates per 60 s, shared by every keyless process on the machine) and the store's caps, an
+  availability concern it shares with any key holder. A `queue_batch` of up to 16 members can therefore stop part-way
+  on `rate_limited`, leaving the earlier members queued; the answer names them. Weighed against what it already could
+  do: spawn directly on any machine, bypassing every scheduler cap. An enqueue is narrower, since the leader's caps,
+  quota and gates apply. Still out of reach: holding, sealing or opening the key, sealing arbitrary bytes, overwriting
+  a record, writing `account:`, pausing, resuming, marking done or discarding, previewing routes, choosing `createdAt`
+  or a client outside `mcp`/`cli`, setting lineage or base, or addressing `"machines"` or the app id. The spec's
+  `batch`, `deps`, `linear` and `until` are accepted as any app-role client may set them; the broker grants a keyless
+  local process only what a keyed one could already do. `pass` adds one: a keyless same-uid process can pass any
+  running task, which ends a session as `cancel` already can, but pushes its clean branch to `origin` first. That is
+  the daemon's push under the scheduler's seal (Threat model), never a branch the peer names. `amend` adds another: a
+  keyless same-uid process can change the prompt, title, model and effort of any task still waiting, which it could
+  already do by cancelling it and enqueueing a replacement, but now under the task's own id, so what waits on it
+  follows the new prompt. Still the leader's write, still only before dispatch.
+- **Raycast is unchanged**: it is a local-only app-role client with the key, never keyless. A `seance doctor` line
+  probing `fleet` is deferred.
 
-Untested in CI: the systemd-credential arrangement itself (TPM, `LoadCredentialEncrypted=`,
-an unprivileged LXC). The e2e suite runs a keyless MCP against two real daemons, but the
-"keyless" is a seam, not a sealed blob.
+Untested in CI: the systemd-credential arrangement itself (TPM, `LoadCredentialEncrypted=`, an unprivileged LXC). The
+e2e suite runs a keyless MCP against two real daemons, but the "keyless" is a seam, not a sealed blob.
 
 ### Session events (`daemon/src/session-events.ts`)
 
