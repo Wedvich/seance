@@ -521,39 +521,28 @@ notes arrive as messages do.
 
 ## Threat model changes
 
-To land in DESIGN.md's threat model with the code that makes them true:
+Each lives in DESIGN.md's threat model, Invariants, under the bullet named here; that bullet is the record. The
+numbers are the ones this doc's header cites.
 
-1. **A second credential store**: `stateDir()/codex/home/auth.json`, a ChatGPT refresh token. Codex alone writes and
-   refreshes it. The daemon never opens, reads, copies, links or backs it up: the first refresh of a copy logs out the
-   rest. `stateDir()` is already in the custodian's masks. A backup restoring an older copy logs the machine out:
-   accepted, the owner signs in again.
-2. **Identity, quota and login health come over the API, never from the home's files**: the daemon holds no ChatGPT
-   token, not even through a child. The probe's exec rules are "Quota" above; nothing of its output is logged.
-3. **A second binary**: `codex` resolved through `PATH` at each use, never persisted, held to `CODEX_MIN_VERSION`;
-   update checks off in the generated `config.toml`, and no auto-start daemon in the home.
-4. **The pane server's socket**: its `--listen` path is in a 0700 run dir the daemon made, and Codex links it to a 0600
-   socket in its own 0700 `/tmp/codex-daemon-<uid>/`; the daemon dials it only after `lstat` shows both its own, and
-   only for a pane it launched. Any same-uid process can dial it too, as it can drive tmux: the boundary is unchanged.
-5. **What the daemon sends a server**: constant method names; `cwd` its own path; approval, sandbox and reviewer from
-   `config.json` only; `model` and `effort` from the parsed spec; the seed as data (a task's files by their daemon
-   paths in it, item 13); `turn/interrupt`. No other frame
-   field reaches a param, and nothing reaches argv but daemon paths and the thread id, through `shq()`.
-6. **What the daemon keeps from a server**: thread status and ids, turn lifecycle, rate-limit and credit numbers, after
-   a parse that requires what it keeps. Never model text (`item/completed`, an agent message, a reviewer's rationale) in
-   a log, an audit line or a frame. The daemon never answers an approval request.
+1. **A second credential store**: "A second credential store, never opened".
+2. **Identity, quota and login health come over the API**: "Identity, quota and login health come over Codex's API,
+   never from the home's files".
+3. **A second binary** (no auto-start daemon in the home): "A second binary".
+4. **The pane server's socket**: "A Codex pane's server socket".
+5. **What the daemon sends a server**: "What the daemon sends a Codex server, and keeps" (the launch's half) and "A
+   Codex session's events" (the session's half).
+6. **What the daemon keeps from a server**: the same two bullets.
 7. **A model approves escalations** (D5): under `auto_review`, Codex's reviewing agent, not a person, lets a command out
    of the sandbox. Only the machine's `config.json` sets the reviewer, the policy and the sandbox; no frame, autonomy
    level or session does, and `danger-full-access` is refused.
 8. **The sandbox's `/tmp` is shared**: on Linux `workspace-write` leaves `/tmp` writable, and a file written there lands
    on the host's `/tmp` (S8). A session's `/tmp` is no more private than a Claude session's.
-9. **The task field** `agent`: sealed through the one task sealer behind `AGENT_DEP_SENTINEL`, written by a client only
-   to a verified leader advertising `CAPABILITIES.codex`, sent in a spawn only to a machine advertising it.
-10. **The launch ledger** notes a Codex launch's thread id, and a continuation resumes only that.
-11. **Pairing** (phase 3; built, DESIGN.md's "Codex remote control") is the owner's shell act; a paired phone drives the session holding the slot through OpenAI's
-    remote control, as the Claude app does through Anthropic's.
-12. **Audit**: spawn and despawn lines gain `agent=codex`; a probe carries no origin (it is not a spawn, as the usage
-    refresh is not); `seance codex login | logout | pair | unpair` audit under `cli` with an outcome, never a code, an
-    email or an id.
+9. **The task field** `agent`: "The task field `agent`".
+10. **The launch ledger** notes a Codex launch's thread id: "A Codex launch's thread id".
+11. **Pairing**: "Codex remote control".
+12. **Audit**: the login line is the bullet "`seance codex login | logout | status`" (beside "A second binary"); the
+    pair line is "Codex remote control"'s; the spawn and despawn lines (`agent=codex`) are "A Codex launch's thread
+    id"'s. A probe carries no origin.
 
 ## Rejected alternatives
 
