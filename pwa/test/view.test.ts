@@ -1066,7 +1066,7 @@ describe("failedBody", () => {
     // The task is failed and terminal (a failed task can't be marked done), so the advice is to resubmit what waited on it.
     expect(failedBody("merge_expired")).toContain("submit the tasks that waited on it again");
     expect(failedBody("merge_expired")).not.toContain("by hand");
-    expect(failedBody("session_closed")).toStartWith("Its window was closed before its session ended and it reported");
+    expect(failedBody("session_closed")).toStartWith("Its session was gone before it exited (its window was closed, or its machine or tmux server stopped) and it reported");
     expect(failedBody("session_closed")).toContain("Tasks waiting on it failed with it.");
     expect(failedBody("session_closed")).toEndWith("stops where its window was closed.");
     // It ran and ended: its dependents are the news, and "Nothing is running." would say less.

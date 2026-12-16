@@ -11,7 +11,7 @@ import {
   type TaskProgress,
   type TaskStack,
 } from "@seance/shared";
-import { ended, progressed, reportedPr, reportSettles } from "./done.ts";
+import { ended, GONE_UNLISTED, progressed, reportedPr, reportSettles } from "./done.ts";
 import { UNDELIVERED, UNREACHABLE, type TaskSessionsReply, type TaskSpawnReply } from "./ports.ts";
 import {
   advance,
@@ -102,6 +102,13 @@ export interface Observed {
   readonly unansweredSince?: number | undefined;
   readonly reservationTtlMs: number;
   readonly lostAfterMs: number;
+  /**
+   * Since when this leader's answered checks of the task's machine have listed no session carrying it; absent while one
+   * does, or before any answered check. Memory only: a new leader starts it again, which only delays `unknownEnd`'s end.
+   */
+  readonly unlistedSince?: number | undefined;
+  /** How long `unknownEnd` may hold an unlisted task before it settles as gone (`GONE_UNLISTED`). */
+  readonly unknownEndGraceMs?: number | undefined;
 }
 
 function targetOf(at: Target): Target {
@@ -263,7 +270,7 @@ export function settle(task: Task, reply: TaskSessionsReply, at: Observed): Task
   if (!reply.ok) return null;
   if (task.state === "awaiting-merge") return changed(task, progressed(task, progressOf(reply, task.id)));
   if (!PLACED.includes(task.state)) return null;
-  return settlePlaced(task, reply);
+  return settlePlaced(task, reply, at);
 }
 
 function progressOf(reply: SessionsAnswer, taskId: string): TaskProgress | undefined {
@@ -275,8 +282,9 @@ function progressOf(reply: SessionsAnswer, taskId: string): TaskProgress | undef
  * no entry for the task, and the record holds no PR — settling then would guess
  * "no PR" and call it `done`. A PR the record already holds is proof enough for
  * `awaiting-merge`, which frees the slot; a later read still settles a merge.
- * Without it the task keeps its slot until an untrimmed read (DESIGN.md, "Done
- * detection").
+ * Without it the task keeps its slot until an untrimmed read, or until its machine
+ * has gone `unknownEndGraceMs` without listing it (`settlePlaced`), so a reply
+ * trimmed on every read cannot hold it for good (DESIGN.md, "Done detection").
  */
 function unknownEnd(task: Task, entry: TaskProgress | undefined, reply: SessionsAnswer): boolean {
   return entry === undefined && reply.progressTrimmed !== undefined && task.prUrl === undefined;
@@ -338,14 +346,16 @@ function goneSince(reservation: Reservation, at: Observed): number | null {
  * `lost` task never confirmed is not placed but a reservation its machine
  * kept, and settles as one.
  */
-function settlePlaced(task: Task, reply: SessionsAnswer): Task | null {
+function settlePlaced(task: Task, reply: SessionsAnswer, at: Observed): Task | null {
   const { assignment } = task;
   if (isUnconfirmed(task) && assignment !== undefined) return settleUnconfirmed(task, assignment, reply);
   const entry = progressOf(reply, task.id);
   const session = reply.sessions.find((s) => s.taskId === task.id);
   if (session === undefined) {
-    if (unknownEnd(task, entry, reply)) return null;
-    return ended(task, entry);
+    if (!unknownEnd(task, entry, reply)) return ended(task, entry);
+    const { unlistedSince, unknownEndGraceMs } = at;
+    if (unlistedSince === undefined || unknownEndGraceMs === undefined) return null;
+    return at.now - unlistedSince >= unknownEndGraceMs ? ended(task, undefined, {}, GONE_UNLISTED) : null;
   }
   // `lost` keeps `needsInputSince` only for a task that was waiting, and no event re-sends the wait on reconnect.
   const live =

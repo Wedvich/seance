@@ -84,6 +84,7 @@ import {
   deriveTaskTagsAvailability,
   failedBody,
   formatSeen,
+  listedSessions,
   seen,
   type AppState,
 } from "./view.ts";
@@ -920,7 +921,9 @@ function rowOf(
   const asks = task.state === "running" && asksYou(task, ctx);
   const actionable = phase !== "dispatching" && phase !== "finished";
   const canFollowUp = phase !== "finished";
+  const listed = listedSessions(state.sessions, task);
   const context = {
+    ...(listed === undefined ? {} : { listed }),
     now: now + skew,
     leaderHandoff: deriveContinueHandoffAvailability(state.relay),
     leaderCodexContinue: deriveCodexContinueAvailability(state.relay),

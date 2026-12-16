@@ -779,9 +779,11 @@ describe("continueTaskAuto", () => {
     const cases: [string, Awaited<ReturnType<typeof runContinue>>][] = [
       ["not in the leader's list", await runContinue([])],
       [
-        "only a task whose session failed or whose window was closed, or that was cancelled",
-        await runContinue([{ ...failedTask, state: "done" }]),
+        "its session reported it done; use Follow up",
+        await runContinue([{ ...failedTask, state: "done", doneBy: "reported" }]),
       ],
+      // Still read as running, and this test's relay lists no session read for the machine: it can't be checked.
+      ["sessions weren't read", await runContinue([{ ...failedTask, state: "running", failure: undefined }])],
       [
         "the scheduler's leader cannot continue a session yet",
         await runContinue([failedTask], machines({ leader: false })),

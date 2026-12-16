@@ -37,6 +37,17 @@ export interface OfferContext {
    * 10 leader continues Codex but places one at `checkpoint` nowhere.
    */
   readonly leaderCodexCheckpoint: boolean;
+  /**
+   * A fresh `sessions` read of the task's machine, when the caller made one: what lets a task still read as placed
+   * (`running`, `needs-input`, `lost`) be continued, once no listed session carries it. Absent, such a task is refused.
+   */
+  readonly listed?: ListedSessions;
+}
+
+/** One machine's `sessions`, as much of it as the offer reads. */
+export interface ListedSessions {
+  readonly deviceId: string;
+  readonly sessions: readonly { readonly taskId?: string | undefined; readonly window: string }[];
 }
 
 /**
@@ -61,8 +72,6 @@ const LANDED_FAILURES: ReadonlySet<string> = new Set<TaskFailureCode>([
  */
 export const WORKTREE_AND_BRANCH_GONE = "and its branch are both gone";
 
-/** The failures whose session can be resumed: it died, or its window was closed from outside. */
-const RESUMABLE_FAILURES: ReadonlySet<string> = new Set<TaskFailureCode>(["session_failed", "session_closed"]);
 
 /**
  * Whether continuation `y` holds the session of the task it continues. A queued
@@ -174,22 +183,101 @@ function goneReason(gone: Task): string {
 
 /** The task-level eligibility `continueOffer` applies, so it can tell whether a taker would itself pass it. */
 function sessionResumable(task: Task): boolean {
-  if (task.state === "cancelled") return task.assignment !== undefined && task.endedAt === undefined;
-  return task.state === "failed" && RESUMABLE_FAILURES.has(task.failure?.code ?? "");
+  return ownRefusal(task) === null;
+}
+
+/**
+ * Why `task`'s own state rules a continuation out, or null when it may have a session left to resume: whatever ended
+ * it, so long as a session ran and nothing says its work finished. A task still read as placed passes here and is
+ * checked against its machine's listing (`liveRefusal`); `awaiting-merge` goes through `blockedOffer`.
+ */
+function ownRefusal(task: Task): string | null {
+  switch (task.state) {
+    case "queued":
+    case "blocked":
+    case "ready":
+    case "reserved":
+      return "it has not started yet, so there is no session to continue";
+    case "running":
+    case "needs-input":
+    case "lost":
+    case "awaiting-merge":
+      return null;
+    case "cancelled":
+      if (task.assignment === undefined) return "a task cancelled before it started has no session to continue";
+      return task.endedAt === undefined
+        ? null
+        : "its session had already finished before it was cancelled; use Follow up instead";
+    case "superseded":
+      return task.successor === undefined
+        ? "it was passed to a successor, which carries its work on"
+        : `it was passed to task ${task.successor}, which carries its work on; continue that one instead`;
+    case "done":
+      return doneRefusal(task);
+    case "failed":
+      return failedRefusal(task);
+  }
+}
+
+/**
+ * A finished task whose session ended with no word that its work was done stays continuable: one done by its session's
+ * end or by hand, and one merged under `until: "reported"`, whose session had post-merge work left. Its own report, or
+ * a merge it was waiting for, is the work done.
+ */
+function doneRefusal(task: Task): string | null {
+  if (task.doneBy === "reported") return "its session reported it done; use Follow up to give it more work";
+  if (task.doneBy === "merged" && task.spec.until !== "reported") {
+    return "its pull request merged, which is what it waited for; use Follow up to give it more work";
+  }
+  return null;
+}
+
+/** A failure after its session landed (`LANDED_FAILURES`) leaves one to resume; any other came before one started. */
+function failedRefusal(task: Task): string | null {
+  const code = task.failure?.code;
+  if (code !== undefined && LANDED_FAILURES.has(code)) return null;
+  if (code === "dispatch_unconfirmed") {
+    return "its spawn was never confirmed, so there may be no session to continue; start it again instead";
+  }
+  return "it failed before a session started on a machine, so there is no session to continue";
+}
+
+/**
+ * For a task still read as placed: refused unless its machine is connected and a fresh read of it (`listed`) shows
+ * no session carrying it. The machine's daemon refuses the spawn again while a pane carries it (`not_continuable`).
+ */
+function liveRefusal(task: Task, machine: Machine, listed: ListedSessions | undefined): string | null {
+  if (!machine.connected) return "its machine is offline, so whether its session is still alive can't be checked";
+  if (listed?.deviceId !== machine.deviceId) {
+    return "it is still listed as running, and its machine's sessions weren't read to check it has stopped";
+  }
+  const alive = listed.sessions.find((session) => session.taskId === task.id);
+  if (alive === undefined) return null;
+  return alive.window === ""
+    ? "its session is still alive on its machine"
+    : `its session in window ${JSON.stringify(alive.window)} is still alive`;
+}
+
+/** States whose session may still run: continued only past `liveRefusal`. */
+function stillPlaced(task: Task): boolean {
+  return task.state === "running" || task.state === "needs-input" || task.state === "lost";
 }
 
 /**
  * Whether a task's session can be resumed, and where: the one rule the PWA's button,
  * MCP's `continue_task` and `seance continue` share so they cannot drift (DESIGN.md,
- * Daemon, "Continuing a session"). A task whose session failed (`session_failed`) or
- * whose window was closed from outside (`session_closed`), or
- * that was cancelled after it was placed, qualifies — the others may never have launched,
- * and the daemon's ledger would refuse them anyway. The machine must advertise
- * `continueTask` and `continueSession`, and for a cancelled task `continueCancelled`. And only the newest landed task in a chain holds the
+ * Daemon, "Continuing a session"). Whatever ended its session qualifies (`ownRefusal`): a
+ * failure after it landed, a cancel after it started, a `done` with no word that its work
+ * finished — so long as a session ran there. A task still read as placed qualifies only on a
+ * fresh read of its connected machine that lists no session carrying it (`liveRefusal`):
+ * one whose machine lost its sessions while nobody listened. Each refusal names its reason.
+ * The machine must advertise `continueTask` and `continueSession`, and for a cancelled task
+ * `continueCancelled`; with a `context`, the session must be younger than the launch ledger keeps. And only the newest landed task in a chain holds the
  * offer: `tasks` is the list the caller read it from, and a continuation that landed has
  * the worktree, so a second would only be refused by the daemon. One still waiting withholds
- * it too, until it lands or ends unplaced. Imports nothing that logs, since `seance mcp`
- * reaches it.
+ * it too, until it lands or ends unplaced. The daemon stays the authority on the rest (a pane
+ * still carrying the task, a session open in the worktree, the worktree gone, a later launch
+ * in it). Imports nothing that logs, since `seance mcp` reaches it.
  *
  * A third case: an `awaiting-merge` task whose PR is blocked (`taskPrBlock`), not under `until: "reported"`,
  * and only with a `context`, since it needs the leader's clock and whether the verified leader advertises
@@ -215,25 +303,9 @@ export function continueOffer(
       reason: "the scheduler's leader can't run a Codex task at checkpoint yet (needs seance update)",
     };
   }
-  if (task.state === "cancelled") {
-    if (task.assignment === undefined) {
-      return { ok: false, reason: "a task cancelled before it started has no session to continue" };
-    }
-    if (task.endedAt !== undefined) {
-      return {
-        ok: false,
-        reason: "its session had already finished before it was cancelled; use Follow up instead",
-      };
-    }
-  } else if (task.state === "awaiting-merge") {
-    return blockedOffer(task, machines, tasks, context);
-  } else if (task.state !== "failed" || !RESUMABLE_FAILURES.has(task.failure?.code ?? "")) {
-    return {
-      ok: false,
-      reason:
-        "only a task whose session failed or whose window was closed, or that was cancelled after it started, can be continued",
-    };
-  }
+  if (task.state === "awaiting-merge") return blockedOffer(task, machines, tasks, context);
+  const refused = ownRefusal(task);
+  if (refused !== null) return { ok: false, reason: refused };
   const taker = tasks.find((other) => other.spec.continues?.task === task.id && tookOver(other));
   if (taker !== undefined) {
     const finished = taker.state === "failed" || taker.state === "cancelled";
@@ -252,8 +324,13 @@ export function continueOffer(
   }
   const gone = goneContinuation(task, tasks);
   if (gone !== undefined) return { ok: false, reason: goneReason(gone) };
+  if (context !== undefined && tooOld(task.createdAt, context.now)) return { ok: false, reason: TOO_OLD };
   const placed = placement(task, machines);
   if (!placed.ok) return placed;
+  if (stillPlaced(task)) {
+    const live = liveRefusal(task, placed.machine, context?.listed);
+    if (live !== null) return { ok: false, reason: live };
+  }
   if (task.state === "cancelled" && !placed.machine.capabilities?.includes(CAPABILITIES.continueCancelled)) {
     return {
       ok: false,
@@ -261,6 +338,13 @@ export function continueOffer(
     };
   }
   return { ok: true, at: placed.at };
+}
+
+const TOO_OLD = "its session is older than its machine's launch ledger keeps (a week); resume it by hand";
+
+/** The ledger evicts by launch time, and `createdAt` is never later than the launch: this stops early, never late. */
+function tooOld(createdAt: number, now: number): boolean {
+  return now - createdAt > LAUNCH_LEDGER_MAX_AGE_MS;
 }
 
 /** Where the task ran, when that machine can continue a session at all. */
@@ -321,13 +405,7 @@ function blockedOffer(
   if (gone !== undefined) return { ok: false, reason: goneReason(gone) };
   const resumes = task.continuedBy?.task ?? task.id;
   const since = task.continuedBy?.createdAt ?? task.createdAt;
-  // The ledger evicts by launch time, `createdAt` is never later than the launch: this stops early, never late.
-  if (context.now - since > LAUNCH_LEDGER_MAX_AGE_MS) {
-    return {
-      ok: false,
-      reason: "its session is older than its machine's launch ledger keeps (a week); resume it by hand",
-    };
-  }
+  if (tooOld(since, context.now)) return { ok: false, reason: TOO_OLD };
   const placed = placement(task, machines);
   if (!placed.ok) return placed;
   if (placed.machine.capabilities?.includes(CAPABILITIES.continueHandoff) !== true) {

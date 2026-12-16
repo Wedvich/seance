@@ -50,6 +50,7 @@ import {
   resolveRepo,
   scopedRepos,
   TRAITS_UNAVAILABLE,
+  listedSessions,
 } from "./view.ts";
 
 /**
@@ -990,7 +991,9 @@ export class SchedulerStore {
     if (listed === undefined) return "That task is no longer listed.";
     // The button was gated on this when drawn; the leader may have changed or gone since the tap.
     if (!deriveContinueAvailability(this.#state.relay)) return CONTINUE_UNAVAILABLE;
+    const read = listedSessions(this.#state.sessions, listed);
     const context = {
+      ...(read === undefined ? {} : { listed: read }),
       now: Date.now() + (view?.kind === "ok" ? view.skew : 0),
       leaderHandoff: deriveContinueHandoffAvailability(this.#state.relay),
       leaderCodexContinue: deriveCodexContinueAvailability(this.#state.relay),

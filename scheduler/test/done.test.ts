@@ -13,7 +13,7 @@ import {
   wantsPrReading,
 } from "@seance/shared";
 import { advance, DEFAULT_CONFIG, MemoryQueueStore, Scheduler, type Task } from "../src/index.ts";
-import { branchChange, ended, prBound, prChange, progressed, reportedPr } from "../src/done.ts";
+import { branchChange, ended, GONE_UNLISTED, prBound, prChange, progressed, reportedPr } from "../src/done.ts";
 import { expiry } from "../src/expiry.ts";
 import { enqueue, FakeFleet, machine, NOW, readerChecked, spec } from "./fixtures.ts";
 
@@ -843,7 +843,6 @@ describe("until: reported", () => {
       state: "done",
       doneBy: "reported",
     });
-    expect(ended(running("reported"), undefined)).toMatchObject({ state: "done", doneBy: "session" });
     expect(ended(running("reported"), { exit: 0 })).toMatchObject({ state: "done", doneBy: "session" });
     expect(ended(running("reported"), { exit: 1 })).toMatchObject({
       state: "failed",
@@ -856,6 +855,34 @@ describe("until: reported", () => {
     expect(ended(running("merged"), { reported: true })).toMatchObject({ state: "done", doneBy: "reported" });
     expect(ended(running("merged"), { reported: true, exit: 1 })).toMatchObject({ state: "done", doneBy: "reported" });
     expect(ended(running("merged", { prUrl: PR }), { reported: true })?.state).toBe("awaiting-merge");
+  });
+
+  test("ended: under reported, an end with no exit known and no report fails continuable, whoever closed it", () => {
+    // No entry (evicted, an older daemon), and the daemon's own close (custodian, reap, despawn) with no status.
+    for (const entry of [undefined, {}, { branch: "b" }]) {
+      expect(ended(running("reported"), entry)).toMatchObject({
+        state: "failed",
+        failure: { code: "session_closed", message: "its session ended with no exit status and it did not report done" },
+      });
+    }
+    // Under merged nothing changes: a PR-less end with no exit known is done by session, as before.
+    expect(ended(running("merged"), undefined)).toMatchObject({ state: "done", doneBy: "session" });
+    // What landed still wins over the missing exit.
+    expect(ended(running("reported", { merged: true }), undefined)).toMatchObject({ state: "done", doneBy: "merged" });
+    expect(ended(running("reported", { successor: "t-next" }), undefined)?.state).toBe("superseded");
+  });
+
+  test("ended: a session the caller found gone fails continuable under either until, its cause leading the message", () => {
+    for (const until of ["merged", "reported"] as const) {
+      const lacked = until === "reported" ? "did not report done" : "reported no pull request";
+      expect(ended(running(until), undefined, {}, GONE_UNLISTED)).toMatchObject({
+        state: "failed",
+        failure: { code: "session_closed", message: `${GONE_UNLISTED} and it ${lacked}` },
+      });
+    }
+    // A known exit outranks the caller's word: the session did end, and how.
+    expect(ended(running("merged"), { exit: 0 }, {}, GONE_UNLISTED)).toMatchObject({ state: "done", doneBy: "session" });
+    expect(ended(running("merged", { prUrl: PR }), undefined, {}, GONE_UNLISTED)?.state).toBe("awaiting-merge");
   });
 
   test("ended: the OOM verdict rides on the failure beside a SIGKILL only, a false one included", () => {

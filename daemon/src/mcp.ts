@@ -839,12 +839,16 @@ function placementOf(task: Task, machines: readonly Machine[]): TaskPlacement | 
 /**
  * A scheduler-set code leads with its shared wording, but keeps the raw message: it alone names
  * the failed dependency, the loop, or why a dispatch went unconfirmed. A daemon refusal's is its own.
- * A `session_failed` with its status, or a `session_closed`, drops it: the wording already says all the message does.
+ * A `session_failed` with its status, or a `session_closed` whose window was closed, drops it: the wording already says
+ * all the message does. Any other `session_closed` keeps it, since it names what was found gone (its machine stopped
+ * listing it, or a continuation found it gone).
  */
 function failureMessage(task: Task, failure: NonNullable<Task["failure"]>): string {
   const worded = taskFailureText(failure.code, failure.exit, task.spec.until, failure.oomKill);
   if (worded === null) return failure.message;
-  if (failure.code === "session_closed") return worded;
+  if (failure.code === "session_closed") {
+    return failure.message.startsWith("its window was closed") ? worded : `${worded} (${failure.message})`;
+  }
   return failure.code === "session_failed" && failure.exit !== undefined ? worded : `${worded} (${failure.message})`;
 }
 
@@ -1502,10 +1506,10 @@ export function buildMcpServer(
   server.registerTool(
     "continue_task",
     {
-      title: "Continue a failed, cancelled or blocked scheduler task",
-      description: `Resume a task whose session ended in failure, or that was cancelled after it started (get_queue marks one \`continuable\`), or an awaiting-merge task whose PR is blocked (\`prBlocked\` in get_queue): the resumed session (the newest of its chain) is told the PR, the reason and the failing required checks, fixes and pushes, then hands the PR back, and the task keeps waiting for the merge. The same conversation, in the same worktree on the same machine, as a new task the scheduler dispatches there, at the task's own autonomy level (a steer task's at checkpoint, out of plan mode). Continue moves to the newest continuation that ran in a chain, and is withheld while one still waits in the queue (cancel that one to continue again); the old task stays as it was, and so do the tasks that wait on it. The new task waits in the queue like any other, and fails if the worktree is gone (reaped), a session is open in it, or a later task ran in the worktree, or the machine no longer holds the launch record (kept a week, at most 128 launches). \`prompt\` is an optional note the resumed session is told, within the ${TASK_REQUEST_LIMITS.prompt}-character prompt bound. Answers with the new task id; get_queue shows where it lands. ${AUTO_LIMITS}`,
+      title: "Continue a scheduler task whose session ended, or a blocked one",
+      description: `Resume a task whose session ended without finishing its work, whatever ended it: it failed, was cancelled after it started, or ended without a done report or merge (get_queue marks one \`continuable\`); or one still listed running whose machine, read live now, lists no session for it (refused while that machine is offline, since its session can't be checked); or an awaiting-merge task whose PR is blocked (\`prBlocked\` in get_queue): the resumed session (the newest of its chain) is told the PR, the reason and the failing required checks, fixes and pushes, then hands the PR back, and the task keeps waiting for the merge. The same conversation, in the same worktree on the same machine, as a new task the scheduler dispatches there, at the task's own autonomy level (a steer task's at checkpoint, out of plan mode). Continue moves to the newest continuation that ran in a chain, and is withheld while one still waits in the queue (cancel that one to continue again); the old task stays as it was, and so do the tasks that wait on it. The new task waits in the queue like any other, and fails if the worktree is gone (reaped), a session is open in it, or a later task ran in the worktree, or the machine no longer holds the launch record (kept a week, at most 128 launches). \`prompt\` is an optional note the resumed session is told, within the ${TASK_REQUEST_LIMITS.prompt}-character prompt bound. Answers with the new task id; get_queue shows where it lands. ${AUTO_LIMITS}`,
       inputSchema: z.strictObject({
-        taskId: z.string().describe("The failed, cancelled or blocked awaiting-merge task's id from get_queue"),
+        taskId: z.string().describe("The task's id from get_queue"),
         prompt: z.string().optional().describe("Optional: a note for the resumed session, from the user"),
         not_before: NOT_BEFORE_FIELD,
       }),
@@ -1517,7 +1521,11 @@ export function buildMcpServer(
         const deferred = not_before === undefined ? null : notBeforeInput(not_before);
         if (deferred !== null && "error" in deferred) return errorResult(`continue_task refused: ${deferred.error}`);
         const outcome = await continueAuto(
-          { machines: lease.machines, scheduler: lease.scheduler },
+          {
+            machines: lease.machines,
+            scheduler: lease.scheduler,
+            sessions: (deviceId) => lease.request<SessionsResponse>(deviceId, "sessions", {}),
+          },
           taskId,
           prompt,
           audit,

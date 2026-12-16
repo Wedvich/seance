@@ -182,7 +182,8 @@ export function progressed(task: Task, entry: Progress | undefined): Task {
  * (`session_failed`), which fails its dependents; neither and no such exit
  * (0, or none known) → `done` by `session`, unless its window was closed from
  * outside (`vanished`, no exit known) → `failed` (`session_closed`), which fails its
- * dependents too. The exit counts only there: what
+ * dependents too; so is one under `until: "reported"` with no exit known, and one the caller
+ * knows is `gone` (its words lead the message). The exit counts only there: what
  * a merge or a PR shows landed stands however the session ended. Under
  * `until: "reported"` the session's report comes first (`done` by `reported`),
  * then a merge — seen now or recorded while it ran — settles it `done` by
@@ -190,7 +191,7 @@ export function progressed(task: Task, entry: Progress | undefined): Task {
  * settles as above, since a lying report can do no more than exiting can. Under `until: "merged"` a report settles a task
  * `reportSettles` passes `done` by `reported`, before its exit is read.
  */
-export function ended(task: Task, entry: Progress | undefined, fields: TaskFields = {}): Task {
+export function ended(task: Task, entry: Progress | undefined, fields: TaskFields = {}, gone?: string): Task {
   const view: Task = { ...task, ...fields };
   const seen = entry === undefined ? undefined : trusted(view, entry);
   const known = seen === undefined ? view : absorb(view, seen);
@@ -212,14 +213,25 @@ export function ended(task: Task, entry: Progress | undefined, fields: TaskField
     const oom = exit === SIGKILL_STATUS && seen?.oomKill !== undefined ? { oomKill: seen.oomKill } : {};
     return advance(known, "failed", { failure: { code: "session_failed", message, exit, ...oom } });
   }
-  if (exit === undefined && seen?.vanished === true) {
-    const missing = settlesOnReport(known) ? "did not report done" : "reported no pull request";
-    return advance(known, "failed", {
-      failure: { code: "session_closed", message: `its window was closed before its session ended and it ${missing}` },
-    });
-  }
-  return advance(known, "done", { doneBy: "session" });
+  if (exit !== undefined) return advance(known, "done", { doneBy: "session" });
+  // No exit known and no report: under `until: "reported"` nothing says the work finished, so it is
+  // `failed` and continuable whoever closed the window (the custodian, reap, a despawn) or whatever stopped it.
+  const why = gone ?? (seen?.vanished === true ? WINDOW_CLOSED : settlesOnReport(known) ? NO_EXIT : undefined);
+  if (why === undefined) return advance(known, "done", { doneBy: "session" });
+  const missing = settlesOnReport(known) ? "did not report done" : "reported no pull request";
+  return advance(known, "failed", { failure: { code: "session_closed", message: `${why} and it ${missing}` } });
 }
+
+const WINDOW_CLOSED = "its window was closed before its session ended";
+const NO_EXIT = "its session ended with no exit status";
+
+/**
+ * Why a placed task's session counts as gone though no exit or `vanished` note says so (`ended`'s `gone`): its machine
+ * answered for `unknownEndGraceMs` without listing it or saying how it ended (`settlePlaced`), or a continuation of it
+ * landed on its machine, which the daemon runs only once no pane carries it (`Scheduler`).
+ */
+export const GONE_UNLISTED = "its machine stopped listing its session without saying how it ended";
+export const GONE_CONTINUED = "its session was found gone when a continuation of it started";
 
 /**
  * A live `branch-state`, from the machine that sealed it (`from`). Only the

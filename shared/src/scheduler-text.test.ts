@@ -34,11 +34,11 @@ describe("taskFailureText", () => {
 
   test("a session_closed is worded by what it lacked, and ignores any exit status", () => {
     expect(taskFailureText("session_closed")).toBe(
-      "its window was closed before its session ended and it reported no pull request",
+      "its session was gone before it exited (its window was closed, or its machine or tmux server stopped) and it reported no pull request",
     );
     expect(taskFailureText("session_closed", undefined, "merged")).toBe(taskFailureText("session_closed"));
     expect(taskFailureText("session_closed", 137, "reported")).toBe(
-      "its window was closed before its session ended and it did not report done",
+      "its session was gone before it exited (its window was closed, or its machine or tmux server stopped) and it did not report done",
     );
   });
 

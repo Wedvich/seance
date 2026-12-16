@@ -60,7 +60,7 @@ import { chainOwnerTags } from "./chain-tags.ts";
 import { continuedChange } from "./continued.ts";
 import { admission, depsAmendRefusal, depsReleased, type DepsAmendRefusal } from "./deps.ts";
 import { resolveMessageTarget, type MessageRoute } from "./message-route.ts";
-import { branchChange, ended as settledEnd, prBound, prChange } from "./done.ts";
+import { branchChange, ended as settledEnd, GONE_CONTINUED, prBound, prChange } from "./done.ts";
 import { endClock, expiry } from "./expiry.ts";
 import { LimitsRecord, type LimitsResult } from "./limits.ts";
 import { PauseRecord, withHold, withoutHold, type PauseResult } from "./pause.ts";
@@ -446,6 +446,11 @@ export class Scheduler {
    */
   readonly #unansweredSince = new Map<string, number>();
   /**
+   * taskId → when an answered check of its machine first listed no session carrying it, until one does or the task
+   * leaves the placed states: what bounds `unknownEnd` (`Observed.unlistedSince`). Memory only, as `#unansweredSince` is.
+   */
+  readonly #unlistedSince = new Map<string, number>();
+  /**
    * Machines seen absent that are connected again, until the next `#due` reads
    * their tasks' `sessions`: what they sent while away (`branch-state`) went
    * to no one, and `progress` holds it.
@@ -737,6 +742,7 @@ export class Scheduler {
     this.#sweptAt = this.#now();
     this.#leanFailed.clear();
     this.#unansweredSince.clear();
+    this.#unlistedSince.clear();
     this.#quiet.clear();
     this.#listedAt.clear();
     await this.#check(this.tasks().filter(answerable));
@@ -2614,12 +2620,26 @@ export class Scheduler {
     await this.#update(task.id, (current) =>
       holds(current, at) ? verdict(current, at, reply, stackRecord(stack)) : null,
     );
+    if (reply.ok && spec.continues !== undefined) await this.#continued(spec.continues.task, at.deviceId);
     if (spill === null) return;
     // Its own write, not part of the verdict: that one declines when a session event moved the task
     // first, which is the usual order (the reply waits for the pane's title, a hook need not).
     // A stamp lost to a refused write costs at most one repeat under a later leader.
     await this.#update(task.id, (current) => stamped(current, at, spill.stamp));
     this.#alert(spill.alert);
+  }
+
+  /**
+   * A continuation of `id` started on `deviceId`: the daemon runs one only once no pane carries `id`
+   * (`continueLocked`), so a predecessor still read as placed there — one its machine stopped listing
+   * without saying how it ended, or a lost one — is gone, and settles as `ended` does with that cause.
+   */
+  async #continued(id: string, deviceId: string): Promise<void> {
+    await this.#update(id, (current) =>
+      PLACED.includes(current.state) && current.assignment?.deviceId === deviceId
+        ? settledEnd(current, undefined, {}, GONE_CONTINUED)
+        : null,
+    );
   }
 
   /**
@@ -2728,6 +2748,10 @@ export class Scheduler {
       const task = this.#held.get(id)?.task;
       if (task === undefined || !PLACED.includes(task.state)) this.#clearEnding(id);
     }
+    for (const id of this.#unlistedSince.keys()) {
+      const state = this.#held.get(id)?.task.state;
+      if (state === undefined || !PLACED.includes(state)) this.#unlistedSince.delete(id);
+    }
     return this.tasks().filter((t) => {
       const deviceId = deviceOf(t);
       if (!answerable(t) || deviceId === undefined || skipped(deviceId)) return false;
@@ -2770,8 +2794,9 @@ export class Scheduler {
     if (reply.ok) this.#listedAt.set(deviceId, asked);
     this.#heard(deviceId, reply);
     await Promise.all(
-      tasks.map((seen) =>
-        this.#update(seen.id, (current) =>
+      tasks.map((seen) => {
+        const unlistedSince = this.#unlisted(seen, reply, asked);
+        return this.#update(seen.id, (current) =>
           asSeen(current, seen)
             ? this.#yieldToCancel(
                 current,
@@ -2781,12 +2806,26 @@ export class Scheduler {
                   unansweredSince: this.#unansweredSince.get(deviceId),
                   reservationTtlMs: this.#config.reservationTtlMs,
                   lostAfterMs: this.#config.lostAfterMs,
+                  unlistedSince,
+                  unknownEndGraceMs: this.#config.unknownEndGraceMs,
                 }),
               )
             : null,
-        ),
-      ),
+        );
+      }),
     );
+  }
+
+  /** Since when `task` has gone unlisted by its machine's answered checks (`#unlistedSince`), updated from `reply`. */
+  #unlisted(task: Task, reply: TaskSessionsReply, asked: number): number | undefined {
+    if (!reply.ok) return this.#unlistedSince.get(task.id);
+    if (!PLACED.includes(task.state) || reply.sessions.some((s) => s.taskId === task.id)) {
+      this.#unlistedSince.delete(task.id);
+      return undefined;
+    }
+    const since = this.#unlistedSince.get(task.id) ?? asked;
+    this.#unlistedSince.set(task.id, since);
+    return since;
   }
 
   /** What a `sessions` answer says of its machine: since when it has failed (`#unansweredSince`), and whether to stop asking (`#quiet`). */

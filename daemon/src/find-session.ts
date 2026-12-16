@@ -156,12 +156,12 @@ async function sessionsFor(lease: FleetLease, machine: Machine, remote: string):
 /** What to do next with each kind of match, in the caller's own verbs. */
 const NEXT: Readonly<Record<EnqueueSurface, { readonly task: string; readonly untasked: string }>> = {
   mcp: {
-    task: "Act on it by its task id: pass_task while running, continue_task once failed, cancelled or blocked, send_message to it, cancel_task.",
+    task: "Act on it by its task id: pass_task while running, continue_task once its session ended or its PR is blocked, send_message to it, cancel_task.",
     untasked:
       "A session started by hand has no task: it cannot be passed or continued, send_message reaches it only as a reply to a message it sent, and despawn_session takes its pane id.",
   },
   cli: {
-    task: "Act on it by its task id: seance pass while running, seance continue once failed, cancelled or blocked, seance cancel.",
+    task: "Act on it by its task id: seance pass while running, seance continue once its session ended or its PR is blocked, seance cancel.",
     untasked:
       "A session started by hand has no task: it cannot be passed or continued, and seance despawn takes its pane id on its machine.",
   },

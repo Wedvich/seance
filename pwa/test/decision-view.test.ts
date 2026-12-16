@@ -466,15 +466,15 @@ describe("taskHeadline", () => {
       "Its session exited with an error on Mac · default, with no PR.",
     );
     expect(taskHeadline({ ...failed("session_closed"), assignment: at }, machines, NOW)).toBe(
-      "Its window was closed on Mac · default before its session ended, with no PR.",
+      "Its session was gone on Mac · default before it exited (window closed, or machine or tmux stopped), with no PR.",
     );
     expect(taskHeadline(failed("session_closed"), machines, NOW)).toBe(
-      "Its window was closed before its session ended, with no PR.",
+      "Its session was gone before it exited (window closed, or machine or tmux stopped), with no PR.",
     );
     const closedUnderReported = failed("session_closed");
     expect(
       taskHeadline({ ...closedUnderReported, spec: { ...closedUnderReported.spec, until: "reported" } }, machines, NOW),
-    ).toBe("Its window was closed before its session ended, with no done report.");
+    ).toBe("Its session was gone before it exited (window closed, or machine or tmux stopped), with no done report.");
     const exited = (exit: number) =>
       task({ state: "failed", assignment: at, failure: { code: "session_failed", message: "raw", exit } });
     expect(taskHeadline(exited(137), machines, NOW)).toBe(

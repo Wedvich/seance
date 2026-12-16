@@ -1,3 +1,4 @@
+import { uptime } from "node:os";
 import { isTaskId, SIGKILL_STATUS } from "@seance/shared";
 import type { ReapAudit } from "./audit.ts";
 import { platformProcesses, sweepLeftoverProcesses, type ProcessSeams } from "./leftovers.ts";
@@ -206,9 +207,31 @@ export interface HarvestDeps extends HarvestPanes {
   /** Notes the launch `vanished`, re-checking the ledger synchronously first (`LaunchLedger.noteVanished`). */
   readonly vanished: (launch: { readonly taskId: string; readonly recordedAt: number }) => Promise<unknown>;
   readonly oom?: HarvestOom;
+  /** When the machine last booted, ms epoch, the daemon's clock; null when unknown. Tests inject it. */
+  readonly bootedAt?: () => number | null;
 }
 
-/** Dead for certain: no such process. EPERM is a live process of another user. */
+/**
+ * Past this, a boot after a launch is a boot after it, not clock noise: `uptime` has second resolution and a clock
+ * stepped forward after the launch moves the computed boot with it. A false "booted since" costs only where the old
+ * server's socket is missing while it runs, the one case the server check guards.
+ */
+const BOOT_SLACK_MS = 5 * 60_000;
+
+/** `Date.now()` less the kernel's uptime (which counts suspend on Linux and macOS); null where it cannot be read. */
+function machineBootedAt(): number | null {
+  try {
+    const seconds = uptime();
+    return Number.isFinite(seconds) && seconds > 0 ? Date.now() - seconds * 1000 : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Dead for certain: no such process. EPERM is a live process of another user — after a reboot, often one that took
+ * the old server's pid, which is why `serverGone` asks about the boot first.
+ */
 function processGone(pid: number): boolean {
   try {
     process.kill(pid, 0);
@@ -216,6 +239,15 @@ function processGone(pid: number): boolean {
   } catch (err) {
     return err instanceof Error && "code" in err && err.code === "ESRCH";
   }
+}
+
+/**
+ * The server a launch ran on is gone: the machine booted since the launch (WSL's VM included), so no process of then
+ * survives whatever now holds its pid, or no process holds the pid at all.
+ */
+function serverGone(launch: { readonly recordedAt: number; readonly server: number }, bootedAt: number | null): boolean {
+  if (bootedAt !== null && bootedAt > launch.recordedAt + BOOT_SLACK_MS) return true;
+  return processGone(launch.server);
 }
 
 /** A live pane of one of our tasks whose process can be sampled; one a spawn still awaits is sampled once it lands. */
@@ -390,8 +422,8 @@ async function settleRecordedExits(
 /**
  * A launch no listed pane carries (live or dead, ours or not, registering or not: a pane moved by
  * `join-pane` keeps its task id) and no recorded exit explains is judged `vanished`, but only when the
- * listing provably speaks for the server it ran on: the same server answered, or that server is a dead
- * process. A missing socket while the old server still runs (a tmp cleaner, another `TMUX_TMPDIR`)
+ * listing provably speaks for the server it ran on: the same server answered, or that server is gone
+ * (`serverGone`). A missing socket while the old server still runs (a tmp cleaner, another `TMUX_TMPDIR`)
  * must not fail live sessions.
  */
 async function judgeVanished(
@@ -409,8 +441,9 @@ async function judgeVanished(
   } catch {
     return;
   }
+  const bootedAt = (deps.bootedAt ?? machineBootedAt)();
   for (const launch of missing) {
-    if (answering !== launch.server && !processGone(launch.server)) continue;
+    if (answering !== launch.server && !serverGone(launch, bootedAt)) continue;
     try {
       // oxlint-disable-next-line no-await-in-loop -- one note each, a few at most
       await deps.vanished(launch);

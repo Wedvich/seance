@@ -566,7 +566,7 @@ function headlineOf(
       }
       if (task.failure?.code === "session_closed") {
         const lacked = task.spec.until === "reported" ? "with no done report" : "with no PR";
-        return timed`Its window was closed${place} before its session ended, ${lacked}.`;
+        return timed`Its session was gone${place} before it exited (window closed, or machine or tmux stopped), ${lacked}.`;
       }
       // A scheduler-set failure never reached a machine; only a daemon refusal "didn't take" there.
       return task.failure !== undefined && taskFailureText(task.failure.code) !== null
