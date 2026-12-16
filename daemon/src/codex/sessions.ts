@@ -28,6 +28,7 @@ import {
 import { createCodexDelivery, type CodexDelivery } from "./delivery.ts";
 import {
   codexSignals,
+  codexViewEvents,
   mayCarryDigest,
   nextTool,
   stateOfStatus,
@@ -81,6 +82,11 @@ export interface CodexSessionsConfig {
   readonly inbox?: (pane: BoundPane, session: SessionKey | null, inbox: SessionInbox) => void;
   /** Whether the home is paired (`remote.json`): the slot is offered only then. */
   readonly paired: () => boolean;
+  /**
+   * How many open views the pane has (`SessionViews.viewers`): level 2 is mapped only while one is, and dropped
+   * otherwise (docs/session-events.md SE3). Absent, nothing is mapped.
+   */
+  readonly viewers?: (paneId: string) => number;
 }
 
 export interface CodexSessionsOptions {
@@ -323,6 +329,9 @@ export function createCodexSessions(opts: CodexSessionsOptions): CodexSessions {
   const hear = (session: Session, notification: CodexNotification): void => {
     if (stopped || sessions.get(session.pane.id) !== session) return;
     for (const s of codexSignals(notification, session.thread, session.pane.path)) signal(session, s);
+    if ((config?.viewers?.(session.pane.id) ?? 0) === 0) return;
+    const events = codexViewEvents(notification, session.thread, session.pane.path);
+    if (events.length > 0) report(session, { events });
   };
 
   /** The pane as the listing has it now, only under the session's own pid. */

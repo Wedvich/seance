@@ -117,6 +117,8 @@ import {
   type EndedTasks,
   type SessionEvents,
 } from "./session-events.ts";
+import { createSessionFeeds } from "./session-feed.ts";
+import type { SessionViews } from "./session-views.ts";
 import type { Fetch } from "./seams.ts";
 import { listPanes } from "./sessions.ts";
 import { capturePane, paneWindowName, tmux } from "./tmux.ts";
@@ -144,6 +146,8 @@ export interface WiringCtx {
   readonly instance: string;
   readonly client: RelayClient;
   readonly leader: Leader;
+  /** The owner's live views (`run.ts`): session events feed them, and `session-feed` reads their counts. */
+  readonly sessionViews: SessionViews;
   readonly backend: SessionBackend;
   readonly endedTasks: EndedTasks;
   readonly repos: () => readonly RepoEntry[];
@@ -183,7 +187,10 @@ export interface WiringCtx {
 }
 
 /** A local op socket surface a capability brings; the socket starts after every capability, with all of them. */
-export type LocalSurfaces = Pick<LocalSocketOpts, "broker" | "sessionEvents" | "messages" | "watches" | "keepOpen">;
+export type LocalSurfaces = Pick<
+  LocalSocketOpts,
+  "broker" | "sessionEvents" | "messages" | "watches" | "keepOpen" | "sessionFeed"
+>;
 
 export interface Started {
   readonly stop: () => void;
@@ -455,6 +462,7 @@ const sessionEvents: DaemonCapability = (ctx) => {
             }),
           },
         }),
+    viewEvents: ctx.sessionViews.publish,
     // Activity is when a reading matters; the refresh spawns only if it is stale.
     onActivity: (exclave) => ctx.usageRefresh?.poke(exclave),
     onEnded: (pane, taskId) => {
@@ -473,6 +481,12 @@ const sessionEvents: DaemonCapability = (ctx) => {
       },
     }),
   });
+  // Beside session events because it binds panes the same way, by peer pid alone.
+  const feeds = createSessionFeeds({
+    panes: listPanePids,
+    views: ctx.sessionViews,
+    configDirs: () => ctx.exclaveScan().exclaves.map((exclave) => exclave.configDir),
+  });
   late.events = events;
   eventsOf.set(ctx, events);
   messagesOf.set(ctx, messages);
@@ -489,6 +503,7 @@ const sessionEvents: DaemonCapability = (ctx) => {
   return {
     stop: (): void => {
       drainAsk?.stop();
+      feeds.stop();
       events.stop();
       conversations.stop();
       // Before messaging stops, so no note is placed into a stopped messaging; its last writes are awaited by `watchesSettled`.
@@ -498,7 +513,13 @@ const sessionEvents: DaemonCapability = (ctx) => {
       watchStops.add(keepStop);
       messages.stop();
     },
-    local: { sessionEvents: events.handle, messages, watches: watches.handle, keepOpen: keepOpen.handle },
+    local: {
+      sessionEvents: events.handle,
+      messages,
+      watches: watches.handle,
+      keepOpen: keepOpen.handle,
+      sessionFeed: feeds.listen,
+    },
     armPassClose: events.armPassClose,
     codexState: events.codex,
     messages,

@@ -14,6 +14,7 @@ import { LISTENER_OUTBOUND_MAX, type ListenerSink, type Messages } from "./messa
 import { runDir, socketPath } from "./paths.ts";
 import { peerPid, socketFd } from "./peer.ts";
 import type { SessionEventReply } from "./session-event-frame.ts";
+import { isSessionFeedFrameKind } from "./session-feed-frame.ts";
 import { isSessionEventFrameKind } from "./session-events.ts";
 import { EMPTY, flush, sendLine } from "./socket-lines.ts";
 import { isWatchFrameKind, type WatchReply } from "./watch-frame.ts";
@@ -105,7 +106,7 @@ interface Conn {
   readonly peer: number | null;
   /** Aborts when the peer goes away: an act that is not yet done is then not worth finishing (a pass is never sent to no one). */
   readonly gone: AbortController;
-  /** An `inbox` listener's connection: it sends one frame, and anything more is dropped. */
+  /** An `inbox` or `session-feed` listener's connection: it sends one frame, and anything more is dropped. */
   listening: boolean;
 }
 
@@ -138,6 +139,11 @@ export interface LocalSocketOpts {
    * by `peer` and never by a field (DESIGN.md, "Keep open"). Absent, a `keep-open` frame is answered `unsupported`.
    */
   readonly keepOpen?: (raw: unknown, peer: number | null) => Promise<KeepOpenReply>;
+  /**
+   * The live view's feed (`createSessionFeeds(...).listen`): the session-events mod's child, held open and written its
+   * pane's viewer count, bound by `peer` and never a field (docs/session-events.md SE3). Absent, answered `unsupported`.
+   */
+  readonly sessionFeed?: (raw: unknown, peer: number | null, sink: ListenerSink) => Promise<void>;
   readonly path?: string;
 }
 
@@ -319,11 +325,48 @@ async function dispatchInbox(
   }
 }
 
+/** As `dispatchInbox`: the connection stays open, and the daemon writes the pane's viewer count to it. */
+async function dispatchSessionFeed(
+  sock: Socket<undefined>,
+  conn: Conn,
+  raw: unknown,
+  sessionFeed: LocalSocketOpts["sessionFeed"],
+): Promise<void> {
+  conn.listening = true;
+  if (sessionFeed === undefined) {
+    sendLine(sock, conn, JSON.stringify({ ok: false, code: "unsupported" }));
+    sock.end();
+    return;
+  }
+  const sink: ListenerSink = {
+    write: (line) => {
+      if (conn.gone.signal.aborted) return false;
+      if (conn.outbound.length > LISTENER_OUTBOUND_MAX) {
+        sock.end();
+        return false;
+      }
+      sendLine(sock, conn, line);
+      return true;
+    },
+    close: () => sock.end(),
+    gone: conn.gone.signal,
+  };
+  try {
+    await sessionFeed(raw, conn.peer, sink);
+  } catch (err) {
+    log.error(`local socket: session-feed listener crashed: ${String(err)}`);
+    sock.end();
+  }
+}
+
 async function dispatch(
   sock: Socket<undefined>,
   conn: Conn,
   line: string,
-  opts: Pick<LocalSocketOpts, "handle" | "broker" | "sessionEvents" | "messages" | "watches" | "keepOpen">,
+  opts: Pick<
+    LocalSocketOpts,
+    "handle" | "broker" | "sessionEvents" | "messages" | "watches" | "keepOpen" | "sessionFeed"
+  >,
 ): Promise<void> {
   let raw: unknown;
   try {
@@ -334,7 +377,7 @@ async function dispatch(
     return;
   }
   if (conn.listening) {
-    log.warn("local socket: dropped a frame on an inbox listener's connection");
+    log.warn("local socket: dropped a frame on a listener's connection");
     sock.end();
     return;
   }
@@ -355,6 +398,10 @@ async function dispatch(
   }
   if (isInboxFrameKind(raw)) {
     await dispatchInbox(sock, conn, raw, opts.messages);
+    return;
+  }
+  if (isSessionFeedFrameKind(raw)) {
+    await dispatchSessionFeed(sock, conn, raw, opts.sessionFeed);
     return;
   }
   if (isWatchFrameKind(raw)) {

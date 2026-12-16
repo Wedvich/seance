@@ -4,6 +4,8 @@ import {
   isToolName,
   isRecord,
   parseSessionDigestClaim,
+  parseSessionEvents,
+  type SessionModelEvent,
   parseIdleNote,
   type BackgroundWork,
   type SessionDigestClaim,
@@ -43,6 +45,7 @@ import {
   type SessionEventReply,
 } from "./session-event-frame.ts";
 import type { TrackedState } from "./pane-activity.ts";
+import type { EventSource, UnstampedEvent } from "./session-views.ts";
 import { AGENT, CUSTODIAN_FIELD, FIELD_SEP, listAllPanes, OURS, TASK_FIELD, tmux } from "./tmux.ts";
 import { agentOf } from "./agents/panes.ts";
 
@@ -133,6 +136,13 @@ export interface SessionEventFrame {
    * one's) and read only by the owner's `session-digest` op and `SessionEntry.plan`'s counts.
    */
   readonly sessionDigest?: SessionDigestClaim;
+  /**
+   * Level 2 (docs/session-events.md SE3): the mod's batch while a view of its pane is open, through
+   * `parseSessionEvents` (a batch past its caps is dropped whole, never the frame). May ride alone. Taken only for a
+   * peer-pid bind to the pane's own `claude` (never a fallback's or a nested one's), re-stamped by the daemon and sent
+   * only to the open views' leases: display-only, kept nowhere, never logged.
+   */
+  readonly events?: readonly SessionModelEvent[];
 }
 
 /** Routed on `kind` ahead of the `Plain` check, as broker frames are. */
@@ -183,6 +193,7 @@ export function parseSessionEventFrame(raw: unknown): SessionEventFrame | null {
     raw;
   const agent = parseAgentClaim(raw["agent"]);
   const sessionDigest = parseSessionDigestClaim(raw["sessionDigest"]);
+  const events = raw["events"] === undefined ? undefined : (parseSessionEvents(raw["events"]) ?? undefined);
   if (pane !== undefined && (typeof pane !== "string" || pane.length > MAX_FIELD)) return null;
   if (stop !== undefined) {
     // Alone, as a hand-off is: a note is never a state, so no ingest path can read one as a turn's end.
@@ -221,7 +232,13 @@ export function parseSessionEventFrame(raw: unknown): SessionEventFrame | null {
   if (prUrl !== undefined && typeof prUrl !== "string") return null;
   if (remoteSession !== undefined && typeof remoteSession !== "string") return null;
   if (turnEnded !== undefined && (turnEnded !== true || state !== "idle")) return null;
-  if (state === undefined && rateLimits === undefined && agent === undefined && sessionDigest === undefined)
+  if (
+    state === undefined &&
+    rateLimits === undefined &&
+    agent === undefined &&
+    sessionDigest === undefined &&
+    (events === undefined || events.length === 0)
+  )
     return null;
   return {
     v: SESSION_EVENT_VERSION,
@@ -236,6 +253,7 @@ export function parseSessionEventFrame(raw: unknown): SessionEventFrame | null {
     ...(state === "needs-input" && isNeedsInputReason(reason) ? { reason } : {}),
     ...(state === "needs-input" && reason === "permission" && isToolName(tool) ? { tool } : {}),
     ...(sessionDigest === undefined ? {} : { sessionDigest }),
+    ...(events === undefined || events.length === 0 ? {} : { events }),
   };
 }
 
@@ -1077,6 +1095,11 @@ export interface SessionEventDeps {
     reason: NeedsInputReason | undefined,
     closing: boolean,
   ) => void;
+  /**
+   * The live view's stream (`SessionViews.publish`): a bound session's state and its level-2 events, for the pane's
+   * open leases alone. Dropped at once where no lease is open; never an act, never awaited.
+   */
+  readonly viewEvents?: (pane: string, events: readonly UnstampedEvent[], source: EventSource) => void;
   /** True while this machine is closed: a pass sent then carries `drain`. */
   readonly drainMark?: () => boolean;
   /**
@@ -1152,6 +1175,25 @@ export interface CodexState {
   readonly turnEnded?: true;
   readonly reason?: NeedsInputReason;
   readonly sessionDigest?: SessionDigestClaim;
+  /** Level 2, mapped by `codex/events.ts` only while a view of the pane is open (docs/session-events.md E5). */
+  readonly events?: readonly UnstampedEvent[];
+}
+
+/** A state as a view's timeline shows it (`kind: "state"`): never `done`, a task report rather than a state. */
+function stateEvent(
+  state: SessionState | undefined,
+  reason: NeedsInputReason | undefined,
+  tool: string | undefined,
+  asks: boolean,
+): UnstampedEvent | null {
+  if (state === undefined || state === "done") return null;
+  return {
+    kind: "state",
+    state,
+    ...(state === "needs-input" && reason !== undefined ? { reason } : {}),
+    ...(state === "needs-input" && tool !== undefined ? { tool } : {}),
+    ...(asks ? { asks: true } : {}),
+  };
 }
 
 /** Panes a `stop` note or a forwarded idle is held for: far above any machine's live sessions, so only a gone pane's entry goes. */
@@ -1595,6 +1637,20 @@ export function createSessionEvents(deps: SessionEventDeps): SessionEvents {
       if (frame.handoff === true) return markHandoff(pane);
       if (frame.pass === true && frame.record !== undefined) return markPass(pane, exclave, frame.record, caller);
       retainClaims(pane, bound.below, frame);
+      if (!stopped && deps.viewEvents !== undefined) {
+        const state = stateEvent(frame.state, frame.reason, frame.tool, frame.asks === true);
+        if (state !== null) deps.viewEvents(pane.id, [state], "daemon");
+        // Bound by peer pid to a `claude` only: a fallback bind's frame, or one from a process in the pane that no
+        // `claude` started, could be anything's.
+        const { events } = frame;
+        if (
+          events !== undefined &&
+          bound.below !== null &&
+          (await claudeProcessOf([...bound.below, pane.pid])) !== null
+        ) {
+          deps.viewEvents(pane.id, events, "frame");
+        }
+      }
       return ingest(frame, pane, exclave, at);
     },
     codex: async (pane, thread, process, signal): Promise<void> => {
@@ -1606,15 +1662,22 @@ export function createSessionEvents(deps: SessionEventDeps): SessionEvents {
       if (live.agent !== "codex") return;
       const at = now();
       const exclave = exclaveOf(live.path, deps.exclaves());
-      deps.conversations
-        ?.report(live, process, false, {
-          ...(signal.state === undefined ? {} : { state: signal.state }),
-          ...(signal.turnEnded === true ? { turnEnded: true } : {}),
-          ...(signal.reason === undefined ? {} : { reason: signal.reason }),
-          agent: { kind: "codex", session: thread },
-          ...(signal.sessionDigest === undefined ? {} : { sessionDigest: signal.sessionDigest }),
-        })
-        .catch((err: unknown) => log.warn(`codex: session identity read failed (${String(err)})`));
+      // A level-2-only signal changes nothing the table holds.
+      if (signal.state !== undefined || signal.sessionDigest !== undefined)
+        deps.conversations
+          ?.report(live, process, false, {
+            ...(signal.state === undefined ? {} : { state: signal.state }),
+            ...(signal.turnEnded === true ? { turnEnded: true } : {}),
+            ...(signal.reason === undefined ? {} : { reason: signal.reason }),
+            agent: { kind: "codex", session: thread },
+            ...(signal.sessionDigest === undefined ? {} : { sessionDigest: signal.sessionDigest }),
+          })
+          .catch((err: unknown) => log.warn(`codex: session identity read failed (${String(err)})`));
+      if (deps.viewEvents !== undefined) {
+        const state = stateEvent(signal.state, signal.reason, undefined, false);
+        const events = [...(state === null ? [] : [state]), ...(signal.events ?? [])];
+        if (events.length > 0) deps.viewEvents(live.id, events, "daemon");
+      }
       if (signal.state === undefined) return;
       await ingest(
         {

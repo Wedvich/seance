@@ -31,6 +31,7 @@ import {
   type Identity,
   type LeadProof,
   type MachineStatus,
+  type SessionViewEvent,
   type OpName,
   type Plain,
   type RelayToDaemonFrame,
@@ -335,6 +336,21 @@ export class RelayClient {
     if (ws === null || !this.connected || !this.#registered) return false;
     ws.send(JSON.stringify({ t: "msg", env: sealed } satisfies DaemonFrame));
     log.info(`wire send iv=${quote(sealed.iv)} id=${quote(plain.id)} op=${quote(plain.op)} to=${quote(SCHEDULER_ID)}`);
+    return true;
+  }
+
+  /**
+   * One live-view batch (`session-view-event`), sealed to the app and fanned out by the relay to every open app
+   * socket. Fire-and-forget: nothing answers, and a batch that could not leave is a gap the next one's `seq` shows.
+   * Not logged per frame: two a second per open view would bury the log, and the relay logs each fanout's `iv`.
+   */
+  async sendViewEvent(event: SessionViewEvent): Promise<boolean> {
+    if (!this.connected || !this.#registered) return false;
+    const plain: Plain = { id: crypto.randomUUID(), ts: Date.now(), op: "session-view-event", payload: event };
+    const sealed = await seal(this.#opts.key, { to: APP_ID, from: this.#opts.identity.deviceId }, plain);
+    const ws = this.#ws;
+    if (ws === null || !this.connected || !this.#registered) return false;
+    ws.send(JSON.stringify({ t: "msg", env: sealed } satisfies DaemonFrame));
     return true;
   }
 

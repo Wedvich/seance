@@ -1,7 +1,7 @@
 import type { AgentKind, SessionTag } from "./tags.ts";
 import type { AutonomyLevel } from "./autonomy.ts";
 import type { MessageKind } from "./messages.ts";
-import type { Plan, ToolReading } from "./session-events.ts";
+import type { Plan, SessionModelEvent, ToolReading } from "./session-events.ts";
 
 export const PROTOCOL_VERSION = 1;
 
@@ -764,7 +764,8 @@ export type AtRestOp = (typeof AT_REST_OPS)[keyof typeof AT_REST_OPS];
 /**
  * Fire-and-forget ops — nothing correlates a reply: `update-available` a
  * broadcast, `session-event`, `session-pass`, `session-message`, `branch-state`, `custodian-event` and `watch-set`
- * reports to the scheduler, and `queue-changed` the scheduler's nudge to every app.
+ * reports to the scheduler, `queue-changed` the scheduler's nudge to every app, and `session-view-event` a daemon's
+ * batch of a viewed session's events to every app (docs/session-view.md D4).
  */
 export type EventOp =
   | "update-available"
@@ -774,7 +775,8 @@ export type EventOp =
   | "branch-state"
   | "queue-changed"
   | "custodian-event"
-  | "watch-set";
+  | "watch-set"
+  | "session-view-event";
 
 export type OpName =
   | "sessions"
@@ -785,6 +787,7 @@ export type OpName =
   | "session-tag"
   | "owner-reply"
   | "session-digest"
+  | "session-view"
   | "rescan"
   | "metrics"
   | "usage"
@@ -861,6 +864,8 @@ export const OP_TIMEOUT_MS = {
   "owner-reply": 10_000,
   // A pane listing and three git reads, run side by side, each with its own 5 s timeout (`SESSION_DIGEST_GIT_TIMEOUT_MS`).
   "session-digest": 15_000,
+  // `open` reads the digest as `session-digest` does; `renew` and `close` touch memory only.
+  "session-view": 15_000,
   metrics: 15_000,
   // One indexed page of one SQLite file, at most `USAGE_LIMITS.page` rows.
   usage: 15_000,
@@ -1434,6 +1439,11 @@ export interface MachineInfo {
  * id or an untasked one by its pane and verified conversation, Claude and Codex alike. Advertised beside `messages`
  * (delivery needs a bound listener). Daemon half only: the leader takes no part. An older daemon ignores the unknown op,
  * which an app sees only as a timeout, so the PWA offers a reply only on a machine advertising it.
+ * `sessionView`: as a daemon, answers `session-view` (the owner's lease on a pane's live view) and sends
+ * `session-view-event` batches while a lease is open; it also tells each viewed Claude pane's `session-feed` child its
+ * viewer count, and maps a viewed Codex pane's messages and items (docs/session-view.md D4, docs/session-events.md E4
+ * and E5). Advertised unconditionally, as `sessionDigest`: the conversation table it reads always runs. An older daemon
+ * ignores the unknown op, which an app sees only as a timeout, so the PWA opens a view only on a machine advertising it.
  * `queueRemote`: as a leader, takes `QueueRequest.remote` (the tasks whose `remoteSession` is that id, past the
  * reply's cap). Leader half only, advertised unconditionally. A client sends it only to a verified leader advertising
  * it; an older one ignores the key and answers the capped list, which a lookup reads as the leader's whole answer.
@@ -1483,6 +1493,7 @@ export const CAPABILITIES = {
   sessionDigest: "sessionDigest",
   sessionAccount: "sessionAccount",
   ownerReply: "ownerReply",
+  sessionView: "sessionView",
   watchComments: "watchComments",
   queueRemote: "queueRemote",
 } as const;
@@ -2601,6 +2612,67 @@ export type SessionDigestErrorCode = (typeof SESSION_DIGEST_ERROR_CODES)[number]
 export type SessionDigestResponse =
   | { readonly ok: true; readonly sessionDigest: SessionDigest }
   | { readonly ok: false; readonly code: SessionDigestErrorCode; readonly message: string };
+
+/** What a `session-view` asks: open a lease, keep it, or close it (docs/session-view.md D4). */
+export const SESSION_VIEW_OPS = ["open", "renew", "close"] as const;
+
+export type SessionViewOp = (typeof SESSION_VIEW_OPS)[number];
+
+/**
+ * `session-view`, app → daemon, sealed `from: "app"` on the relay leg only (docs/session-view.md D4): the owner's lease
+ * on one pane's live view. `lease` is a random id the app picks and names this opening in every frame. A read and its
+ * stream, never an act on the session; refused from the scheduler, absent from the local op socket and MCP.
+ */
+export interface SessionViewRequest {
+  readonly pane: string;
+  readonly op: SessionViewOp;
+  readonly lease: string;
+}
+
+/** How long a lease lasts unrenewed; the app renews it every `SESSION_VIEW_RENEW_MS` while the view shows. */
+export const SESSION_VIEW_LEASE_MS = 60_000;
+export const SESSION_VIEW_RENEW_MS = 20_000;
+/** At most this many open leases per pane, and per daemon. */
+export const SESSION_VIEW_LEASES_PER_PANE = 4;
+export const SESSION_VIEW_LEASES_MAX = 16;
+/** One batch per lease per this many ms (two a second), each at most `EVENT_BATCH_BYTES` and `EVENT_BATCH_MAX` events. */
+export const SESSION_VIEW_BATCH_MS = 500;
+
+/**
+ * `open` answers the pane's session digest as `session-digest` would (absent when it holds none) and `seq`, the last
+ * event number already past: the stream's first event is `seq + 1`. `renew` and `close` answer `{ ok: true }`.
+ */
+export type SessionViewResponse =
+  | { readonly ok: true; readonly seq?: number; readonly sessionDigest?: SessionDigest }
+  | { readonly ok: false; readonly code: SessionViewErrorCode; readonly message: string };
+
+/**
+ * `not_found`: no live pane with that id. `refused`: not sealed by an app on the relay leg. `unsupported`: this daemon
+ * streams no views. `full`: past the per-pane or per-daemon lease cap. `expired`: a `renew` of a lease this daemon no
+ * longer holds (lapsed, or a restart): the app opens again.
+ */
+export const SESSION_VIEW_ERROR_CODES = [
+  "invalid_request",
+  "refused",
+  "unsupported",
+  "not_found",
+  "full",
+  "expired",
+  ...TRANSPORT_ERROR_CODES,
+] as const;
+
+export type SessionViewErrorCode = (typeof SESSION_VIEW_ERROR_CODES)[number];
+
+/**
+ * `session-view-event`, daemon → `APP_ID`, fire-and-forget (docs/session-view.md D4): one batch of a viewed pane's
+ * events for one lease. It reaches every open app socket; a tab that holds no such lease drops it. Events are in `seq`
+ * order; a `seq` that jumps is events skipped. Prompt-derived text throughout: sealed, never logged or kept.
+ */
+export interface SessionViewEvent {
+  readonly lease: string;
+  readonly pane: string;
+  readonly events: readonly SessionModelEvent[];
+}
 
 export type DespawnResponse =
   | {

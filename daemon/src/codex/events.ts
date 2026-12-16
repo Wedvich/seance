@@ -2,6 +2,7 @@ import {
   commandSummary,
   fitBytes,
   isRecord,
+  messageText,
   parsePlan,
   parseToolReading,
   pathSummary,
@@ -14,6 +15,7 @@ import {
   type ToolReading,
   type ToolStatus,
 } from "@seance/shared";
+import type { UnstampedEvent } from "../session-views.ts";
 import type { CodexNotification } from "./client.ts";
 
 /**
@@ -234,5 +236,74 @@ function summaryOf(type: string, item: Readonly<Record<string, unknown>>, cwd: s
       return textOf(item["tool"]);
     default:
       return undefined;
+  }
+}
+
+/** A level-2 event as the daemon stamps it (`session-views.ts`): `seq` and `at` are the stream's. */
+export type CodexViewEvent = UnstampedEvent;
+
+const TURN_END: ReadonlyMap<unknown, "completed" | "interrupted" | "failed"> = new Map([
+  ["completed", "completed"],
+  ["interrupted", "interrupted"],
+  ["failed", "failed"],
+]);
+
+/** A user message's text: its `text` inputs joined, an image or a mention left out. */
+function userText(content: unknown): string {
+  if (!Array.isArray(content)) return "";
+  return content
+    .flatMap((input: unknown) =>
+      isRecord(input) && input["type"] === "text" && typeof input["text"] === "string" ? [input["text"]] : [],
+    )
+    .join("\n");
+}
+
+/**
+ * One notification, for the session on `thread`, as the live view's events (docs/session-events.md E5): its turns,
+ * plan, tool items, and the user's and the agent's completed messages, each held to the model's caps. Called only while
+ * a view of the pane is open, so a message's text is read only then and goes only to the view's leases, never held or
+ * logged. A delta, a reasoning and a tool's input or output are never mapped.
+ */
+export function codexViewEvents(notification: CodexNotification, thread: string, cwd = ""): readonly CodexViewEvent[] {
+  const { method, params } = notification;
+  if (!isRecord(params) || params["threadId"] !== thread) return [];
+  switch (method) {
+    case "turn/started": {
+      const turn = turnIdOf(params["turn"]);
+      return turn === null ? [] : [{ kind: "turn-start", turn }];
+    }
+    case "turn/completed": {
+      const turn = turnIdOf(params["turn"]);
+      const raw = params["turn"];
+      const status = TURN_END.get(isRecord(raw) ? raw["status"] : undefined) ?? "completed";
+      return turn === null ? [] : [{ kind: "turn-end", turn, status }];
+    }
+    case "turn/plan/updated": {
+      const plan = planOf(params["plan"]);
+      return plan === null ? [] : [{ kind: "plan", ...plan }];
+    }
+    case "item/started":
+    case "item/completed": {
+      const item = params["item"];
+      const tool = toolOf(item, method === "item/completed", cwd);
+      if (tool !== null) return [{ kind: "tool", id: tool.id, ...tool.reading }];
+      if (method !== "item/completed" || !isRecord(item)) return [];
+      const turn = typeof params["turnId"] === "string" ? turnIdOf({ id: params["turnId"] }) : null;
+      if (turn === null) return [];
+      const text =
+        item["type"] === "agentMessage"
+          ? typeof item["text"] === "string"
+            ? item["text"]
+            : ""
+          : item["type"] === "userMessage"
+            ? userText(item["content"])
+            : "";
+      const clean = messageText(text);
+      if (clean.trim() === "") return [];
+      const role = item["type"] === "agentMessage" ? "assistant" : "user";
+      return [{ kind: "message", role, text: clean, turn, part: "final" }];
+    }
+    default:
+      return [];
   }
 }

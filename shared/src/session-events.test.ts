@@ -9,6 +9,9 @@ import {
   parseSessionDigestRequest,
   parseSessionDigestResponse,
   parseSessionEvents,
+  parseSessionViewEvent,
+  parseSessionViewRequest,
+  parseSessionViewResponse,
 } from "./session-events.ts";
 import { PLAN_STEP_BYTES, PLAN_STEPS_MAX } from "./tool-summary.ts";
 
@@ -196,5 +199,89 @@ describe("parseSessionDigestResponse", () => {
     });
     expect(parseSessionDigestResponse({ ok: false, code: "what", message: "x" })).toBeNull();
     expect(parseSessionDigestResponse({ ok: true, sessionDigest: { at: 1 } })).toBeNull();
+  });
+});
+
+const LEASE = "0f6e1c2a-7b3d-4e5f-9a8b-1c2d3e4f5a6b";
+
+describe("parseSessionViewRequest", () => {
+  test("takes exactly a pane, an op and a lease id", () => {
+    expect(parseSessionViewRequest({ pane: "%3", op: "open", lease: LEASE })).toEqual({
+      pane: "%3",
+      op: "open",
+      lease: LEASE,
+    });
+    expect(parseSessionViewRequest({ pane: "%3", op: "renew", lease: LEASE })?.op).toBe("renew");
+    expect(parseSessionViewRequest({ pane: "%3", op: "close", lease: LEASE })?.op).toBe("close");
+  });
+
+  test("refuses an unknown op, a malformed pane or lease, and any extra field", () => {
+    expect(parseSessionViewRequest({ pane: "%3", op: "stream", lease: LEASE })).toBeNull();
+    expect(parseSessionViewRequest({ pane: "3", op: "open", lease: LEASE })).toBeNull();
+    expect(parseSessionViewRequest({ pane: "%3", op: "open", lease: "short" })).toBeNull();
+    expect(parseSessionViewRequest({ pane: "%3", op: "open", lease: `${LEASE}/x` })).toBeNull();
+    expect(parseSessionViewRequest({ pane: "%3", op: "open", lease: LEASE, task: "t" })).toBeNull();
+    expect(parseSessionViewRequest(null)).toBeNull();
+  });
+});
+
+describe("parseSessionViewResponse", () => {
+  test("an open's answer keeps its seq and its digest as a digest read holds it", () => {
+    expect(
+      parseSessionViewResponse({
+        ok: true,
+        seq: 7,
+        sessionDigest: { at: 2, agent: "claude", tool: { name: "Bash", class: "shell", status: "ok", at: 1 } },
+      }),
+    ).toEqual({
+      ok: true,
+      seq: 7,
+      sessionDigest: { at: 2, agent: "claude", tool: { name: "Bash", class: "shell", status: "ok", at: 1 } },
+    });
+    expect(parseSessionViewResponse({ ok: true })).toEqual({ ok: true });
+    expect(parseSessionViewResponse({ ok: true, seq: -1, sessionDigest: { at: 1 } })).toEqual({ ok: true });
+  });
+
+  test("a code it does not know reads as a failure", () => {
+    expect(parseSessionViewResponse({ ok: false, code: "full", message: "too many" })).toEqual({
+      ok: false,
+      code: "full",
+      message: "too many",
+    });
+    expect(parseSessionViewResponse({ ok: false, code: "what", message: "x" })).toBeNull();
+    expect(parseSessionViewResponse("ok")).toBeNull();
+  });
+});
+
+describe("parseSessionViewEvent", () => {
+  test("keeps the lease, the pane and each well-formed event, its message text scrubbed", () => {
+    const parsed = parseSessionViewEvent({
+      lease: LEASE,
+      pane: "%3",
+      events: [
+        { seq: 1, at: 10, kind: "turn-start", turn: "t1" },
+        { seq: 2, at: 11, kind: "message", role: "user", part: "final", turn: "t1", text: "hi\u0007\nthere" },
+        { seq: 3, at: 12, kind: "nonsense" },
+      ],
+    });
+    expect(parsed).toEqual({
+      lease: LEASE,
+      pane: "%3",
+      events: [
+        { seq: 1, at: 10, kind: "turn-start", turn: "t1" },
+        { seq: 2, at: 11, kind: "message", role: "user", part: "final", turn: "t1", text: "hi\nthere" },
+      ],
+    });
+  });
+
+  test("refuses a batch past its cap, or a frame with no lease", () => {
+    const many = Array.from({ length: EVENT_BATCH_MAX + 1 }, (_, i) => ({
+      seq: i,
+      at: 1,
+      kind: "turn-start",
+      turn: "t",
+    }));
+    expect(parseSessionViewEvent({ lease: LEASE, pane: "%3", events: many })).toBeNull();
+    expect(parseSessionViewEvent({ pane: "%3", events: [] })).toBeNull();
   });
 });

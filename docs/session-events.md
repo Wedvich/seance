@@ -1,7 +1,7 @@
 # Session events — an agent-neutral model
 
 **Status: draft 2026-12-02; E1 and E2 built 2026-12-07 (Claude level 1, DESIGN.md "Session events", "The session
-digest"); E3 built 2026-12-08 (Codex level 1, DESIGN.md "Codex session events"); E4 and E5 not built.** This spec covers one event model for what a session does, and the two
+digest"); E3 built 2026-12-08 (Codex level 1, DESIGN.md "Codex session events"); E4 and E5 built 2026-12-16 (level 2 for Claude and Codex, DESIGN.md "Session events", "The live view").** This spec covers one event model for what a session does, and the two
 adapters that feed it: Claude Code's session-events mod, and Codex's app-server notifications. Its first reader is
 docs/session-view.md: the progress digest (v1) and the full on-demand session view. The owner asked for the model
 before the view on 2026-12-02. This file is the working record until the code
@@ -122,8 +122,8 @@ send.
   child is silent otherwise: its stdout is a data channel (CLAUDE.md, "Some stdouts are data channels").
 - _Sending._ While `viewers > 0`, the mod batches level-2 events every 500 ms into one `session-event` frame
   carrying `events: [...]`. If `$.process.spawn` exposes a writable stdin, the child carries them instead, with no
-  Bun start per batch. Whether it does is **unverified**: the inbox mod only reads stdout. The spike in E4 decides;
-  the frame path is the fallback. Either way, a session nobody watches costs nothing beyond level 1.
+  Bun start per batch. _The E4 spike (2026-12-16, engine 2.1.348) found it does not: a spawned child is read, never
+  written, and no `turn.step` hook exists, so the frame path is built and the answer arrives at the turn's end._ Either way, a session nobody watches costs nothing beyond level 1.
 - When `viewers` drops to 0, the mod discards anything not yet sent. Nothing is held for a later viewer.
 
 **Caps.** A `message` text is at most 4 KiB per event; a longer `final` is cut, the cut marked, with the full
@@ -193,9 +193,9 @@ Recorded in DESIGN.md, Threat model, and `.claude/rules/local-socket.md` in the 
 - **E3. Codex level 1** (built 2026-12-08; DESIGN.md "Codex session events", "The session digest, from Codex").
   `turn/plan/updated` and the tool items in `codex/events.ts`, held and coalesced in `codex/sessions.ts` as the mod
   does (the whole snapshot on every state report, a digest-only one at most every 10 s), into the same retention.
-- **E4. Claude level 2** (`CAPABILITIES.sessionView`, with V2). Start with a spike: can a mod observe `turn.step`,
+- **E4. Claude level 2** (built 2026-12-16; `CAPABILITIES.sessionView`, with V2a; DESIGN.md "The live view"). Start with a spike: can a mod observe `turn.step`,
   and does `$.process.spawn` take stdin writes? Then `seance session-feed`, the `viewers` line and batching.
-- **E5. Codex level 2.** Messages and tool items, mapped only while a view is open.
+- **E5. Codex level 2** (built 2026-12-16, `codexViewEvents`). Messages and tool items, mapped only while a view is open.
 
 ## Open questions
 
@@ -204,10 +204,11 @@ Recorded in DESIGN.md, Threat model, and `.claude/rules/local-socket.md` in the 
    session through Claude settings `env`, set outside Séance; Séance sets nothing, and README's setup says the
    digest shows no plan without it (docs/session-view.md, open question 1)._
 2. **Claude interim text, if `turn.step` is closed to mods**: accept "answer at turn end", or ask upstream for a
-   mod-visible message event? _Recommendation: accept, and ask. Do not tail the transcript._
+   mod-visible message event? _Decided 2026-12-16 by the owner:_ accept "answer at turn end", and do not ask
+   upstream. The live stream never tails the transcript (v3's backfill on open is docs/session-view.md's question 5)._
 3. **Reasoning in the model?** Codex streams reasoning summaries, but Claude's thinking is not in any event a mod
-   sees. _Recommendation: no. It would be the one asymmetric field, and it is the transcript's job._
+   sees. _Decided 2026-12-16 by the owner:_ no. It would be the one asymmetric field, and it is the transcript's job._
 4. **Should a session be told it is watched** (`session-feed`'s count)? It is the cheapest way to make level 2
-   cost nothing when unwatched. _Recommendation: yes. The alternative is always-on streaming._
+   cost nothing when unwatched. _Decided 2026-12-16 by the owner:_ yes, the mod's child receives the count._
 5. **Which `seq` gap rule?** A view could re-open on a gap to get a fresh snapshot, or show "events skipped" and
-   carry on. _Recommendation: show it and carry on. A re-open costs a snapshot read for no gain._
+   carry on. _Decided 2026-12-16 by the owner:_ show it and carry on. A re-open costs a snapshot read for no gain._

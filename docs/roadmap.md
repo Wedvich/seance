@@ -37,6 +37,13 @@ around a session: what the owner sees, what starts work and what ends it.
 - **The Cmd+K palette** searches account and agent fields, not message text.
 - **A third-party orchestrator as a backend is not started** (docs/agents.md, "Another orchestrator as a backend").
 
+## Decided by the owner (2026-12-16)
+
+- **The session view's and session events' open questions are all decided** (docs/session-view.md and
+  docs/session-events.md, "Open questions"): no tool output in v2 (maybe later); v3 backfills both agents; the leases
+  and caps as written; Claude's answer arrives at turn end, without asking upstream; no reasoning; a session is told
+  its viewer count; a `seq` gap shows "events skipped" and carries on. V2 (live view) may be built.
+
 **Kept out:** the Agent SDK for Claude (it forfeits Remote Control and the apps), a central transcript store or
 third-party telemetry, a Full-access default (Séance's stays `checkpoint`), and a vendor relay for push.
 
@@ -45,8 +52,8 @@ third-party telemetry, a Full-access default (Séance's stays `checkpoint`), and
 | Area                                  | Spec                         | State                    | Open Qs | Flags it adds                                                       |
 | ------------------------------------- | ---------------------------- | ------------------------ | ------- | ------------------------------------------------------------------- |
 | Work lifecycle, Undo, Cmd+K palette   | docs/work-lifecycle.md       | draft                    | 12      | `sessionShelf`, `taskIfState`, `ownerKeepOpen`                      |
-| Session events: the model             | docs/session-events.md       | draft                    | 5       | `sessionDigest`, `sessionView` (levels 1 and 2)                     |
-| Session view: v1 digest, v2 live view | docs/session-view.md         | draft; V1b built         | 7       | `sessionDigest`, `sessionAccount`, `sessionView`, `sessionBackfill` |
+| Session events: the model             | docs/session-events.md       | E1–E5 built; decided     | 0       | `sessionDigest`, `sessionView` (levels 1 and 2)                     |
+| Session view: v1 digest, v2 live view | docs/session-view.md         | V1, V2a built; decided   | 0       | `sessionDigest`, `sessionAccount`, `sessionView`, `sessionBackfill` |
 | Reply from the PWA                    | docs/pwa-reply.md            | built but the composer   | 0       | `ownerReply`                                                        |
 | Durable orchestrator                  | docs/durable-orchestrator.md | input to Q12–Q18 only    | 9       | `gates` (a proposal)                                                |
 | Repeat and hooks                      | docs/triggers.md             | repeat: built; hooks: no | 0 block | `repeat` (built); `hooks` (not to be built)                         |

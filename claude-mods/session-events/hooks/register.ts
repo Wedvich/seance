@@ -78,6 +78,13 @@ import type { PlanStepStatus, ToolClass, ToolStatus } from "./tool-summary";
  * second turn end), at most once per `SESSION_DIGEST_MIN_INTERVAL_MS` on `$.clock`, with one trailing send for the newest.
  * Display-only: the daemon binds and decides nothing by it.
  *
+ * The live view (docs/session-events.md SE3, level 2): a long-lived child, `seance session-feed`, tells this mod how
+ * many views of its pane are open (`{"viewers": n}` lines on its stdout, the inbox mod's `runChild` pattern). Only
+ * while that count is above zero does the mod keep level-2 events (a main-loop turn's start and end, the person's
+ * prompt and the final answer as text, each tool call's reading by its summary, the plan) and send them every
+ * `EVENTS_BATCH_MS` on a `session-event` frame of their own carrying `events`. At zero it drops what it holds: nothing
+ * is kept for a later viewer. The answer is the turn's whole text at its end; nothing streams mid-turn.
+ *
  * Fire-and-forget throughout: no hook waits on the daemon, and a missing
  * `bun`, a stopped daemon or a slow one costs the session nothing.
  */
@@ -97,6 +104,58 @@ interface Report {
   readonly tool?: string;
   /** The session digest's whole snapshot, newest wins; with no state, a digest-only frame. */
   readonly sessionDigest?: SessionDigestClaim;
+  /** Level 2: a batch, sent only while a view is open and never merged with a state report. */
+  readonly events?: readonly ViewEvent[];
+}
+
+/** A level-2 event as the daemon reads it (`parseSessionEvents`); it stamps `seq` and `at` itself. */
+type ViewEvent = { readonly seq: number; readonly at: number } & (
+  | { readonly kind: "turn-start"; readonly turn: string }
+  | { readonly kind: "turn-end"; readonly turn: string; readonly status: "completed" | "interrupted" | "failed" }
+  | {
+      readonly kind: "message";
+      readonly role: "user" | "assistant";
+      readonly text: string;
+      readonly turn: string;
+      readonly part: "final";
+    }
+  | ({ readonly kind: "tool"; readonly id: string } & ToolReading)
+  | ({ readonly kind: "plan" } & NonNullable<SessionDigestClaim["plan"]>)
+);
+
+/** How often a batch goes while a view is open (`SESSION_VIEW_BATCH_MS`). */
+const EVENTS_BATCH_MS = 500;
+/** A batch's caps (`EVENT_BATCH_MAX`, `EVENT_BATCH_BYTES`), with room for the frame around it: past them an event is dropped. */
+const EVENTS_MAX = 64;
+const EVENTS_BYTES = 30_000;
+const utf8 = new TextEncoder();
+/** A message's text cap (`MESSAGE_TEXT_BYTES`): a longer answer is cut here, whole in claude.ai/code. */
+const MESSAGE_BYTES = 4_096;
+/** A turn or tool id the daemon keeps (`TURN_ID`, `TOOL_ID`); another is no event. */
+const EVENT_ID = /^[\w.:-]{1,128}$/u;
+
+/** The feed child's backoff, as the inbox mod's (`restartDelay`). */
+const FEED_FIRST_RETRY_MS = 1_000;
+const FEED_MAX_RETRY_MS = 15_000;
+const FEED_REFUSED_RETRY_MS = 5 * 60_000;
+const FEED_UNSUPPORTED_EXIT = 3;
+const FEED_UNBOUND_RETRY_MS = 60_000;
+const FEED_UNBOUND_EXIT = 5;
+
+/**
+ * How long before the feed child starts again, and the failure delay after: soon after a bind (a daemon restart),
+ * five minutes after `unsupported` (an older daemon), a minute when unbound, else doubling from one second to
+ * fifteen. Exported for tests.
+ */
+export function feedRestartDelay(
+  exitCode: number | null,
+  bound: boolean,
+  failureMs: number,
+): { readonly delayMs: number; readonly failureMs: number } {
+  if (bound) return { delayMs: FEED_FIRST_RETRY_MS, failureMs: FEED_FIRST_RETRY_MS };
+  if (exitCode === FEED_UNSUPPORTED_EXIT) return { delayMs: FEED_REFUSED_RETRY_MS, failureMs };
+  if (exitCode === FEED_UNBOUND_EXIT) return { delayMs: FEED_UNBOUND_RETRY_MS, failureMs };
+  return { delayMs: failureMs, failureMs: Math.min(failureMs * 2, FEED_MAX_RETRY_MS) };
 }
 
 interface Step {
@@ -307,6 +366,30 @@ interface Tracker {
   trailing: Timer | undefined;
   /** `ended` went out: nothing may follow it. */
   over: boolean;
+  /** Open views of this pane, as the feed child last said; 0 until it says otherwise, or once it is gone. */
+  viewers: number;
+  /** The feed child's loop: null before it began, after a final end and after it gave up. */
+  feed: FeedLoop | null;
+  /** The feed child's stdout not yet split into lines. */
+  feedBuffer: string;
+  /** The current feed child bound: its first line was `ok`. */
+  feedBound: boolean;
+  /** Level-2 events not yet sent, oldest first, within the batch caps. */
+  events: ViewEvent[];
+  eventsBytes: number;
+  /** The armed batch send; undefined while none is. */
+  batch: Timer | undefined;
+  /** A batch is in flight: the next waits for it, so batches land in order. */
+  batchRunning: boolean;
+  /** The main loop's turn now, by the engine's `turnId`: what a message is filed under. */
+  turnId: string | undefined;
+}
+
+/** One feed loop's lifetime; a new loop never shares its `stopped` flag with an old one winding down. */
+interface FeedLoop {
+  stopped: boolean;
+  readonly signal: AbortSignal;
+  readonly cancel: () => void;
 }
 
 function newTracker(): Tracker {
@@ -336,7 +419,211 @@ function newTracker(): Tracker {
     lastSessionDigestAt: undefined,
     trailing: undefined,
     over: false,
+    viewers: 0,
+    feed: null,
+    feedBuffer: "",
+    feedBound: false,
+    events: [],
+    eventsBytes: 0,
+    batch: undefined,
+    batchRunning: false,
+    turnId: undefined,
   };
+}
+
+function newFeedLoop(): FeedLoop {
+  const abort = new AbortController();
+  const loop: FeedLoop = {
+    stopped: false,
+    signal: abort.signal,
+    cancel: () => {
+      loop.stopped = true;
+      abort.abort();
+    },
+  };
+  return loop;
+}
+
+/** `next`, or undefined once `signal` aborts (as the inbox mod's). */
+function untilAborted<T>(next: Promise<T>, signal: AbortSignal): Promise<T | undefined> {
+  return new Promise<T | undefined>((resolve, reject) => {
+    if (signal.aborted) {
+      resolve(undefined);
+      return;
+    }
+    const onAbort = (): void => resolve(undefined);
+    signal.addEventListener("abort", onAbort, { once: true });
+    next.then(
+      (value) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(value);
+      },
+      (err: unknown) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(err);
+      },
+    );
+  });
+}
+
+/** Drops every held event and the armed send: nobody watches, and nothing is kept for a later viewer. */
+function dropEvents(t: Tracker): void {
+  t.events = [];
+  t.eventsBytes = 0;
+  t.batch?.cancel();
+  t.batch = undefined;
+}
+
+/** The count changed: at zero, what was held goes. */
+function setViewers(t: Tracker, viewers: number): void {
+  t.viewers = viewers;
+  if (viewers === 0) dropEvents(t);
+}
+
+/** One line from the feed child: the bind's answer, then `{"viewers": n}`. Anything else is ignored. */
+function onFeedLine(t: Tracker, line: string): void {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(line);
+  } catch {
+    return;
+  }
+  if (field(parsed, "ok") === true) t.feedBound = true;
+  const viewers = field(parsed, "viewers");
+  if (typeof viewers === "number" && Number.isSafeInteger(viewers) && viewers >= 0) setViewers(t, viewers);
+}
+
+function onFeedText(t: Tracker, text: string): void {
+  t.feedBuffer += text;
+  let end = t.feedBuffer.indexOf("\n");
+  while (end >= 0) {
+    const line = t.feedBuffer.slice(0, end);
+    t.feedBuffer = t.feedBuffer.slice(end + 1);
+    if (line !== "") onFeedLine(t, line);
+    end = t.feedBuffer.indexOf("\n");
+  }
+}
+
+/** One feed child's life, ending with its exit code (null on a signal, a stop or a failed start). */
+async function runFeed($: EngineInterface, t: Tracker, loop: FeedLoop): Promise<number | null> {
+  t.feedBound = false;
+  t.feedBuffer = "";
+  try {
+    const proc = $.process.spawn({ argv: ["bun", daemonMain($.plugin.root), "session-feed"] });
+    for (;;) {
+      // oxlint-disable-next-line no-await-in-loop -- pieces in order
+      const step = await untilAborted(proc.next(), loop.signal);
+      if (step === undefined) {
+        // The session ended for good: leaving the stream is what kills the child.
+        proc.return({ code: null, signal: null }).catch(() => {});
+        return null;
+      }
+      if (step.done === true) return step.value.code;
+      if (step.value.stream === "stdout") onFeedText(t, step.value.text);
+    }
+  } catch {
+    // `bun` missing, or the child could not start.
+    return null;
+  } finally {
+    t.feedBuffer = "";
+    // No child, no word of a view: nothing is sent until one says so again.
+    setViewers(t, 0);
+  }
+}
+
+/**
+ * The feed child for the session's life, restarted with backoff. The wait is the engine's `$.clock.sleep`: a hot
+ * reload cancels it, which ends this loop rather than leaving it to retry into an unloaded `$`.
+ */
+async function feedLoop($: EngineInterface, t: Tracker, loop: FeedLoop): Promise<void> {
+  let failureMs = FEED_FIRST_RETRY_MS;
+  try {
+    while (!loop.stopped) {
+      // oxlint-disable-next-line no-await-in-loop -- one child at a time
+      const code = await runFeed($, t, loop);
+      if (loop.stopped) return;
+      const next = feedRestartDelay(code, t.feedBound, failureMs);
+      failureMs = next.failureMs;
+      try {
+        // oxlint-disable-next-line no-await-in-loop -- the backoff
+        await $.clock.sleep(next.delayMs, { signal: loop.signal });
+      } catch {
+        return;
+      }
+    }
+  } finally {
+    if (t.feed === loop) t.feed = null;
+  }
+}
+
+/** Begins the feed loop when none runs, in a tmux pane only: elsewhere the daemon could bind nothing. */
+async function beginFeed($: EngineInterface, t: Tracker): Promise<void> {
+  if (t.feed !== null || t.over) return;
+  const pane = await $.env.get("TMUX_PANE");
+  if (pane === undefined || pane === "" || t.feed !== null || t.over) return;
+  const loop = newFeedLoop();
+  t.feed = loop;
+  feedLoop($, t, loop).catch(() => {
+    // runFeed already swallows; this only keeps a bug here from going unhandled.
+  });
+}
+
+function stopFeed(t: Tracker): void {
+  t.feed?.cancel();
+  t.feed = null;
+  setViewers(t, 0);
+}
+
+/** Holds one level-2 event while a view is open; past a batch's caps it is dropped, never held over. */
+function emit($: EngineInterface, t: Tracker, event: ViewEvent): void {
+  if (t.viewers === 0 || t.over) return;
+  // UTF-8 bytes, as the daemon's `parseSessionEvents` counts them: a string's length undercounts multibyte text.
+  const size = utf8.encode(JSON.stringify(event)).length + 1;
+  if (t.events.length >= EVENTS_MAX || t.eventsBytes + size > EVENTS_BYTES) return;
+  t.events.push(event);
+  t.eventsBytes += size;
+  armBatch($, t);
+}
+
+function armBatch($: EngineInterface, t: Tracker): void {
+  if (t.batch !== undefined || t.batchRunning || t.events.length === 0) return;
+  try {
+    t.batch = $.clock.after(EVENTS_BATCH_MS, () => {
+      t.batch = undefined;
+      flushEvents($, t).catch(() => {
+        // report() already swallows; this only keeps a bug here from going unhandled.
+      });
+    });
+  } catch {
+    // A clock that refuses: what is held goes with the next event's attempt, or at zero viewers.
+  }
+}
+
+async function flushEvents($: EngineInterface, t: Tracker): Promise<void> {
+  if (t.viewers === 0 || t.over || t.events.length === 0) return;
+  const events = t.events;
+  t.events = [];
+  t.eventsBytes = 0;
+  t.batchRunning = true;
+  try {
+    await report($, { events });
+  } catch {
+    // Lost: the daemon's `seq` shows the viewer a gap.
+  } finally {
+    t.batchRunning = false;
+  }
+  armBatch($, t);
+}
+
+/** A tool's reading as a view's event, under its call's id; none for an id the daemon would not keep. */
+function emitTool($: EngineInterface, t: Tracker, id: string | undefined, reading: ToolReading): void {
+  if (id === undefined || !EVENT_ID.test(id)) return;
+  emit($, t, { kind: "tool", id, ...reading, seq: 0, at: 0 });
+}
+
+function emitMessage($: EngineInterface, t: Tracker, role: "user" | "assistant", text: string, turn: string): void {
+  if (text.trim() === "") return;
+  emit($, t, { kind: "message", role, text: fitBytes(text, MESSAGE_BYTES), turn, part: "final", seq: 0, at: 0 });
 }
 
 async function drain($: EngineInterface, t: Tracker): Promise<void> {
@@ -606,6 +893,11 @@ function dropMain(t: Tracker): void {
 // oxlint-disable promise/no-callback-in-promise -- each `.catch` is a hook registration's, not a Promise's
 export const register: Register = (on) => {
   const t = newTracker();
+  // The feed child only: a start reports no state here (below).
+  on("session.start", ($, e, next) => {
+    beginFeed($, t).catch(() => {});
+    return next(e);
+  }).catch(($, e, next) => next(e));
   // No `session.start` hook: it is also raised on an enable, a hooks-worker respawn or a reload, so its idle read a
   // session restarted mid-turn as at its prompt. A fresh session's idle is the settings `SessionStart` hook's
   // (`seance session-event --hook`), which fires on a real start alone. A respawned module starts at `atPrompt: false`:
@@ -624,6 +916,13 @@ export const register: Register = (on) => {
       t.turnEnded = false;
       t.asks = false;
       sendCurrent($, t);
+      // A loop that gave up begins again at the next turn.
+      beginFeed($, t).catch(() => {});
+      t.turnId = EVENT_ID.test(e.turnId) ? e.turnId : undefined;
+      if (t.turnId !== undefined) {
+        emit($, t, { kind: "turn-start", turn: t.turnId, seq: 0, at: 0 });
+        emitMessage($, t, "user", e.text, t.turnId);
+      }
     }
     return next(e);
   }).catch(($, e, next) => next(e));
@@ -632,6 +931,11 @@ export const register: Register = (on) => {
       dropMain(t);
       t.turns += 1;
       const turn = t.turns;
+      if (EVENT_ID.test(e.turnId)) {
+        if (e.reason === "answer") emitMessage($, t, "assistant", e.answer, e.turnId);
+        const status = e.reason === "answer" ? "completed" : e.reason === "aborted" ? "interrupted" : "failed";
+        emit($, t, { kind: "turn-end", turn: e.turnId, status, seq: 0, at: 0 });
+      }
       // Only an answer can ask: an interrupt, a refusal or an API error is plain idle, at once.
       if (e.reason !== "answer" || e.answer.trim() === "") endTurn($, t, turn, false);
       else {
@@ -685,8 +989,11 @@ export const register: Register = (on) => {
     const reading = (status: ToolStatus): void => {
       cwd
         .then((dir) => {
+          const read = toolReading(e.tool, e, dir, status);
+          // Every call is the view's, a parallel one's too; only the newest is the digest's last tool.
+          emitTool($, t, e.tool_use_id, read);
           if (t.toolCalls !== call) return;
-          t.tool = toolReading(e.tool, e, dir, status);
+          t.tool = read;
           sessionDigestChanged($, t);
         })
         .catch(() => {
@@ -736,7 +1043,10 @@ export const register: Register = (on) => {
     if (!planTool) reading(ran.deny !== undefined ? "denied" : ran.isError === true ? "error" : "ok");
     else if (tracksPlan && ran.deny === undefined && ran.isError !== true) {
       try {
-        if (applyPlanTool(t, e.tool, e, ran.result)) sessionDigestChanged($, t);
+        if (applyPlanTool(t, e.tool, e, ran.result)) {
+          sessionDigestChanged($, t);
+          if (t.plan !== null) emit($, t, { kind: "plan", ...planOf(t.plan), seq: 0, at: 0 });
+        }
       } catch {
         // A result of a shape this mod does not know: the plan stays as it was.
       }
@@ -756,6 +1066,7 @@ export const register: Register = (on) => {
       t.turns += 1;
     }
     if (!CONTINUES.has(e.reason)) {
+      stopFeed(t);
       send($, t, { state: "ended", ...(t.lastPrUrl === undefined ? {} : { prUrl: t.lastPrUrl }) });
     } else if ((t.plan !== null && t.plan.size > 0) || t.tool !== undefined) {
       // The next conversation has a task list and tools of its own: the snapshot, an empty plan and no tool, clears

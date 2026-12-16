@@ -43,6 +43,7 @@ export const COMMANDS = [
   "usage",
   "session-event",
   "inbox",
+  "session-feed",
   "custodian",
   "raycast",
   "completion",
@@ -419,6 +420,11 @@ export const COMMAND_SPECS: Readonly<Record<CommandName, CommandSpec>> = {
   inbox: {
     summary:
       "hold this session's inbox listener open on the local daemon and print each message as a JSON line (the inbox mod's child; silent)",
+    internal: true,
+  },
+  "session-feed": {
+    summary:
+      "hold this session's live-view feed open on the local daemon and print its viewer count as JSON lines (the session-events mod's child; silent)",
     internal: true,
   },
   custodian: {

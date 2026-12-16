@@ -4,8 +4,8 @@ import { describe, expect, test } from "bun:test";
 import { BROKER_OPS } from "../src/broker-protocol.ts";
 
 /**
- * `send_message` runs inside `seance mcp`, whose stdout is the JSON-RPC channel, `seance inbox` writes the
- * mod's data channel to stdout, and `seance custodian` prints the round's replies there; a `log.ts` call from any
+ * `send_message` runs inside `seance mcp`, whose stdout is the JSON-RPC channel, `seance inbox` and
+ * `seance session-feed` write their mods' data channels to stdout, and `seance custodian` prints the round's replies there; a `log.ts` call from any
  * would corrupt it, and message text, notes and a round's summary must never reach a log. So no entry may load
  * `log.ts`, however indirectly: the walk follows every relative import, type-only ones included, since an allowed
  * module that grows an edge to a logging one must fail here.
@@ -20,6 +20,8 @@ const ENTRIES = [
   "keep-open-frame.ts",
   "keep-session-open.ts",
   "inbox-cli.ts",
+  "session-feed-cli.ts",
+  "session-feed-frame.ts",
   "custodian-cli.ts",
   "custodian-frame.ts",
   "custodian-control.ts",

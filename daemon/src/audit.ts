@@ -1226,6 +1226,27 @@ export function ownerReplyAudit(sink: AuditSink): OwnerReplyAudit {
   };
 }
 
+export type SessionViewOrigin = "session-view";
+
+/** One `session-view` line: the op and its outcome, never a pane, a lease, the app's id or anything the view shows. */
+export type SessionViewAudit = (line: {
+  /** The op, or null when the request did not parse. */
+  readonly op: "open" | "renew" | "close" | null;
+  /** `ok`, or the error code answered. */
+  readonly outcome: string;
+}) => Promise<void>;
+
+/**
+ * The owner's live view (docs/session-view.md D4): one line per `open` and `close` and per refusal. A renewal that
+ * holds writes none: one every 20 s per open view would bury every other line.
+ */
+export function sessionViewAudit(sink: AuditSink): SessionViewAudit {
+  const origin: SessionViewOrigin = "session-view";
+  return async (line) => {
+    await sink(`audit session-view origin=${origin} op=${line.op ?? "-"} outcome=${line.outcome}`);
+  };
+}
+
 export type WatchOrigin = "watch";
 
 /** Why a watch left the table (`watches.ts`), the closed set `op=end` writes. */

@@ -25,6 +25,11 @@ import {
   type SessionDigest,
   type SessionDigestRequest,
   type SessionDigestResponse,
+  SESSION_VIEW_ERROR_CODES,
+  SESSION_VIEW_OPS,
+  type SessionViewEvent,
+  type SessionViewRequest,
+  type SessionViewResponse,
 } from "./types.ts";
 
 /**
@@ -261,7 +266,7 @@ function parseOne(raw: unknown): SessionModelEvent | null {
 /**
  * A level-2 batch (SE3, SE5): at most `EVENT_BATCH_MAX` events and `EVENT_BATCH_BYTES` of JSON, each parsed into a
  * fresh value and dropped alone when malformed, in the order sent. Null for anything that is not a batch within its
- * caps. No wire carries one yet (E4).
+ * caps. Read off a `session-event` frame's `events` (a Claude pane's, E4) and a `session-view-event` (at a client).
  */
 export function parseSessionEvents(raw: unknown): readonly SessionModelEvent[] | null {
   if (!Array.isArray(raw) || raw.length > EVENT_BATCH_MAX) return null;
@@ -345,4 +350,56 @@ export function parseSessionDigestResponse(value: unknown): SessionDigestRespons
     ...(background === undefined ? {} : { background }),
   };
   return { ok: true, sessionDigest };
+}
+
+/** A lease id: the app's own random pick, never a secret (it is in every frame of the stream). */
+const LEASE_ID = /^[\w-]{16,64}$/u;
+
+/** `session-view`, at the daemon: exactly `{ pane, op, lease }`. Null for anything else, an extra field included. */
+export function parseSessionViewRequest(value: unknown): SessionViewRequest | null {
+  if (!isRecord(value) || Object.keys(value).some((key) => key !== "pane" && key !== "op" && key !== "lease")) {
+    return null;
+  }
+  const { pane, lease } = value;
+  const op = oneOf(SESSION_VIEW_OPS, value["op"]);
+  if (typeof pane !== "string" || !PANE_ID.test(pane) || op === undefined) return null;
+  return typeof lease === "string" && LEASE_ID.test(lease) ? { pane, op, lease } : null;
+}
+
+/** Whether `value` reads as a lease id: what a client mints (`crypto.randomUUID()` qualifies) and the daemon takes. */
+export function isSessionViewLease(value: unknown): value is string {
+  return typeof value === "string" && LEASE_ID.test(value);
+}
+
+/**
+ * A `session-view` answer at a client: the digest re-held as `parseSessionDigestResponse` holds it, dropped alone when
+ * malformed; a code it does not know reads as a failure (null).
+ */
+export function parseSessionViewResponse(value: unknown): SessionViewResponse | null {
+  if (!isRecord(value)) return null;
+  if (value["ok"] === false) {
+    const code = oneOf(SESSION_VIEW_ERROR_CODES, value["code"]);
+    const message = value["message"];
+    return code === undefined || typeof message !== "string" ? null : { ok: false, code, message };
+  }
+  if (value["ok"] !== true) return null;
+  const seq = value["seq"];
+  const digest =
+    value["sessionDigest"] === undefined
+      ? null
+      : parseSessionDigestResponse({ ok: true, sessionDigest: value["sessionDigest"] });
+  return {
+    ok: true,
+    ...(isCount(seq) ? { seq } : {}),
+    ...(digest !== null && digest.ok ? { sessionDigest: digest.sessionDigest } : {}),
+  };
+}
+
+/** A `session-view-event` at a client: its lease, pane and batch under the batch's caps; null for anything else. */
+export function parseSessionViewEvent(value: unknown): SessionViewEvent | null {
+  if (!isRecord(value)) return null;
+  const { lease, pane } = value;
+  if (!isSessionViewLease(lease) || typeof pane !== "string" || !PANE_ID.test(pane)) return null;
+  const events = parseSessionEvents(value["events"]);
+  return events === null ? null : { lease, pane, events };
 }

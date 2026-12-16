@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { runDirOf } from "./sessions.ts";
-import { codexSignals, mayCarryDigest, nextTool, stateOfStatus } from "./events.ts";
+import { codexSignals, codexViewEvents, mayCarryDigest, nextTool, stateOfStatus } from "./events.ts";
 
 const THREAD = "019a7f3e-5b2c-7d4e-8f6a-1b2c3d4e5f60";
 const on = (method: string, params: unknown) => codexSignals({ method, params }, THREAD);
@@ -218,5 +218,54 @@ describe("runDirOf: a Codex pane's run dir from its start command", () => {
     expect(runDirOf("claude")).toBeNull();
     expect(runDirOf("exec /bin/sh '/tmp/seance-cu-AbC123/run.sh'")).toBeNull();
     expect(runDirOf("exec /bin/sh '/tmp/seance-cx-../run.sh'")).toBeNull();
+  });
+});
+
+describe("codexViewEvents", () => {
+  const view = (method: string, params: Record<string, unknown>) =>
+    codexViewEvents({ method, params: { threadId: THREAD, ...params } }, THREAD, "/work/repo");
+
+  test("turns start and end with their id and status", () => {
+    expect(view("turn/started", { turn: { id: "turn-1", status: "inProgress" } })).toEqual([
+      { kind: "turn-start", turn: "turn-1" },
+    ]);
+    expect(view("turn/completed", { turn: { id: "turn-1", status: "interrupted" } })).toEqual([
+      { kind: "turn-end", turn: "turn-1", status: "interrupted" },
+    ]);
+    expect(view("turn/completed", { turn: { id: "bad id" } })).toEqual([]);
+  });
+
+  test("the user's and the agent's completed messages, cleaned, under their turn; never a started one or a delta", () => {
+    expect(
+      view("item/completed", { turnId: "turn-1", item: { type: "agentMessage", id: "m", text: "done\u001B[0m" } }),
+    ).toEqual([{ kind: "message", role: "assistant", text: "done[0m", turn: "turn-1", part: "final" }]);
+    const content = [
+      { type: "text", text: "fix it" },
+      { type: "image", url: "x" },
+      { type: "text", text: "please" },
+    ];
+    expect(view("item/completed", { turnId: "turn-1", item: { type: "userMessage", id: "u", content } })).toEqual([
+      { kind: "message", role: "user", text: "fix it\nplease", turn: "turn-1", part: "final" },
+    ]);
+    expect(view("item/started", { turnId: "turn-1", item: { type: "agentMessage", id: "m", text: "x" } })).toEqual([]);
+    expect(view("item/completed", { item: { type: "agentMessage", id: "m", text: "x" } })).toEqual([]);
+    expect(view("item/completed", { turnId: "turn-1", item: { type: "reasoning", id: "r", summary: ["s"] } })).toEqual(
+      [],
+    );
+    expect(view("item/agentMessage/delta", { turnId: "turn-1", delta: "x" })).toEqual([]);
+  });
+
+  test("a tool item and a plan, held to the digest's caps", () => {
+    expect(
+      view("item/started", { turnId: "t", item: { type: "commandExecution", id: "c1", command: "ls -la" } }),
+    ).toEqual([{ kind: "tool", id: "c1", name: "commandExecution", class: "shell", status: "running", summary: "ls" }]);
+    expect(view("turn/plan/updated", { plan: [{ step: "Write it", status: "inProgress" }] })).toEqual([
+      { kind: "plan", steps: [{ text: "Write it", status: "active" }] },
+    ]);
+  });
+
+  test("another thread's notification maps to nothing", () => {
+    const other = { threadId: "019a7f3e-5b2c-7d4e-8f6a-000000000000", turn: { id: "turn-1" } };
+    expect(codexViewEvents({ method: "turn/started", params: other }, THREAD)).toEqual([]);
   });
 });
