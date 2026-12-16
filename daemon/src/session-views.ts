@@ -13,10 +13,11 @@ import {
 } from "@seance/shared";
 
 /**
- * The owner's live view of a session (docs/session-view.md D4; DESIGN.md "The live session view"): the leases an app
- * holds on a pane, and the stream of that pane's level-2 events to it while one is open. Memory only, and nothing kept
- * past a batch: no history, no buffer for a later viewer, nothing written. A lease decides only whether events are sent;
- * it binds, routes, moves, settles and alerts nothing. Nothing here logs: every event is session text.
+ * The owner's live view of a session (docs/session-view.md D4; DESIGN.md "The live view is display for the owner's
+ * open panel only"): the leases an app holds on a pane, and the stream of that pane's level-2 events to it while one is
+ * open. Memory only, and nothing kept past a batch: no history, no buffer for a later viewer, nothing written. A lease
+ * decides only whether events are sent; it binds, routes, moves, settles and alerts nothing. Nothing here logs: every
+ * event is session text.
  */
 
 /** An event as an adapter hands it in: the daemon stamps `seq` and `at` (docs/session-events.md SE1). */
