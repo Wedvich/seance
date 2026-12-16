@@ -12445,6 +12445,9 @@ as the default.
   out with the DOM lingering for it as a sheet's does; `transitionKind` starts no view transition while the drawer is
   open or closing, since a screen's snapshot would paint over it. Under Settings the drawer is not mounted (a dialog
   shown later would stand over Settings) and slides in when Settings closes. `Screen` is `"prompt" | "fleet"`.
+  For depth the page under the drawer steps back to 97% with rounded corners as it opens (the owner, against a
+  reference at about 93%: 94% was tried and read as too much); it is transformed only while the drawer is mounted, so
+  at rest it is no containing block for a sheet's fixed scrim.
   Rejected: keeping Work a peer screen behind the toggle (the page under the drawer would switch to Prompt, and
   closing would not return to Fleet); an animated column on a desk (the form's reflow on every frame); a full-width
   drawer (nothing left to say what it covers, or to tap); a swipe to close, for now (the cards' own horizontal and
