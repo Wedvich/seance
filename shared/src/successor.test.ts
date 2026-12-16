@@ -171,6 +171,12 @@ describe("passOffer", () => {
     const carried = [{ repo: "github.com/acme/spoke", remoteBranch: "spoke/work", tip: "a".repeat(40) }];
     expect(passOffer(running({}, { carried }), [machine()], true, false, false, true)).toMatchObject({ ok: false });
     expect(passOffer(running({}, { carried }), [carrying], true, false, false, true)).toEqual({ ok: true });
+    // A carried PR the record holds read closed is that part done: the leader carries nothing, so no capability.
+    const done = [{ ...carried[0]!, pr: elsewhere }];
+    const settled = running({ prUrl: own, prs: [{ url: elsewhere, closed: true }, { url: own }] }, { carried: done });
+    expect(passOffer(settled, [machine()], true)).toEqual({ ok: true });
+    // One the record does not hold is the leader's to read: it may still be open.
+    expect(passOffer(running({ prUrl: own }, { carried: done }), [machine()], true)).toMatchObject({ ok: false });
   });
 
   test("a finished task is worded as finished, and a reserved one as still starting", () => {

@@ -32,8 +32,11 @@ export function prRepoKey(url: string): string | null {
  * machine.
  */
 export function carriesBranches(task: Pick<Task, "prUrl" | "prs" | "spec">): boolean {
-  if ((task.spec.carried?.length ?? 0) > 0) return true;
-  return taskPrs(task).some((pr) => {
+  const prs = taskPrs(task);
+  // As the leader reads them (`splitPrs`, `carriedRepos`): a PR-less carried branch is carried on, and a carried PR
+  // the record does not hold is read there; one it holds is the record's, below, and carries nothing once read closed.
+  if ((task.spec.carried ?? []).some((c) => c.pr === undefined || !prs.some((pr) => pr.url === c.pr))) return true;
+  return prs.some((pr) => {
     if (pr.closed === true) return false;
     const key = prRepoKey(pr.url);
     return key !== null && !prInRepo(key, task.spec.repo);
