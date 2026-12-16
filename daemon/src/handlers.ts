@@ -64,6 +64,7 @@ import {
   SCHEDULER_ID,
   withAutonomy,
   CARRIED_BRANCHES_MAX,
+  prInRepo,
   prRepoKey,
 } from "@seance/shared";
 import {
@@ -838,13 +839,16 @@ export async function pushForTask(
     const message =
       resolved.code === "branch_ambiguous"
         ? "more than one clone could hold a carried branch"
-        : "a carried branch's repo is not on this machine";
+        : resolved.code === "invalid_request"
+          ? "two carried branches name the same repo"
+          : "a carried branch's repo is not on this machine";
     return { ok: false, code: resolved.code, message, ...(resolved.repo === undefined ? {} : { repo: resolved.repo }) };
   }
   // A PR the launch noted in another repo is a carried branch's, not this worktree's: its branch needs no upstream here.
   const notedPr = ctx.tasks?.prUrl?.(taskId);
   const notedRepo = notedPr === undefined ? null : prRepoKey(notedPr);
-  const ownPr = options.hasPr === true && (notedRepo === null || notedRepo === entry.origin);
+  const ownPr =
+    options.hasPr === true && (notedRepo === null || entry.origin === undefined || prInRepo(notedRepo, entry.origin));
   const reply = await pushTaskBranch(
     { repo: entry.name, path: real },
     { ...options, hasPr: ownPr, ...(resolved.sites.length === 0 ? {} : { carried: resolved.sites }) },

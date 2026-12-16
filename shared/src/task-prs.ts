@@ -25,3 +25,14 @@ export function prRepoKey(url: string): string | null {
   const pr = parseGithubPr(url);
   return pr === null ? null : `github.com/${pr.owner}/${pr.repo}`.toLowerCase();
 }
+
+/**
+ * Whether a PR's repo key (`prRepoKey`) names the repo of a clone's origin key: the same key, or the same
+ * `<owner>/<repo>` under another host, since an SSH host alias (`git@github-work:o/r`) keys a GitHub clone as
+ * `github-work/o/r`. A PR read as another repo's when it is the task's own would refuse every pass.
+ */
+export function prInRepo(prKey: string, origin: string): boolean {
+  if (prKey === origin) return true;
+  const path = (key: string): string => key.slice(key.indexOf("/") + 1);
+  return path(prKey) === path(origin);
+}
