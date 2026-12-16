@@ -2,8 +2,8 @@
 
 **Status: index of drafts (2026-12-02).** Repeat (docs/triggers.md, Part 1) is the one spec the owner cleared to
 build; both its steps are built (2026-12-07): the record, the leader and the CLI (#651), then the PWA (#654). The owner decided
-docs/watch-comments.md on 2026-12-10 (its recommendations all taken); its leader and daemon halves are built, the
-/ship and role-file changes outside this repo proposed only. Every other spec waits on its open questions. This file holds the owner's decisions that span these
+docs/watch-comments.md on 2026-12-10 (its recommendations all taken); its leader and daemon halves are built, and
+its /ship change outside this repo is applied. Every other spec waits on its open questions. This file holds the owner's decisions that span these
 specs and points at them. Each spec is the record for its own design.
 
 ## Scope
@@ -51,7 +51,7 @@ third-party telemetry, a Full-access default (Séance's stays `checkpoint`), and
 | Durable orchestrator                  | docs/durable-orchestrator.md | input to Q12–Q18 only    | 9       | `gates` (a proposal)                                                |
 | Repeat and hooks                      | docs/triggers.md             | repeat: built; hooks: no | 0 block | `repeat` (built); `hooks` (not to be built)                         |
 | Fan-out across models                 | docs/variants.md             | draft                    | 11      | `variants`, `continueVariant` (if its Q3 is taken)                  |
-| PR-watch stop rules                   | docs/watch-comments.md       | built (outside repo: no) | 0       | `watchComments`                                                     |
+| PR-watch stop rules                   | docs/watch-comments.md       | built (outside repo too) | 0       | `watchComments`                                                     |
 | Another orchestrator as a backend     | docs/agents.md               | not started              | —       | —                                                                   |
 
 Repeat's remaining questions (N1–N3) and hooks' (H1–H3) block nothing.

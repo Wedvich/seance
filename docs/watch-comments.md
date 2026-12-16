@@ -1,6 +1,6 @@
 # Watch stop rules and review activity for `watch_github`
 
-**Status: built (steps 1 to 3); step 4, outside this repo, proposed only.** Drafted 2026-12-02, one of the specs
+**Status: built (steps 1 to 3); step 4, outside this repo, applied.** Drafted 2026-12-02, one of the specs
 indexed in docs/roadmap.md. The owner took all six recommendations on 2026-12-10 (below). Build steps 1 (spike S5) and
 2 (shared and leader) were built 2026-12-10, recorded in DESIGN.md ("PR status", "Review activity"); step 3 (daemon and
 MCP) 2026-12-11, recorded in "Watches", "Review activity, the daemon's half", and "MCP server". S5
@@ -200,15 +200,17 @@ index.
    - `watch_github`'s `comments`, gated on the leader's `CAPABILITIES.watchComments` and this daemon's.
    - Admit the new tests (`--rerun-each=20 --randomize`, under load). The mute's count is driven by placed notes, not by
      time, so it races no clock.
-4. **Outside this repo** (proposed, not applied, as in docs/gh-watch.md): /ship and the tower-defense team's role
-   files use `comments: true` only where a session is meant to answer review.
+4. **Outside this repo. Applied.** In the owner's dotfiles, /ship watches its own PRs with `comments: true` and its
+   deploy-run watch without `comments`. A team repo whose role sessions all post as one GitHub account stays without
+   `comments`: the fleet's own user never counts (decision 2), so its reviewers' verdicts could never wake a worker.
 
 ## Decided by the owner (2026-12-10)
 
 All six recommendations were taken.
 
-1. **Build it.** The tower-defense team's reviewer sessions and the Claude GitHub App reviews are current cases, and the
-   opt-in costs the rest nothing.
+1. **Build it.** Review from another GitHub account, a GitHub App reviewer bot or a human colleague, is the case it
+   serves, and the opt-in costs the rest nothing. Review between sessions that share the fleet's account can wake no
+   one (decision 2) and goes by `send_message`.
 2. **"From others" excludes the viewer.** That also excludes the owner's own review comments and another session's,
    since the fleet is one GitHub user. `watch_github`'s description says agent-to-agent review goes by `send_message`
    (step 3). Counting everyone would let a session wake itself and lean entirely on the cap.
