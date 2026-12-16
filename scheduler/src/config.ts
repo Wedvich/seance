@@ -1,4 +1,10 @@
-import { LAUNCH_LEDGER_MAX_AGE_MS, MIN_FREE_MIB, STORE_TOMBSTONE_MS, type QuotaSpan } from "@seance/shared";
+import {
+  LAUNCH_LEDGER_MAX_AGE_MS,
+  MEM_HIGH_PCT,
+  MIN_FREE_MIB,
+  STORE_TOMBSTONE_MS,
+  type QuotaSpan,
+} from "@seance/shared";
 
 /** How long a quota window runs: the 5h session window, or any weekly (all-models or per-model). */
 export type WindowSpan = QuotaSpan;
@@ -19,7 +25,10 @@ export interface SchedulerConfig {
   /** Score weights; lower total wins. */
   readonly weights: {
     readonly accountPressure: number;
-    readonly machinePressure: number;
+    /** CPU as a fraction, linear: a spike passes, so it only nudges. */
+    readonly cpuPressure: number;
+    /** Memory as the convex `(m/(1-m))²` cost, the same curve as account pressure. */
+    readonly memPressure: number;
     readonly dependencyDistance: number;
     readonly queuePressure: number;
     /** Applied to the flat 0/1 `keepFree` component: an exclave kept free for a trait this task does not require. */
@@ -50,6 +59,8 @@ export interface SchedulerConfig {
   readonly gatedModels: readonly string[];
   /** Disk floor, MiB free; above it disk adds nothing to the score. */
   readonly minFreeMib: number;
+  /** Memory ceiling, whole percent used; at or over it the machine is filtered `mem_high`. */
+  readonly memHighPct: number;
   /**
    * A task in `needs-input` this long is alerted once (`inputAlert`): well above the seconds an
    * auto-mode classifier call flickers it, well below the escalation. A question, which cannot
@@ -167,13 +178,14 @@ export interface SchedulerConfig {
 }
 
 export const DEFAULT_CONFIG: SchedulerConfig = {
-  // Account pressure is the convex `(u/(1-u))²` cost (1 at 50%, 16 at 80%); the other
-  // three are fractions or small counts, so the weights put one busy machine, or the
-  // farthest base, on the scale of an account near 70% (docs/scheduler.md). keepFree is a
-  // flat 1: at 8 it is worth eight in-flight tasks on a competitor (queuePressure), two fully loaded
-  // machines, or an account near 74% at the start of a window (less of it counts later, scaled by the window
-  // left), so a kept-free machine fills last, never not at all. Ties go by deviceId.
-  weights: { accountPressure: 1, machinePressure: 4, dependencyDistance: 4, queuePressure: 1, keepFree: 8 },
+  // Account and memory pressure are the convex `(u/(1-u))²` cost (1 at 50%, 16 at 80%), so memory
+  // near full weighs like an account near its line (owner, 2026-12-16: memory is what has killed
+  // sessions; a CPU spike passes). CPU is a linear fraction worth 2 at full, and the farthest base
+  // 2, on the scale of an account near 60% (docs/scheduler.md). keepFree is a flat 1: at 8 it is
+  // worth eight in-flight tasks on a competitor (queuePressure), a competitor near 74% memory, or an
+  // account near 74% at the start of a window (less of it counts later, scaled by the window left),
+  // so a kept-free machine fills last, never not at all. Ties go by deviceId.
+  weights: { accountPressure: 1, cpuPressure: 2, memPressure: 1, dependencyDistance: 4, queuePressure: 1, keepFree: 8 },
   stickyBonus: 2,
   quotaLinePct: 90,
   resetGraceMs: 15 * 60_000,
@@ -186,6 +198,7 @@ export const DEFAULT_CONFIG: SchedulerConfig = {
   unknownTier: { capacity: 1, includes: [] },
   gatedModels: ["fable"],
   minFreeMib: MIN_FREE_MIB,
+  memHighPct: MEM_HIGH_PCT,
   needsInputAlertMs: 2 * 60_000,
   needsInputEscalateMs: 30 * 60_000,
   // Outlives the leader's wait for a spawn reply (`OP_TIMEOUT_MS.spawn`): a daemon past its fetch deadline launches nothing.

@@ -147,6 +147,8 @@ export function reasonText(reason: Reason): string {
       return `disk nearly full (${reason.freeMib} MiB free)`;
     case "pressure_unknown":
       return "it reports no CPU or memory load";
+    case "mem_high":
+      return `memory nearly full (${reason.memPct}% used)`;
     case "pin_mismatch":
       return reason.field === "deviceId" ? "not the pinned machine" : "not the pinned account";
     case "avoided":

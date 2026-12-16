@@ -1775,6 +1775,8 @@ function parseReason(value: unknown): Reason | null {
     }
     case "disk_low":
       return isFiniteNumber(value["freeMib"]) ? { code, freeMib: value["freeMib"] } : null;
+    case "mem_high":
+      return isFiniteNumber(value["memPct"]) ? { code, memPct: value["memPct"] } : null;
     case "pin_mismatch": {
       const field = value["field"];
       return field === "deviceId" || field === "account" ? { code, field } : null;

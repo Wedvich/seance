@@ -165,6 +165,17 @@ describe("filter", () => {
     expect(only(decide([machine("a", { status: unreported })])).rejected).toEqual([]);
   });
 
+  test("mem_high: at or over the 92% ceiling, from config; just under it scores", () => {
+    const at = only(decide([machine("a", { status: status({ mem: 92, quota: [obs(0)] }) })]));
+    expect(at.rejected).toEqual([{ code: "mem_high", memPct: 92 }]);
+    expect(at.score).toBeUndefined();
+    expect(only(decide([machine("a", { status: status({ mem: 91, quota: [obs(0)] }) })])).rejected).toEqual([]);
+    const lowered = decide([machine("a", { status: status({ mem: 80, quota: [obs(0)] }) })], {
+      config: { memHighPct: 80 },
+    });
+    expect(only(lowered).rejected).toEqual([{ code: "mem_high", memPct: 80 }]);
+  });
+
   test("pressure_unknown: a status with neither cpu nor mem", () => {
     const candidate = only(decide([machine("a", { status: { at: NOW_S, scan: 1, quota: [obs(0)] } })]));
     expect(codes(candidate)).toEqual(["pressure_unknown"]);
@@ -1069,14 +1080,35 @@ describe("score", () => {
     expect(decision.candidates.map((c) => c.deviceId)).toEqual(["fresh", "full"]);
   });
 
-  test("machine_pressure: max of cpu and mem as a fraction; disk never scores", () => {
+  test("machine pressure: scored cpu linear and memory convex, recorded as the joint max; disk never scores", () => {
     const candidate = only(decide([machine("a", { status: status({ cpu: 30, mem: 70, disk: 99, quota: [obs(0)] }) })]));
     expect(candidate.score?.components.machinePressure).toBe(0.7);
+    const accountCost = candidate.score?.components.accountPressure ?? Number.NaN;
+    expect(candidate.score?.total).toBeCloseTo(accountCost + 2 * 0.3 + (0.7 / 0.3) ** 2, 10);
     const decision = decide([
       machine("busy", { status: status({ cpu: 90, quota: [obs(0)] }) }),
       machine("calm", { status: status({ cpu: 5, disk: 95, quota: [obs(0)] }) }),
     ]);
     expect(decision.chosen?.deviceId).toBe("calm");
+  });
+
+  test("memory outweighs cpu: a machine pegged on cpu beats one at 80% memory", () => {
+    const decision = decide([
+      machine("full", { status: status({ cpu: 1, mem: 80, quota: [obs(0)] }) }),
+      machine("pegged", { status: status({ cpu: 100, mem: 20, quota: [obs(0)] }) }),
+    ]);
+    expect(decision.chosen?.deviceId).toBe("pegged");
+  });
+
+  test("an unreported mem scores as 0, an unreported cpu likewise", () => {
+    const total = (s: MachineStatus) => {
+      const score = only(decide([machine("a", { status: s })])).score;
+      return (score?.total ?? Number.NaN) - (score?.components.accountPressure ?? Number.NaN);
+    };
+    const { mem: _mem, ...noMem } = status({ cpu: 40, quota: [obs(0)] });
+    expect(total(noMem)).toBeCloseTo(2 * 0.4, 10);
+    const { cpu: _cpu, ...noCpu } = status({ mem: 50, quota: [obs(0)] });
+    expect(total(noCpu)).toBeCloseTo(1, 10);
   });
 
   test("dependency_distance: 0 at the base, 0.25 another exclave on its machine, 0.5 elsewhere", () => {
@@ -1111,14 +1143,22 @@ describe("score", () => {
       decide([machine("a", { status: status({ cpu: 50, quota: [obs(0, { h: 45, d: 0 })] }), exclaves: [kept] })], {
         tasks: [held("x", "a")],
         config: {
-          weights: { accountPressure: 2, machinePressure: 3, dependencyDistance: 5, queuePressure: 7, keepFree: 11 },
+          weights: {
+            accountPressure: 2,
+            cpuPressure: 3,
+            memPressure: 13,
+            dependencyDistance: 5,
+            queuePressure: 7,
+            keepFree: 11,
+          },
         },
         task: task({ spec: spec({ requires: ["gpu"] }) }),
       }),
     );
     // A held task on the same account adds a second estimate: 45 + 10 = 55%.
     const account = (0.55 / 0.45) ** 2;
-    expect(candidate.score?.total).toBeCloseTo(2 * account + 3 * 0.5 + 7 * 1 + 11 * 1, 10);
+    // The fixture's mem is 10%: (0.1/0.9)².
+    expect(candidate.score?.total).toBeCloseTo(2 * account + 3 * 0.5 + 13 * (0.1 / 0.9) ** 2 + 7 * 1 + 11 * 1, 10);
   });
 
   test("an exact tie goes to the lowest deviceId, then exclave", () => {

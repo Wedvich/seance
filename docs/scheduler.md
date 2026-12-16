@@ -981,10 +981,10 @@ of M4 has landed.
   - _Decided, "keep me free":_ a trait may say `keepFree: true` — "prefer not to place tasks here
     that don't need this". Built as a score component, never a filter: a candidate exclave with a
     `keepFree` trait the task does not require scores worse (a `keepFree` component of 1, weight 8,
-    beside `machinePressure`: its total rises by 8, and a lower total wins), so the Mac fills last
+    beside machine load: its total rises by 8, and a lower total wins), so the Mac fills last
     instead of never. Binary: several kept-free traits still cost one. The trade-off, stated honestly:
     8 is `globalMax`'s worth of `queuePressure` (the Mac loses to a machine carrying up to 7 in-flight
-    tasks), two fully loaded machines (`machinePressure` weighs 4), or a competitor's account near 74%
+    tasks), a competitor near 74% memory (two fully loaded machines until 2026-12-16), or a competitor's account near 74%
     projected at the start of a window, a little more later in it (account pressure is scaled by the
     window still to run; 80% at the halfway point); ties go by deviceId. A weight of 4 was
     rejected: another machine carrying four tasks is normal load, and the Mac would take work then,
@@ -1687,9 +1687,12 @@ same PR, with the reason.
    trigger (M4; before it, the session's own `rate_limits` report). Revisit with a 7d-only cap (~24h) if
    out-of-fleet use becomes routine.
 8. **Score weights and the rest of `SchedulerConfig`** (set with the library, 2026-10-16;
-   `scheduler/src/config.ts` is the copy that runs): weights account 1, machine 4,
+   `scheduler/src/config.ts` is the copy that runs): weights account 1, cpu 2, memory 1,
    dependency 4, queue 1, keepFree 8 (a flat 0/1, added with traits, 2026-11-12: `globalMax`'s
-   worth of in-flight tasks on a competitor, two fully loaded machines); sticky bonus 2; per-task estimate 5% of a 5h window and 1% of a
+   worth of in-flight tasks on a competitor, a competitor near 74% memory); a memory ceiling of 92%
+   (`mem_high`). _Owner, 2026-12-16:_ CPU and memory score apart, CPU a linear fraction and memory the
+   account's convex cost, replacing `machine 4` on `max(cpu, mem)`: memory is what has killed sessions
+   and machines since the disk growth was fixed, while CPU is rarely high for long; sticky bonus 2; per-task estimate 5% of a 5h window and 1% of a
    weekly (all-models or per-model); no cap on in-flight tasks unless the owner sets the session limit
    (2026-11-17: a stored record set from the PWA, DESIGN.md "Session limit"; a constant global max of 8
    until then); a reservation's TTL 240 s
@@ -1699,9 +1702,9 @@ same PR, with the reason.
    (owner, 2026-10-18): one number for both added a task's 5h share to every week, so a
    standard tier (then ×6.25, item 17) at 41% weekly with one task in flight projected 104% and
    scored ~8000× worse than any other account. 1% is a guess at a week's share; tune both
-   from observed deltas. Account pressure is the convex cost (1 at 50%, 16 at 80%) while the other three
-   are fractions or counts, so the weights put one busy machine, or the farthest base, on
-   the scale of an account near 70%. First guesses, to tune from decision records; nothing
+   from observed deltas. Account and memory pressure are the convex cost (1 at 50%, 16 at 80%) while the others
+   are fractions or counts, so the weights put a pegged CPU, or the farthest base, on
+   the scale of an account near 60%. First guesses, to tune from decision records; nothing
    observed yet argues for them. _The per-account cap that follows went 2026-11-17 with the session
    limit (owner): an account is bounded by its quota line alone, and the queue runs free by default._
    **Per-account max 4** in-flight tasks (`accountMax`, added

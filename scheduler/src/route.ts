@@ -246,6 +246,12 @@ function judge(
   // three kept-free traits are not three times as avoided; omitted at 0 so a record without one is unchanged.
   const required = task.spec.requires ?? [];
   const keepFree = (exclave.keepFree ?? []).some((trait) => !required.includes(trait)) ? 1 : 0;
+  // Scored apart, recorded joint (`ScoreComponents.machinePressure`). An unreported cpu or mem counts 0
+  // (machineFilter refuses a status with neither); mem is under `memHighPct` here, and the clamp keeps
+  // the convex cost finite should a config raise it to 100.
+  const cpuPressure = (status.cpu ?? 0) / 100;
+  const mem = Math.min(status.mem ?? 0, 99) / 100;
+  const memPressure = (mem / (1 - mem)) ** 2;
   const components: ScoreComponents = {
     accountPressure: account.pressure,
     machinePressure: Math.max(status.cpu ?? 0, status.mem ?? 0) / 100,
@@ -257,7 +263,8 @@ function judge(
   const { weights } = config;
   const total =
     weights.accountPressure * components.accountPressure +
-    weights.machinePressure * components.machinePressure +
+    weights.cpuPressure * cpuPressure +
+    weights.memPressure * memPressure +
     weights.dependencyDistance * components.dependencyDistance +
     weights.queuePressure * components.queuePressure +
     weights.keepFree * keepFree -
@@ -437,6 +444,8 @@ function machineFilter(machine: Machine, now: number, config: SchedulerConfig): 
     if (status.free !== undefined && status.free < config.minFreeMib)
       reasons.push({ code: "disk_low", freeMib: status.free });
     if (status.cpu === undefined && status.mem === undefined) reasons.push({ code: "pressure_unknown" });
+    if (status.mem !== undefined && status.mem >= config.memHighPct)
+      reasons.push({ code: "mem_high", memPct: status.mem });
   }
   if (machine.capabilities?.includes(CAPABILITIES.taskId) !== true) reasons.push({ code: "task_id_unsupported" });
   // A real daemon always lists `default`, so an empty list is a blob it did not write — as unknown as none.
