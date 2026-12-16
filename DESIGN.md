@@ -3636,10 +3636,9 @@ cap, amend, wire and the owner's B1–B5. The sentinel is .claude/rules/task-rec
 
 Files a task carries to its session: picked or pasted in the PWA, sealed there under the
 PSK, stored in R2 behind the relay Worker, downloaded by the daemon the leader placed the
-task on, and handed to the Claude session as local paths. This section is the contract
-the build (tasks 2–7, "Who builds what" below) works against. Until a part lands, its
-names exist only here. Each task marks its part built in this section and adds the
-invariants it makes true to its area's file in `.claude/rules/`, as earlier milestones did.
+task on, and handed to the Claude session as local paths. The requirements are
+`.claude/rules/attachments.md`; the task record's field and its sentinel are
+`.claude/rules/task-records.md`.
 
 ### Decided by the owner
 
@@ -3647,82 +3646,59 @@ invariants it makes true to its area's file in `.claude/rules/`, as earlier mile
   uploaded unmodified, with no recompression and no conversion.
 - **Limits**: 30 MiB a file (plaintext), at most 10 files and 100 MiB a task.
 - **The manifest** (per file: id, display name, MIME type, size, hash) rides the task
-  spec and the spawn request the leader dispatches. Since M4 the PWA sends no direct
-  spawn, so a task record is the only path in.
+  spec and the spawn request the leader dispatches. The PWA sends no direct spawn, so a
+  task record is the only path in.
 - **Storage**: an R2 bucket bound to the relay Worker. The Worker proxies uploads and
   downloads through the binding, with no presigned URLs. Objects expire by a 30-day
   bucket lifecycle rule, the same as admission's age limit (`STORE_TOMBSTONE_MS`), and
-  are never deleted on fetch, so a task placed again can fetch again.
-- **Blindness**: the PWA seals each file under the PSK before upload. Raw-bytes AES-GCM,
-  not the JSON envelope, under its own AAD.
+  are never deleted on fetch, so a task placed again can fetch again. The owner creates
+  the bucket and its lifecycle rule (README, setup step 2).
+- **Blindness**: the PWA seals each file under the PSK before upload (Sealing, below).
 - **Relay routes**: `PUT` and `GET /attachments/<id>`, with the bearer token in the
-  `Authorization` header (`fetch` can set one, unlike a WebSocket). Ids follow a fixed
-  pattern, uploads are create-only, and the size is checked against the declared length
-  before any byte is read.
-- **Upload allowance**, checked in the Hub DO before an upload is accepted: at most 9.5 GB
-  in any trailing 30 days and 1 GB an hour. Objects expire at 30 days, so the first bound
-  keeps live storage under R2's 10 GB free tier. A refused upload gets its own status.
+  `Authorization` header (`fetch` can set one, unlike a WebSocket).
+- **Upload allowance**: at most 9.5 GB in any trailing 30 days and 1 GB an hour. Objects
+  expire at 30 days, so the first bound keeps live storage under R2's 10 GB free tier.
 - **Order**: upload every file, then create the task with the manifest. A failed upload
   creates no task.
 - **Capability `attachments`**: advertised by a daemon that fetches them. The leader routes
   an attachment task only to such daemons, and the PWA offers attaching only when the
   verified leader advertises it. An older leader must find the record unreadable rather
   than strip the field.
-- **Daemon**: downloads before launch, from the relay origin in its own config only. It
-  verifies, decrypts and writes under `stateDir()/attachments/`, passes the directory with
-  `--add-dir` (Claude; a Codex session gets only the paths in its first turn's text, "Codex
-  sessions"), and refuses the spawn `attachment_unavailable` on any failure: there is
-  never a session without its files. It audits the count and total bytes, never names. A
-  continuation reuses the directory. Cleanup happens at reap and by age.
-- **No Cloudflare operation by any build task**: the owner creates the bucket and its
-  lifecycle rule (README, setup step 2).
+- **Daemon**: downloads before launch, from the relay origin in its own config only, and
+  refuses the spawn `attachment_unavailable` on any failure: there is never a session
+  without its files. A continuation reuses the directory. Cleanup happens at reap and by
+  age.
 
 ### Where the decisions met the code
 
 Three decisions could not stand as worded once measured against the code. Each was fixed
 as follows, without reopening the decision.
 
-- **The manifest does not fit the create cap at the decided bounds.** `parse.test.ts`
-  seals a create with every field at its bound, two UTF-8 bytes a character, to 26,932
-  bytes against `STORE_CREATE_MAX_CT_LENGTH`'s 28,672: 1,740 bytes of room. Ten manifest
-  entries with _empty_ names and a 127-byte type already seal to 30,448. The id (36), hash
-  (43), size and keys cost about 140 bytes an entry before any name. Tightening the name
-  alone cannot fit, and the owner ruled out raising the cap: the 12 KiB above it is what
-  the leader's writes need (`STORE_MAX_CT_LENGTH`). **Fix: a task that carries
-  attachments takes a lower prompt bound**, `ATTACHMENT_LIMITS.prompt` (6,144 UTF-16
-  units, against `TASK_REQUEST_LIMITS.prompt`'s 8,192), and names are bounded at 100
-  units. Measured 2026-10-28 with ten entries, each name 100 two-byte characters and each
-  type 127 bytes, the dep sentinel below included, beside every other field at its bound:
-  27,932 bytes, 740 under the cap (`requires` at its bound added 240). A name bound of 128 measured 28,436, too close to keep.
-  Three-byte text fits less, as it already does for the prompt (the sealer's length check
-  refuses it, `STORE_CREATE_MAX_CT_LENGTH`). With the leader's writes on top at every
-  bound and ten unpenalised candidates (see "Keep free"), an unfinished record carrying the manifest seals to 40,828
-  bytes against `STORE_MAX_CT_LENGTH`'s 40,960 (task 2, `parse.test.ts`). A `failure` at
-  its bound would push it over, but only a `failed` record carries one, and the write
-  that finishes a task drops the manifest (`lean`, below); past the cap, the leader's
-  `too_large` retry cuts the decision to its winner regardless. Rejected: dropping the per-file `id` for
-  `<taskId>.<index>` (saves ~40 bytes an entry, but reopens a decided field and ties
+- **The manifest does not fit the create cap at the decided bounds.** Ten entries with
+  empty names already seal past `STORE_CREATE_MAX_CT_LENGTH` (28,672 bytes), and the
+  owner ruled out raising the cap: the 12 KiB above it is what the leader's writes need
+  (`STORE_MAX_CT_LENGTH`). **Fix: a task that carries attachments takes a lower prompt
+  bound**, `ATTACHMENT_LIMITS.prompt` (6,144 UTF-16 units, against
+  `TASK_REQUEST_LIMITS.prompt`'s 8,192), and names are bounded at 100 units: with every
+  field at its bound and two-byte text, a create seals 740 bytes under the cap and an
+  unfinished record with the leader's writes 132 under `STORE_MAX_CT_LENGTH`
+  (`parse.test.ts`); a name bound of 128 left too little. Three-byte text fits less, as it
+  already does for the prompt (the sealer's length check refuses it). A `failure` at its
+  bound would pass the cap, but only a `failed` record carries one, and the write that
+  finishes a task drops the manifest (`lean`, below). Rejected: dropping the per-file `id`
+  for `<taskId>.<index>` (saves ~40 bytes an entry, but reopens a decided field and ties
   uploads to a task id minted before any upload succeeds), and shorter JSON keys (the
   saving is a few bytes an entry, at the price of a second naming scheme).
 - **The `pin.exclave` sentinel would not stop today's leader.** `PIN_SENTINEL` works
-  because a leader older than `pinAccount` (#303) refuses an empty exclave. This build's
-  `parsePin` ignores `exclave` altogether, so a leader on today's code, the one an
-  `attachments` build upgrades from, would parse the spec without `attachments`. Every write it
-  makes (reserve, place, settle) would then seal that stripped spec back, and the task would
-  run without its files. **Fix: a dep sentinel.** The one task sealer
-  (`taskRecordAtRest`) appends `ATTACHMENTS_DEP_SENTINEL`, `{ task: "", after: "merged" }`,
-  to `spec.deps` whenever the spec carries `attachments`. Every `parseDep` since task
-  records began (M3 item 2, #161) refuses a dep whose `task` fails `isTaskId`, and any
-  malformed dep nulls the whole spec. So every older leader holds the record unreadable,
-  whatever it ignores. This build's `parseTaskSpec` drops the sentinel (exactly
-  `task: ""` with `after: "merged"`) before applying the `TASK_SPEC_LIMITS.deps` bound, so
-  a spec never carries it, and deps that were the sentinel alone read as absent, as the
-  spec was sealed. It drops it only beside a manifest: a sentinel without `attachments` is
-  a record something stripped the files from, and nulls the spec. Any other malformed dep
-  still nulls the spec. The sentinel is a sealing artifact like
-  `pin.exclave`, and the `pin.account` sentinel stays as it is. An older PWA lists such a
-  record as unreadable and offers **Clear**. That is harmless: the new leader reads the
-  record, so its `discard` answers `task_not_found`.
+  because a leader older than `pinAccount` refuses an empty exclave, but a later
+  `parsePin` ignores `exclave` altogether, so such a leader would parse the spec without
+  `attachments` and seal the stripped spec back on every write, and the task would run
+  without its files. **Fix: a dep sentinel**, `ATTACHMENTS_DEP_SENTINEL`
+  (`{ task: "", after: "merged" }`), which every `parseDep` since task records began
+  refuses, and any malformed dep nulls the whole spec. So every older leader holds the
+  record unreadable, whatever it ignores (mechanics: `.claude/rules/task-records.md`). An
+  older PWA lists such a record as unreadable and offers **Clear**. That is harmless: the
+  new leader reads the record, so its `discard` answers `task_not_found`.
 - **The spawn timing needs a write-ahead order, not only a longer timeout.** The launch
   ledger is write-ahead (`ctx.tasks.launch` in `handleSpawn`), and a leader whose
   reservation outlives its TTL asks `sessions`. A task in neither the ledger nor a live
@@ -3732,115 +3708,63 @@ as follows, without reopening the decision.
     re-dispatches an interrupted task). The next TTL check proves the task never landed and
     routes it again.
   - The daemon abandons the download at `ATTACHMENT_FETCH_DEADLINE_MS` (120 s, all files
-    together). The leader's wait for a spawn reply covers that plus today's launch budget:
-    `OP_TIMEOUT_MS.spawn` goes from 90 s to 210 s.
-  - The reservation outlives the reply wait: `reservationTtlMs` goes from 120 s to 240 s.
-    A daemon past its deadline launches nothing, so no launch can start after the TTL check
-    has proved the task never landed.
+    together). The leader's wait for a spawn reply covers that plus the launch budget:
+    `OP_TIMEOUT_MS.spawn` is 210 s.
+  - The reservation outlives the reply wait: `reservationTtlMs` is 240 s. A daemon past
+    its deadline launches nothing, so no launch can start after the TTL check has proved
+    the task never landed. A test holds `reservationTtlMs > OP_TIMEOUT_MS.spawn` and
+    `OP_TIMEOUT_MS.spawn >= ATTACHMENT_FETCH_DEADLINE_MS + 90_000`.
   - 120 s covers 100 MiB at about 7 Mbit/s. A slower link refuses the spawn, so the task
     fails and is not silently retried.
   - Both changes are uniform rather than per task. A dispatch whose reply goes missing
-    now waits 240 s for its TTL check instead of 120 s. A dispatch that provably never
-    arrived still returns to `ready` at once.
+    waits 240 s for its TTL check, not 120 s. A dispatch that provably never arrived still
+    returns to `ready` at once.
   - `UPDATE_DRAIN_MS` (120 s) is unchanged: the restart drain holds a launch from its
     record on, which comes after the download.
 
 ### Limits and names (shared, `shared/src/types.ts`)
 
-```ts
-export const ATTACHMENT_LIMITS = {
-  files: 10,
-  fileBytes: 30 * 1024 * 1024, // plaintext, per file
-  totalBytes: 100 * 1024 * 1024, // plaintext, per task
-  name: 100, // UTF-16 units
-  type: 127, // ASCII
-  prompt: 6_144, // TaskSpec.prompt bound for a task carrying attachments
-} as const;
-export const ATTACHMENT_OVERHEAD_BYTES = 28; // IV_BYTES + AEAD_TAG_BYTES
-export const ATTACHMENT_MAX_OBJECT_BYTES = ATTACHMENT_LIMITS.fileBytes + ATTACHMENT_OVERHEAD_BYTES;
-export const ATTACHMENT_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
-export const ATTACHMENT_HASH_PATTERN = /^[A-Za-z0-9_-]{43}$/u;
-export const ATTACHMENT_PATH = "/attachments/";
-export const ATTACHMENT_OP = "attachment";
-export const ATTACHMENT_FETCH_DEADLINE_MS = 120_000;
-export const ATTACHMENT_RETENTION_MS = STORE_TOMBSTONE_MS;
-export const ATTACHMENT_ALLOWANCE = {
-  windowHours: 720, // 30 days; summed over 721 hour buckets, so any trailing 30 days is covered
-  windowBytes: 9_500_000_000,
-  hourBytes: 1_000_000_000,
-  hourUploads: 300,
-} as const;
-export const ATTACHMENTS_DEP_SENTINEL = { task: "", after: "merged" } as const;
+The constants (`ATTACHMENT_LIMITS`, `ATTACHMENT_ALLOWANCE`, `ATTACHMENT_ID_PATTERN`,
+`ATTACHMENT_HASH_PATTERN`, `ATTACHMENT_FETCH_DEADLINE_MS`, `ATTACHMENT_RETENTION_MS`) and
+`AttachmentRef` are in `shared/src/types.ts`. An id is a `crypto.randomUUID()` the PWA
+mints per file; the name is display only (the seed, the PWA); the hash is over the stored
+object (Sealing, below).
 
-export interface AttachmentRef {
-  readonly id: string; // ATTACHMENT_ID_PATTERN: a crypto.randomUUID() the PWA mints per file
-  readonly name: string; // display only: the seed text, the PWA
-  readonly type: string; // MIME, lowercase type/subtype, no parameters
-  readonly size: number; // plaintext bytes
-  readonly hash: string; // base64url SHA-256 of the stored object
-}
-```
-
-- `TaskSpec.attachments?: readonly AttachmentRef[]` and
-  `SpawnRequest.attachments?: readonly AttachmentRef[]` share one parser,
-  `parseAttachmentManifest` (`shared/src/parse.ts`): `parseTaskSpec` uses it, and so does the
-  daemon's `isSpawnRequest` from task 5. Until then `isSpawnRequest` refuses any
-  `attachments` as malformed, as it refused `baseBranch` until stacking's daemon half (2026-11-15): a daemon of
-  tasks 2–4 must not launch a session without the files it was sent. Its rules:
-  - Absent means none, and an empty array is refused.
-  - 1 to `files` entries, ids unique within the manifest.
-  - Every `size` is a non-negative integer up to `fileBytes`, and their sum is at most
-    `totalBytes`.
-  - `name` is 1 to `name` units with no C0 or C1 control character, no DEL and no
-    U+2028/U+2029, so it stays one line in the seed.
-  - `type` is at most `type` bytes and matches
-    `^[a-z0-9][a-z0-9!#$&^_.+-]*/[a-z0-9][a-z0-9!#$&^_.+-]*$`.
-  - `hash` matches `ATTACHMENT_HASH_PATTERN`.
-  - Anything malformed nulls the spec or request, never drops the field: a task without
-    the files it was given must not run.
-- `parseTaskSpec` also refuses `attachments` with `mode: "continue"`, and a prompt longer
-  than `ATTACHMENT_LIMITS.prompt` when `attachments` is present. The prompt bound applies
-  to the combined text, the report instruction included, as `TASK_REQUEST_LIMITS.prompt`
-  does.
-- `CAPABILITIES.attachments = "attachments"`. A daemon fetches and seeds attachments, and a
-  leader routes, dispatches and leans them. One build does both, and a daemon advertises it
-  only from the build that has both parts (task 5).
-- `SPAWN_ERROR_CODES` gains `"attachment_unavailable"`, placed before `launch_error`. It
-  is a daemon refusal, so the leader settles the task `failed` (`verdict` in
-  `scheduler/src/settle.ts`), with a message naming the file by index and the reason, never
-  by name.
-- `Reason` gains `{ code: "attachments_unsupported" }` (filtered: the machine does not
-  advertise `attachments`). `parseReason` and `scheduler-text.ts` render it as "its daemon
-  can't fetch attachments yet (needs seance update)".
+- `TaskSpec.attachments` and `SpawnRequest.attachments` share one parser,
+  `parseAttachmentManifest` (`shared/src/parse.ts`). Absent means none and an empty array
+  is refused. A name may hold no control character, DEL or U+2028/U+2029, so it stays one
+  line in the seed. **Anything malformed nulls the spec or request, never drops the
+  field**: a task without the files it was given must not run.
+- `parseTaskSpec` refuses `attachments` with `mode: "continue"`, and a prompt longer than
+  `ATTACHMENT_LIMITS.prompt` beside `attachments`. The bound applies to the combined text,
+  the report instruction included, as `TASK_REQUEST_LIMITS.prompt` does.
+- `CAPABILITIES.attachments`: a daemon fetches and seeds attachments, and a leader routes,
+  dispatches and leans them. One build does both, and a daemon advertises it only from
+  the build that has both parts.
+- `attachment_unavailable` (`SPAWN_ERROR_CODES`) is a daemon refusal, so the leader settles
+  the task `failed` (`verdict` in `scheduler/src/settle.ts`), with a message naming the
+  file by index and the reason, never by name.
+- The reason `attachments_unsupported` (the machine does not advertise `attachments`)
+  renders as "its daemon can't fetch attachments yet (needs seance update)".
 
 ### Sealing (`shared/src/crypto.ts`)
 
 - **Object**: `iv (12 bytes) ‖ AES-256-GCM ciphertext ‖ tag (16 bytes)`, under the PSK's
-  AES key (`importPsk`). A stored object is plaintext length plus
-  `ATTACHMENT_OVERHEAD_BYTES`.
-- **AAD**: the UTF-8 bytes of `` `${ATTACHMENT_OP}|1|${id}` `` (`attachment|1|<id>`). It
-  binds the op and the id: an object re-filed under another id does not open. An envelope's
-  AAD is `` `${v}|${to}|${from}` ``, which always starts with the decimal protocol version,
-  so no envelope AAD can equal an attachment's. A raw object therefore cannot open as an
-  envelope, nor an envelope as an object. `ATTACHMENT_OP` is **not** added to
-  `AT_REST_OPS`: those name the `op` inside an envelope's plaintext, and an attachment has
-  no envelope. Its op lives in the AAD, where no other blob's can.
+  AES key, raw bytes rather than the JSON envelope. A stored object is plaintext length
+  plus `ATTACHMENT_OVERHEAD_BYTES`.
+- **AAD**: the UTF-8 bytes of `attachment|1|<id>`. It binds the op and the id: an object
+  re-filed under another id does not open. An envelope's AAD is `` `${v}|${to}|${from}` ``,
+  which always starts with the decimal protocol version, so no envelope AAD can equal an
+  attachment's. A raw object therefore cannot open as an envelope, nor an envelope as an
+  object. `ATTACHMENT_OP` is **not** added to `AT_REST_OPS`: those name the `op` inside an
+  envelope's plaintext, and an attachment has no envelope. Its op lives in the AAD, where
+  no other blob's can.
 - **Hash**: base64url, unpadded, SHA-256 of the **whole stored object**. Taking it over
   the ciphertext lets the daemon check what it downloaded before it decrypts. It also pins
   the manifest entry, which is sealed inside the task record, to one exact object, so a
   relay serving any other bytes under the id fails before AES runs.
-- Functions:
-  - `mintAttachmentId(): string` is `crypto.randomUUID()`, the one way an id is minted.
-  - `sealAttachment(key, id, bytes): Promise<Uint8Array>` returns the object.
-  - `openAttachment(key, id, object): Promise<Uint8Array>` throws on a wrong length,
-    auth failure or wrong id. Both refuse an id outside `ATTACHMENT_ID_PATTERN` before
-    any AES runs.
-  - `attachmentHash(object): Promise<string>`.
-  - `attachmentUrl(relayUrl, id): string` lives in `shared/src/relay-url.ts`, beside
-    `appRelayUrl`. It maps `ws:` to `http:` and `wss:` to `https:`, strips a trailing
-    `DAEMON_PATH` or `APP_PATH`, and appends `ATTACHMENT_PATH + id`, dropping any query or
-    fragment so no token rides the URL. The daemon calls it on its config's `relayUrl`, and
-    the PWA on `VITE_RELAY_URL`.
+- `attachmentUrl` (`shared/src/relay-url.ts`) derives the route from the relay URL and
+  drops any query or fragment, so no token rides the URL.
 - Rejected:
   - Sealing through the JSON envelope: base64 inside JSON costs a third more bytes on a
     30 MiB file and needs the whole string in memory twice.
@@ -3849,73 +3773,46 @@ export interface AttachmentRef {
 
 ### The relay: R2 and the routes (`relay/src/attachments.ts`)
 
-- **Binding**: `ATTACHMENTS: R2Bucket` in `relay/src/env.ts`, from
-  `"r2_buckets": [{ "binding": "ATTACHMENTS", "bucket_name": "seance-attachments" }]` in
-  `relay/wrangler.jsonc`. The R2 key is the attachment id as it stands. The bucket holds
-  nothing else, and an object carries no `httpMetadata` or `customMetadata`, so no name or
-  type reaches R2. `relay/test/layering.test.ts` pins the env's fields: `ATTACHMENTS` joins
-  that list deliberately. A bucket binding can carry no key in, only the bucket's own
-  ciphertext. The same test gains a rule that no file under `relay/src` reads a body:
-  no `.arrayBuffer(`, `.bytes(`, `.text(`, `.blob(`, `.formData(`, `.json(` or
-  `.getReader(`.
-- **Routing** (`relay/src/index.ts`): a path starting with `ATTACHMENT_PATH` goes to
-  `handleAttachment(req, env)` before `roleForPath`. Order:
+Requirements: `.claude/rules/attachments.md`.
+
+- **Binding**: `ATTACHMENTS: R2Bucket`, bucket `seance-attachments`. The R2 key is the
+  attachment id as it stands. The bucket holds nothing else, and an object carries no
+  metadata, so no name or type reaches R2. A bucket binding can carry no key in, only the
+  bucket's own ciphertext, so `relay/test/layering.test.ts` admits it to the env's pinned
+  fields, and holds that no file under `relay/src` reads a body.
+- **Order** (a path starting with `ATTACHMENT_PATH` goes to `handleAttachment` before
+  `roleForPath`):
   1. **`OPTIONS`**: the CORS preflight, answered `204` with no token (a preflight never
      carries one) and without waking the DO.
-  2. **The token**, from `Authorization: Bearer` only (never `?t=`), through
-     `tokenMatches`.
+  2. **The token**, from `Authorization: Bearer` only (never `?t=`).
   3. **The method**.
   4. **The id**, against `ATTACHMENT_ID_PATTERN`.
   5. **For a `PUT`, the length**: `Content-Length` must be present and between
-     `ATTACHMENT_OVERHEAD_BYTES` and `ATTACHMENT_MAX_OBJECT_BYTES`.
+     `ATTACHMENT_OVERHEAD_BYTES` and `ATTACHMENT_MAX_OBJECT_BYTES`, checked before any byte
+     is read.
   6. **For a `PUT`, the allowance** (the Hub, below).
-  7. **For a `PUT`, the put**: `req.body` goes straight to `env.ATTACHMENTS.put(id, req.body,
-     { onlyIf: new Headers({ "if-none-match": "*" }) })`. The runtime holds the stream to
-     its declared length and no JS touches the bytes. A put whose precondition fails
-     resolves `null`, which is `exists`.
+  7. **For a `PUT`, the put**: `req.body` goes straight to R2 with `If-None-Match: *`. The
+     runtime holds the stream to its declared length and no JS touches the bytes.
 
   An unauthenticated caller never wakes the DO, as with the sockets.
 
 - **Create-only is defence in depth, not integrity.** The hash check is what refuses
-  substituted bytes. If the binding turns out not to honour `If-None-Match: *` (task 3
-  proves it under Miniflare and task 7 end to end), the fallback is `head` then `put`. Its
-  race lets a token holder who already knows a fresh id overwrite it with junk, which the
-  daemon refuses `attachment_unavailable`: availability, the class item 3 already
-  accepts.
-- **`GET`**: `env.ATTACHMENTS.get(id)` → `200`, the object's body streamed with
-  `Content-Type: application/octet-stream`, `Content-Length` and `Cache-Control: no-store`.
-  Absent or expired is `404 not_found`. No DO, no allowance: the Workers free plan's
-  100,000 requests a day already caps reads below R2's 10 million Class B operations a
-  month.
-- **Statuses**: every non-`2xx` body, and the `PUT`'s `201`, is JSON
-  `{ "code": AttachmentHttpCode }` (`ATTACHMENT_HTTP_CODES` in `shared/src/types.ts`):
-
-  | Status | `code`                | When                                                                                    |
-  | ------ | --------------------- | --------------------------------------------------------------------------------------- |
-  | 201    | `stored`              | `PUT` stored                                                                            |
-  | 400    | `invalid_length`      | `Content-Length` below `ATTACHMENT_OVERHEAD_BYTES`                                      |
-  | 401    | `unauthorized`        | missing or wrong token                                                                  |
-  | 404    | `invalid_id`          | id outside `ATTACHMENT_ID_PATTERN`                                                      |
-  | 404    | `not_found`           | `GET` of an id the bucket does not hold                                                 |
-  | 405    | `method_not_allowed`  | anything but `PUT`, `GET`, `OPTIONS`                                                    |
-  | 409    | `exists`              | `PUT` of an id already stored                                                           |
-  | 411    | `length_required`     | `PUT` without `Content-Length`                                                          |
-  | 413    | `too_large`           | `Content-Length` past `ATTACHMENT_MAX_OBJECT_BYTES`                                     |
-  | 429    | `allowance_exhausted` | the Hub refused (below); the body adds `window: "hour" \| "month"` and `retryAfter` (s) |
-  | 503    | `storage_error`       | R2 threw, a body shorter than its `Content-Length` included                             |
-
-  The allowance answers `429`, which nothing else on the route returns, so the PWA can
-  name it: "upload limit reached, try again in N minutes".
-
+  substituted bytes. The binding honours `If-None-Match: *`, so a second `PUT` answers
+  `409 exists` and the stored bytes stay the first's (`e2e/attachments.test.ts`).
+- **`GET`** streams the object with `Cache-Control: no-store`. No DO, no allowance: the
+  Workers free plan's 100,000 requests a day already caps reads below R2's 10 million
+  Class B operations a month.
+- **Statuses**: every answer is JSON `{ "code" }` from `ATTACHMENT_HTTP_CODES`
+  (`shared/src/types.ts`). The allowance's refusal is the only `429` the route returns, so
+  the PWA can name it ("upload limit reached, try again in N minutes"); its body adds
+  `window` and `retryAfter`. A Hub that throws answers `503 storage_error`, never an
+  uncaught `500`.
+- **When both windows refuse, `month` answers.** The first hour at which the month window
+  admits also opens a fresh hour bucket, so its wait is the longer.
 - **CORS**: the PWA is another origin, and a `PUT` with `Authorization` needs a preflight.
-  - The preflight's answer: `Access-Control-Allow-Origin: *`,
-    `Access-Control-Allow-Methods: PUT`,
-    `Access-Control-Allow-Headers: authorization, content-type` and
-    `Access-Control-Max-Age: 7200` (Chromium's cap).
-  - Every `PUT` response carries `Access-Control-Allow-Origin: *`, so the PWA can read its
-    status and code.
-  - `GET` responses carry no CORS header: only daemons download, and no browser page needs
-    to read an object.
+  The preflight allows `PUT` with `authorization, content-type` from `*`, cached for
+  Chromium's cap of 7,200 s, and every `PUT` answer carries `Access-Control-Allow-Origin: *`
+  so the PWA can read its code. `GET` answers carry no CORS header: only daemons download.
   - Why `*`, not the PWA's origin: the WebSocket upgrade already accepts any origin
     holding the token, so pinning the origin here would protect nothing the socket
     leaves open. The relay also never learns the PWA's origin. `*` is safe because nothing
@@ -3924,10 +3821,10 @@ export interface AttachmentRef {
   - Rejected: an `APP_ORIGIN` var. It adds a deploy-time coupling and a field to the
     pinned env list for no gain over the token.
 - **Logging**: no line for an accepted `PUT` or `GET`, as for every accepted store read or
-  write (threat model, item 3). A refusal or failure logs as store refusals do:
-  `attachment refused method=<m> id=<quoted> code=<code>` and
-  `attachment failed method=<m> id=<quoted> err=<…>`. That is the id and nothing more: no
-  body, no length, no name (the relay never has one), no token.
+  write (threat model, item 3), and none for a `401`, as a refused socket upgrade logs
+  none: the id an unauthenticated caller sends is its own junk. Any other refusal or
+  failure logs the method, the quoted id and the code or error, nothing more: no body, no
+  length, no name (the relay never has one), no token.
 - Rejected:
   - Presigned R2 URLs: they would need R2 API credentials as a Worker secret, a key
     arriving in a binding that `layering.test.ts` exists to refuse.
@@ -3935,53 +3832,13 @@ export interface AttachmentRef {
     limit.
   - A listing route: nothing needs one, and it would hand a token holder every id.
 
-### The relay: as built (task 3)
-
-Where the build adds to or departs from the wording above:
-
-- **Create-only holds under Miniflare**: the binding honours `If-None-Match: *`, a second
-  `PUT` resolves `null` and answers `409 exists`, and the stored bytes stay the first's.
-  The `head`-then-`put` fallback was not needed. Task 7 holds it over the whole stack
-  (`e2e/attachments.test.ts`): a second `PUT` of an id the PWA stored answers `409`, and
-  the object still hashes to its manifest entry. Real R2 is a post-deploy check.
-- **`401` logs no line**, as a refused socket upgrade logs none: the id an unauthenticated
-  caller sends is its own junk. Every other refusal logs as tabled. `err=` is quoted.
-- **Extra headers**: a `405` carries `Allow: GET, PUT, OPTIONS`, and a `429` carries
-  `Retry-After` equal to the body's `retryAfter`. Every answer carries `Cache-Control:
-  no-store`. A malformed `Content-Length` (not 1–12 decimal digits) is `invalid_length`,
-  though Miniflare's front server and Cloudflare's edge refuse one before the Worker.
-- **When both windows refuse, `month` answers.** The first hour at which the month window
-  admits also opens a fresh hour bucket, so its wait is the longer. `retryAfter` is that
-  hour boundary for `month` and the next hour for `hour`, in whole seconds, at least 1. A
-  reservation larger than all of `windowBytes`, possible only under a test override, waits
-  one full window.
-- **Test-only bounds**: `UPLOAD_WINDOW_BYTES`, `UPLOAD_HOUR_BYTES` and
-  `UPLOAD_HOUR_UPLOADS` in `Env`, the same pattern as `STORE_TOMBSTONE_MS`, so the suite
-  can reach each `429` in a few small uploads. Unset in production. They join the layering
-  test's env list. `windowHours` has no override: the window's length is tested on an
-  injected clock (`relay/test/allowance.test.ts`).
-- **The Hub keeps its `#ctx` field** beside `DurableObject`'s own protected `ctx`, so the
-  change to `extends DurableObject` touches nothing else in it. The harness bundles with
-  `cloudflare:workers` external, which workerd resolves at load.
-- **A Hub that throws on `reserveUpload` answers `503 storage_error`** with a `failed`
-  line, rather than an uncaught `500`.
-- **`storage_error` from a short body is untested.** Miniflare's front server drops a
-  request whose body ends before its `Content-Length` before workerd sees it, so the
-  `503` path cannot be driven there, nor from e2e, which boots the same front server. Only
-  a post-deploy check can.
-
 ### The upload allowance (the Hub, `relay/src/allowance.ts`)
 
-- The Hub DO extends `DurableObject` (`cloudflare:workers`) to take one RPC,
-  `reserveUpload(bytes: number): Promise<UploadVerdict>`. `bytes` is the declared object
-  length. The answer is `{ ok: true }` or
-  `{ ok: false, window: "hour" | "month", retryAfter: number }`. Nothing is refunded: a
-  reservation whose put fails or answers `exists` stays spent, which fails toward
-  the bound.
-- State is **one storage key, `upload-allowance`**, holding hour buckets
-  `[hourIndex, bytes, uploads][]`, where `hourIndex` is `Math.floor(now / 3_600_000)`. Its
-  own key, so it aliases no `device:`, `scheduler:term` or store namespace. It is pruned to
-  the last 721 buckets on each write.
+- The Hub DO takes one RPC, `reserveUpload(bytes)`, with the declared object length.
+  **Nothing is refunded**: a reservation whose put fails or answers `exists` stays spent,
+  which fails toward the bound.
+- State is one storage key, `upload-allowance`, holding hour buckets of bytes and upload
+  counts. Its own key, so it aliases no `device:`, `scheduler:term` or store namespace.
 - **The rule**, with no await but storage between the read and the write, so input gates
   keep it atomic. Refuse when any of these holds:
   - The sum over the 721 newest buckets plus `bytes` exceeds `windowBytes`.
@@ -3991,12 +3848,11 @@ Where the build adds to or departs from the wording above:
   Otherwise add the reservation and write the key. Summing 721 buckets rather than 720
   makes "any trailing 30 days" hold strictly at hour granularity.
 
-- **Cost**: one row read (cached in memory after the first) and one row written per
-  accepted upload. `hourUploads` exists for that row and for R2's Class A operations. 300 an
-  hour is 7,200 row writes a day against the free plan's 100,000. It is 216,000 puts in 30
-  days against R2's 1 million Class A operations a month. The owner's byte bounds do not
-  limit how often a token holder can upload tiny objects, so this bound was added here, and
-  it is still 30 full ten-file tasks an hour.
+- **`hourUploads`** (300) exists for the Hub's row writes and R2's Class A operations: the
+  owner's byte bounds do not limit how often a token holder can upload tiny objects. 300
+  an hour is 7,200 row writes a day against the free plan's 100,000 and 216,000 puts in
+  30 days against R2's 1 million Class A operations a month, and still 30 full ten-file
+  tasks an hour.
 - **Lifecycle lag, accepted**: R2 applies lifecycle expiry within about a day, so live
   storage can sit above `windowBytes` by up to a day's uploads that have aged out of the
   window but not yet out of the bucket. R2 bills storage as a monthly average, so such an
@@ -4004,49 +3860,35 @@ Where the build adds to or departs from the wording above:
 
 ### Routing and the leader (`scheduler/`, `daemon/src/leader*.ts`)
 
-- `attachmentsFilter` in `scheduler/src/route.ts`, beside `continueFilter`: a task whose
-  spec carries `attachments` rejects a machine without `CAPABILITIES.attachments` with
-  `attachments_unsupported`. A pinned task waits, as a pin on a machine that is offline
-  or over a limit does, until `pin_expired`.
+- `attachmentsFilter` in `scheduler/src/route.ts`: a task whose spec carries `attachments`
+  rejects a machine without `CAPABILITIES.attachments` with `attachments_unsupported`. A
+  pinned task waits, as a pin on a machine that is offline or over a limit does, until
+  `pin_expired`.
 - `route-preview` takes `attachments?: true` (a flag, never the manifest), so the PWA's
-  preview applies the same filter. An older leader ignores the flag. That leader cannot be
-  reached anyway: the PWA offers attaching only to a leader advertising the capability.
-- `#dispatch` in `scheduler/src/scheduler.ts` copies `spec.attachments` into the
-  `SpawnRequest`.
-- `lean` drops `spec.attachments` on the write that finishes a task, as `forgetPrompt` drops
-  the prompt: names are treated as prompt text. A finished record then no longer needs the
-  dep sentinel, and the sealer emits none. A continuation never needs the manifest: it finds
-  the directory from the worktree (below).
-- Timing: `OP_TIMEOUT_MS.spawn` 210 s, `reservationTtlMs` 240 s, and a test that holds
-  `reservationTtlMs > OP_TIMEOUT_MS.spawn` and `OP_TIMEOUT_MS.spawn >= ATTACHMENT_FETCH_DEADLINE_MS + 90_000`.
-
-### Routing and the leader: as built (task 4)
-
-- **The preview flag** is `RoutePreviewRequest` (`TaskRequest` plus `attachments?: true`),
-  read by `parseRoutePreviewRequest`; anything but `true` or absent is `invalid_request`.
-  The leader hands it to `Scheduler.preview` as a boolean, and `route` takes it as
-  `RouteInput.attachments`, so a preview routes as though the spec carried a manifest.
-- **`forgetPrompt` drops the manifest** beside the prompt, rather than a second function:
-  `lean` already runs it on every write that finishes a task, and on the passes that
-  strip finished records written before.
-- **The record round trip** is held at both layers: the scheduler's writes (reserve, place,
-  finish) through `readerChecked`, and the daemon's adapter (`daemon/test/queue-store.test.ts`)
-  sealing the sentinel on every write that carries the manifest and none on the finishing one.
+  preview routes as though the spec carried a manifest. An older leader ignores the flag,
+  but cannot be reached anyway: the PWA offers attaching only to a leader advertising the
+  capability.
+- `#dispatch` copies `spec.attachments` into the `SpawnRequest`.
+- `forgetPrompt` drops the manifest beside the prompt, so `lean` drops it on the write that
+  finishes a task and on the passes that strip finished records: names are treated as
+  prompt text. A finished record then no longer needs the dep sentinel, and the sealer
+  emits none. A continuation never needs the manifest: it finds the directory from the
+  worktree (below).
 
 ### The daemon (`daemon/src/attachments.ts`)
 
 - **Who may hand it files.** `attachments` is accepted only on a spawn sealed
   `from: "scheduler"` with `client: SCHEDULER_CLIENT`, or the leader's in-process dispatch:
-  the same `scheduler` gate as a continuation. On the local op socket, a direct `spawn` op
-  or any other `from`, it is refused `attachment_unavailable` ("only the scheduler hands a
-  session attachments"), audited, with nothing fetched or recorded.
-- **Order in `handleSpawn`**: parse (`isSpawnRequest` runs `parseAttachmentManifest`, and
-  a malformed manifest is `internal_error`, as any malformed request), the continuation
-  refusal, `relaunchRefusal`, the continuation site, then **the fetch**, then the
-  write-ahead `ctx.tasks.launch`, then the backend. If the backend refuses later
-  (`repo_not_found`, `claude_died`), the directory stays for the age prune: the task may
-  be placed here again.
-- **The fetch**, sequentially, one file at a time, under one `AbortSignal` at
+  the same `scheduler` gate as a continuation. On the local op socket, a direct `spawn` op,
+  any other `from`, a scheduler spawn with no task id (nothing to name the directory by)
+  or a daemon with no fetcher (`seance spawn`'s), it is refused `attachment_unavailable`,
+  audited, with nothing fetched or recorded.
+- **Order in `handleSpawn`**: parse (a malformed manifest is `internal_error`, as any
+  malformed request), the continuation refusal, `relaunchRefusal`, the continuation site,
+  then **the fetch**, then the write-ahead `ctx.tasks.launch`, then the backend. If the
+  backend refuses later (`repo_not_found`, `claude_died`), the directory stays for the age
+  prune: the task may be placed here again.
+- **The fetch**, one file at a time, under one `AbortSignal` at
   `ATTACHMENT_FETCH_DEADLINE_MS`:
   1. Request `attachmentUrl(config.relayUrl, id)` with `Authorization: Bearer <token>`
      and `redirect: "error"`. The origin comes only from the daemon's own config, and only
@@ -4056,49 +3898,48 @@ Where the build adds to or departs from the wording above:
      body is read up to that length and no further.
   3. Check `attachmentHash` against the manifest's `hash`, then `openAttachment`, and
      require the plaintext length to equal `size`.
-  4. Write under fixed names. A network error or `5xx` is retried once inside the
-     deadline, and anything else refuses at once.
+  4. Write under fixed names. A network error, a short body or a `5xx` is retried once
+     inside the deadline, and anything else refuses at once.
 
-  Every failure refuses the spawn `attachment_unavailable`. Its message names the file by
-  index (`attachment 3 of 5: hash mismatch`) and is logged with the task id.
+  Every failure refuses the spawn `attachment_unavailable`, with a message naming the file
+  by index (`attachment 3 of 5: hash mismatch`), and clears any earlier `<taskId>`
+  directory and its sidecar, so a refused task leaves nothing.
 
 - **Files**: `stateDir()/attachments/` is created 0700, like `runDir()`, since `stateDir()`
   is 0755.
   - Files are written into a staging directory, `attachments/.<taskId>.<random>`, as
-    `<index>.<ext>` with `index` 1-based in manifest order, each file 0600.
-  - The staging directory is then renamed over `attachments/<taskId>` (0700). An existing
+    `<index>.<ext>` with `index` 1-based in manifest order, each file 0600, and the
+    staging directory is renamed over `attachments/<taskId>` (0700). An existing
     `<taskId>` directory can only come from a launch that never landed, since a landed one
     is `task_launched` before the fetch, so it is replaced.
-  - `ext` comes from `ATTACHMENT_EXTENSIONS`, a fixed MIME-to-extension map in the
-    module (`image/png` → `png`, `image/jpeg` → `jpg`, `application/pdf` → `pdf`,
-    `text/plain` → `txt`, `text/markdown` → `md`, `application/json` → `json`, and so on).
-    An unmapped type gets no extension.
-  - The extension matters because Claude's Read tool picks image and PDF handling by it.
+  - `ext` comes from `ATTACHMENT_EXTENSIONS`, a fixed MIME-to-extension map; an unmapped
+    type gets none. The extension matters because Claude's Read tool picks image and PDF
+    handling by it.
   - The original name appears only in the seed text. A fixed name also means no
     attachment can land as a `CLAUDE.md` or a `.claude/` path in a directory Claude
     Code was told to read, nor carry a path separator.
-- **Sidecar**: `attachments/<taskId>.json` (0600) holds `{ v: 1, at, worktree? }`. `at` is
-  the download time. `worktree` is the outcome's path, noted after a worktree spawn lands,
-  best effort. It lives outside the directory so the session never sees it, and it is what
-  cleanup and continuations read. The launch ledger is untouched, and reap from the CLI,
-  which does not own the ledger, can read it.
-- **The command line** (`daemon/src/agents/claude.ts` since the driver seam, `spawn.ts` before): ` --add-dir ${shq(dir)}` per directory,
-  placed directly before `--model`. `--add-dir <directories...>` is variadic in
-  `claude --help` (checked 2026-10-28, Claude Code 2.1.312), so a value is bounded only
-  by the next flag, and `--model` always follows. The path is the daemon's own, never a
-  wire value, but it goes through `shq()` like every path. A working directory added this
-  way lets the session read the files with no permission prompt.
-- **Trust** (`ensureAttachmentsTrusted`, `daemon/src/trust.ts`): since Claude Code 2.1.326 an
-  `--add-dir` meets the same trust dialog a repo does ("Adding a new directory"), and every
-  task's directory is new, so each attachment spawn sat dead at it. Both spawn paths write one
-  entry beside the repo's ("Pre-trust on spawn"), for the attachments root's real path in the
-  session's exclave config: a dir outside any git repo is trusted through a trusted ancestor,
-  looked up by real path (both checked against 2.1.326), so that one entry answers it for every
-  task directory. It widens less than the repo's entry: the root holds only files the daemon
-  fetched, under names it chose, never a settings file, skill or git config the dialog warns of.
-  Rejected: an entry per task directory (one more `projects` key per task, never removed), and
-  leaving the owner to trust the root once by hand (each exclave's config needs it, and a
-  missed one is a dead session again).
+- **Sidecar**: `attachments/<taskId>.json` (0600, by temp file and rename) holds the
+  download time and, noted best effort after a worktree spawn lands, its worktree. It
+  lives outside the directory so the session never sees it, and it is what cleanup and
+  continuations read. The launch ledger is untouched, and reap from the CLI, which does
+  not own the ledger, can read it.
+- **The command line** (`daemon/src/agents/claude.ts`): ` --add-dir ${shq(dir)}` per
+  directory, placed directly before `--model`. `--add-dir <directories...>` is variadic,
+  so a value is bounded only by the next flag, and `--model` always follows. The path is
+  the daemon's own, never a wire value, but it goes through `shq()` like every path. A
+  directory added this way lets the session read the files with no permission prompt. A
+  Codex session gets only the paths in its first turn's text ("Codex sessions").
+- **Trust** (`ensureAttachmentsTrusted`, `daemon/src/trust.ts`): an `--add-dir` meets the
+  same trust dialog a repo does ("Adding a new directory"), and every task's directory is
+  new, so without an entry each attachment spawn sits dead at it. Both spawn paths write
+  one entry beside the repo's ("Pre-trust on spawn"), for the attachments root's real path
+  in the session's exclave config: a dir outside any git repo is trusted through a trusted
+  ancestor, looked up by real path, so that one entry answers it for every task
+  directory. It widens less than the repo's entry: the root holds only files the daemon
+  fetched, under names it chose, never a settings file, skill or git config the dialog
+  warns of. Rejected: an entry per task directory (one more `projects` key per task, never
+  removed), and leaving the owner to trust the root once by hand (each exclave's config
+  needs it, and a missed one is a dead session again).
 - **The seed**: an attachment spawn always writes a seed file, even with no prompt. After
   the `Task:` line, or after the preamble when there is no prompt, it adds:
 
@@ -4110,196 +3951,103 @@ Where the build adds to or departs from the wording above:
   The name is written `JSON.stringify`'d. The seed travels on stdin like the prompt (a Codex
   session's, as its first `turn/start`'s text), so names never reach argv.
 
-- **Audit**: the spawn request line gains `attachments=<n> attachmentBytes=<sum>`, only
-  when present, beside `promptLen`. No names, no ids, no hashes: names are treated as
-  prompt text. A refusal is `failed code=attachment_unavailable`, as every code is.
+- **Audit**: the spawn request line adds the count and total bytes, only when present. No
+  names, no ids, no hashes: names are treated as prompt text.
 - **Continuation**: a continue spec carries no manifest (the parser refuses one). The
-  daemon (Claude's driver only) adds ` --add-dir` for every `attachments/<id>` whose sidecar's `worktree` is the
-  worktree the continuation resumes in. That covers a chain of continuations, since they
-  share the worktree. None found is not a refusal: the session's transcript holds the
-  paths, and they are either still there or reaped.
+  daemon (Claude's driver only) adds ` --add-dir` for every `attachments/<id>` whose
+  sidecar's worktree is the worktree the continuation resumes in. That covers a chain of
+  continuations, since they share the worktree. None found, or sidecars that can't be
+  read, is not a refusal: the session's transcript holds the paths, and they are either
+  still there or reaped.
 - **Cleanup** (`pruneAttachments`, run by reap after its worktree pass, under the timer
   and from the CLI, and listed by `--dry-run`). It removes `attachments/<id>` and its
   sidecar when:
-  - the sidecar's `worktree` is set and no longer exists, whether reap removed it or
+  - the sidecar's worktree is set and no longer exists, whether reap removed it or
     anyone else did; or
-  - its `at` (or, with no sidecar, the directory's mtime) is older than
+  - its download time (or, with no sidecar, the directory's mtime) is older than
     `ATTACHMENT_RETENTION_MS`, and no live tmux pane carries the task id or has its cwd
     inside the sidecar's worktree. Here-mode tasks are covered by this rule.
 
-  Staging directories older than an hour go too. Each removal audits as
-  `audit reap removed-attachments task=<id> reason=worktree-gone|aged`.
-
-- `CAPABILITIES.attachments` is added to the list in `daemon/src/run.ts` by this part, once
-  the leader half (task 4) is in the same build.
-
-### The daemon: as built (task 5)
-
-Where the build adds to or departs from the wording above:
-
-- **The backend contract** (`daemon/src/backend.ts`) gains `SessionAttachments`
-  (`dirs`, and `files` with path, name, type and size), the fourth argument of
-  `SessionBackend.spawn`. The handler fetches and resolves; the backend only quotes the
-  directories onto the command line and lists the files in the seed. A continuation gets
-  `dirs` and no `files`.
-- **The gate refuses two more shapes** `attachment_unavailable`, before anything is read
-  or fetched: a scheduler spawn with no task id (nothing to name the directory by), and any
-  spawn on a daemon whose handler context has no fetcher (`seance spawn`'s, which no
-  scheduler reaches). `isSpawnRequest` refuses a manifest beside `mode: "continue"` as
-  malformed, as `parseTaskSpec` does.
-- **Refusal reasons**, each after `attachment <i> of <n>: `: `not found (expired or never
-  stored)` (`404`), `relay answered <status>` (any other non-`200`, the second `5xx`
-  included), `wrong length (<got>, not <want>)`, `body longer than its length`, `body
-  ended at <k> of <n> bytes` (retried once, as a network error is), `fetch failed: …`,
-  `deadline passed`, `hash mismatch`, `did not decrypt`, `wrong size after decryption`.
-  A write failure is `could not write them: …`, with no index. A refusal also clears an
-  earlier `<taskId>` directory and its sidecar, so a refused task leaves nothing.
-- **Memory**: a file is held whole between download and write, at most `fileBytes` plus
-  overhead, one file at a time.
-- **The sidecar** is written by temp file and rename. A continuation that cannot read the
-  sidecars resumes without `--add-dir`, as none found does.
-- **Prune**: staging removals audit too, as `removed-attachments task=<staging name>
-  reason=staging`, since reap audits everything it destroys. Every verdict is read first,
-  then removed in order, so a dry run lists exactly what a run removes. Reap's `done`
-  line gains `attachments=<n>`, and `formatReport` an "attachments" block.
-  `ReapOptions.attachments` (the root) is required, like `pruneLogPath`, so a test that
-  forgot it cannot prune the developer's own.
-- **Prune, after task 7**: a sidecar whose directory is gone (a crash between prune's two
-  removals) goes at once, audited `reason=orphan-sidecar`; a fetch writes its sidecar only
-  after the rename, so no live fetch has one. The sidecar's `worktree` is compared
-  canonical, as the panes' paths are: on macOS a pane under `/var` reports `/private/var`,
-  and the raw path would let an aged task's files go from under a live session.
-- **The extension map** covers `png`, `jpg`, `gif`, `webp`, `heic`, `svg`, `pdf`, `txt`,
-  `md`, `csv`, `html`, `css`, `js`, `json`, `xml` (two types), `yaml` (two types), `zip`,
-  `gz`, `tar`, `mp4`, `mov`, `mp3` and `wav`.
-- **The harness's `GET`** (`daemon/test/harness.ts`) serves planted objects with the
-  header token only, and can queue failure statuses; it has no `PUT`, id pattern, CORS or
-  allowance. `relay/test/attachments.test.ts` holds the real route.
-- **Tests** (`daemon/test/attachments.test.ts`): the happy path through the leader's
-  in-process dispatch with real tmux and the claude stub (files, modes, `--add-dir` before
-  `--model`, the seed, an audit line without names, ids or hashes), the worktree note a
-  continuation reads, and every refusal: hash, `404`, length, `5xx` retried once then
-  refused, unreachable relay, wrong token, deadline (a fetch seam that never answers), and
-  the scheduler gate on the relay leg and the local socket. Prune runs against live panes.
+  Staging directories older than an hour go too, and a sidecar whose directory is gone (a
+  crash between prune's two removals) goes at once; a fetch writes its sidecar only after
+  the rename, so no live fetch has one. Every removal audits, since reap audits everything
+  it destroys, and every verdict is read before any removal, so a dry run lists exactly
+  what a run removes. The sidecar's worktree is compared canonical, as the panes' paths
+  are: on macOS a pane under `/var` reports `/private/var`, and the raw path would let an
+  aged task's files go from under a live session.
 
 ### The PWA (`pwa/src/`)
 
 - **Offered** only when `deriveAttachmentsAvailability(relay)` (`pwa/src/view.ts`, through
   `verifiedLeaderAdvertises(relay, CAPABILITIES.attachments)`) is true. Files come from a
-  file picker (`<input type="file" multiple>`) and from paste into the prompt, and since
-  2026-11-02 from Android's share sheet (Share target, below).
-- **Before any upload** it checks the file limits and says which one was hit. While files are
-  attached, the prompt counts against `ATTACHMENT_LIMITS.prompt` (checked at the Queue press). `type` is `File.type`
-  lowercased with any parameters stripped, or `application/octet-stream` when empty or
-  outside the pattern. A name past 100 units is cut in the stem, keeping the extension.
-- **Upload**: for each file in order:
-  1. Mint `crypto.randomUUID()` as its id.
-  2. `sealAttachment`, then `attachmentHash`.
-  3. `PUT` the object with `Content-Type: application/octet-stream`.
-
-  Since 2026-11-12 each file uploads as soon as it is on the form (see "Upload at pick"
-  below); before, the run started at the Queue press. It keeps the id and hash of every
-  `201` for the compose session and re-uploads only the rest under fresh ids on a retry.
-  A non-`201` marks that file failed and creates no task. `429` shows the allowance message
-  with `retryAfter`. Once every file is `stored`, it creates the task (`createTask`) with
-  `attachments` in the spec. Objects that never became part of a task (a file removed
-  after it stored, a form abandoned) stay until the lifecycle rule expires them, counted
-  against the allowance.
-
-- **CSP**: `connect-src` gains the relay's `https:` origin (`http:` in dev) beside its
-  `wss:` one (`securityHeaders` in `pwa/vite.config.ts`). Browsers' scheme upgrade from
-  `wss:` to `https:` in source matching is not relied on.
-- The Queue screen and verdict show a count ("3 files") on a task carrying attachments,
-  never names, while the record holds the manifest.
-
-### The PWA: as built (task 6)
-
-Where the build adds to or departs from the wording above:
-
+  file picker, paste into the prompt, drop on the prompt card (desktop) and Android's
+  share sheet (Share target, below). Paste suppresses the text paste only when there is no
+  text.
 - **The upload lives on the client**: `RelayClient.uploadAttachment(bytes)` in
-  `shared/src/app-client.ts` mints the id, seals, hashes and `PUT`s, answering
-  `{ ok: true, id, hash }` or a refusal: the relay's code (`allowance_exhausted` with
-  `window` and `retryAfter`), `unreachable` when no answer came, or `unreadable` for an
-  answer this build can't read. The key and token stay private to the client, as for
-  every other relay call. A retry is a new call, so a fresh id.
-- **Drop** on the prompt card joins the picker and paste (desktop). Paste takes the
-  clipboard's files; it suppresses the text paste only when there is no text.
-- **Progress is per file and per byte** (since 2026-11-12). `uploadAttachment(bytes, {
-  onProgress, signal })` sends the `PUT` over `XMLHttpRequest` where one exists (a browser),
-  for its `upload` progress events over the sealed object's bytes; under Bun and Raycast,
-  which have none, it keeps `fetch` and reports no progress. Same headers on both paths;
-  the relay's preflight already allows them. A `signal` that fires answers the local code
-  `aborted`. Before, progress was "Uploading 2/5…" on the Queue button alone, because
-  `fetch` reports no upload progress.
-- **Neither path waits on the OS for `unreachable`** (since 2026-11-12). A relay that drops
-  packets rather than refusing them would hold a connect for minutes. The XHR path aborts after
-  60 s without upload progress or, once sent, an answer; its timer is armed before the send, so it
-  covers the connect. `fetch` reports no progress, so it gets one deadline over the whole `PUT`: the
-  same 60 s plus the object's bytes at 64 B/ms (~0.5 Mbit/s), ~9 minutes for a 30 MiB file and
-  ~1 for a small one. Either answers `unreachable` when it fires; `aborted` stays the caller's own
-  signal's. Rejected: a flat deadline for `fetch`, which would either cut off a large file on a
-  slow uplink or leave a dead connect a small file's ~9 minutes. Found on WSL's mirrored networking,
-  where a dial to a closed localhost port is held rather than refused.
-- **Limits at pick time** (`admitFiles`, `pwa/src/attachments.ts`): a file over 30 MiB is
-  skipped and the next tried; once 10 files are on the form nothing after is added; a
-  file that would pass 100 MiB in all is skipped. One line under the list names each
-  left out and why. The prompt bound is checked at submit, before the create (since
-  2026-11-12 files have usually uploaded by then; before, it came ahead of any upload).
-- **Names**: control characters (the parser's forbidden set, now exported from
-  `shared/src/parse.ts` with the type pattern) become `_`, an empty name is `file`, and a
-  name past 100 units is cut in the stem, keeping an extension of up to 16 units, never
-  splitting a surrogate pair.
-- **Stored files survive a reload** (since 2026-11-14; before, a reload dropped every file).
-  A `File` can't be persisted, but a stored one is already in R2, and its manifest entry is
-  all the create needs. So each `stored` file's entry (id, name, type, size, hash) and the
-  time its `201` came (`UploadState.at`) sit in localStorage under `seance:form-attachments`
-  (`writeFormAttachments`, `pwa/src/persist.ts`), written at once on every change to the
-  stored set, never debounced. On the same terms as the prompt: plaintext names on your own
-  device, the objects still sealed under the PSK. At boot `readFormAttachments` drops entries
-  stored over `STORED_MAX_AGE_MS` ago (a quarter of `ATTACHMENT_RETENTION_MS`, 7.5 days) or
-  stamped ahead, runs the rest through `parseAttachmentManifest` (anything refused restores
-  nothing), and puts them back as stored chips with no bytes (`PickedFile.file` null): no
-  preview, the glyph instead, never uploaded again. Any file dropped is counted in a notice
-  under the list (`notRestoredText`), since the prompt may still name it. The age bound
-  leaves the task three quarters of its objects' lifecycle to wait on deps or caps; past it
-  attaching again beats a spawn refused `attachment_unavailable`. A form left open is held to
-  it too: a Queue press (`UploadQueue.settle`) sends a stale stored file again under a fresh
-  id when its bytes are on the form, and fails one restored without them (`stale`), which a
-  later press never puts back in line. Setup's save of a new PSK or relay URL clears the key
-  (`dropFormAttachments`): objects stored under the old ones would not open or not be found.
-  It also puts a held task's stored files back to pending, so they upload again at send from
-  their kept bytes. Since 2026-12-03 files still waiting or uploading survive a reload too, and
-  stored ones get their previews back ("The PWA: files across a reload", below). Files leave the form when a task carrying them
-  is stored, matched by id, and that write clears them from storage too. The prompt's write
-  stays debounced, so a kill inside that window can bring back a just-queued prompt without
-  its files (as it already brought back the prompt alone); and, like the form, the key is one
-  per origin, so the last tab to change its files wins. Rejected: reading an object back to
-  show a restored image's preview: "nothing uploaded is read back" (chip preview, below).
+  `shared/src/app-client.ts` mints the id, seals, hashes and `PUT`s, answering the id and
+  hash or a refusal: the relay's code, `unreachable` when no answer came, or `unreadable`
+  for an answer this build can't read. The key and token stay private to the client, as
+  for every other relay call. A retry is a new call, so a fresh id.
+- **Progress is per file and per byte**: the `PUT` goes over `XMLHttpRequest` where one
+  exists (a browser), for its `upload` progress events; under Bun and Raycast, which have
+  none, it keeps `fetch` and reports no progress. Same headers on both paths. A caller's
+  signal that fires answers the local code `aborted`.
+- **Neither path waits on the OS for `unreachable`**: a relay that drops packets rather
+  than refusing them would hold a connect for minutes. The XHR path aborts after 60 s
+  without upload progress or, once sent, an answer; its timer is armed before the send, so
+  it covers the connect. `fetch` reports no progress, so it gets one deadline over the
+  whole `PUT`: the same 60 s plus the object's bytes at 64 B/ms (~0.5 Mbit/s), ~9 minutes
+  for a 30 MiB file and ~1 for a small one. Either answers `unreachable`. Rejected: a flat
+  deadline for `fetch`, which would either cut off a large file on a slow uplink or leave
+  a dead connect a small file's ~9 minutes. Found on WSL's mirrored networking, where a
+  dial to a closed localhost port is held rather than refused.
+- **Limits at pick** (`admitFiles`, `pwa/src/attachments.ts`): a file that would pass a
+  limit is left out and the next tried, and one line under the list names each left out
+  and why. The prompt bound beside files is checked at the Queue press. `type` is
+  `File.type` lowercased without parameters, or `application/octet-stream` when empty or
+  outside the parser's pattern. A name has the parser's forbidden characters replaced by
+  `_` (empty is `file`), and past 100 units is cut in the stem, keeping an extension of up
+  to 16 units, never splitting a surrogate pair.
 - **A refused upload** marks its chip failed with a short reason ("Failed: limit
   reached"). A Queue press with a failed file shows the unqueued verdict without **Try
   again**: back on the form, Queue again re-uploads only the failed files.
 - **Not offered, files listed**: if the leader stops advertising `attachments` with files
   on the form, they stay listed (removable), the button reads "Can't attach files" and the
-  status line under the prompt says why. `route-preview` carries `attachments: true` while files are listed.
+  status line under the prompt says why. `route-preview` carries `attachments: true` while
+  files are listed.
 - **No count**: the Queue card and the verdict don't mention attachments. Names show only
   on the form's chips.
-- **CSP**: `pwa/vite.config.ts` derives the `https:` origin with `attachmentUrl`, imported
-  by relative path: the config is bundled and loads under node, where the workspace
-  package's raw TS cannot. Since 2026-11-12 `img-src` also allows `blob:`, for the chips'
-  previews.
+- **Stored files survive a reload**: a `File` can't be persisted, but a stored one is
+  already in R2, and its manifest entry is all the create needs, so the form's list keeps
+  it (mechanics: "The PWA: files across a reload", below). Plaintext names on your own
+  device, on the same terms as the prompt; the objects stay sealed under the PSK. At boot
+  an entry stored over `STORED_MAX_AGE_MS` ago (a quarter of `ATTACHMENT_RETENTION_MS`,
+  7.5 days) or stamped ahead is dropped, counted in a notice since the prompt may still
+  name it: the bound leaves the task three quarters of its objects' lifecycle to wait on
+  deps or caps, and past it attaching again beats a spawn refused
+  `attachment_unavailable`. A form left open is held to it too: a Queue press sends a
+  stale stored file again under a fresh id when its bytes are on the form, and fails one
+  without them. Setup's save of a new PSK or relay URL drops every stored entry (objects
+  stored under the old ones would not open or not be found) and puts a held task's stored
+  files back to pending. Files leave the form when a task carrying them is stored, matched
+  by id. The prompt's write stays debounced, so a kill inside that window can bring back
+  a just-queued prompt without its files. Rejected: reading an object back to show a
+  restored image's preview: "nothing uploaded is read back" (chip preview, below).
+- **CSP**: `connect-src` gains the relay's `https:` origin (`http:` in dev) beside its
+  `wss:` one, derived with `attachmentUrl` (`securityHeaders` in `pwa/vite.config.ts`,
+  imported by relative path: the config loads under node, where the workspace package's
+  raw TS cannot). Browsers' scheme upgrade from `wss:` to `https:` in source matching is
+  not relied on. `img-src` allows `blob:`, for the chips' previews.
 
 ### The PWA: chip preview
 
 - **A cut name shows whole on hover**: the chip's name gets a `title` only when it is
-  ellipsised, measured at pointer enter (`scrollWidth > clientWidth`), so a name that
-  fits has no tooltip repeating it.
+  ellipsised, measured at pointer enter, so a name that fits has no tooltip repeating it.
 - **An image chip opens at full size**: a click anywhere on the chip but its ×, or
-  Enter on its thumbnail (a button, the keyboard's way in). The preview is a native
-  modal `<dialog>` over the whole viewport, showing the `File` still held on the form
-  through its own object URL: nothing is fetched and nothing uploaded is read back.
-  Escape, Android's back, the ✕ and a click anywhere but the picture close it. It is
-  local component state, not a history layer. An image the browser can't decode (the
-  glyph fallback) and every other file type open nothing.
+  Enter on its thumbnail. The preview is a native modal `<dialog>` showing the `File`
+  still held on the form through its own object URL: nothing is fetched and nothing
+  uploaded is read back. It is local component state, not a history layer. An image the
+  browser can't decode and every other file type open nothing.
 - **Never opened as a document** (rejected: "open the local file"): a page has no way
   to hand a `File` to the device's own viewer, and the nearest thing, navigating a tab
   to the object URL, would run a picked SVG or HTML file in the app's origin, beside the
@@ -4310,74 +4058,52 @@ Where the build adds to or departs from the wording above:
 Uploads start when a file lands on the form rather than at the Queue press, so a task
 with files queues as soon as its last upload ends, and a refusal shows before the press.
 
-- **When**: a file admitted by pick, paste, drop or share starts at once while attaching
-  is offered (`deriveAttachmentsAvailability`). One admitted while it isn't (a share at
-  boot, a pick during a re-dial) waits and starts when the relay state next offers it.
-  No upload starts while not offered. The paperclip shows while attaching is offered and
-  also while the socket is down, offline or unreachable (2026-12-02): nothing is known
-  about the leader then, so a pick waits on the form, pending, previews from its local
-  bytes, and uploads once a verified leader takes files; paste and drop admit at any time.
-  An upload is its own HTTP request, so a dropped or
-  re-dialing socket does not cut one in flight (a 25 MiB video must not restart from zero
-  because a ping was late); one is aborted only when a settled registry shows a verified
-  leader lacking `attachments` (`attachmentsWithdrawn`), and goes back to waiting (its
-  object may still have landed). The create re-checks at the end (`#prepare`, again
-  after the wait), and a retry of an unqueued task carrying files re-checks too, so the
-  rule (`.claude/rules/task-records.md`) that a task carrying files goes only to a verified leader advertising
-  `attachments` holds however the wait ended.
+- **When**: a file admitted while attaching is offered starts at once; one admitted while
+  it isn't (a share at boot, a pick during a re-dial) waits, pending, and starts when the
+  relay state next offers it. The paperclip also shows while the socket is down, offline
+  or unreachable: nothing is known about the leader then, so a pick waits on the form.
+  **An upload is its own HTTP request**, so a dropped or re-dialing socket does not cut
+  one in flight (a 25 MiB video must not restart from zero because a ping was late); one
+  is aborted only when a settled registry shows a verified leader lacking `attachments`
+  (`attachmentsWithdrawn`), and goes back to waiting (its object may still have landed).
+  The create re-checks at the end, and a retry of an unqueued task carrying files
+  re-checks too, so the rule that a task carrying files goes only to a verified leader
+  advertising `attachments` holds however the wait ended.
 - **One at a time**, in list order (`UploadQueue` in `pwa/src/upload-queue.ts`, apart
   from `Store` as `AccountStore` is: `Store` owns the list, the queue owns the pump, the
-  halt and the Queue press's wait): each upload
-  holds the file and its sealed copy in memory, up to twice 30 MiB on a phone; the
-  phone's uplink is the bottleneck, so parallel uploads would not finish the set sooner;
-  and a refusal every later file would meet (`429` allowance, `401`, no answer) halts the
-  pump, leaving the rest waiting, so the next file doesn't spend allowance. The failed
-  chip is the only sign of a halt, so it stands only while one is listed: a Queue press,
-  a new pick that admits a file (a refused pick doesn't) or removing the last failed file
-  lifts it. A reopened socket lifts a halt on no answer and puts the files that failed
-  that way back in line, so they go again with the rest. An upload with no
-  progress for a minute is cut off and fails as unreachable, so a dead connection can't
-  hold a Queue press. The timer is wall-clock: a page suspended past a minute may cut a
-  healthy upload on resume. Accepted: the file fails and a press sends it again. A file
-  that failed on no answer while the socket is down, or whose socket then drops, goes back
-  to waiting with no halt rather than standing failed: nothing starts while disconnected,
-  and the reopen sends it, so a failed chip would only say what the header already does.
+  halt and the Queue press's wait): each upload holds the file and its sealed copy in
+  memory, up to twice 30 MiB on a phone; the phone's uplink is the bottleneck, so
+  parallel uploads would not finish the set sooner; and a refusal every later file would
+  meet (`429` allowance, `401`, no answer) halts the pump, leaving the rest waiting, so
+  the next file doesn't spend allowance. The failed chip is the only sign of a halt, so
+  it stands only while one is listed: a Queue press, a new pick that admits a file or
+  removing the last failed file lifts it. A reopened socket lifts a halt on no answer and
+  puts the files that failed that way back in line. A file that fails on no answer while
+  the socket is down goes back to waiting with no halt: nothing starts while
+  disconnected, and the reopen sends it. An upload with no progress for a minute fails as
+  unreachable, so a dead connection can't hold a Queue press. The timer is wall-clock:
+  a page suspended past a minute may cut a healthy upload on resume. Accepted: the file
+  fails and a press sends it again.
 - **Per-file state** (`UploadState`, `pwa/src/attachments.ts`): waiting, uploading with a
-  percent (held under 100 until the `201`), stored with id and hash, or failed with the
-  chip's short reason, the verdict's sentence and the refusal's code. A Queue press sends
-  failed files again under fresh ids; short of one, only a file that failed on no answer
-  is retried, when the socket reopens (above). There is no per-chip retry.
+  percent (held under 100 until the `201`), stored with id and hash, or failed. A Queue
+  press sends failed files again under fresh ids; there is no per-chip retry.
 - **Queue** runs its checks first (pin, prompt bound beside files, leader takes
-  attachments), then waits until nothing is uploading; the button reads "Uploading N/M…".
-  A leader that can't be checked for now (a dropped socket, a re-dial, a proof not yet
-  in) does not end the wait: no upload starts, the button reads "Reconnecting…" or
-  "Checking leader…", and the press goes on when attaching is offered again, also when
-  every file had already stored, since the create needs the same leader. It gives up
-  after 10 s with nothing uploading (`VERIFY_WAIT_MS`), or at once when a verified leader
-  lacks `attachments`, and the verdict says which (`attachmentsRefusal`: update seanced, the
-  connection dropped (queue again to hold it with its files), or the leader couldn't be confirmed).
-  A press made while disconnected doesn't wait at all: it holds the task with its files.
-  The form stays live during the wait, so once the uploads settle the checks run again
-  and the task is built from the form as it then stands (prompt, pins, deps), not as it
-  was at the press; one that no longer resolves a repo stops it with a verdict. It is
-  created only when every file still listed is stored. A failed file stops it with its
-  refusal, which names no file (the chip marks which failed); files still waiting once
-  that wait gave up stop it too. Removing every file during the wait ends the press
-  with a notice and no task. A second press during the wait does nothing.
-- **Remove** works at any time except while the create (or a settle wait, or a retry's
-  create) is out: removing a file mid-upload aborts its request, and the next starts.
-  While Queue waits on uploads, a file can still be removed and the task carries the
-  rest. Adding is locked from the Queue press on, as before; a pick, paste or drop then
-  says so in the notice line instead of being dropped silently; the notice clears when
-  the press ends.
-- **Chips**: one column on a phone (up to 480px), two columns beyond, so a name isn't cut
-  to a few letters; two rows beside a 40px thumbnail: the name and × on the first, size and
-  state on the second ("PNG · 14 KB", "14 KB · 45%", "14 KB · waiting" in line behind
-  another upload, "14 KB · pending" while attaching isn't offered, "Failed: limit
-  reached"), with a bar along the bottom while uploading. An `image/*` file previews
-  through an object URL the chip makes in an effect and revokes on cleanup, so remove,
-  a stored task or leaving the screen frees it. An image the browser can't decode (HEIC
-  on Chrome) falls back to the file glyph with its extension.
+  attachments), then waits until nothing is uploading. A leader that can't be checked for
+  now (a dropped socket, a re-dial, a proof not yet in) does not end the wait: the press
+  goes on when attaching is offered again, also when every file had already stored, since
+  the create needs the same leader. It gives up after 10 s with nothing uploading
+  (`VERIFY_WAIT_MS`), or at once when a verified leader lacks `attachments`, and the
+  verdict says which (`attachmentsRefusal`). A press made while disconnected doesn't wait:
+  it holds the task with its files. The form stays live during the wait, so the task is
+  built from the form as it stands once the uploads settle, not as it was at the press.
+  It is created only when every file still listed is stored.
+- **Remove** works at any time except while the create is out: removing a file
+  mid-upload aborts its request, and the next starts. Adding is locked from the Queue
+  press on; a pick, paste or drop then says so rather than being dropped silently.
+- **Chips**: one column on a phone, two beyond, so a name isn't cut to a few letters; size
+  and state under the name, with a bar while uploading. An `image/*` file previews through
+  an object URL the chip makes in an effect and revokes on cleanup. An image the browser
+  can't decode (HEIC on Chrome) falls back to the file glyph with its extension.
 - **Cost**: allowance is spent at pick time. A file removed after it stored, a form
   abandoned, or a file removed mid-upload whose `PUT` had already landed leaves an
   object no task names until the lifecycle rule expires it (30 days), counted against
@@ -4386,45 +4112,40 @@ with files queues as soon as its last upload ends, and a refusal shows before th
 
 ### The PWA: files across a reload
 
-Before, a reload kept only stored files, without previews, and a share's reload cost the rest.
-Now every file on the form comes back with its bytes, and a task with files can be held offline
-("Queue works with the relay unreachable", under Clients).
+Every file on the form comes back with its bytes after a reload, and a task with files
+can be held offline ("Queue works with the relay unreachable", under Clients).
 
-- **The list** stays `seance:form-attachments` (`persist.ts`), now every file in order. Each
-  carries its key, minted `<Date.now()>-<uuid>` (`mintFileKey`) so its age reads off the key, as
-  the share inbox's do. A stored file is its manifest entry stamped with its `201`; one not yet
-  stored is its name, type and size, stamped with its key's time and held to `admitFiles`' rules
-  on read. The read is all or nothing: one malformed entry, a repeated key or a list past the
-  task's limits restores no file. An entry an earlier build wrote (stored, no key) gets a fresh
-  key and so no bytes. Upload progress costs no write.
-- **The bytes** go in Cache Storage, `seance-form-files`, one entry per file at
-  `/form-files/<key>`, the `Blob` as the body (`form-bytes.ts`). `trackFormBytes` writes a file's
-  bytes when it joins the form and deletes them once it is on neither the form nor a held task,
-  whether removed, carried by a stored task, or its held task landed, was discarded or was dropped.
-  Its writes run one at a time, so a delete never overtakes the write it undoes. At boot the list
-  restores with no bytes (`PickedFile.file` null). After the first render `restoreFormBytes`
-  reads them back and hands them to `Store.restoreBytes`. A waiting file whose bytes are gone
-  then leaves the form, counted in the `notRestoredText` notice. A stored one without them stays,
-  previewless, as before. The pump skips a waiting file with no bytes until then, so nothing
-  uploads an empty body. Plaintext on this device like the prompt beside it; the uploaded
-  objects stay sealed under the PSK.
+- **The list** stays `seance:form-attachments` (`persist.ts`), every file in order, each
+  with a key minted `<Date.now()>-<uuid>` so its age reads off the key, as the share
+  inbox's do. A stored file is its manifest entry stamped with its `201`; one not yet
+  stored is its name, type and size, held to `admitFiles`' rules on read. The read is all
+  or nothing: one malformed entry, a repeated key or a list past the task's limits
+  restores no file. Upload progress costs no write.
+- **The bytes** go in Cache Storage, `seance-form-files`, one entry per file keyed by
+  that key, the `Blob` as the body (`form-bytes.ts`). A file's bytes are written when it
+  joins the form and deleted once it is on neither the form nor a held task; writes run
+  one at a time, so a delete never overtakes the write it undoes. The list restores at
+  boot without bytes, which are read back after the first render. A waiting file whose
+  bytes are gone then leaves the form, counted in the notice; a stored one stays,
+  previewless. Nothing uploads an empty body. Plaintext on this device like the prompt
+  beside it; the uploaded objects stay sealed under the PSK.
 - **Cache Storage, not IndexedDB.** The share inbox already keeps files there (`share-inbox.ts`),
   with the same structural types and a test fake (`pwa/test/fake-cache.ts`). It stores a `Blob`
   as a body without reading it into memory, and needs no dependency or schema version. IndexedDB
   would add a second store and an upgrade path for a key-to-blob map, which Cache Storage
   already is.
-- **Eviction**: a file's bytes go when it leaves the form and every held task (above). The list's
-  age bound (`STORED_MAX_AGE_MS`, applied to every entry) drops a file at boot, and its bytes
-  become an orphan. After each restore, an entry no live file names is swept once its key is a day
-  old (`ORPHAN_BYTES_MIN_AGE_MS`, the share inbox's rule): another tab may still hold it, and tabs
-  can't be asked. A path that isn't a key is never touched. A write the browser refuses (quota)
-  leaves that file in memory only, and after a reload the form says it didn't come back. No
-  Cache Storage at all (an insecure origin) keeps the list but no bytes. Accepted: disk use is
-  bounded by the form's 100 MiB plus `HELD_MAX` held tasks' 100 MiB each, all freed as tasks
-  send.
-- **Several tabs**: the list is one key per origin, so the last tab to change its files wins it,
-  as for the form. Bytes are keyed per file, so no tab's write replaces another's. The day-old
-  sweep is what keeps a losing tab's bytes for its next write.
+- **Eviction**: a file's bytes go when it leaves the form and every held task. The list's
+  age bound (`STORED_MAX_AGE_MS`, applied to every entry) drops a file at boot, and its
+  bytes become an orphan. After each restore, an entry no live file names is swept once
+  its key is a day old (`ORPHAN_BYTES_MIN_AGE_MS`, the share inbox's rule): another tab
+  may still hold it, and tabs can't be asked. A write the browser refuses (quota) leaves
+  that file in memory only, and after a reload the form says it didn't come back. No
+  Cache Storage at all (an insecure origin) keeps the list but no bytes. Accepted: disk
+  use is bounded by the form's 100 MiB plus `HELD_MAX` held tasks' 100 MiB each, all
+  freed as tasks send.
+- **Several tabs**: the list is one key per origin, so the last tab to change its files
+  wins it, as for the form. Bytes are keyed per file, so no tab's write replaces
+  another's. The day-old sweep is what keeps a losing tab's bytes for its next write.
 
 ### Share target (`pwa/src/share*.ts`)
 
@@ -4434,50 +4155,32 @@ Chromium-only and needs the app installed from Chrome (a WebAPK): Firefox, Safar
 plain bookmark ignore the manifest member, and nothing replaces it there.
 
 - **Manifest**: `share_target` posts `multipart/form-data` to `/share` (`SHARE_ACTION`),
-  with `title`, `text`, `url` and `files` accepting `*/*`, so Séance is a target for links
-  and text too. An installed app learns it only when Chrome refreshes the WebAPK from the
-  new manifest, or on reinstall.
+  accepting files of any type, links and text. An installed app learns it only when
+  Chrome refreshes the WebAPK from the new manifest, or on reinstall.
 - **The worker stays `generateSW`**: the route is one `workbox.runtimeCaching` entry with
-  `method: "POST"` whose `urlPattern` and `handler` are functions (`matchShare`,
-  `receiveShare` in `share-handler.ts`). workbox-build copies them into `sw.js` as source
-  text, so that module holds those two functions and nothing else, every value a literal;
-  `share.test.ts` fails on any other top-level statement and holds the literals to
-  `share.ts` and `ATTACHMENT_LIMITS`. Bun's `toString` inlines module constants and
-  rolldown's does not, so running the rebuilt function alone would not catch a stray name.
+  `method: "POST"` whose `urlPattern` and `handler` are functions (`share-handler.ts`).
+  workbox-build copies them into `sw.js` as source text, so that module holds those two
+  functions and nothing else, every value a literal; `share.test.ts` fails on any other
+  top-level statement and holds the literals to `share.ts` and `ATTACHMENT_LIMITS`.
 - **The handler** stores each file in Cache Storage (`seance-share-inbox`, its own name:
-  `cleanupOutdatedCaches` deletes only workbox's) at `/share-inbox/<id>/<n>`, the `File` as
-  the body so it streams to disk, then a JSON meta entry at `/share-inbox/<id>`. It applies
-  the attachment limits first, as `admitFiles` does, so a file past them costs no write;
-  skipped files and files the cache refused are named in the meta. It answers `303` to
-  `/?shared` whatever happens: a throw (an unparseable body, no Cache Storage) redirects
-  to `/?shared=unreadable`.
-- **The app drains at boot** (`share-inbox.ts`, `main.tsx`), only once a store exists:
-  Setup drains nothing, and the boot its save reloads into takes what waits. Every meta,
-  oldest first, goes to `Store.receiveShare`: files through the same door as a pick (the
-  form's limits again, one "Not attached" notice with the worker's clauses first), text
-  appended to the prompt after a blank line, never over it. A drain deletes each meta, so
-  a reload repeats nothing, but not the files: the form's `File`s are backed by them, and
-  whether a deleted entry's blob stays readable is the browser's business. The next drain
-  sweeps file entries with no meta, but only those whose id's timestamp (`<Date.now()>-…`)
-  is over a day old: another tab's form may still be backed by a newer one, and the worker
-  writes files before the meta, so a young meta-less entry may be a share in flight, and
-  tabs can't be asked. The drain runs after the first render (`deliverShare`), so a Cache
-  Storage that never answers costs the share, not the app: its files wait in the inbox for
-  a later boot. A delete that rejects keeps what was read and adds a sentence that it may
-  arrive again. The marker is stripped with `history.replaceState(history.state, …)` (the
-  layers live in that state) on a store boot; Setup's boot leaves it, so the boot Setup's
-  save reloads into reports a lost share. A marker with an empty inbox, or `unreadable`,
-  shows a sentence saying the share was lost.
-  A share posted with no controlling worker (never installed, or cleared) reaches no
-  handler and is lost: nothing server-side takes a `POST`.
+  `cleanupOutdatedCaches` deletes only workbox's), the `File` as the body so it streams to
+  disk, then a JSON meta entry. It applies the attachment limits first, so a file past
+  them costs no write, and names skipped or refused files in the meta. **It answers `303`
+  to `/?shared` whatever happens**: a throw (an unparseable body, no Cache Storage)
+  redirects to `/?shared=unreadable`.
+- **The app drains at boot** (`share-inbox.ts`), only once a store exists (Setup drains
+  nothing; the boot its save reloads into takes what waits), after the first render, so a Cache Storage that never answers costs the share, not the app. Files go
+  through the same door as a pick; text is appended to the prompt, never over it. A drain
+  deletes each meta, so a reload repeats nothing, but not the files, which back the
+  form's `File`s; file entries with no meta are swept once a day old (another tab's form
+  may be backed by a newer one, and the worker writes files before the meta). A marker
+  with an empty inbox, or `unreadable`, says the share was lost. A share posted with no
+  controlling worker reaches no handler and is lost: nothing server-side takes a `POST`.
 - **Attaching not offered**: shared files are listed like any others, so the existing
   "Not offered, files listed" rule applies; nothing waits for leadership to settle.
-- **A share reloads the document**, so a submit in flight is cut off. `persist.ts` keeps a
-  submitting flag under `seance:form-files` (apart from the form), and a share boot names it in
-  the notice. Files already on the form come back since 2026-12-03 ("The PWA: files across a
-  reload"); before, the flag sat beside their count, and the notice named that too.
-  The facts are stamped and restamped on `pagehide`, and read only within a minute: a
-  cold-start share after the app was closed long ago replaced no document.
+- **A share reloads the document**, so a submit in flight is cut off; `persist.ts` keeps
+  a submitting flag, stamped on `pagehide` and read only within a minute, and a share
+  boot names it in the notice.
 - **`/share` must keep answering `303`** even if the feature is ever removed, until every
   installed WebAPK has refreshed its manifest: otherwise a share posts to static assets,
   which won't take a `POST`, and the files are lost without a word.
@@ -4501,85 +4204,6 @@ plain bookmark ignore the manifest member, and nothing replaces it there.
   bucket's.
 - **Recompressing images on the phone**: an original is what was asked for, and a
   screenshot's text is what recompression damages first.
-
-### Who builds what
-
-Each task is stacked on the previous one's branch, ships its own tests, and marks its part
-of this section built.
-
-2. **shared**, the types and their parsers — **built 2026-10-28**, with `mintAttachmentId`
-   and the daemon's interim refusal in `isSpawnRequest` (task 5 replaces it with
-   `parseAttachmentManifest`):
-   - In `shared/src/types.ts`: `ATTACHMENT_LIMITS` and the other constants above,
-     `AttachmentRef`, `TaskSpec.attachments`, `SpawnRequest.attachments`,
-     `CAPABILITIES.attachments`, `attachment_unavailable` in `SPAWN_ERROR_CODES`, the
-     `attachments_unsupported` reason, `ATTACHMENT_HTTP_CODES` and `AttachmentHttpCode`.
-   - `parseAttachmentManifest`, plus `parseTaskSpec`'s rules: the mode, the prompt bound,
-     dropping the dep sentinel.
-   - In `taskRecordAtRest`: emitting `ATTACHMENTS_DEP_SENTINEL`.
-   - In `shared/src/continue-task.ts`: never copying `attachments`.
-   - `parseReason` and `scheduler-text.ts` for the new reason.
-   - In `shared/src/crypto.ts`: `sealAttachment`, `openAttachment`, `attachmentHash`.
-   - In `shared/src/relay-url.ts`: `attachmentUrl`.
-   - In `parse.test.ts`: the bound measurement with a full manifest (the create cap), and
-     with the leader's writes on top (`STORE_MAX_CT_LENGTH`).
-   - A test that an older leader's parser refuses an attachment record. It holds the
-     sealed record against a `parseDep` that refuses `""`, which every build does.
-   - Not `OP_TIMEOUT_MS`: that moves with the TTL in task 4.
-3. **relay** — **built 2026-10-28**, with the departures listed under "The relay: as
-   built" above:
-   - `relay/src/attachments.ts`, the routes as tabled, with CORS and logging.
-   - The `/attachments/` branch in `index.ts`.
-   - The Hub as `DurableObject` with `reserveUpload`, and `relay/src/allowance.ts`.
-   - The `ATTACHMENTS` binding in `env.ts` and `wrangler.jsonc`, and the layering test's
-     env list and no-body-read rule.
-   - `startRelay` in `relay/test/harness.ts` reads `r2_buckets` from `wrangler.jsonc` and
-     passes `r2Buckets`.
-   - `relay/test/attachments.test.ts`: every status but `storage_error`, the preflight,
-     create-only, the count limit (under a lowered `UPLOAD_HOUR_UPLOADS`; the unit tests
-     spend the real 300), and that a captured log holds no id beyond refusals.
-   - Unit tests for the allowance's byte windows on an injected clock.
-   - Map rows marked built.
-   - The owner creates the bucket before this merges: CI deploys the relay on merge, and a
-     binding to a missing bucket fails that deploy.
-4. **scheduler and leader** — **built 2026-10-28**, with the notes under "Routing and the
-   leader: as built" above:
-   - `attachmentsFilter` and the reason, and the `route-preview` flag.
-   - `#dispatch` copying the manifest, and `lean` dropping it.
-   - `OP_TIMEOUT_MS.spawn` 210 s and `reservationTtlMs` 240 s with their ordering test.
-   - The fixture decisions in `scheduler/test/`.
-5. **daemon** — **built 2026-10-28**, with the notes under "The daemon: as built" above:
-   - `daemon/src/attachments.ts`: the fetch, staging, sidecar, extension map and
-     `pruneAttachments`.
-   - In `handleSpawn`: the gate and the order.
-   - In `spawn.ts`: `--add-dir` and the seed block.
-   - In `audit.ts`: the counts.
-   - The reap step, and continuations finding directories by sidecar.
-   - The `drain-limits.ts` comment.
-   - The capability in `run.ts`.
-   - A `GET /attachments/<id>` route on `daemon/test/harness.ts`'s relay double.
-   - Tests for every refusal reason: wrong length, hash, auth, `404`, deadline, not
-     scheduler.
-6. **PWA** — **built 2026-10-28**, with the notes under "The PWA: as built" above:
-   - The picker and paste, the limits and the prompt bound.
-   - Sealing and upload, progress, partial retry and the allowance message.
-   - Creating the task with the manifest, and the count on queue cards.
-   - `deriveAttachmentsAvailability`, and the CSP's `https:` origin.
-   - README's _From the phone_ usage text.
-7. **end to end** (`e2e/attachments.test.ts`) — **built 2026-10-28**:
-   - Files added to the PWA's real `Store`, sealed and uploaded by `RelayClient` to the
-     relay's Miniflare R2, the task created with the manifest, placed by the leader, and
-     fetched by the daemon: the decrypted files under `attachments/<taskId>`, `--add-dir`
-     before `--model`, and the names in the seed. Create-only over the same route.
-   - The refusal is a manifest naming an id the bucket never held: the task fails
-     `attachment_unavailable` (`not found`), nothing launches, nothing is left on disk,
-     and the finishing write drops the manifest. Departing from the plan, no test rewrites
-     an object behind the relay: the hash check is the daemon suite's
-     (`daemon/test/attachments.test.ts`), and the real-versus-double seam it would cross,
-     the `GET`, is the one the missing object already crosses.
-   - The capability filter stays the scheduler suite's: every daemon of this build
-     advertises `attachments`, so e2e has no machine to filter.
-   - No fake-versus-real mismatch turned up. The chain's follow-ups were decided in its PR.
 
 ## Daemon (`seanced`, Bun)
 
