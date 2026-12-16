@@ -10763,7 +10763,12 @@ keeps item 1's behaviour. `CAPABILITIES.drainAsk` is item 3's (below).
   by, and the drain's soft view counts what the leader counts.
 - **Surfaces.** The PWA's close sheet counts the tasks that will be passed and lists what cannot move
   (runs in the clone, not a task); a closed machine's row shows "Draining: moving N · M stuck" (soft-closed:
-  "Closed: running N · …", above), and none once nothing is left there (the Closed badge says it), and
+  "Closed: running N · …", above), and none once nothing is left there (the Closed badge says it).
+  _Decided by the owner (2026-12-16):_ a soft-closed machine's row leaves out every
+  session that is not a task, in its count and its lines, and draws no row when only those are left: a soft close
+  waits on its tasks alone and asks nothing of them, so "Not a task: close it yourself" read as a drain nobody chose.
+  They are listed as stuck once the drain starts. `drainView` itself still returns them on a soft close, since
+  `seance close --wait` and MCP `list_machines` need them to tell a machine that will never empty. The row
   re-reads its sessions on `queue-changed` (at most once per ten seconds, a nudge inside the spacing read when it ends: a machine parked closed for days
   must not cost a read per nudge), when the Fleet screen opens and when its status's session
   counts change; a sessions read not yet answered reads "reading", an unanswered one "unknown". The
