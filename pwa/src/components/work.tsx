@@ -66,16 +66,11 @@ export function WorkHeading(props: {
   summary: string | null;
   /** Opens the Limits sheet; null while there is no limit to change, and the line is then plain text. */
   onLimits: (() => void) | null;
-  /** The Work toggle: this heading is the leftmost wherever it shows. */
-  lead?: ComponentChildren;
 }): JSX.Element {
   const { summary, onLimits } = props;
   return (
-    <div>
-      <div className="header-title-row">
-        {props.lead}
-        <h1 className="header-title">Work</h1>
-      </div>
+    <>
+      <h1 className="header-title">Work</h1>
       {summary !== null &&
         (onLimits === null ? (
           <p className="header-meta">{summary}</p>
@@ -88,7 +83,7 @@ export function WorkHeading(props: {
             </StrokeIcon>
           </button>
         ))}
-    </div>
+    </>
   );
 }
 

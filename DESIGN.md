@@ -12436,9 +12436,11 @@ as the default.
   is scrolled to and marked when the Queue is first seen.
 - **The Work toggle: Work is a sidebar, a desk's column or the phone's drawer (2026-12-16).** The owner's brief:
   free the room Work takes, as other agent tools do with their session list. One control, `WorkToggle`
-  (`work-toggle.tsx`), stands in the title line of whichever heading is leftmost (`lead` on `PromptHeading`,
-  `WorkHeading`, `FleetHeading`), so the header is no taller and the line under the title keeps its width; beside the
-  title in a row of its own it wrapped the phone's meta line. It carries the attention dot the menu's face had, while
+  (`work-toggle.tsx`), leads the header of whichever screen is leftmost, before its title block: the settings pill's
+  44px track and 36px face, centred on both lines of the title, so the header's two ends match (the owner; a 28px
+  icon in the title's own line, tried first, read as too small). The cost is width: a phone's longer meta lines wrap
+  sooner, and the header is top-aligned there so neither end moves when one does.
+  It carries the attention dot the menu's face had, while
   Work is out of sight. **On a desk** it shows or hides the Work column (`AppState.workColumn`, kept per browser by
   `writeWorkColumn`, shown by default); hidden, the form takes the room (`2fr 1fr`), so the Fleet column neither moves
   nor resizes, and a queued verdict gets its "See it on Work" back. `openWork` (a link, a Fleet row, that verdict)
@@ -12451,9 +12453,8 @@ as the default.
   out with the DOM lingering for it as a sheet's does; `transitionKind` starts no view transition while the drawer is
   open or closing, since a screen's snapshot would paint over it. Under Settings the drawer is not mounted (a dialog
   shown later would stand over Settings) and slides in when Settings closes. `Screen` is `"prompt" | "fleet"`.
-  For depth the page under the drawer steps back to 97% with rounded corners as it opens (the owner, against a
-  reference at about 93%: 94% was tried and read as too much); it is transformed only while the drawer is mounted, so
-  at rest it is no containing block for a sheet's fixed scrim.
+  The page under the drawer stays still while the scrim fades in over it: stepping it back for depth (to 94%, then 97%)
+  was built and removed, the zoom beside the slide read as janky (the owner).
   Rejected: keeping Work a peer screen behind the toggle (the page under the drawer would switch to Prompt, and
   closing would not return to Fleet); an animated column on a desk (the form's reflow on every frame); a full-width
   drawer (nothing left to say what it covers, or to tap); a swipe to close, for now (the cards' own horizontal and
