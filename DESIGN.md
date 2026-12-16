@@ -3887,7 +3887,9 @@ Requirements: `.claude/rules/attachments.md`.
   malformed request), the continuation refusal, `relaunchRefusal`, the continuation site,
   then **the fetch**, then the write-ahead `ctx.tasks.launch`, then the backend. If the
   backend refuses later (`repo_not_found`, `claude_died`), the directory stays for the age
-  prune: the task may be placed here again.
+  prune: the task may be placed here again. The handler fetches and resolves; the backend
+  (`SessionAttachments`, `daemon/src/backend.ts`) only quotes the directories onto the
+  command line and lists the files in the seed.
 - **The fetch**, one file at a time, under one `AbortSignal` at
   `ATTACHMENT_FETCH_DEADLINE_MS`:
   1. Request `attachmentUrl(config.relayUrl, id)` with `Authorization: Bearer <token>`
