@@ -17,6 +17,9 @@ import {
   quote,
   SESSIONS_MAX_PROGRESS,
   SUCCESSOR_RECORD_MAX,
+  CARRIED_BRANCHES_MAX,
+  TASK_REQUEST_LIMITS,
+  isBranchName,
   type NeedsInputReason,
   type PassCloseResponse,
   type PushBranchResponse,
@@ -42,6 +45,7 @@ import {
   SESSION_EVENT_KIND,
   SESSION_EVENT_VERSION,
   type PassAck,
+  type PassBranch,
   type SessionEventReply,
 } from "./session-event-frame.ts";
 import type { TrackedState } from "./pane-activity.ts";
@@ -108,6 +112,8 @@ export interface SessionEventFrame {
    */
   readonly pass?: true;
   readonly record?: string;
+  /** Only beside `pass`: the session's branches in other repos to carry (DESIGN.md, "Carried branches"). */
+  readonly branches?: readonly PassBranch[];
   /**
    * Only beside `idle`: the mod saw the main loop's turn complete, so its last message is written. A
    * `session.start` (a hooks-worker respawn mid-turn too) reads idle without it. Only a hand-off reads it.
@@ -210,11 +216,14 @@ export function parseSessionEventFrame(raw: unknown): SessionEventFrame | null {
     // Alone, as a hand-off is, and never beside one: no ingest path can read a pass as anything else.
     if (pass !== true || handoff !== undefined || state !== undefined) return null;
     if (typeof record !== "string" || record === "" || record.length > SUCCESSOR_RECORD_MAX) return null;
+    const branches = raw["branches"] === undefined ? [] : parsePassBranches(raw["branches"]);
+    if (branches === null) return null;
     return {
       v: SESSION_EVENT_VERSION,
       kind: SESSION_EVENT_KIND,
       pass: true,
       record,
+      ...(branches.length === 0 ? {} : { branches }),
       ...(pane === undefined ? {} : { pane }),
     };
   }
@@ -1120,7 +1129,11 @@ export interface SessionEventDeps {
    * `armPassClose` lets run. Absent, a pass is answered `unsupported`.
    */
   readonly pass?: {
-    readonly push: (taskId: string, options: { readonly hasPr: boolean }) => Promise<PushBranchResponse>;
+    readonly push: (
+      taskId: string,
+      options: { readonly hasPr: boolean },
+      branches: readonly PassBranch[],
+    ) => Promise<PushBranchResponse>;
     /** False when the report could not be handed on at all. */
     readonly send: (pass: SessionPass) => Promise<boolean>;
     readonly close: (pane: string, taskId: string) => Promise<void>;
@@ -1305,6 +1318,7 @@ export function createSessionEvents(deps: SessionEventDeps): SessionEvents {
     pane: BoundPane,
     exclave: string,
     record: string,
+    branches: readonly PassBranch[],
     caller: AbortSignal | undefined,
   ): Promise<SessionEventReply> => {
     const taskId = pane.taskId;
@@ -1321,7 +1335,7 @@ export function createSessionEvents(deps: SessionEventDeps): SessionEvents {
     // No `expect`: the daemon holds no PR head, and the leader refuses a branch that is not the PR's.
     let pushed: PushBranchResponse;
     try {
-      pushed = await host.push(taskId, { hasPr: deps.ended.hasPr(taskId) });
+      pushed = await host.push(taskId, { hasPr: deps.ended.hasPr(taskId) }, branches);
     } catch (err) {
       // An audit write or a repo read that threw: the push may have happened, but nothing was passed. Never the record or branch.
       log.error(`local socket: a session's pass could not push (${String(err)})`);
@@ -1345,8 +1359,10 @@ export function createSessionEvents(deps: SessionEventDeps): SessionEvents {
         session: pane.id,
         taskId,
         exclave,
-        remoteBranch: pushed.remoteBranch,
-        tip: pushed.tip,
+        ...(pushed.remoteBranch === undefined || pushed.tip === undefined
+          ? {}
+          : { remoteBranch: pushed.remoteBranch, tip: pushed.tip }),
+        ...(pushed.carried === undefined ? {} : { carried: pushed.carried }),
         record,
         at: now(),
         ...(deps.drainMark?.() === true ? { drain: true as const } : {}),
@@ -1357,7 +1373,14 @@ export function createSessionEvents(deps: SessionEventDeps): SessionEvents {
       return { ok: false, code: "unsent" };
     }
     deps.ended.passed(taskId);
-    const pass: PassAck = { taskId, remoteBranch: pushed.remoteBranch, tip: pushed.tip, pushed: pushed.pushed };
+    const pass: PassAck = {
+      taskId,
+      ...(pushed.remoteBranch === undefined || pushed.tip === undefined
+        ? {}
+        : { remoteBranch: pushed.remoteBranch, tip: pushed.tip }),
+      pushed: pushed.pushed,
+      ...(pushed.carried === undefined ? {} : { carried: pushed.carried }),
+    };
     return { ok: true, pass };
   };
 
@@ -1608,7 +1631,7 @@ export function createSessionEvents(deps: SessionEventDeps): SessionEvents {
       // `claude -p` one of its tools ran, with hooks of its own — is that process's, never the pane's.
       if (pane.agent !== "claude") {
         if (frame.pass === true && frame.record !== undefined) {
-          return markPass(pane, exclaveOf(pane.path, deps.exclaves()), frame.record, caller);
+          return markPass(pane, exclaveOf(pane.path, deps.exclaves()), frame.record, frame.branches ?? [], caller);
         }
         if (frame.handoff === true) return markHandoff(pane);
         if (frame.state !== "done") return { ok: true };
@@ -1635,7 +1658,9 @@ export function createSessionEvents(deps: SessionEventDeps): SessionEvents {
       const exclave = exclaveOf(pane.path, deps.exclaves());
       if (!stopped) deps.onActivity?.(exclave);
       if (frame.handoff === true) return markHandoff(pane);
-      if (frame.pass === true && frame.record !== undefined) return markPass(pane, exclave, frame.record, caller);
+      if (frame.pass === true && frame.record !== undefined) {
+        return markPass(pane, exclave, frame.record, frame.branches ?? [], caller);
+      }
       retainClaims(pane, bound.below, frame);
       if (!stopped && deps.viewEvents !== undefined) {
         const state = stateEvent(frame.state, frame.reason, frame.tool, frame.asks === true);
@@ -1713,6 +1738,25 @@ export function createSessionEvents(deps: SessionEventDeps): SessionEvents {
 }
 
 /** A `push-branch` refusal as the code a session is told: only the ones a pass can meet keep their own. */
+/**
+ * `branches` beside a pass: 1..`CARRIED_BRANCHES_MAX` entries, each a repo name or origin within
+ * `TASK_REQUEST_LIMITS.repo` and an `isBranchName`, each repo once; null (the frame refused) otherwise. Names only:
+ * the daemon resolves each in its own scan set (`resolveCarried`).
+ */
+export function parsePassBranches(raw: unknown): readonly PassBranch[] | null {
+  if (!Array.isArray(raw) || raw.length === 0 || raw.length > CARRIED_BRANCHES_MAX) return null;
+  const out: PassBranch[] = [];
+  for (const entry of raw) {
+    if (!isRecord(entry) || Object.keys(entry).some((k) => k !== "repo" && k !== "branch")) return null;
+    const { repo, branch } = entry;
+    if (typeof repo !== "string" || repo.trim() === "" || repo.length > TASK_REQUEST_LIMITS.repo) return null;
+    if (!isBranchName(branch)) return null;
+    if (out.some((b) => b.repo === repo)) return null;
+    out.push({ repo, branch });
+  }
+  return out;
+}
+
 function passRefusal(
   code: string,
 ):
@@ -1722,15 +1766,25 @@ function passRefusal(
   | "default_branch"
   | "no_upstream"
   | "push_rejected"
-  | "push_failed" {
+  | "push_failed"
+  | "repo_unknown"
+  | "branch_ambiguous"
+  | "too_many_branches"
+  | "repo_repeated" {
   switch (code) {
     case "not_launched":
       return "unrecorded";
+    // A pass sends no `expect`, so its push meets `invalid_request` only from `resolveCarried`: two entries of one repo.
+    case "invalid_request":
+      return "repo_repeated";
     case "dirty_worktree":
     case "detached_head":
     case "default_branch":
     case "no_upstream":
     case "push_rejected":
+    case "repo_unknown":
+    case "branch_ambiguous":
+    case "too_many_branches":
       return code;
     default:
       return "push_failed";
