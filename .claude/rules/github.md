@@ -23,14 +23,20 @@ record; docs/gh-watch.md indexes the watch decisions. The daemon's own watch tab
   - With neither: `<b>`.
   - A push refused as a non-fast-forward is `push_rejected` unless the pushed sha is already part of
     origin's refetched `<r>`, which is `ok` with nothing pushed — never forced, merged or rebased.
-- Never a path, never a branch a session names, only on a clean tree and never to the default branch,
+- A **carried branch** (DESIGN.md "Carried branches") is pushed by the same routine to its own clone's `origin`
+  only, the clone resolved in the daemon's own scan set on the task's exclave from a repo name or origin, never
+  a path. Its branch is one the session listed in `pass_to_successor`'s `branches` (a local `refs/heads/`
+  ref, the one exception to "never a branch a session names": the session could push it itself) or, on a
+  scheduler-sealed `push-branch`, the checkout tracking the PR head the leader read. Every site is checked
+  before any is pushed. At most `CARRIED_BRANCHES_MAX`.
+- Never a path, never a branch a session names (bar the above), only on a clean tree and never to the default branch,
   refusing repo-local `remote.*.pushurl` and `url.*.pushinsteadof` (`pushConfigRefusal`), only on a
   `push-branch` sealed `from` the scheduler (or the leader in process), audited with no branch name and
   with git's stderr never in a reply, a log or an audit line.
 
 ## The leader's reads
 
-- The leader reads a PR's head only with its own `gh` (`readPrHead`), bound to the task's `prUrl`, its
+- The leader reads a PR's head only with its own `gh` (`readPrHead`), bound to one of the task's PRs (`taskPrs`), its
   values passed as GraphQL variables, and never logs it.
 - A PR status is read only by the leader's own `gh`, bound to a PR URL the record holds (`taskPrs`), its
   values passed as GraphQL variables, and no frame carries one.
