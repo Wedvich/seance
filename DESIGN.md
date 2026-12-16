@@ -7759,7 +7759,9 @@ and receives registry pushes. Zero relay/DO changes; every channel property
   - **`cancel_task`** is the leader's `cancel` op by the task id `get_queue` shows, the one scheduler call here with a
     leader's own refusals. It answers the task as it now stands, says so when it had already finished, and says a
     `lost` task cancelled with its machine away (`leftRunning`) may still have a session there to end by hand. A lost
-    reply, or a transport code after the send, reads as a cancel that may have landed: check `get_queue`.
+    reply reads as a cancel that may have landed: check `get_queue`. `too_large` means the cancel ran (the task may
+    still have finished first, so it points at `get_queue`); `internal_error` shows the leader's message on one line,
+    pointing at `get_queue` when it does not say whether the cancel landed.
   - **`repo` on a spawn** is the `TaskRequest`'s origin, but an agent holds clone names from `list_machines`, so either
     is accepted: an origin exactly, or a clone name whose clones across the fleet all share one origin. Failing any
     exact name, a bare basename matches the `parent/base` names the scan gives colliding clones (agents asked for the
@@ -7882,10 +7884,12 @@ and receives registry pushes. Zero relay/DO changes; every channel property
   - It then sends the local-socket `pass` frame ("Session events") and on `ok` polls the leader's queue for up to 30 s
     for the leader's word: a `successor` (passed: end the turn), the task finished with none, or a `passRefused` entry
     stamped at or after the call's start (refused, with the pushed branch named and what to do instead). With none of
-    these it says the branch is pushed, that no successor exists yet, and to check `get_queue` before passing again.
+    these it says the branch is pushed, that no successor exists yet, that the session is closed at its turn's end only
+    if the leader still records one, and to check `get_queue` before passing again; an older leader, which keeps no
+    refusals, reads that way.
   - An unanswered call (`OP_TIMEOUT_MS["push-branch"]` plus 30 s, or a lost connection) is never worded as a refusal:
     it may have pushed and passed. The call's cancellation closes its daemon connection, and the daemon sends no pass
-    for a caller that is gone. Each refusal code has its text in `mcp.ts`.
+    for a caller that is gone. Each refusal code has its text in `daemon/src/report-done.ts` (`PASS_REFUSED`).
   - The description tells the session to commit everything first (a stash is never pushed), that `record` is the whole
     of what the successor knows, to call it last and end the turn with one line, and that it is not `hand_off_task`.
     Needs `mcp__seance__pass_to_successor` allowed. The tool code imports no logging.
@@ -7921,8 +7925,11 @@ and receives registry pushes. Zero relay/DO changes; every channel property
     for the next call. An account pin's resolution bypasses both holds: it needs the real answer and is a person's
     one-off call. `list_machines` and `get_queue` label an account as the PWA does (alias, else email, else a short
     id); a refused or lost listing falls back to the email meanwhile, and a pin then says aliases are unavailable right
-    now, never that the account is unknown. The label is a display name, not a `pin.account` value. Through the broker
-    labels never carry an alias and ask the daemon nothing, since the daemon cannot tell a label read from a pin's;
+    now, never that the account is unknown. The label is a display name, not a `pin.account` value. Rejected: labels
+    spending no listing at all, so a label never flips between calls; with every label reading the one per-socket
+    cache, a label flips only when a listing is refused or lost, and then to the email. Through the broker
+    labels never carry an alias and ask the daemon nothing, since the daemon cannot tell a label read from a pin's: it reads every one as a pin, bypassing the hold, so a
+    label through it would list again on every call after a refusal;
     only a pin sends the broker's `accounts`. Rejected: a label field on `accounts`, a broker-protocol widening for a
     display name.
   - **Rollout: a gate and a sentinel.** A leader predating pins would read `pin.account` and `avoid` as nothing and
@@ -8135,7 +8142,8 @@ semantic ops with per-op policy and the existing audit trail, never the raw key.
   sent, nothing audited), because with no key and no daemon to broker for it the daemon being down is often _why_ the
   fleet is out of reach, and the note says so rather than promising local spawns. When the broker itself failed, its
   error already observed the daemon on that socket, so its verdict sets `connected` (a second probe could race a
-  restart and contradict it in the same answer); only `daemon_timeout` and `daemon_closed` leave it to the probe.
+  restart and contradict it in the same answer); only `daemon_timeout` and `daemon_closed` leave it to the probe, and neither promises local spawns, since the peer's
+  deadline outlasts everything the daemon waits on, relay included, and the silence is the daemon's.
 - **The PSK is resolved lazily**, on first remote use rather than at startup. A key found is memoized; "no key here" is
   re-asked after a minute, so a locked keychain can be retried without re-running a refused TPM unseal on every call.
   Local ops need no key, which narrows the threat-model addendum above: for local work the MCP process never holds the
@@ -8435,7 +8443,8 @@ one routes back. The receipt goes to the sealer, whose `sent` table finds the re
 hold it only for an asker whose task this machine's ledger holds (its `claude` is the pane's own process), and any other
 asker's is pinned to its session. A handle whose origin is this machine is answered locally, through the `sent` table.
 The gate asks the verified leader for `messageReply` (`messageRouteGate("reply")`). A frame carrying a remote handle as `to` comes only from a caller that
-predates replies and gated on routing alone, so it is answered `unknown` and nothing is routed.
+predates replies and gated on routing alone, so it is answered `unknown` and nothing is routed. An old daemon answering
+a new receipt with no `to` drops it as unparseable: the courtesy is lost, not the message.
 
 **`wake`.** A reply to a **question or request** the receiving session itself sent is an answer, and an idle session
 that never reads its inbox would never see it. The daemon sets `wake: true` on that inbox line, only on the listener of
@@ -8478,7 +8487,7 @@ Where it differs:
 - **Submit and append become `turn/steer` and `turn/start`** (`createCodexDelivery`). A question, a request and a `wake`
   note are the mod's submit: steered into the running turn, else a `turn/start` that wakes an idle session. Any other
   note is the mod's append: steered into a running turn, else held and carried into the next turn, so a note never
-  wakes an idle session (D4). Held notes keep the inbox's caps and are memory only.
+  wakes an idle session (D4). Held notes keep the inbox's caps and are memory only. One delivery runs at a time per session, in the order taken.
 - **The full body, never a stub**: Codex has no `read_messages`. A request over `MESSAGE_PUSH_MAX` was already refused
   at the sender.
 - **`delivered` means handed to the live connection**, as a line written to a mod's child is; a turn the server then
@@ -8505,7 +8514,9 @@ reply is the owner's turn"), sent by the app straight to the target machine's `d
 - **Checks**: stopping, size, the daemon's one `owner` rate bucket, then the target. A task is delivered only at a live
   pane carrying it whose launch this ledger holds (`starting` within the launch grace, so the app retries); an untasked
   target goes through `Conversations.untaskedAt`, the checks `session-tag`'s label makes, one function for both, and
-  its held line meets only that `claude`.
+  its held line meets only that `claude`; with no listener it is `ended`/`nolistener` at once, since no launch gives it a
+  grace. Its panes are listed after `untaskedAt`, never before, so a pane that respawned under the check is not swept
+  from a stale read.
 - **`waiting`.** The reply is placed even when the pane waits on a dialog (`needs-input`), the answer naming the reason:
   read once the dialog is answered, never answering it (the owner's decision, Q7).
 - **De-duplicated** by the app's `id` for `REPLAY_RETAIN_MS`, so a replay racing the first send places nothing; a send
@@ -8606,7 +8617,8 @@ follows are the decisions and their reasons.
 - **Step 4: `seance mcp`'s `watch_github` and `unwatch_github`** ("MCP server"). The frame was advertised under
   `CAPABILITIES.watches` before it was served, so a daemon of that build has the capability and closes a `watch` frame
   as malformed. The client reads a closed connection or an unparseable reply as `unsupported`, and the session waits
-  on its own, in addition to the gate (`watchGate`). No second capability string.
+  on its own (a restart closes it too, rarely; an add it had persisted may still note the session, which only ends that
+  wait early), in addition to the gate (`watchGate`). No second capability string.
 - **Review activity, the daemon's half** (docs/watch-comments.md; the leader's half is "PR status", "Review activity").
   An add with `comments` (a PR's only) is refused `unsupported` unless the leader advertises
   `CAPABILITIES.watchComments` (`WatchLeader.takesComments`). Every set states `comments: true` with `since` for such
@@ -8887,8 +8899,10 @@ and the open questions.
   so the custodian's fence denies `seance adapter` to a round. Mechanics: `.claude/rules/adapters.md`, "Installing".
   - **The manifest** is exactly `{name, protocol, argv}`, parsed strictly; a protocol outside `ADAPTER_PROTOCOLS` is
     refused at `add`, before the daemon would refuse its handshake. `argv` is resolved for `config.json`, since the
-    adapter's cwd is its state dir, never the checkout: a relative word is made absolute and must stay inside the
-    checkout by realpath, and an absolute word anywhere is refused: a manifest names its own files and programs on PATH,
+    adapter's cwd is its state dir, never the checkout: a bare `argv[0]` stays bare (PATH at each start), a relative one
+    must be an executable file in the checkout and is made absolute; a later word that is a flag stays, one that holds a
+    `/` or names something in the checkout is made absolute and must stay inside it by realpath, and any other word
+    stays. An absolute word anywhere is refused: a manifest names its own files and programs on PATH,
     nothing else.
   - **`add`** writes `adapters.<name>` and nothing else of `config.json`, only after the new file loads, so a mistake
     never leaves the daemon a config it refuses. A re-add keeps `kinds` and `repos` unless given; `request` comes only
