@@ -1,5 +1,6 @@
 import {
   AGENT_DEP_SENTINEL,
+  CARRIED_DEP_SENTINEL,
   REPEAT_DEP_SENTINEL,
   AT_REST_OPS,
   ATTACHMENTS_DEP_SENTINEL,
@@ -83,7 +84,8 @@ export function sealTaskRecord(key: CryptoKey, from: string, record: TaskRecord)
  * The record as it is sealed: a spec carrying `pin.account` or `avoid` gains
  * `pin.exclave: PIN_SENTINEL`, and one carrying `attachments`, `requires`, `succeeds`, `tags`, `agent` or any of
  * `repeat`/`series`/`failures`/`seriesPrompt` gains `ATTACHMENTS_DEP_SENTINEL`, `REQUIRES_DEP_SENTINEL`, `SUCCESSOR_DEP_SENTINEL`,
- * `TAGS_DEP_SENTINEL`, `AGENT_DEP_SENTINEL` or `REPEAT_DEP_SENTINEL` in its deps. An older leader's parser refuses
+ * `TAGS_DEP_SENTINEL`, `AGENT_DEP_SENTINEL` or `REPEAT_DEP_SENTINEL` in its deps (and `carried`,
+ * `CARRIED_DEP_SENTINEL`). An older leader's parser refuses
  * each, so it holds the record unreadable instead of re-sealing it without
  * them. Here, in the one sealer, so the app's create and every leader write
  * emit them alike.
@@ -101,7 +103,8 @@ export function taskRecordAtRest(record: TaskRecord): unknown {
     spec.series !== undefined ||
     spec.failures !== undefined ||
     spec.seriesPrompt !== undefined;
-  if (!pinned && !attached && !required && !succeeding && !tagged && !agented && !repeating) return record;
+  const carrying = spec.carried !== undefined;
+  if (!pinned && !attached && !required && !succeeding && !tagged && !agented && !repeating && !carrying) return record;
   const gates = [
     ...(attached ? [ATTACHMENTS_DEP_SENTINEL] : []),
     ...(required ? [REQUIRES_DEP_SENTINEL] : []),
@@ -109,6 +112,7 @@ export function taskRecordAtRest(record: TaskRecord): unknown {
     ...(tagged ? [TAGS_DEP_SENTINEL] : []),
     ...(agented ? [AGENT_DEP_SENTINEL] : []),
     ...(repeating ? [REPEAT_DEP_SENTINEL] : []),
+    ...(carrying ? [CARRIED_DEP_SENTINEL] : []),
   ];
   const sealed = {
     ...spec,

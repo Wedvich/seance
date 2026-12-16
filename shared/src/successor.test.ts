@@ -23,7 +23,11 @@ import {
 import { readsPrWhileWaiting, TASK_PHASES, wantsPrReading } from "./task-phase.ts";
 import {
   APP_ID,
+  BRANCH_MAX_LENGTH,
   CAPABILITIES,
+  CARRIED_BRANCHES_MAX,
+  CARRIED_DEP_SENTINEL,
+  CARRIED_REPO_MAX,
   REPEAT_LIMITS,
   REQUIRES_DEP_SENTINEL,
   SCHEDULER_ID,
@@ -460,6 +464,45 @@ describe("successorPrompt", () => {
     expect(prompt).not.toContain("was too long");
   });
 
+  test("the fixed part with every carried branch at its largest still fits, beside the largest PR list", () => {
+    const each = TASK_PRS_MAX_LENGTH / TASK_PRS_MAX;
+    const prs = Array.from({ length: TASK_PRS_MAX }, (_, i) => ({ url: `https://${"x".repeat(each - 9 - 1)}${i}` }));
+    const carried = Array.from({ length: CARRIED_BRANCHES_MAX }, (_, i) => ({
+      repo: `h/${"r".repeat(CARRIED_REPO_MAX - 3)}${i}`,
+      remoteBranch: "b".repeat(BRANCH_MAX_LENGTH),
+      tip: "c".repeat(64),
+      pr: prs[i]?.url ?? "",
+    }));
+    const { prompt: _prompt, ...noPrompt } = running().spec;
+    const task: Task = {
+      ...running({ prs, prUrl: prs[0]?.url }),
+      spec: { ...noPrompt, until: "reported", linear: { issue: "PEN-1234" } },
+    };
+    const { prompt, recordCut } = successorPrompt({
+      task,
+      remoteBranch: "b".repeat(BRANCH_MAX_LENGTH),
+      tip: "c".repeat(64),
+      carried,
+    });
+    expect(recordCut).toBe(false);
+    expect(fits(prompt)).toBe(true);
+    expect(prompt.endsWith(REPORT_DONE_INSTRUCTION)).toBe(true);
+  });
+
+  test("carried branches are listed with the one way to take them up; with no own branch it starts from the default", () => {
+    const carried = [{ repo: "github.com/acme/spoke", remoteBranch: "spoke/work", tip: TIP, pr: PR }];
+    const withOwn = successorPreamble({ task: running(), remoteBranch: "feature/x", tip: TIP, carried });
+    expect(withOwn).toContain(`- github.com/acme/spoke: branch spoke/work at ${TIP}, pull request ${PR}`);
+    expect(withOwn).toContain("pass_to_successor's branches");
+    expect(withOwn).toContain("git reset --hard origin/feature/x");
+    const none = successorPreamble({ task: running(), carried });
+    expect(none).toContain("pushed nothing of its own in this repo");
+    expect(none).not.toContain("git reset");
+    expect(none).toContain("spoke/work");
+    // The task with no carried branch reads as it did.
+    expect(successorPreamble({ task: running(), remoteBranch: "feature/x", tip: TIP })).not.toContain("other repos");
+  });
+
   test("an inherited pull request may be handed off, never under until: reported; a PR-less one names no hand-off", () => {
     const waits = successorPreamble({ task: running({ prUrl: PR }), remoteBranch: "b", tip: TIP });
     expect(waits).toContain("call hand_off_task last");
@@ -602,6 +645,52 @@ describe("a successor's record", () => {
       task: { ...task, spec: { ...task.spec, deps: [REQUIRES_DEP_SENTINEL] } },
     });
     expect(await openTaskRecord(key, { key: taskKey(task.id), version: 1, env: partial }, NOW)).toBe("malformed");
+  });
+
+  test("carried branches seal their own sentinel, tied to their field and to succeeds", async () => {
+    const carried = [
+      {
+        repo: "github.com/acme/spoke",
+        remoteBranch: "spoke/work",
+        tip: TIP,
+        pr: "https://github.com/acme/spoke/pull/3",
+      },
+    ];
+    const task = successorTask({ carried });
+    const env = await sealTaskRecord(key, APP_ID, { version: 1, task });
+    const { payload } = await openAtRest(key, env, "task");
+    const deps = (payload as { task: { spec: { deps?: unknown[] } } }).task.spec.deps;
+    expect(deps).toContainEqual(CARRIED_DEP_SENTINEL);
+    expect(await openTaskRecord(key, { key: taskKey(task.id), version: 1, env }, NOW)).toEqual({ version: 1, task });
+
+    // The sentinel beside no carried field, and carried with no succeeds, are each refused.
+    expect(parseTaskSpec({ ...successorTask().spec, deps: [SUCCESSOR_DEP_SENTINEL, CARRIED_DEP_SENTINEL] })).toBeNull();
+    const { succeeds: _succeeds, ...unpassed } = task.spec;
+    expect(parseTaskSpec({ ...unpassed, deps: [CARRIED_DEP_SENTINEL] })).toBeNull();
+    expect(parseTaskSpec({ ...task.spec, deps: [SUCCESSOR_DEP_SENTINEL, CARRIED_DEP_SENTINEL] })).toEqual(task.spec);
+  });
+
+  test("a carried entry is refused for its own repo, a repeat, a bad branch or tip, a non-https PR, or too many", () => {
+    const spec = (carried: unknown): unknown => ({
+      ...successorTask().spec,
+      carried,
+      deps: [SUCCESSOR_DEP_SENTINEL, CARRIED_DEP_SENTINEL],
+    });
+    const entry = { repo: "github.com/acme/spoke", remoteBranch: "spoke/work", tip: TIP };
+    expect(parseTaskSpec(spec([entry]))).not.toBeNull();
+    for (const bad of [
+      [{ ...entry, repo: "github.com/acme/app" }],
+      [entry, entry],
+      [{ ...entry, remoteBranch: "a..b" }],
+      [{ ...entry, tip: "nope" }],
+      [{ ...entry, pr: "http://github.com/acme/spoke/pull/3" }],
+      [{ ...entry, repo: "Github.com/acme/spoke" }],
+      [{ ...entry, repo: `h/${"r".repeat(CARRIED_REPO_MAX)}` }],
+      [],
+      Array.from({ length: CARRIED_BRANCHES_MAX + 1 }, (_, i) => ({ ...entry, repo: `github.com/acme/s${i}` })),
+    ]) {
+      expect(parseTaskSpec(spec(bad))).toBeNull();
+    }
   });
 
   test("a successor at the largest prompt still seals under the create bound", async () => {

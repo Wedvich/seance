@@ -1,4 +1,5 @@
 import type { Task, TaskPr } from "./types.ts";
+import { parseGithubPr } from "./watch.ts";
 
 /**
  * Every PR its session reported, oldest first: `prs`, with `prUrl` appended when it is not
@@ -14,4 +15,13 @@ export function taskPrs(task: Pick<Task, "prUrl" | "prs">): readonly TaskPr[] {
 /** The PR a task stands on (`Task.prUrl`): the newest not read closed, else the newest. */
 export function primaryPr(prs: readonly TaskPr[]): string | undefined {
   return (prs.findLast((pr) => pr.closed !== true) ?? prs.at(-1))?.url;
+}
+
+/**
+ * The origin key (`github.com/<owner>/<repo>`, lowercased, as the scan keys a clone) of the repo a GitHub PR URL is
+ * in; null for any other URL. What tells a task's own PR from one in a repo whose branch a pass carries.
+ */
+export function prRepoKey(url: string): string | null {
+  const pr = parseGithubPr(url);
+  return pr === null ? null : `github.com/${pr.owner}/${pr.repo}`.toLowerCase();
 }

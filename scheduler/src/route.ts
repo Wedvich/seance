@@ -205,6 +205,11 @@ function judge(
   const elsewhere = rejected.some((r) => r.code === "continue_elsewhere");
   if (clone === undefined && !elsewhere)
     rejected.push({ code: at === undefined ? "repo_absent" : "continue_clone_gone" });
+  // DESIGN.md, "Carried branches": the successor takes up each carried branch in its own clone of that repo, here.
+  const carried = task.spec.carried ?? [];
+  if (carried.some((c) => !machine.repos.some((r) => r.exclave === exclave.id && r.origin === c.repo))) {
+    rejected.push({ code: "carried_absent" });
+  }
   // The skill inventory, tiers and gated models are Claude's: none applies to a Codex task, whose login's own
   // health is `agentFilter`'s (machine-wide, since every exclave shares the one login).
   if (agent === undefined) {

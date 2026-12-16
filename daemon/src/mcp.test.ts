@@ -13,6 +13,7 @@ import {
   promptBasis,
   QUEUE_MAX_TASKS,
   SUCCESSOR_RECORD_MAX,
+  CARRIED_BRANCHES_MAX,
   RequestFailure,
   SCHEDULER_ID,
   TASK_FAILURE_LIMITS,
@@ -4910,18 +4911,20 @@ describe("pass_to_successor", () => {
    */
   const POLL: PassPoll = { windowMs: 30_000, everyMs: 1_000 };
 
-  /** The leader (device-1), advertising `successorSelf` unless held back. */
-  function leaderMachines(capable = true): Machine[] {
+  /** The leader (device-1), advertising `successorSelf` unless held back, and `successorCarried` when `carries`. */
+  function leaderMachines(capable = true, carries = false): Machine[] {
     const [leader, box] = autoMachines();
-    return [
-      machine({ ...leader, ...(capable ? { capabilities: [CAPABILITIES.successorSelf] } : {}) }),
-      machine({ ...box }),
+    const capabilities = [
+      ...(capable ? [CAPABILITIES.successorSelf] : []),
+      ...(carries ? [CAPABILITIES.successorCarried] : []),
     ];
+    return [machine({ ...leader, ...(capabilities.length === 0 ? {} : { capabilities }) }), machine({ ...box })];
   }
 
   async function callSelf(
     opts: {
       readonly record?: string;
+      readonly branches?: readonly { readonly repo: string; readonly branch: string }[];
       readonly pass?: Awaited<ReturnType<typeof passToSuccessor>>;
       /** The queue read number n answers with this task list. */
       readonly queued?: (n: number) => readonly Task[];
@@ -4936,6 +4939,8 @@ describe("pass_to_successor", () => {
     text: string;
     error: boolean;
     passed: string[];
+    /** The branches each call to the daemon carried. */
+    carried: (readonly { readonly repo: string; readonly branch: string }[])[];
     queueReads: number;
     signals: (AbortSignal | undefined)[];
   }> {
@@ -4955,6 +4960,7 @@ describe("pass_to_successor", () => {
     });
     if (opts.leading !== false) fake.setState({ scheduler: LEADING });
     const passed: string[] = [];
+    const carried: (readonly { readonly repo: string; readonly branch: string }[])[] = [];
     const lazy = new LazyRelay({ create: () => fake });
     const client = await connectedClient(
       lazy,
@@ -4962,8 +4968,9 @@ describe("pass_to_successor", () => {
       () => {},
       undefined,
       undefined,
-      (record, passOpts) => {
+      (record, passOpts, branches) => {
         passed.push(record);
+        carried.push(branches ?? []);
         signals.push(passOpts?.signal);
         return Promise.resolve(opts.pass ?? { ok: true, text: "pushed", pass: ACK });
       },
@@ -4977,7 +4984,13 @@ describe("pass_to_successor", () => {
     try {
       let settled = false;
       const call = client
-        .callTool({ name: "pass_to_successor", arguments: { record: opts.record ?? "done: a; left: b" } })
+        .callTool({
+          name: "pass_to_successor",
+          arguments: {
+            record: opts.record ?? "done: a; left: b",
+            ...(opts.branches === undefined ? {} : { branches: opts.branches }),
+          },
+        })
         .finally(() => {
           settled = true;
         });
@@ -4990,7 +5003,7 @@ describe("pass_to_successor", () => {
       }
       expect(settled).toBe(true);
       const result = await call;
-      return { text: toolText(result), error: result.isError === true, passed, queueReads: reads, signals };
+      return { text: toolText(result), error: result.isError === true, passed, carried, queueReads: reads, signals };
     } finally {
       jest.useRealTimers();
       lazy.stop();
@@ -5045,6 +5058,58 @@ describe("pass_to_successor", () => {
     const none = await callSelf({ leading: false });
     expect([none.error, none.passed]).toEqual([true, []]);
     expect(none.text).toContain("no verified scheduler is leading");
+  });
+
+  test("branches go to the daemon only under a leader that carries them, and never more than a pass carries", async () => {
+    const branches = [{ repo: "spoke", branch: "work/x" }];
+    const old = await callSelf({ branches });
+    expect([old.error, old.passed]).toEqual([true, []]);
+    expect(old.text).toContain("cannot carry branches of other repos yet");
+    expect(old.text).toContain("Nothing was pushed");
+
+    const ack = {
+      taskId: "t-1",
+      pushed: true,
+      carried: [{ repo: "github.com/acme/spoke", remoteBranch: "work/x", tip: "c".repeat(40), pushed: true }],
+    };
+    const carrying = await callSelf({
+      branches,
+      machines: leaderMachines(true, true),
+      pass: { ok: true, text: "pushed", pass: ack },
+      queued: () => [{ ...active, successor: "t-2" }],
+    });
+    expect(carrying.error).toBe(false);
+    expect(carrying.carried).toEqual([branches]);
+
+    const many = Array.from({ length: CARRIED_BRANCHES_MAX + 1 }, (_, i) => ({ repo: `r${i}`, branch: "x" }));
+    const tooMany = await callSelf({ branches: many, machines: leaderMachines(true, true) });
+    expect([tooMany.error, tooMany.passed]).toEqual([true, []]);
+    expect(tooMany.text).toContain(`at most ${CARRIED_BRANCHES_MAX}`);
+
+    const twice = await callSelf({
+      branches: [
+        { repo: "spoke", branch: "a" },
+        { repo: "spoke", branch: "b" },
+      ],
+      machines: leaderMachines(true, true),
+    });
+    expect([twice.error, twice.passed]).toEqual([true, []]);
+  });
+
+  test("a refused pass names every branch it pushed, the carried ones included", async () => {
+    const ack = {
+      taskId: "t-1",
+      pushed: true,
+      carried: [{ repo: "github.com/acme/spoke", remoteBranch: "work/x", tip: "c".repeat(40), pushed: true }],
+    };
+    const result = await callSelf({
+      branches: [{ repo: "spoke", branch: "work/x" }],
+      machines: leaderMachines(true, true),
+      pass: { ok: true, text: "pushed", pass: ack },
+      refused: () => [{ taskId: "t-1", code: "branch_missing", sentAt: Number.MAX_SAFE_INTEGER, at: 0 }],
+    });
+    expect(result.error).toBe(true);
+    expect(result.text).toContain("github.com/acme/spoke: work/x");
   });
 
   test("a refusal from the daemon is the tool's error, in the daemon's words", async () => {

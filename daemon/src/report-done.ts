@@ -1,4 +1,4 @@
-import { isBranchName, isRecord, isTaskId, OP_TIMEOUT_MS } from "@seance/shared";
+import { isBranchName, isOriginKey, isRecord, isTaskId, OP_TIMEOUT_MS, type CarriedPush } from "@seance/shared";
 import { exchange, LocalAborted, LocalConnectionLost, LocalTimedOut, LocalUnavailable } from "./local-client.ts";
 import { socketPath } from "./paths.ts";
 import {
@@ -6,6 +6,7 @@ import {
   SESSION_EVENT_REPLY_CODES,
   SESSION_EVENT_VERSION,
   type PassAck,
+  type PassBranch,
   type SessionEventReply,
 } from "./session-event-frame.ts";
 
@@ -64,6 +65,9 @@ type PassOnlyCode =
   | "no_upstream"
   | "push_rejected"
   | "push_failed"
+  | "repo_unknown"
+  | "branch_ambiguous"
+  | "too_many_branches"
   | "unsent";
 
 type Refusals = Record<Exclude<ReplyCode, PassOnlyCode>, string>;
@@ -133,6 +137,11 @@ const PASS_REFUSED = {
     "origin rejected the push (not a fast-forward, or a protected branch); fetch and reconcile it yourself, then call again; nothing was forced",
   push_failed:
     "the push did not complete or could not be confirmed (network, credentials, repo configuration, or this machine's own log); try again, and tell the owner if it keeps failing",
+  repo_unknown:
+    "a repo in `branches` has no clone on this machine beside this session's (name it by its folder name or origin), or no local branch of that name; nothing was pushed",
+  branch_ambiguous:
+    "more than one clone on this machine could be a repo in `branches`; name it by its origin instead; nothing was pushed",
+  too_many_branches: "`branches` lists more repos than a pass carries; nothing was pushed",
   unsent:
     "the branch is pushed, but this machine's daemon could not hand the pass to the scheduler (no relay connection, or the scheduler here is still taking over); call again shortly",
   stopping_pushed:
@@ -144,10 +153,32 @@ const PASS_REFUSED = {
 function parseAck(raw: unknown): PassAck | undefined {
   if (!isRecord(raw)) return undefined;
   const { taskId, remoteBranch, tip, pushed } = raw;
-  if (!isTaskId(taskId) || !isBranchName(remoteBranch) || typeof tip !== "string" || typeof pushed !== "boolean") {
-    return undefined;
+  if (!isTaskId(taskId) || typeof pushed !== "boolean") return undefined;
+  const carried = raw["carried"] === undefined ? undefined : parseAckCarried(raw["carried"]);
+  if (carried === null) return undefined;
+  const own = remoteBranch === undefined && tip === undefined;
+  // No own branch only beside a carried one: a pass that pushed nothing at all is no pass.
+  if (own ? carried === undefined : !isBranchName(remoteBranch) || typeof tip !== "string") return undefined;
+  return {
+    taskId,
+    ...(own || typeof tip !== "string" || !isBranchName(remoteBranch) ? {} : { remoteBranch, tip }),
+    pushed,
+    ...(carried === undefined ? {} : { carried }),
+  };
+}
+
+function parseAckCarried(raw: unknown): readonly CarriedPush[] | null {
+  if (!Array.isArray(raw) || raw.length === 0) return null;
+  const out: CarriedPush[] = [];
+  for (const entry of raw) {
+    if (!isRecord(entry)) return null;
+    const { repo, remoteBranch, tip, pushed } = entry;
+    if (!isOriginKey(repo) || !isBranchName(remoteBranch) || typeof tip !== "string" || typeof pushed !== "boolean") {
+      return null;
+    }
+    out.push({ repo, remoteBranch, tip, pushed });
   }
-  return { taskId, remoteBranch, tip, pushed };
+  return out;
 }
 
 function parseReply(raw: unknown): SessionEventReply | null {
@@ -161,7 +192,10 @@ function parseReply(raw: unknown): SessionEventReply | null {
 }
 
 async function send(
-  fields: { readonly state: "done" } | { readonly handoff: true } | { readonly pass: true; readonly record: string },
+  fields:
+    | { readonly state: "done" }
+    | { readonly handoff: true }
+    | { readonly pass: true; readonly record: string; readonly branches?: readonly PassBranch[] },
   opts: ReportDoneOpts,
   refused: Readonly<Partial<Record<ReplyCode, string>>>,
   sent: string,
@@ -218,9 +252,13 @@ export function handOff(opts: ReportDoneOpts = {}): Promise<ReportDoneResult> {
  * `pass_to_successor`: the daemon pushes this worktree's branch and reports the pass to the scheduler.
  * The text says only that it was taken; whether the leader committed it is the caller's to find out.
  */
-export function passToSuccessor(record: string, opts: ReportDoneOpts = {}): Promise<ReportDoneResult> {
+export function passToSuccessor(
+  record: string,
+  opts: ReportDoneOpts = {},
+  branches: readonly PassBranch[] = [],
+): Promise<ReportDoneResult> {
   return send(
-    { pass: true, record },
+    { pass: true, record, ...(branches.length === 0 ? {} : { branches }) },
     opts,
     PASS_REFUSED,
     "pushed, and the pass was sent to the scheduler",

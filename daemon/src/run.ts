@@ -427,6 +427,8 @@ export async function startDaemon(opts: RunOpts = {}): Promise<DaemonHandle> {
         CAPABILITIES.traits,
         CAPABILITIES.successor,
         CAPABILITIES.successorSelf,
+        // Both halves: this daemon pushes carried branches, and as leader checks and records them.
+        CAPABILITIES.successorCarried,
         CAPABILITIES.successorAuto,
         CAPABILITIES.amend,
         // Unconditional, a leader's half only: any daemon may lead, and this build takes `AmendRequest.deps`.

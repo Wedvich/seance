@@ -1912,7 +1912,7 @@ describe("a session's own pass", () => {
       { id: "%1", pid: 10, dead: false, taskId: "t1", ours: true, agent: "claude", path: "/home" },
       { id: "%2", pid: 20, dead: false, taskId: null, ours: true, agent: "claude", path: "/home" },
     ];
-    const pushes: { taskId: string; hasPr: boolean }[] = [];
+    const pushes: { taskId: string; hasPr: boolean; branches?: readonly { repo: string; branch: string }[] }[] = [];
     const passes: SessionPass[] = [];
     const closed: [string, string][] = [];
     const handedOff: [string, string][] = [];
@@ -1931,8 +1931,12 @@ describe("a session's own pass", () => {
         ? {}
         : {
             pass: {
-              push: (taskId: string, options: { readonly hasPr: boolean }): Promise<PushBranchResponse> => {
-                pushes.push({ taskId, hasPr: options.hasPr });
+              push: (
+                taskId: string,
+                options: { readonly hasPr: boolean },
+                branches: readonly { repo: string; branch: string }[],
+              ): Promise<PushBranchResponse> => {
+                pushes.push({ taskId, hasPr: options.hasPr, ...(branches.length === 0 ? {} : { branches }) });
                 opts.during?.();
                 return Promise.resolve(opts.push ?? PUSHED);
               },
@@ -2009,6 +2013,34 @@ describe("a session's own pass", () => {
     } finally {
       events.stop();
     }
+  });
+
+  test("hands the listed branches to the push and sends what it carried, with no own branch when none was pushed", async () => {
+    const carried = [{ repo: "github.com/acme/spoke", remoteBranch: "work/x", tip: TIP, pushed: true }];
+    const { launch, pushes, passes, send, events } = setup({ push: { ok: true, pushed: false, carried } });
+    try {
+      await launch();
+      const branches = [{ repo: "spoke", branch: "work/x" }];
+      expect(await send("%1", { pass: true, record: RECORD, branches })).toEqual({
+        ok: true,
+        pass: { taskId: "t1", pushed: false, carried },
+      });
+      expect(pushes).toEqual([{ taskId: "t1", hasPr: false, branches }]);
+      expect(passes).toEqual([
+        { session: "%1", taskId: "t1", exclave: expect.any(String), carried, record: RECORD, at: expect.any(Number) },
+      ]);
+    } finally {
+      events.stop();
+    }
+  });
+
+  test("branches ride only a pass, as names and branches", () => {
+    expect(
+      parseSessionEventFrame(frame({ pass: true, record: RECORD, branches: [{ repo: "s", branch: "b" }] })),
+    ).toMatchObject({
+      branches: [{ repo: "s", branch: "b" }],
+    });
+    expect(parseSessionEventFrame(frame({ pass: true, record: RECORD, branches: [{ repo: "s" }] }))).toBeNull();
   });
 
   test("tells the push whether the launch noted a PR, so a branch with no upstream is the session's to fix", async () => {
