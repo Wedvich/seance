@@ -4304,17 +4304,17 @@ plain bookmark ignore the manifest member, and nothing replaces it there.
     restart budget); per-field reload (four call sites to keep in sync with every future field).
 - **Lifecycle**: launchd agent on macOS; **systemd user unit + linger** on Linux; WSL adds **a Windows logon task**
   that boots the distro and pins the VM (docs/platform-notes.md, "WSL", for `schtasks.exe`, `systemd=true` in
-  `/etc/wsl.conf`, which `install` checks but never flips since the flip kills every session, and the machine
-  being offline at the login screen). Plain Linux needs no pin task (nothing idles a container or server out). Linux
-  without systemd is a manual supervisor with a clear error. `launchd.ts` and `systemd.ts` satisfy one `ServiceManager`
-  type, a drift guard, not an extension point. The unit (`seanced.service`, `Restart=on-failure`) appends to the same `seanced.log` launchd
-  redirects to, so the audit trail, the CLI's second writer and `doctor`'s size warning are one story. `uninstall`
-  leaves linger on (it may serve other units). Update = `git pull` + `seance restart` (`launchctl kickstart -k` /
-  `systemctl --user restart`; under a system unit, non-root: SIGTERM to `MainPID` and let `Restart=always` relaunch
-  it, so no sudoers or polkit rule). Rejected: journald (forks the log, the CLI's writer and doctor's warning);
-  daemon-inside-tmux (a reboot silently takes the machine offline); the logon task running the daemon through
-  `wsl.exe` (scheduled tasks don't supervise); `[boot] command =` in wsl.conf (runs as root, same no-supervision
-  hole).
+  `/etc/wsl.conf`, which `install` checks but never flips since the flip kills every session, and the machine being
+  offline at the login screen). Plain Linux needs no pin task (nothing idles a container or server out). Linux without
+  systemd is a manual supervisor with a clear error. `launchd.ts` and `systemd.ts` satisfy one `ServiceManager` type,
+  a drift guard, not an extension point. The unit (`seanced.service`, `Restart=on-failure`) appends to the same
+  `seanced.log` launchd redirects to, so the audit trail, the CLI's second writer and `doctor`'s size warning are one
+  story. `uninstall` leaves linger on (it may serve other units). Update = `git pull` + `seance restart` (`launchctl
+  kickstart -k` / `systemctl --user restart`; under a system unit, non-root: SIGTERM to `MainPID` and let
+  `Restart=always` relaunch it, so no sudoers or polkit rule). Rejected: journald (forks the log, the CLI's writer and
+  doctor's warning); daemon-inside-tmux (a reboot silently takes the machine offline); the logon task running the
+  daemon through `wsl.exe` (scheduled tasks don't supervise); `[boot] command =` in wsl.conf (runs as root, same
+  no-supervision hole).
 - **Session backend seam** (`backend.ts`): `SessionBackend` = `spawn(request, repos)` / `sessions(repos)` /
   `doctor()`, failures as `SpawnFailure` with a wire code, so a fork that starts sessions another way keeps the relay,
   the PWA and the daemon frontend and rewrites one factory, `createBackend(config)` in `backend-default.ts` (the only
@@ -4414,10 +4414,12 @@ plain bookmark ignore the manifest member, and nothing replaces it there.
 - **Worktree mode does no git preparation** beyond that fetch: `--worktree` is passed and claude branches from
   `origin/<default>` (its `worktree.baseRef` default), so the daemon never touches the checkout. A machine with
   `baseRef: "head"` opts itself out, the owner's call. Accepted: with `origin/<default>` missing claude falls back to
-  the local HEAD with only a warning in the pane. Rejected: a `git merge --ff-only origin/<default>` in the main
-  checkout (ported from `/spawn` on the belief that claude branches off HEAD; it moved only the owner's HEAD, as a
-  side effect of someone's phone); creating every worktree in the daemon (moves removal on failure and a second trust
-  entry onto the daemon, for behaviour claude has). A stacked or Codex spawn is the exception ("Stacked worktrees").
+  the local HEAD with only a warning in the pane; never a hang, since claude's fetch runs with no stdin, no terminal
+  prompt and a 5 s timeout, so a repo needing credentials fails fast. Rejected: a `git merge --ff-only
+  origin/<default>` in the main checkout (ported from `/spawn` on the belief that claude branches off HEAD; it moved
+  only the owner's HEAD, as a side effect of someone's phone); creating every worktree in the daemon (moves removal on
+  failure and a second trust entry onto the daemon, for behaviour claude has). A stacked or Codex spawn is the
+  exception ("Stacked worktrees").
 - **Stacked worktrees** (docs/scheduler.md, decisions #3, #4, #5, #15). A worktree spawn carrying `baseBranch`
   (`spawnUntracked`, `addStackedWorktree`) starts from the predecessor's branch on origin, not `origin/<default>`:
   - _Fetch, fail-closed._ `fetchBase` fetches `+refs/heads/<b>:refs/remotes/origin/<b>` on the default's terms, then
@@ -4437,8 +4439,8 @@ plain bookmark ignore the manifest member, and nothing replaces it there.
     `gh pr create --base <b>` (against the default branch a squash-merging repo would carry `<b>`'s commits
     unreviewed), and the rebase after `<b>` merges is the session's or owner's (the known gap). `<b>` reaches the seed
     file only, after `isBranchName`.
-  - _The ledger._ `TaskNote.stackedOn` (the sha), never in `TaskProgress`: branch-state counts nothing at or behind it as
-    own work, so a fresh stacked worktree reads neither pushed nor merged when its predecessor squash-merges. A
+  - _The ledger._ `TaskNote.stackedOn` (the sha), never in `TaskProgress`: branch-state counts nothing at or behind it
+    as own work, so a fresh stacked worktree reads neither pushed nor merged when its predecessor squash-merges. A
     continuation notes the same start from the ledger; reap needs nothing.
   - _Nothing to stack on._ `noBase: true` (#4) is an unstacked spawn with one constant preamble line. No gate.
   - _Audit_: `baseBranch=true` (or `noBase=true`), never the name.
@@ -4489,7 +4491,8 @@ plain bookmark ignore the manifest member, and nothing replaces it there.
     and a reply goes through message delivery, never tmux keys. A reply cannot answer a permission prompt or an
     AskUserQuestion (it waits a dialog out), but it carries the owner's full authority, approvals included; the
     forged-approval risk is accepted in the Threat model ("The owner's reply is the owner's turn"). The rule stands for
-    sessions: a real choice is still an AskUserQuestion.
+    sessions: a real choice is still an AskUserQuestion, and one on an account the Claude app is not signed into stays
+    out of the phone's reach in v1.
   - **`plan` and `autonomy` are one setting.** `plan: true` alone is `steer` (`autonomyOf`), and `steer` always
     travels with `plan: true` (`withAutonomy`), so an older leader or daemon still dispatches plan mode; one that drops
     `auto` runs at `checkpoint`, the safe direction, so no sentinel. Contradicting pairs are refused (the parser,
@@ -4508,7 +4511,9 @@ plain bookmark ignore the manifest member, and nothing replaces it there.
   `TASK_ID_PATTERN` (the `ROUTING_ID_PATTERN` store keys share) by `isSpawnRequest`. **The record is a tmux pane user
   option, `@seance-task`**, set by argv right after `new-window` and read back in the `list-panes` formats
   `sessions.ts` runs: it lives exactly as long as the session, so a restarted daemon reads the same answer and there
-  is nothing to reconcile or sweep. Two spawns for one task in one process are serialized per id (`taskSpawns`), and
+  is nothing to reconcile or sweep. Two spawns for one task in one process are serialized per id (`taskSpawns`: the
+  relay and the local socket share the process and neither queues, so both could pass the check before either tags),
+  and
   a pane that can't be tagged is killed (`launch_error`): untagged, it is the duplicate the tag prevents. The pane →
   task lookup for anything attributing by pane (`session-event`) reads the same option. Rejected: a file in
   `stateDir()` (outlives the pane, needs a sweep); the window name (user-renamable); `-e` env (not readable through a
@@ -4563,11 +4568,12 @@ plain bookmark ignore the manifest member, and nothing replaces it there.
   exclave (`RepoEntry.exclave`, longest named root by path prefix) and, per exclave, what its config dir says
   (`MachineInfo.exclaves`): `accountId` (`organizationUuid:accountUuid`), `email`, the extra-usage flag and `seatTier`
   (_Scheduler_, "Tiers") from `.claude.json`'s `oauthAccount`; `authOk` = that object's presence (a lapsed login keeps
-  it; "Auth health" tells); `skills`, the `skills/` entries holding a `SKILL.md`, dot-directories skipped.
-  `default`'s `.claude.json` is `~/.claude.json` (it runs without `CLAUDE_CONFIG_DIR`; a `~/.claude/.claude.json` is a
-  stub). Every session rewrites that file, so an unparsable read keeps the previous scan's account, while a missing
-  one is signed out at once. `email` is display only, never a key (the blob is sealed under the owner's PSK). Nothing
-  else in the file is read (it holds no token), and the daemon never sets a config dir.
+  it; "Auth health" tells); `skills`, the `skills/` entries holding a `SKILL.md`, dot-directories skipped. `default`'s
+  `.claude.json` is `~/.claude.json` (it runs without `CLAUDE_CONFIG_DIR`; a `~/.claude/.claude.json` is a stub).
+  Every session rewrites that file, so an unparsable read keeps the previous scan's account, while a missing one is
+  signed out at once (a retry would narrow the window, not close it). `email` is display only, never a key (the blob
+  is sealed under the owner's PSK). Nothing else in the file is read (it holds no token), and the daemon never sets a
+  config dir.
   - **The `~/.exclaves` contract**: one name per line matching `^[a-z0-9][a-z0-9-]*$`; `default` is implied. A bad line
     costs one exclave, never the scan (one log line); a listed tree that doesn't exist yet is still an exclave. The
     owner's setup maintains the file and the daemon only reads it: this paragraph is their agreement, so a format
@@ -4576,12 +4582,13 @@ plain bookmark ignore the manifest member, and nothing replaces it there.
     mtime watch (the hourly scan is the blob's cadence, and a sign-in changes `.claude.json`, not the list); reporting
     the config dir path (derivable, and useless to the app).
   - **Project skills**: each clone's `.claude/skills/<name>/SKILL.md`, onto `RepoEntry.skills`, read from the tree of
-    `origin/<default>` as last fetched (two `git ls-tree`s and one read per skill, output capped, `GIT_NO_LAZY_FETCH=1`
-    so a partial clone never fetches), not the working tree, because that is what a worktree spawn sees. Accepted: a
-    `--here` checkout may differ. A name failing `isSkillName` is dropped alone (a reader drops a whole list on a bad
-    name), the list is cut to `REPO_MAX_SKILLS`, and any git failure reads as none. The register blob is sealed once
-    and, past `ENVELOPE_MAX_CT_LENGTH`, again without project skills (`sealMachineInfo`), since the relay would drop the
-    whole registration; each logs once per size-deciding content.
+    `origin/<default>` as last fetched (two `git ls-tree`s and one read per skill, output capped,
+    `GIT_NO_LAZY_FETCH=1` so a partial clone never fetches), not the working tree, because that is what a worktree
+    spawn sees. Accepted: a `--here` checkout may differ. Only a regular blob counts (a symlink would cost a process
+    to resolve). A name failing `isSkillName` is dropped alone (a reader drops a whole list on a bad name), the list
+    is cut to `REPO_MAX_SKILLS`, and any git failure reads as none. The register blob is sealed once and, past
+    `ENVELOPE_MAX_CT_LENGTH`, again without project skills (`sealMachineInfo`), since the relay would drop the whole
+    registration; each logs once per size-deciding content.
 - **Telemetry** (`daemon/src/telemetry.ts`, `metrics-store.ts`, `metrics-tiers.ts`): every `STATUS_INTERVAL_MS` the
   daemon samples cpu, memory and disk pressure as whole percent, disk free and I/O rates, running sessions per exclave
   (by pane path) and the newest quota observation per exclave, as Claude Code cached it in `.claude.json`
@@ -4627,53 +4634,58 @@ plain bookmark ignore the manifest member, and nothing replaces it there.
   "Usage refresh", which keeps a quota reading fresh. On only through `RunOpts.usage`, which `main.ts` always passes:
   a test daemon must never read the developer's transcripts. What it reads and never opens is the threat model's
   ("Transcripts, read for their counts alone"); `.claude/rules/credentials.md` holds the reads.
-  - **Sources**: `~/.claude/projects/` and every `~/.claude-<id>/projects/`, an exclave in `config.json` or not, because a
-    fleet's spend is every account it signs in; Séance's Codex home and the owner's `~/.codex/sessions/`. A Claude
-    config dir's responses are filed under the account its `.claude.json` names now (accepted: a login change files old
-    transcripts under the new one). A Codex response is filed under its log's `session_meta` creator, never a probe of
-    the owner's login (that would point `CODEX_HOME` at `~/.codex`, which the threat model forbids).
+  - **Sources**: `~/.claude/projects/` and every `~/.claude-<id>/projects/`, an exclave in `config.json` or not,
+    because a fleet's spend is every account it signs in; Séance's Codex home and the owner's `~/.codex/sessions/`. A
+    Claude config dir's responses are filed under the account its `.claude.json` names now (accepted: a login change
+    files old transcripts under the new one). A Codex response is filed under its log's `session_meta` creator, never
+    a probe of the owner's login (that would point `CODEX_HOME` at `~/.codex`, which the threat model forbids).
   - **Lines and rows.** A response is keyed so a resumed session's copied lines count once. The cwd names a project
     (`usage-projects.ts`): the scan set's repo holding it, worktrees folded in, else an origin or a bucket (`(home)`,
     `(séance)`, `(tmp)`, `(other)`). One row per UTC hour, agent, config dir, account, harness, model and project.
     Decided: hourly UTC, not daily, because a day in the viewer's zone cannot be cut from UTC days. A session counts
     once, in its first hour, under its most-used model. Rows are kept forever; each write takes the next change
     sequence (`q`) under a per-file `epoch`, so a reader pages what changed.
-  - **Reading.** A round a minute, one file at a time from its mark (`dev:ino`, offset), each slice and its mark in one
-    transaction, so a crash re-reads a slice or none. The first whole round is the backfill (what cleanup left, ~30
-    days of Claude Code). Dedup keys are kept 90 days. Failures warn once per streak, with a recovery line; a store
-    that will not open keeps no usage and advertises no `usage` (no memory fallback: rows lost at restart would read as
-    vanished history).
-  - **The snapshot import** (`usage-import.ts`, `seance usage import`, typed at the machine the snapshot is of) writes an
-    interim-report snapshot's older days into the same rows, named the store's way (never a snapshot's path, nor one
-    in its output), each decision keeping one store one grain under one key:
-    - **At its day's noon hour** (a snapshot has no hours; noon keeps the day for any zone within eleven hours).
+  - **Reading.** A round a minute, one file at a time from its mark (`dev:ino`, offset), each slice and its mark in
+    one transaction, so a crash re-reads a slice or none. The first whole round is the backfill (what cleanup left,
+    ~30 days of Claude Code). Dedup keys are kept 90 days, and a response older than that horizon is skipped, so a
+    session resumed from further back counts nothing twice; before the backfill lands nothing is skipped. Failures
+    warn once per streak, with a recovery line; a store that will not open keeps no usage and advertises no `usage`
+    (no memory fallback: rows lost at restart would read as vanished history).
+  - **The snapshot import** (`usage-import.ts`, `seance usage import`, typed at the machine the snapshot is of) writes
+    an interim-report snapshot's older days into the same rows, named the store's way (never a snapshot's path, nor
+    one in its output), each decision keeping one store one grain under one key:
+    - **At its day's noon hour** (a snapshot has no hours; noon keeps the day for any zone within eleven hours, and a
+      zone whose day starts off the hour is refused). Accepted: an hour view shows a spike, for history the
+      transcripts no longer hold.
     - **Per day, the larger count wins, whole**: never a sum (the backfill overlaps) nor a merge (the two name projects
-      apart). A second import is a no-op.
+      apart). A second import is a no-op, and the snapshot's own day, cut short when taken, is never imported.
     - **Never one config dir alone**: a session copied between two config dirs is counted under the dir each reader
       met first, so comparing dir by dir double-counted (7.3 M tokens on one machine); across the agent's day both
       agree, so that is the unit.
     - **Zeroed, never deleted, each write a new `q`**, so the archivist's next pull takes the change and no reader needs
       a delete.
     - **Two writers, one sequence**: each write is one immediate transaction that first takes the file's highest `q`;
-      the import refuses while a daemon of another build runs, before the backfill lands, and for another machine's
-      snapshot. One audit line per run but a dry run (`origin=cli op=import`).
+      the import refuses while a daemon of another build runs (an older one keeps its `q` in memory and would reuse the
+      import's numbers), before the backfill lands (a day still being read would look deleted), and for another
+      machine's snapshot. One audit line per run but a dry run (`origin=cli op=import`).
 - **Usage refresh** (`daemon/src/usage-refresh.ts`): the daemon keeps each signed-in exclave's
-  `cachedUsageUtilization` fresh by having Claude Code rewrite it:
-  `claude --safe-mode --no-session-persistence --output-format json -p /usage` with `HOME` and, for a named exclave,
-  `CLAUDE_CONFIG_DIR`. Persistence is off because a refresh is not a conversation (it left ~135 transcripts a day per
-  exclave, swamping `/resume`). The daemon holds no token, calls no endpoint and never refreshes a login: Claude Code
-  does all three. A run is a whole Claude Code process (~350 MiB, 5–8 s), so it runs only for a reading older than
-  `staleAfter` (`quota.staleAfterMinutes`, default 10; under 1 minute is refused, since Claude Code debounces inside
-  it), judged against `fetchedAtMs`, the only debounce marker. Session events poke their exclave and a minute timer
-  pokes every one. Signed out, or read expired by "Auth health", never runs; each run pokes auth health. One run at a
-  time per process, across a reload's two daemons (`refresh-lane.ts`), killed by group after 60 s and abandoned a
-  second later; `stop()` sends a run in flight the same TERM-then-KILL. Success is the cache's stamp moving, not the
-  exit or stdout; a failure backs that exclave off for `staleAfter` (process-wide, surviving a reload) and warns once
-  per streak with a bounded excerpt. Not a spawn (no session, pane or prompt; fixed argv), so no audit origin. Exec
-  rules: `bareEnv` (`HOME`, `PATH`, `USER`/`LOGNAME`, which macOS's keychain read needs, `CLAUDE_CONFIG_DIR`), never the
-  daemon's environment or a delivered credential; `--safe-mode`, so no hook, plugin or mod runs. Limitation: no proxy
-  or CA variables, so a proxy-only host gets no refresh; widening the env is a threat-model change. On only through
-  `RunOpts.usageRefresh`.
+  `cachedUsageUtilization` fresh by having Claude Code rewrite it: `claude --safe-mode --no-session-persistence
+  --output-format json -p /usage` with `HOME` and, for a named exclave, `CLAUDE_CONFIG_DIR`. Persistence is off
+  because a refresh is not a conversation (it left ~135 transcripts a day per exclave, swamping `/resume`). The daemon
+  holds no token, calls no endpoint and never refreshes a login: Claude Code does all three. A run is a whole Claude
+  Code process (~350 MiB, 5–8 s), so it runs only for a reading older than `staleAfter` (`quota.staleAfterMinutes`,
+  default 10; under 1 minute is refused, since Claude Code debounces inside it), judged against `fetchedAtMs`, the
+  only debounce marker. Session events poke their exclave and a minute timer pokes every one, so a healthy reading is
+  at most `staleAfter` plus a minute plus a run (and the runs queued ahead) old, and unbounded while its runs fail.
+  Signed out, or read expired by "Auth health", never runs; each run pokes auth health. One run at a time per process,
+  across a reload's two daemons (`refresh-lane.ts`), killed by group after 60 s and abandoned a second later; `stop()`
+  sends a run in flight the same TERM-then-KILL (a process exiting right after `stop()` leaves a TERM-trapping run to
+  itself). Success is the cache's stamp moving, not the exit or stdout; a failure backs that exclave off for
+  `staleAfter` (process-wide, surviving a reload) and warns once per streak with a bounded excerpt. Not a spawn (no
+  session, pane or prompt; fixed argv), so no audit origin. Exec rules: `bareEnv` (`HOME`, `PATH`, `USER`/`LOGNAME`,
+  which macOS's keychain read needs, `CLAUDE_CONFIG_DIR`), never the daemon's environment or a delivered credential;
+  `--safe-mode`, so no hook, plugin or mod runs. Limitation: no proxy or CA variables, so a proxy-only host gets no
+  refresh; widening the env is a threat-model change. On only through `RunOpts.usageRefresh`.
 - **Auth health** (`daemon/src/auth-health.ts`): whether each signed-in exclave's login still works. `authOk` only says
   `.claude.json` names an `oauthAccount`, which a lapsed or revoked login keeps, so the router would place a task on
   an exclave that cannot start a session.
@@ -4686,14 +4698,23 @@ plain bookmark ignore the manifest member, and nothing replaces it there.
     fleet-wide `expired`.
   - **The daemon never holds a token**: the read is a short-lived `bun -e` child running one constant script, handed
     the file as a descriptor (macOS: `security -w` run by the child), whose exact-shape answer is all the daemon keeps.
-    Mechanics: `.claude/rules/credentials.md` and `auth-health.ts`. Rejected: parsing the file in the daemon (the
-    tokens would sit in a long-lived heap); a shell pipeline (breaks the argv-array invariant).
+    Mechanics: `.claude/rules/credentials.md` and `auth-health.ts`.
+    - _The child's envelope._ The file is opened `O_NONBLOCK` and judged by that descriptor (a regular file of at most
+      64 KiB, else `unknown`), so what is checked is what the child gets and a swapped-in FIFO cannot block. On macOS
+      `security` exit 44 (no item) falls back to the file, and any other failure is `unknown`, never a prompt. cwd is
+      `/` because `bun -e` reads a project `bunfig.toml` from its cwd and `/` is root-owned; the global
+      `~/.bunfig.toml` is not read (checked; a test holds both), and should a later bun read it, `XDG_CONFIG_HOME`
+      pointed at nowhere is the answer. A read races the timeout plus kill grace plus 1 s, so a descendant holding
+      stdout cannot stop the lane.
+    - Rejected: parsing the file in the daemon (the
+      tokens would sit in a long-lived heap); a shell pipeline (breaks the argv-array invariant).
   - **macOS naming, unverified.** The keychain item name was read from the binary and checked on no Mac, nor whether a
     launchd daemon's read raises a prompt, so the keychain read is **off unless `authHealth.keychain` is `true` in
     config.json**: a macOS exclave reads `unknown` (`keychain_off`) and nothing is read, a credentials file included,
     since a leftover file beside a keychain login would read as its truth (a false `expired`).
   - **Cadence.** At start, when the credentials file's stamp moves, after each `/usage` run, on a changed rescan, and
-    at the latest hourly (macOS every 10 min); never twice in 60 s, one child at a time per process. An expiry that
+    at the latest hourly (macOS every 10 min: no file stamp to watch, and no `.claude.json` marker, since every session
+    rewrites that file); never twice in 60 s, one child at a time per process. An expiry that
     passes flips to `expired` without a re-read. An exclave not read yet is `unknown`, never `ok`. _Decided: `unknown`
     routes, restart window included, because it is the spec's one rule and holding an exclave back until a read lands
     would make a failed read stall placement._ The first walk's state change triggers a status as soon as the relay's
@@ -4728,7 +4749,8 @@ plain bookmark ignore the manifest member, and nothing replaces it there.
   - **Cadence.** A 60 s timer probes when the reading is older than `quota.staleAfterMinutes` (never on the clock while
     signed out or expired), and at once when `auth.json`'s `lstat` signature changes. Probes share the `/usage`
     refresh's lane, so a small LXC never runs a Claude refresh and a Codex probe at once. A running session's own
-    `account/rateLimits/updated` refreshes the reading without a probe.
+    `account/rateLimits/updated` refreshes the reading without a probe, taken only while the login is `ok` and the
+    reading's account id is the login's own.
   - **On the wire.** `MachineInfo.logins: AgentLogin[]` beside `exclaves`, never an entry in it: an older leader would
     read a Codex entry as a Claude exclave, and `quota[].x`, `ax` and `sess` index that list. Parsed leniently (an
     unknown kind nulls the list, not an entry, so indices keep their meaning). `lq`/`lx`/`lu`/`lb` (Presence &
@@ -4742,8 +4764,9 @@ plain bookmark ignore the manifest member, and nothing replaces it there.
     beside the exclaves' (Scheduler, "Fleet quota record"); `accountName` names a Codex account by its email; the
     archivist imports `lq` (Archivist, "Metrics"); the leader's alert is Scheduler, "Auth alerts"; MCP `list_machines`
     lists `logins`.
-  - **The owner's verbs** (`codex-cli.ts`; threat model, "`seance codex`"): `login` and `logout` run Codex's own on the
-    owner's terminal with the home's env; `status` runs one probe of the home. On only through `RunOpts.codex`.
+  - **The owner's verbs** (`codex-cli.ts`; threat model, "`seance codex`"): `login` and `logout` run Codex's own on
+    the owner's terminal with the home's env; `status` runs one probe of the home (refused `no_home` before the daemon
+    has made it, so it never races that write). On only through `RunOpts.codex`.
 - **Codex sessions** (`daemon/src/agents/codex.ts`, `codex/client.ts`; mechanics: docs/codex.md, "A pane that hosts
   its own server"): the Codex driver's launch. The daemon advertises `CAPABILITIES.codex` while its login is runnable
   (`codexRunnable`: a block, signed in, identified, at the floor), and the session's life is "Codex session events".
@@ -4789,11 +4812,14 @@ plain bookmark ignore the manifest member, and nothing replaces it there.
     carries nothing kind-specific), never a routing input (O3).
   - **The slot** (`createRemoteSlot`). While `paired`, the daemon enables remote control, ephemerally over a one-shot
     `experimentalApi` connection, on one session's server: a `checkpoint` session's before any other, else the oldest;
-    a `checkpoint` session takes the slot from a holder at another level, never from another `checkpoint` one. When the
-    holder leaves, the daemon disables its server and offers the next. Every step runs on one chain, so two servers are
-    never enabled at once; a restart's rejoin keeps an enabled server as holder and disables a second. _Decided:_
-    `checkpoint` first, because that is where a person answers; ephemeral, because a persisted enable would bring every
-    later server on the home up competing for the connection.
+    a `checkpoint` session takes the slot from a holder at another level, never from another `checkpoint` one. When
+    the holder leaves, the daemon disables its server and offers the next. A session's level is its run dir's
+    `autonomy` file (one that cannot be read ranks as `auto`); `errored` counts as held (Codex connects it once the
+    other lets go); a server whose `enable` fails is skipped while it lives; unpaired, the holder is disabled and no
+    server is asked; `stop` touches no server. Every step runs on one chain, so two servers are never enabled at once;
+    a restart's rejoin keeps an enabled server as holder and disables a second. _Decided:_ `checkpoint` first, because
+    that is where a person answers; ephemeral, because a persisted enable would bring every later server on the home
+    up competing for the connection, and a server the daemon did not enable must start disabled.
   - **No link.** S7 found no URL that opens a Codex thread in the ChatGPT app, so `agent.remote` stays Claude's and the
     PWA links nothing for a Codex task.
 - **GitHub rate limits** (`daemon/src/github-rate.ts`, `gh.ts`): this machine's `gh`'s GitHub API budget, in the
@@ -4842,8 +4868,10 @@ plain bookmark ignore the manifest member, and nothing replaces it there.
     which still routes. The program is resolved on each run, never kept (`.claude/rules/install.md`). Argv-array exec,
     output discarded at the descriptor, a hard deadline past which the run is abandoned. _Decided: a probe that exits
     has its group SIGKILLed (`sweepGroup`), because a probe repeats every 5 minutes while failing and a forked helper
-    would leave one orphan per run._ So a probe cannot leave anything running: it must wait for what it starts, or
-    `setsid` it out (then the operator's to bound).
+    would leave one orphan per run._ Accepted: it is the one signal `exec` sends after the reap, so a group id reused
+    in that gap could be hit; the id stays reserved while any member lives, which is when there is something to sweep.
+    So a probe cannot leave anything running: it must wait for what it starts, or `setsid` it out (then the operator's
+    to bound).
   - **Reporting.** `statusLists` builds `tf`/`tu` through `exclaveTraitNames`, the function that stamps the blob, so an
     index means the leader's list; a change asks for a status. Pairs past `STATUS_MAX_TRAIT_PAIRS` drop, failing
     first.
@@ -4926,15 +4954,17 @@ plain bookmark ignore the manifest member, and nothing replaces it there.
     cgroup and each ancestor, readable without root. The count names no pid, so harvest samples, for every live task
     pane, the **leaf cgroup** of its own process (`/proc/<pane_pid>/cgroup`: tmux's pid, the kernel's path, no wire
     value) and notes it on the ledger, fenced by pane and window so a relaunch never inherits a baseline. A spawn that
-    lands is sampled at once, so a session dying before the next pass has a baseline. A sample whose
-    process is already exiting is discarded (the kernel counts the kill as it signals). When harvest finds the pane dead
-    with 137 it compares, in **bounded windows**: `true` (`oomKill`, stored as `failure.oomKill`) only if the count rose
-    and the sample was taken within ten minutes before the death and judged within ten after (`OOM_WINDOW_MS`, since
-    the count is unattributed); `false` if unchanged, with no bound; **unknown otherwise** (no sample, a recreated or
-    unreadable leaf, macOS, a timed-out read). Every read is timed (`OOM_READ_TIMEOUT_MS`), since
-    `/proc/<pid>/cgroup` takes `cgroup_mutex` and can stall under memory pressure; nothing throws or logs, and a failed
-    read costs the verdict, never the status or the close. The probe is built only where the daemon's own cgroup
-    resolves to a `memory.events` (an LXC showing the host's tree would read another cgroup's counter).
+    lands is sampled at once, so a session dying before the next pass has a baseline. A sample whose process is
+    already exiting is discarded (the kernel counts the kill as it signals). Accepted: a pid reused between the
+    listing and the reads samples another process (pids are sequential, and the reads follow within moments). When
+    harvest finds the pane dead with 137 it compares, in **bounded windows**: `true` (`oomKill`, stored as
+    `failure.oomKill`) only if the count rose and the sample was taken within ten minutes before the death and judged
+    within ten after (`OOM_WINDOW_MS`, since the count is unattributed); `false` if unchanged, with no bound;
+    **unknown otherwise** (no sample, a recreated or unreadable leaf, macOS, a timed-out read). Every read is timed
+    (`OOM_READ_TIMEOUT_MS`), since `/proc/<pid>/cgroup` takes `cgroup_mutex` and can stall under memory pressure;
+    nothing throws or logs, and a failed read costs the verdict, never the status or the close. The probe is built
+    only where the daemon's own cgroup resolves to a `memory.events` (an LXC showing the host's tree would read
+    another cgroup's counter).
     - **`true` is narrow**: an OOM kill was counted in the session's cgroup while it died of SIGKILL; on a unit install
       that cgroup is shared, so another session could account for it, hence the copy names the evidence ("the kernel's
       OOM killer fired as it died"), not the victim. **`false` is a real negative** for the kernel's killer, since the
@@ -4947,7 +4977,8 @@ plain bookmark ignore the manifest member, and nothing replaces it there.
       other kills would read as this one's); the daemon's own cgroup (wrong when another mode booted the server); the
       parent cgroup (holds other sessions and apps); `memory.events.local` (no help once a scope is gone);
       `oom_group_kill` (off on every unit Séance writes). Future: a delegated per-pane cgroup the daemon owns, a change
-      to how panes are spawned.
+      to how panes are spawned. Out of scope: the OOM killer often picks a child (a test runner, `tsc`) and claude
+      survives, leaving no exit to judge.
   - Rejected: holding the `ended` forward in the daemon until the pane died (the hook is claude's child, so claude would
     not exit until it timed out); the status on `ended` or the session event (an older leader reads bare ids, and the
     hook has none); a shell wrapper recording `$?` (Séance `exec`s claude, which the classifier and `OURS` rely on).
@@ -4961,14 +4992,14 @@ plain bookmark ignore the manifest member, and nothing replaces it there.
     `SpawnOutcome.server`, never on the wire), `closedHere` (Séance closed the pane) and `vanished`.
     `LaunchLedger.unaccounted()` lists launches with a `server` and none of the others; a launch without `server`
     (older windows, another backend, a lost `startNote`) is never judged, the safe direction.
-  - _Judging._ `harvestExits` snapshots `unaccounted()` **before** listing panes. A candidate is vanished when no listed
-    pane carries its task id (`join-pane` and `move-window` keep the option), no exit was recorded, and the listing
-    provably speaks for its server: the answering server's pid equals `server`, or that pid is no live process
-    (`ESRCH`), or the machine booted more than `BOOT_SLACK_MS` after the launch (after a reboot the old pid is often
-    reused, or held by root and answering `EPERM`). Otherwise it is skipped: a socket a tmp cleaner unlinked, with the
-    old server still running, must not fail live sessions. A launch in flight is excluded, and `noteVanished`
-    re-checks synchronously that the launch is the one snapshotted and still unaccounted, so a concurrent despawn's
-    `closedHere` wins. Durable in `launched.json`.
+  - _Judging._ `harvestExits` snapshots `unaccounted()` **before** listing panes; a failed listing judges nothing. A
+    candidate is vanished when no listed pane carries its task id (`join-pane` and `move-window` keep the option), no
+    exit was recorded, and the listing provably speaks for its server: the answering server's pid equals `server`, or
+    that pid is no live process (`ESRCH`), or the machine booted more than `BOOT_SLACK_MS` after the launch (after a
+    reboot the old pid is often reused, or held by root and answering `EPERM`). Otherwise it is skipped: a socket a
+    tmp cleaner unlinked, with the old server still running, must not fail live sessions. A launch in flight is
+    excluded, and `noteVanished` re-checks synchronously that the launch is the one snapshotted and still unaccounted,
+    so a concurrent despawn's `closedHere` wins. Durable in `launched.json`.
   - _What is not vanished._ Séance's own closes note `closedHere` first and `await` it, before the kill: despawn
     through `handleDespawn`'s `closing` hook (relay, local socket, broker and the leader's in-process despawn), the
     daemon's reap (`ReapOptions.closing`; the CLI's `seance reap` passes none and leaves dead task panes alone), and
@@ -5005,12 +5036,12 @@ plain bookmark ignore the manifest member, and nothing replaces it there.
     forwarding the mod's `session.end` reason as a new claim on `session-event` (a threat-model change, deferred).
   - _Residuals, each accepted._ (1) `kill-server` or a reboot loses an exit not yet harvested, so the task reads
     `session_closed`; Continue recovers it. (2) The CLI's despawn of the server's last pane would take its mark down
-    with the server; it passes `leaveDeadTask`, so a pane that dies on its `/exit` is left for harvest, and only a forced
-    kill of a live last pane reads `session_closed`. A `closedHere` whose close then failed leaves the task unjudgeable
-    for good, the safe direction. (3) A daemon that switches tmux servers judges nothing while the old one runs; a pid
-    reused after a reboot holds a candidate unjudged. (4) Below tmux 3.2, a pane `join-pane`d out is not covered. (5) A
-    window from before the upgrade is not judged. (6) Rolling back leaves the hooks writing options nobody clears until
-    the server restarts: harmless, one per task.
+    with the server; it passes `leaveDeadTask`, so a pane that dies on its `/exit` is left for harvest, and only a
+    forced kill of a live last pane reads `session_closed`. A `closedHere` whose close then failed leaves the task
+    unjudgeable for good, the safe direction. (3) A daemon that switches tmux servers judges nothing while the old one
+    runs; a pid reused after a reboot holds a candidate unjudged. (4) Below tmux 3.2, a pane `join-pane`d out is not
+    covered. (5) A window from before the upgrade is not judged. (6) Rolling back leaves the hooks writing options
+    nobody clears until the server restarts: harmless, one per task.
 - **Pane classifier** (`classifyPane` in `sessions.ts`): what a pane is _doing_, for code that acts on sessions
   (`despawn`, `reap`) rather than lists them. Six states: `dead` (`pane_dead`, only while remain-on-exit holds it),
   `shell` (a pane Séance did not start whose foreground is no longer claude-named; never one of ours, where claude _is_
@@ -5040,8 +5071,9 @@ plain bookmark ignore the manifest member, and nothing replaces it there.
     classifier. A named worktree session's exit prompt is answered with Enter on the preselected Keep (exit 0, worktree
     kept), never Esc, which cancels the exit. A hand-started claude exits to its shell, and the pane is closed with it.
   - **Force** is `kill-pane`, not `kill-window`, so a split's other panes survive. On macOS the pane's process is
-    `caffeinate` with claude its child, so a claude ignoring SIGHUP would outlive its window: the pane's process and its
-    children (`pgrep -P`) are recorded before the kill and escalated to SIGTERM, then SIGKILL.
+    `caffeinate` with claude its child, so a claude ignoring SIGHUP would outlive its window: the pane's process and
+    its children (`pgrep -P`; absent on a minimal Linux image, where only the pane's own process is watched) are
+    recorded before the kill and escalated to SIGTERM, then SIGKILL.
   - Audited like spawn (`despawnAudit`). A despawn of a task pane first notes `closedHere` ("Window closed from
     outside", "What is not vanished"). An older daemon ignores the op, so the 20 s `OP_TIMEOUT_MS` backstop answers.
   - Accepted limits: the "Background work is running" dialog is not answered (not despawn's call), so such a session
