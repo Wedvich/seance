@@ -1,3 +1,4 @@
+import type { SessionViewEvent, SessionViewOp } from "@seance/shared";
 import type { ComponentChildren, JSX } from "preact";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { HeaderMenu } from "./components/header-menu.tsx";
@@ -13,7 +14,7 @@ import { readRelayUrl } from "./relay/keys.ts";
 import { deriveArchivist, deriveCloseSheet, deriveDrainSheet, deriveFleet, type DrainInputs } from "./fleet-view.ts";
 import { deriveOlder } from "./older-view.ts";
 import { archiveCharts } from "./state.ts";
-import { deriveAfterSheet, deriveWork } from "./work-view.ts";
+import { deriveAfterSheet, deriveWork, type SessionDigestTarget } from "./work-view.ts";
 import "./screen.css";
 import type { Store } from "./store.ts";
 import { screenKey, TransitionRunner, visibleFocus } from "./transition.ts";
@@ -27,6 +28,15 @@ export function App(props: { store: Store; push: PushClient }): JSX.Element {
   const actions = usePromptActions(store);
   const olderActions = useOlderActions(store);
   const wide = useWide(store);
+  // One object for the store's life: the panel's lease effect keys on it, so a new one per render would reopen it.
+  const sessionView = useMemo(
+    () => ({
+      request: (target: SessionDigestTarget, op: SessionViewOp, lease: string) => store.sessionView(target, op, lease),
+      listen: (target: SessionDigestTarget, lease: string, listener: (event: SessionViewEvent) => void) =>
+        store.onSessionView(target, lease, listener),
+    }),
+    [store],
+  );
   // Here, not in the store: the header's count and the Work screen's banner both open it, and it holds nothing to keep.
   const [limitsOpen, setLimitsOpen] = useState(false);
 
@@ -127,6 +137,7 @@ export function App(props: { store: Store; push: PushClient }): JSX.Element {
           onRenameSession={(deviceId, pane, session, text) => store.renameSession(deviceId, pane, session, text)}
           onReadSessionDigest={(target) => store.readSessionDigest(target)}
           onReply={(target, id, text) => store.ownerReply(target, id, text)}
+          sessionView={sessionView}
           labelling={state.labelling}
           onOpenLabel={(id) => store.openLabel(id)}
           onStopRepeating={(id) => void store.stopRepeating(id)}

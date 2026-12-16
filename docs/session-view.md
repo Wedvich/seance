@@ -2,7 +2,7 @@
 
 **Status: draft 2026-12-02; V1a built 2026-12-07 (the session digest's daemon side, DESIGN.md "Session events",
 "The session digest"); V1b (D6: account and agent on every card, account-aware links) built 2026-12-07; V1c (the Progress block
-and `n/m`, DESIGN.md PWA "Progress on a row, and its plan count") built 2026-12-08; V2a built 2026-12-16 (the leases and the stream, DESIGN.md "Session events", "The live view"); V2b not built.** This spec covers an on-demand view of one session in the PWA, built on
+and `n/m`, DESIGN.md PWA "Progress on a row, and its plan count") built 2026-12-08; V2a built 2026-12-16 (the leases and the stream, DESIGN.md "Session events", "The live view"); V2b built 2026-12-16 (the panel, DESIGN.md PWA "The live view on a row").** This spec covers an on-demand view of one session in the PWA, built on
 docs/session-events.md's event model. The target is the full view. The progress digest is its first step (v1).
 It follows the owner's steering of 2026-12-02. This file is the working record until the code lands; each part folds into DESIGN.md as it is built.
 
@@ -318,7 +318,7 @@ New ops are a threat-model change. They are recorded in DESIGN.md, Threat model,
 3. **V1c, PWA**: the Progress block in the row details (`<details>`, beside `session-tags` in
    `pwa/src/components/work.tsx`), and the `n/m` count. **Built 2026-12-08.**
 4. **V2a, daemon** (`sessionView`, with E4 and E5): the leases and the stream. _Built 2026-12-16._
-5. **V2b, PWA**: the panel, the timeline and the composer slot.
+5. **V2b, PWA**: the panel, the timeline and the composer slot. _Built 2026-12-16._
 6. **V3** (`sessionBackfill`; open question 5 decided both agents).
 
 ## Seams

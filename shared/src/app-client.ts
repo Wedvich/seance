@@ -52,6 +52,7 @@ import {
   type PushUnsubscribeReply,
   type PushUnsubscribeRequest,
   type QueueChanged,
+  type SessionViewEvent,
   type QueueReply,
   type QueueRequest,
   type RegistryView,
@@ -118,6 +119,7 @@ import {
   sealAttachment,
 } from "./crypto.ts";
 import { attachmentUrl } from "./relay-url.ts";
+import { parseSessionViewEvent } from "./session-events.ts";
 import { startSlotTimer } from "./slot-timer.ts";
 import { sanitizeStatus } from "./status-reader.ts";
 import { quote } from "./fmt.ts";
@@ -972,6 +974,7 @@ export class RelayClient {
   readonly #listeners = new Set<() => void>();
   readonly #queueListeners = new Set<(change: QueueChanged) => void>();
   readonly #storeListeners = new Set<(key: string, version: number) => void>();
+  readonly #viewListeners = new Set<(event: SessionViewEvent, from: string) => void>();
   readonly #pending = new Map<string, Pending>();
   /** Store frames are Layer 1 plaintext the relay answers, correlated on the frame's own `id`, not a sealed one. */
   readonly #storePending = new Map<string, StorePending>();
@@ -2009,6 +2012,18 @@ export class RelayClient {
         const change = parseQueueChanged(plain.payload);
         if (change !== null) for (const listener of this.#queueListeners) listener(change);
       }
+      // A machine's live-view batch (docs/session-view.md D4), sealed by the machine itself: never the app address,
+      // which anyone with the key seals from, nor the scheduler's.
+      if (
+        this.#term === null &&
+        env.to === APP_ID &&
+        env.from !== APP_ID &&
+        env.from !== SCHEDULER_ID &&
+        plain.op === "session-view-event"
+      ) {
+        const event = parseSessionViewEvent(plain.payload);
+        if (event !== null) for (const listener of this.#viewListeners) listener(event, env.from);
+      }
       return;
     }
     // Replies fan out to every open app socket, so another tab's are expected here.
@@ -2489,6 +2504,15 @@ export class RelayClient {
   onQueueChanged(listener: (change: QueueChanged) => void): () => void {
     this.#queueListeners.add(listener);
     return () => this.#queueListeners.delete(listener);
+  }
+
+  /**
+   * Called with each live-view batch a machine sends (`session-view-event`) and the machine that sealed it. Every open
+   * app socket hears every batch: a listener keeps only its own lease's, from the machine it opened it on.
+   */
+  onSessionViewEvent(listener: (event: SessionViewEvent, from: string) => void): () => void {
+    this.#viewListeners.add(listener);
+    return () => this.#viewListeners.delete(listener);
   }
 
   /**

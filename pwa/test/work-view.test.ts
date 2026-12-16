@@ -2062,6 +2062,20 @@ describe("sessions on the Work screen", () => {
       const { session } = both([{ window: "w", repo: null, path: "/x" }]);
       expect(session?.progress).toBeNull();
     });
+
+    test("the live view is offered only on a connected machine advertising sessionView, with the relay open", () => {
+      const viewing = machine({ capabilities: [CAPABILITIES.sessionDigest, CAPABILITIES.sessionView] });
+      const shown = both(entries, viewing);
+      expect([shown.task?.liveView, shown.session?.liveView]).toEqual([
+        { deviceId: "dev-a", pane: "%1" },
+        { deviceId: "dev-a", pane: "%2" },
+      ]);
+      const older = both(entries);
+      expect([older.task?.liveView, older.session?.liveView]).toEqual([null, null]);
+      expect(both(entries, viewing, "offline").session?.liveView).toBeNull();
+      const away = both(entries, machine({ capabilities: [CAPABILITIES.sessionView], connected: false }));
+      expect(away.session?.liveView).toBeNull();
+    });
   });
 
   test("a task row's link names the account its placement bills; unplaced or another agent's, none", () => {

@@ -3,7 +3,6 @@ import {
   FLEET_LIMIT_MAX,
   TAG_VALUE_MAX,
   TASK_REQUEST_LIMITS,
-  type PlanStepStatus,
   type SessionDigestResponse,
 } from "@seance/shared";
 import type { ComponentChildren, JSX } from "preact";
@@ -31,14 +30,16 @@ import {
 } from "../work-view.ts";
 import { OLDER_TITLE, type OlderSheetView, type OlderView } from "../older-view.ts";
 import { centeredScrollTop } from "../scroll.ts";
-import { sessionDigestView, STEP_STATUS_WORDS, type SessionDigestView } from "../session-digest-view.ts";
+import { sessionDigestView, STEP_MARKS, STEP_STATUS_WORDS, type SessionDigestView } from "../session-digest-view.ts";
 import type { LabellingState, OlderPick, OlderSheet } from "../state.ts";
 import { StrokeIcon } from "./icons.tsx";
 import { Menu, MenuDivider, MenuItem, MoreTrigger, useMenu, type MenuHandle } from "./menu.tsx";
 import { ReplySheet } from "./reply.tsx";
+import { SessionViewSheet, type SessionViewChannel, type SessionViewHead } from "./session-view.tsx";
 import { Sheet, SheetItem, TileButton, useSheetExit } from "./sheet.tsx";
 import { Toast } from "./toast.tsx";
 import { Time, TimedText } from "./timed.tsx";
+import { timed } from "../timed.ts";
 
 /** The Older section's acts, all the store's (`OlderStore`). */
 export interface OlderActions {
@@ -291,10 +292,14 @@ export function WorkScreen(props: {
   onReadSessionDigest: ReadSessionDigest;
   /** Sends the owner's reply from a Reply sheet; resolves to what the sheet says. */
   onReply: (target: ReplyTarget, id: string, text: string) => Promise<ReplyOutcome>;
+  /** The live view's lease and stream (docs/session-view.md V2b). */
+  sessionView: SessionViewChannel;
 }): JSX.Element {
   const { view, notice, pausing, onCancel, onMarkDone } = props;
   // The open Reply sheet: a dialog local to this screen, as the session rename is. Held as opened, read live below.
   const [replying, setReplying] = useState<ReplyTarget | null>(null);
+  // The open live view: its row's id, and its head as opened, kept while the row is gone from the list.
+  const [watching, setWatching] = useState<{ readonly rowId: string; readonly head: SessionViewHead } | null>(null);
   const [armed, setArmed] = useState<string | null>(null);
   // The row whose close is out: its Close greys until the daemon answers.
   const [closing, setClosing] = useState<string | null>(null);
@@ -435,6 +440,10 @@ export function WorkScreen(props: {
     replyRows.find((row) => row.reply !== null && "task" in row.reply.target && row.reply.target.task === taskId)
       ?.reply ?? null;
 
+  const watchedRow = watching === null ? undefined : replyRows.find((row) => row.id === watching.rowId);
+  const watchedHead = watchedRow === undefined ? null : viewHeadOf(watchedRow);
+  const watchedReply = watchedRow?.reply ?? null;
+
   const labelledId = props.labelling?.taskId;
   const labelled =
     labelledId === undefined
@@ -539,6 +548,7 @@ export function WorkScreen(props: {
                     onClose={closeTap}
                     onReadSessionDigest={props.onReadSessionDigest}
                     onReply={setReplying}
+                    onWatch={(head) => setWatching({ rowId: row.id, head })}
                   />
                 ))}
               {shown &&
@@ -554,6 +564,7 @@ export function WorkScreen(props: {
                     onMenuClosed={onMenuClosed}
                     onReadSessionDigest={props.onReadSessionDigest}
                     onReply={setReplying}
+                    onWatch={(head) => setWatching({ rowId: row.id, head })}
                   />
                 ))}
             </section>
@@ -628,6 +639,18 @@ export function WorkScreen(props: {
             )
           }
           onClose={() => setSessionRename(null)}
+        />
+      )}
+      {watching !== null && (
+        <SessionViewSheet
+          key={watching.rowId}
+          head={watchedHead ?? watching.head}
+          channel={props.sessionView}
+          reply={watchedReply}
+          replyOfTask={replyOfTask}
+          onReply={props.onReply}
+          onRetarget={setReplying}
+          onClose={() => setWatching(null)}
         />
       )}
       {replyTarget !== null && (
@@ -772,11 +795,15 @@ function WorkCard(props: {
   onReadSessionDigest: ReadSessionDigest;
   /** Opens the Reply sheet; absent where a card offers none (Older's archived rows). */
   onReply?: (target: ReplyTarget) => void;
+  /** Opens the live view; absent where a card offers none, as `onReply`. */
+  onWatch?: (head: SessionViewHead) => void;
 }): JSX.Element {
   const { row, armed, onAct } = props;
   const { inline, continuing } = row;
   const { onReply } = props;
   const reply = onReply === undefined ? null : row.reply;
+  const { onWatch } = props;
+  const watchHead = onWatch === undefined ? null : viewHeadOf(row);
   const menu = useMenu();
   // Closing by any means — a pick, an outside tap, Escape, back, a scroll — disarms this row.
   const handle: MenuHandle<HTMLButtonElement> = {
@@ -795,6 +822,7 @@ function WorkCard(props: {
     row.canLabel ||
     row.canStopRepeating ||
     reply !== null ||
+    watchHead !== null ||
     row.session !== null;
   const ends = row.canMarkDone || row.canCancel || row.close !== null;
   const hasMenu = opens || ends;
@@ -898,6 +926,9 @@ function WorkCard(props: {
                   disabled={disabled}
                   onClick={() => props.onStopRepeating(row.id)}
                 />
+              )}
+              {watchHead !== null && onWatch !== undefined && (
+                <MenuItem label="Live view…" icon={<WatchIcon />} onClick={() => onWatch(watchHead)} />
               )}
               {reply !== null && onReply !== undefined && (
                 <MenuItem label="Reply…" icon={<ReplyIcon />} onClick={() => onReply(reply)} />
@@ -1048,6 +1079,19 @@ function CloseItem(props: {
  * A session the queue's list carries no row for (docs/work.md, "Untasked row"): its name, where it runs, what it is
  * doing. It has no record, so its menu holds only acts on the session itself: never Continue, Pass, Mark done or Cancel.
  */
+/**
+ * A row's live view head, from the card's own words; null where the row offers no live view. A session row is told
+ * apart by `kind`, which a task row has not.
+ */
+function viewHeadOf(row: WorkRow | SessionWorkRow): SessionViewHead | null {
+  if (row.liveView === null) return null;
+  if ("kind" in row) {
+    const where = row.account === null ? [row.where] : timed`${row.where} · ${row.account}`;
+    return { target: row.liveView, name: row.name, lines: [where, row.state] };
+  }
+  return { target: row.liveView, name: row.name, lines: [row.headline] };
+}
+
 function SessionCard(props: {
   row: SessionWorkRow;
   /** The row the drain row's link opened: marked while it fades, as a notification's task is. */
@@ -1059,9 +1103,11 @@ function SessionCard(props: {
   onMenuClosed: (rowId: string) => void;
   onReadSessionDigest: ReadSessionDigest;
   onReply: (target: ReplyTarget) => void;
+  onWatch: (head: SessionViewHead) => void;
 }): JSX.Element {
   const { row, armed, onMenuClosed } = props;
   const { reply } = row;
+  const watchHead = viewHeadOf(row);
   const { rename } = row;
   const menu = useMenu();
   const handle: MenuHandle<HTMLButtonElement> = {
@@ -1071,7 +1117,7 @@ function SessionCard(props: {
       if (newState !== "open") onMenuClosed(row.id);
     },
   };
-  const opens = rename !== null || reply !== null || row.session !== null;
+  const opens = rename !== null || reply !== null || watchHead !== null || row.session !== null;
   const hasMenu = opens || row.close !== null;
   // As WorkCard: an unmount fires no `toggle`, so the arm would outlive the card.
   useEffect(() => {
@@ -1124,6 +1170,9 @@ function SessionCard(props: {
               {rename !== null && (
                 <MenuItem label="Rename…" icon={<LabelIcon />} onClick={() => props.onRename(rename)} />
               )}
+              {watchHead !== null && (
+                <MenuItem label="Live view…" icon={<WatchIcon />} onClick={() => props.onWatch(watchHead)} />
+              )}
               {reply !== null && <MenuItem label="Reply…" icon={<ReplyIcon />} onClick={() => props.onReply(reply)} />}
               {row.session !== null && (
                 <MenuItem label={openLabel(row.sessionAccount)} icon={<ExternalIcon />} href={row.session} external />
@@ -1156,8 +1205,6 @@ function PlanChip(props: { plan: PlanCount }): JSX.Element {
     </span>
   );
 }
-
-const STEP_MARKS: Record<PlanStepStatus, string> = { pending: "○", active: "◐", done: "✓" };
 
 /**
  * The session digest, folded (docs/session-view.md V1c): read once each time the block opens, never polled, held in
@@ -1425,6 +1472,15 @@ function ContinueIcon(): JSX.Element {
 }
 
 /** A speech bubble: the owner's reply into the session. */
+function WatchIcon(): JSX.Element {
+  return (
+    <MenuGlyph>
+      <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z" />
+      <circle cx="12" cy="12" r="3" />
+    </MenuGlyph>
+  );
+}
+
 function ReplyIcon(): JSX.Element {
   return (
     <MenuGlyph>
