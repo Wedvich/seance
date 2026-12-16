@@ -61,6 +61,46 @@ export function menuDirection(
   return above > below ? "up" : "down";
 }
 
+export interface ViewportRect {
+  readonly top: number;
+  readonly bottom: number;
+  readonly left: number;
+  readonly right: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+/** An element's own 2D transform, as `DOMMatrix` reads it, with its origin in px from the border box's top-left. */
+export interface OwnTransform {
+  readonly a: number;
+  readonly b: number;
+  readonly c: number;
+  readonly d: number;
+  readonly e: number;
+  readonly f: number;
+  readonly originX: number;
+  readonly originY: number;
+}
+
+/**
+ * The viewport rect an anchor has at rest, its own transform undone. A press-scaled opener (`.tile:active`'s
+ * scale(0.98), still easing back when its click mounts the panel) would otherwise place the panel a few px in, and
+ * the next re-place, on any render up to the close, snaps it out. Inverts scale and translate only; a rotated or
+ * skewed box is returned as measured.
+ */
+export function restingRect(
+  rect: { readonly top: number; readonly left: number; readonly width: number; readonly height: number },
+  transform: OwnTransform,
+): ViewportRect {
+  const { a, b, c, d, e, f, originX, originY } = transform;
+  if (b !== 0 || c !== 0 || a <= 0 || d <= 0) return boxAt(rect.left, rect.top, rect.width, rect.height);
+  return boxAt(rect.left - e - originX * (1 - a), rect.top - f - originY * (1 - d), rect.width / a, rect.height / d);
+}
+
+function boxAt(left: number, top: number, width: number, height: number): ViewportRect {
+  return { top, bottom: top + height, left, right: left + width, width, height };
+}
+
 /** Gap kept between an anchored panel and the viewport's edge, px. */
 export const VIEWPORT_MARGIN = 8;
 

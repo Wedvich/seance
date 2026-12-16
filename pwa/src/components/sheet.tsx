@@ -1,6 +1,14 @@
 import type { ComponentChildren, JSX } from "preact";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "preact/hooks";
-import { anchoredLeft, menuDirection, menuPlacement, menuRoom, VIEWPORT_MARGIN } from "../menu-placement.ts";
+import {
+  anchoredLeft,
+  menuDirection,
+  menuPlacement,
+  menuRoom,
+  restingRect,
+  VIEWPORT_MARGIN,
+  type ViewportRect,
+} from "../menu-placement.ts";
 import { keyboardUp, unsqueezedHeight } from "../keyboard.ts";
 import { centeredScrollTop } from "../scroll.ts";
 import type { MatchSplit } from "../sheet-filter.ts";
@@ -32,6 +40,28 @@ export function SheetCheck(props: { ghost?: boolean }): JSX.Element {
       </svg>
     </span>
   );
+}
+
+/**
+ * The opener's rect without its own press transform, so every place() of one dropdown lands on the same spot: the
+ * first runs mid-transition, the rest once the opener has settled. Computed style and rect read the same frame.
+ */
+function anchorRect(target: HTMLElement): ViewportRect {
+  const rect = target.getBoundingClientRect();
+  const style = getComputedStyle(target);
+  if (style.transform === "none") return rect;
+  const matrix = new DOMMatrixReadOnly(style.transform);
+  const [originX = "0", originY = "0"] = style.transformOrigin.split(" ");
+  return restingRect(rect, {
+    a: matrix.a,
+    b: matrix.b,
+    c: matrix.c,
+    d: matrix.d,
+    e: matrix.e,
+    f: matrix.f,
+    originX: Number(originX.replace("px", "")),
+    originY: Number(originY.replace("px", "")),
+  });
 }
 
 const FOCUSABLE = 'button:not([disabled]), [href], input, textarea, [tabindex]:not([tabindex="-1"])';
@@ -100,7 +130,7 @@ export function Sheet(props: {
     const frozen = tracked && filtering && node.style.height !== "";
     if (!frozen) node.style.removeProperty("height");
     const target = anchor.current;
-    const rect = target !== null && target.isConnected ? target.getBoundingClientRect() : null;
+    const rect = target !== null && target.isConnected ? anchorRect(target) : null;
     if (rect !== null) node.style.setProperty("--anchor-width", `${rect.width}px`);
     const content = Math.min(
       POP_MAX_HEIGHT,
