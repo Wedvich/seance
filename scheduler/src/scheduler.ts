@@ -16,6 +16,9 @@ import {
   REPEAT_LIMITS,
   successorPrompt,
   successorSpec,
+  CARRIED_BRANCHES_MAX,
+  type CarriedBranch,
+  type CarriedPush,
   type AgentLoginKind,
   type AmendRefusal,
   type AmendRequest,
@@ -79,6 +82,7 @@ import {
   type UnreadableTask,
 } from "./ports.ts";
 import { codeUnitOrder } from "./order.ts";
+import { carriedRepos, splitPrs } from "./carried.ts";
 import { prunable, unprunable } from "./prune.ts";
 import { stackOf, stackRecord } from "./stack.ts";
 import { drainDue, stampDrain, stampDrainRefusal } from "./drain-trigger.ts";
@@ -284,6 +288,10 @@ export type PassResult =
         | "push_failed"
         | "not_launched"
         | "pass_failed"
+        | "branch_missing"
+        | "branch_ambiguous"
+        | "too_many_branches"
+        | "repo_unknown"
         | "conflict"
         | "unrecorded";
     };
@@ -325,6 +333,12 @@ function drainOutcome(code: PassFailure["code"], created: boolean): DrainRefusal
     case "not_launched":
     case "pass_failed":
       return code;
+    // A drain stamp holds only codes an older leader's parser knows: a carried branch's refusal reads as the branch's.
+    case "branch_missing":
+    case "branch_ambiguous":
+    case "too_many_branches":
+    case "repo_unknown":
+      return "branch_mismatch";
   }
 }
 
@@ -333,9 +347,20 @@ function drainOutcome(code: PassFailure["code"], created: boolean): DrainRefusal
  * task's own), the branch its daemon pushed and the commit it holds (so the push is not asked again), and
  * what the session wrote for its successor, which is prompt text: never logged.
  */
+/** A pass's pushes: the task's own branch (both fields, or neither beside `carried`) and its carried branches. */
+export interface PassPushed {
+  readonly remoteBranch?: string;
+  readonly tip?: string;
+  readonly carried?: readonly CarriedPush[];
+}
+
 export interface SessionPassInput {
   readonly from: string;
-  readonly pushed: { readonly remoteBranch: string; readonly tip: string };
+  /**
+   * What the daemon pushed: the task's own branch (`remoteBranch` and `tip`, together or neither: absent when it held
+   * nothing of its own beside a carried branch) and the carried branches.
+   */
+  readonly pushed: PassPushed;
   readonly record?: string;
   /** The daemon sent it while its machine was closed: `trigger: "drain"` when the machine's status carries `cl`. */
   readonly drain?: true;
@@ -864,10 +889,13 @@ export class Scheduler {
     const { assignment } = task;
     if (assignment === undefined) return null;
     // Placeholder branch and tip: the preamble holds no skill token, and the old prompt follows it whole.
-    const { prompt } = successorPrompt({ task, remoteBranch: "placeholder", tip: "0".repeat(40) });
+    const tip = "0".repeat(40);
+    // The repos it would carry a branch of, so routing holds the successor to machines with a clone of each.
+    const carried = carriedRepos(task).map((repo) => ({ repo, remoteBranch: "placeholder", tip }));
+    const { prompt } = successorPrompt({ task, remoteBranch: "placeholder", tip });
     const successor: Task = {
       id: `${task.id}.successor`,
-      spec: successorSpec({ ...task, assignment }, accountId, "quota", prompt),
+      spec: successorSpec({ ...task, assignment }, accountId, "quota", prompt, undefined, carried),
       state: "ready",
       createdAt: now,
     };
@@ -1784,11 +1812,16 @@ export class Scheduler {
     const effective: SuccessorTrigger =
       trigger === "session" && session?.drain === true && closedAt(machine) !== null ? "drain" : trigger;
 
+    // DESIGN.md, "Carried branches": the task's own PR is checked against its own branch, each open one elsewhere
+    // against a carried branch of its repo.
+    const prs = splitPrs(task);
+    const prHead = this.#prHead;
+    if ((prs.own !== undefined || prs.others.length > 0) && prHead === undefined) {
+      return { ok: false, code: "pr_unreadable" };
+    }
     let expect: string | undefined;
-    if (task.prUrl !== undefined) {
-      const prHead = this.#prHead;
-      if (prHead === undefined) return { ok: false, code: "pr_unreadable" };
-      const reading = await prHead(task.prUrl);
+    if (prs.own !== undefined && prHead !== undefined) {
+      const reading = await prHead(prs.own);
       if (reading.kind === "unreadable") return { ok: false, code: "pr_unreadable" };
       if (reading.kind === "read") {
         if (reading.crossRepository) return { ok: false, code: "branch_mismatch" };
@@ -1800,19 +1833,57 @@ export class Scheduler {
         expect = reading.head;
       }
     }
+    const asks: { readonly repo: string; readonly expect: string; readonly pr: string }[] = [];
+    for (const other of prs.others) {
+      if (prHead === undefined) break;
+      // oxlint-disable-next-line no-await-in-loop -- a few PRs, each one read of the leader's own budget
+      const reading = await prHead(other.url);
+      if (reading.kind === "unreadable") return { ok: false, code: "pr_unreadable" };
+      if (reading.kind !== "read") continue;
+      if (reading.crossRepository) return { ok: false, code: "branch_mismatch" };
+      // A merged or closed PR elsewhere is that part done: nothing to carry.
+      if (reading.state === "merged" || reading.state === "closed") continue;
+      const same = asks.find((a) => a.repo === other.repo);
+      // One branch per repo: two open PRs there on two branches cannot both be carried.
+      if (same !== undefined && same.expect !== reading.head) return { ok: false, code: "too_many_branches" };
+      if (same === undefined) asks.push({ repo: other.repo, expect: reading.head, pr: other.url });
+    }
+    if (asks.length > CARRIED_BRANCHES_MAX) return { ok: false, code: "too_many_branches" };
 
-    let pushed: { readonly remoteBranch: string; readonly tip: string };
+    let pushed: PassPushed;
     if (session !== undefined) {
       pushed = session.pushed;
+      for (const ask of asks) {
+        const carried = pushed.carried?.find((c) => c.repo === ask.repo);
+        if (carried === undefined) return { ok: false, code: "branch_missing" };
+        if (carried.remoteBranch !== ask.expect) return { ok: false, code: "branch_mismatch" };
+      }
     } else {
       const pushBranch = fleet.pushBranch;
       if (pushBranch === undefined) return { ok: false, code: "successor_unsupported" };
+      // An older daemon would push the task's own branch alone and leave the carried ones behind.
+      if (asks.length > 0 && machine.capabilities?.includes(CAPABILITIES.successorCarried) !== true) {
+        return { ok: false, code: "successor_unsupported" };
+      }
       const reply = await pushBranch.call(fleet, assignment.deviceId, {
         taskId,
         ...(expect === undefined ? {} : { expect }),
+        ...(asks.length === 0 ? {} : { carried: asks.map(({ repo, expect: head }) => ({ repo, expect: head })) }),
       });
       if (!reply.ok) return passPushFailure(reply.code);
+      // The daemon answers every ask, on the head asked, or refuses: anything else is not this pass's.
+      for (const ask of asks) {
+        const carried = reply.carried?.find((c) => c.repo === ask.repo);
+        if (carried?.remoteBranch !== ask.expect) return { ok: false, code: "push_failed" };
+      }
       pushed = reply;
+    }
+    if (pushed.remoteBranch === undefined && (pushed.carried ?? []).length === 0)
+      return { ok: false, code: "push_failed" };
+    const carried: CarriedBranch[] = [];
+    for (const c of pushed.carried ?? []) {
+      const pr = asks.find((a) => a.repo === c.repo)?.pr;
+      carried.push({ repo: c.repo, remoteBranch: c.remoteBranch, tip: c.tip, ...(pr === undefined ? {} : { pr }) });
     }
 
     // The pushes and reads above took time: the task must still be the one that was checked.
@@ -1832,13 +1903,15 @@ export class Scheduler {
     }
     const built = successorPrompt({
       task: current,
-      remoteBranch: pushed.remoteBranch,
-      tip: pushed.tip,
+      ...(pushed.remoteBranch === undefined || pushed.tip === undefined
+        ? {}
+        : { remoteBranch: pushed.remoteBranch, tip: pushed.tip }),
+      ...(carried.length === 0 ? {} : { carried }),
       ...(session?.record === undefined ? {} : { record: session.record }),
     });
     if (built.recordCut) this.#log(`pass record cut task=${quote(taskId)}`);
     const spec: TaskSpec = {
-      ...successorSpec({ ...current, assignment: at }, account, effective, built.prompt, since),
+      ...successorSpec({ ...current, assignment: at }, account, effective, built.prompt, since, carried),
       client: SCHEDULER_CLIENT,
     };
     const unsure = this.#unsureSuccessors.get(taskId);
@@ -3106,6 +3179,9 @@ function passPushFailure(code: string): PassFailure {
     case "dirty_worktree":
     case "branch_mismatch":
     case "push_rejected":
+    case "repo_unknown":
+    case "branch_ambiguous":
+    case "too_many_branches":
       return { ok: false, code };
     default:
       return { ok: false, code: "push_failed" };

@@ -63,6 +63,8 @@ import {
   APP_ID,
   SCHEDULER_ID,
   withAutonomy,
+  CARRIED_BRANCHES_MAX,
+  prRepoKey,
 } from "@seance/shared";
 import {
   despawnAudit,
@@ -100,6 +102,7 @@ import type { Watches } from "./watches.ts";
 import type { Conversations, SessionTagsSource } from "./conversations.ts";
 import { appSessionView, type SessionAccountOf } from "./session-view.ts";
 import { PUSH_START_DEADLINE_MS, pushTaskBranch, type PushOptions } from "./push-branch.ts";
+import { resolveCarried, type CarriedWant } from "./carried.ts";
 import { LaunchesClosed, type SettleLaunch } from "./session-events.ts";
 import type { AvailabilityOutcome, CloseMode } from "./state.ts";
 import { isUpdateAvailable } from "./update-notice.ts";
@@ -213,6 +216,8 @@ export interface TaskLaunches {
   readonly worktree: (
     taskId: string,
   ) => { readonly repo: string; readonly path: string } | { readonly refused: string };
+  /** The PR this launch noted (`EndedTasks.prUrl`): a pass reads its repo to tell the worktree's own from a carried one's. */
+  readonly prUrl?: (taskId: string) => string | undefined;
   /**
    * Where the ledger noted `taskId`'s worktree and the session id it ran under, for a
    * continuation; `refused` says why there is none. Never from the wire: the request names a
@@ -788,10 +793,16 @@ async function handlePushBranch(
     await audit.malformed();
     return { ok: false, code: "invalid_request", message: "malformed push-branch request" };
   }
-  return pushForTask(ctx, audit, request.taskId, {
-    ...(request.expect === undefined ? {} : { expect: request.expect }),
-    startDeadlineMs: PUSH_START_DEADLINE_MS,
-  });
+  return pushForTask(
+    ctx,
+    audit,
+    request.taskId,
+    {
+      ...(request.expect === undefined ? {} : { expect: request.expect }),
+      startDeadlineMs: PUSH_START_DEADLINE_MS,
+    },
+    request.carried ?? [],
+  );
 }
 
 /**
@@ -803,7 +814,8 @@ export async function pushForTask(
   ctx: Pick<HandlerContext, "tasks" | "getRepos">,
   audit: PushAudit,
   taskId: string,
-  options: PushOptions,
+  options: Omit<PushOptions, "carried">,
+  wants: readonly CarriedWant[] = [],
 ): Promise<PushBranchResponse> {
   const refuse = async (code: PushBranchErrorCode, message: string): Promise<PushBranchResponse> => {
     await audit.refused(taskId, code);
@@ -818,9 +830,43 @@ export async function pushForTask(
   if (real !== site.path || !real.startsWith(join(entry.path, ".claude", "worktrees") + sep)) {
     return refuse("not_launched", "the task's worktree is not under its repo's worktrees");
   }
-  const reply = await pushTaskBranch({ repo: entry.name, path: real }, options);
-  if (reply.ok) await audit.done(taskId, entry.name, reply.pushed ? "pushed" : "unchanged", reply.tip);
-  else await audit.done(taskId, entry.name, reply.code, undefined);
+  if (wants.length > CARRIED_BRANCHES_MAX)
+    return refuse("too_many_branches", "the pass carries more branches than it may");
+  const resolved = resolveCarried(ctx.getRepos(), entry, wants);
+  if (!resolved.ok) {
+    await audit.refused(taskId, resolved.code);
+    const message =
+      resolved.code === "branch_ambiguous"
+        ? "more than one clone could hold a carried branch"
+        : "a carried branch's repo is not on this machine";
+    return { ok: false, code: resolved.code, message, ...(resolved.repo === undefined ? {} : { repo: resolved.repo }) };
+  }
+  // A PR the launch noted in another repo is a carried branch's, not this worktree's: its branch needs no upstream here.
+  const notedPr = ctx.tasks?.prUrl?.(taskId);
+  const notedRepo = notedPr === undefined ? null : prRepoKey(notedPr);
+  const ownPr = options.hasPr === true && (notedRepo === null || notedRepo === entry.origin);
+  const reply = await pushTaskBranch(
+    { repo: entry.name, path: real },
+    { ...options, hasPr: ownPr, ...(resolved.sites.length === 0 ? {} : { carried: resolved.sites }) },
+  );
+  const nameOf = (repo: string): string => {
+    const clone = resolved.sites.find((carried) => carried.repo === repo)?.clone;
+    return ctx.getRepos().find((r) => r.path === clone)?.name ?? "-";
+  };
+  if (!reply.ok) {
+    await audit.done(taskId, reply.repo === undefined ? entry.name : nameOf(reply.repo), reply.code, undefined);
+    return reply;
+  }
+  await audit.done(
+    taskId,
+    entry.name,
+    reply.remoteBranch === undefined ? "skipped" : reply.pushed ? "pushed" : "unchanged",
+    reply.tip,
+  );
+  for (const pushed of reply.carried ?? []) {
+    // oxlint-disable-next-line no-await-in-loop -- one audit line per site, in order
+    await audit.done(taskId, nameOf(pushed.repo), pushed.pushed ? "pushed" : "unchanged", pushed.tip);
+  }
   return reply;
 }
 

@@ -361,6 +361,19 @@ const PASS_REFUSALS: Record<Exclude<PassResult, { readonly ok: true }>["code"], 
     "pass_failed",
     "the successor's create failed or went unanswered; the pass was not recorded",
   ),
+  branch_missing: schedulerError(
+    "branch_missing",
+    "the task has an open pull request in another repo whose branch the pass did not carry; nothing was passed",
+  ),
+  branch_ambiguous: schedulerError(
+    "branch_ambiguous",
+    "more than one checkout holds a branch the pass carries; nothing was pushed",
+  ),
+  too_many_branches: schedulerError("too_many_branches", "the pass would carry more branches than it may"),
+  repo_unknown: schedulerError(
+    "repo_unknown",
+    "the machine has no clone, or no such branch, of a repo the pass carries; nothing was pushed",
+  ),
   conflict: schedulerError("conflict", "the task changed while the pass ran; ask again"),
   unrecorded: schedulerError(
     "internal_error",

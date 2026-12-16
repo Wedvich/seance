@@ -11,6 +11,7 @@ import {
   SUCCESSOR_PROMPT_BYTES,
   TASK_REQUEST_LIMITS,
   type Assignment,
+  type CarriedBranch,
   type SuccessorTrigger,
   type Task,
   type TaskSpec,
@@ -112,6 +113,7 @@ export function successorSpec(
   trigger: SuccessorTrigger,
   prompt?: string,
   since?: number,
+  carried?: readonly CarriedBranch[],
 ): TaskSpec {
   const { spec, assignment } = task;
   const steered = autonomyOf(spec) === "steer" && trigger !== "drain";
@@ -153,6 +155,8 @@ export function successorSpec(
       trigger,
       ...(trigger === "quota" && since !== undefined ? { since } : {}),
     },
+    // Routing places the successor only where a clone of each is (`carried_absent`); its prompt says what to do there.
+    ...(carried === undefined || carried.length === 0 ? {} : { carried }),
   };
 }
 
@@ -164,10 +168,15 @@ export function seriesPromptOf(spec: TaskSpec): string | undefined {
 /** What a successor prompt is built from. `record` is what the old session wrote (the self path, not built here). */
 export interface SuccessorPromptInput {
   readonly task: Task;
-  /** The branch on `origin` holding the work: validated by the caller (`isBranchName`), the only branch the prompt names. */
-  readonly remoteBranch: string;
+  /**
+   * The branch on `origin` holding the work in the task's own repo: validated by the caller (`isBranchName`). Absent,
+   * with `tip`, when the pass pushed none there (it held nothing of its own beside a carried branch).
+   */
+  readonly remoteBranch?: string;
   /** The commit it holds. */
-  readonly tip: string;
+  readonly tip?: string;
+  /** The branches of other repos the pass pushed (DESIGN.md, "Carried branches"), each validated by its parser. */
+  readonly carried?: readonly CarriedBranch[];
   readonly record?: string;
 }
 
@@ -197,23 +206,36 @@ function quoted(value: string): string {
  * With an inherited pull request it says the successor may hand it off with `hand_off_task` (never under
  * `until: "reported"`, which settles on the report).
  */
-export function successorPreamble(input: Pick<SuccessorPromptInput, "task" | "remoteBranch" | "tip">): string {
+export function successorPreamble(
+  input: Pick<SuccessorPromptInput, "task" | "remoteBranch" | "tip" | "carried">,
+): string {
   const { task, remoteBranch, tip } = input;
-  const remote = quoted(`origin/${remoteBranch}`);
+  const carried = input.carried ?? [];
   const prs = taskPrs(task).map((pr) => pr.url);
+  const own =
+    remoteBranch === undefined || tip === undefined
+      ? [
+          `You continue task ${task.id}, which an earlier session began. It pushed nothing of its own in this repo: your fresh worktree, on origin's default branch, is where its work here starts.`,
+        ]
+      : [
+          `You continue task ${task.id}, which an earlier session began. It pushed its work to the branch ${quoted(remoteBranch)} on origin at ${tip}.`,
+          "",
+          "Keep your own fresh worktree and its own new branch. Do these first, in order:",
+          `1. git fetch origin ${quoted(remoteBranch)}`,
+          `2. git reset --hard ${quoted(`origin/${remoteBranch}`)} (nothing is lost: the worktree is fresh)`,
+          `3. git branch --set-upstream-to=${quoted(`origin/${remoteBranch}`)}`,
+          "Never check that branch out under its own name: a local branch of that name may be checked out in an older worktree.",
+        ];
   const lines = [
-    `You continue task ${task.id}, which an earlier session began. It pushed its work to the branch ${quoted(remoteBranch)} on origin at ${tip}.`,
-    "",
-    "Keep your own fresh worktree and its own new branch. Do these first, in order:",
-    `1. git fetch origin ${quoted(remoteBranch)}`,
-    `2. git reset --hard ${remote} (nothing is lost: the worktree is fresh)`,
-    `3. git branch --set-upstream-to=${remote}`,
-    "Never check that branch out under its own name: a local branch of that name may be checked out in an older worktree.",
+    ...own,
+    ...carriedLines(carried),
     "",
     "Then rebuild where the work stands from `git log`, `git diff origin/HEAD...`" +
       (prs.length === 0 ? "." : ` and \`gh pr view <url>\` for each pull request: ${prs.join(" ")}`),
     "",
-    `Push with \`git push origin ${quoted(`HEAD:${remoteBranch}`)}\`. ` +
+    (remoteBranch === undefined
+      ? "Push work in this repo on a branch of your own. "
+      : `Push with \`git push origin ${quoted(`HEAD:${remoteBranch}`)}\`. `) +
       (prs.length === 0
         ? "Open a pull request once there is something to review."
         : "Keep the existing pull request and never open a second one for the same work."),
@@ -236,6 +258,26 @@ export function successorPreamble(input: Pick<SuccessorPromptInput, "task" | "re
     lines.push("", "The original task had attached files; they are not available to you.");
   }
   return lines.join("\n");
+}
+
+/**
+ * The carried branches' block: each repo, its pushed branch, the tip and its pull request, and the one way to take them
+ * up. The session makes those worktrees itself: the daemon places a successor in its own repo only.
+ */
+function carriedLines(carried: readonly CarriedBranch[]): readonly string[] {
+  if (carried.length === 0) return [];
+  return [
+    "",
+    "It also pushed work in other repos. For each, in your clone of that repo (beside this one, or found by its origin):",
+    "fetch the branch, add a worktree under that clone's .claude/worktrees on a new branch of your own tracking",
+    "origin/<branch>, and push back with `git push origin HEAD:<branch>`. Never check the branch out under its own name,",
+    "and never switch, stash or reset the clone's own checkout. If you pass this task on, list each in pass_to_successor's branches.",
+    ...carried.map(
+      (c) =>
+        `- ${c.repo}: branch ${quoted(c.remoteBranch)} at ${c.tip}` +
+        (c.pr === undefined ? "" : `, pull request ${c.pr}`),
+    ),
+  ];
 }
 
 export function utf8Length(text: string): number {

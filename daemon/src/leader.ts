@@ -99,7 +99,12 @@ export {
 export function sessionPassInput(pass: SessionPass, from: string): NonNullable<Parameters<Scheduler["pass"]>[2]> {
   return {
     from,
-    pushed: { remoteBranch: pass.remoteBranch, tip: pass.tip },
+    pushed: {
+      ...(pass.remoteBranch === undefined || pass.tip === undefined
+        ? {}
+        : { remoteBranch: pass.remoteBranch, tip: pass.tip }),
+      ...(pass.carried === undefined ? {} : { carried: pass.carried }),
+    },
     ...(pass.record === undefined ? {} : { record: pass.record }),
     ...(pass.drain === true ? { drain: true as const } : {}),
     sentAt: pass.at,

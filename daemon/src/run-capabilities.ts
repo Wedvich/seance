@@ -441,12 +441,13 @@ const sessionEvents: DaemonCapability = (ctx) => {
       : {
           pass: {
             // The same push the scheduler's `push-branch` makes, asked by the session and audited `origin=successor`.
-            push: (taskId, options) =>
+            push: (taskId, options, branches) =>
               pushForTask(
                 { tasks: ctx.endedTasks, getRepos: ctx.repos },
                 pushAudit("successor", daemonSink),
                 taskId,
                 options,
+                branches,
               ),
             // In process when this machine leads, else sealed to the scheduler; false when neither could take it
             // (a term still taking over drops it, and the session is told to call again).
