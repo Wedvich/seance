@@ -147,6 +147,7 @@ prompt. The bearer token is not an asset in the same sense — see its blast rad
 | ending a closed session's leftover processes: `/proc` or `ps -E` + `lsof`, SIGTERM then SIGKILL                              | T1057, T1489-adjacent (own processes only)                             |
 | branch-state: periodic `git fetch --prune origin` and ref reads in repos holding a task branch                               | T1070.004-adjacent (fetch prunes refs; no deletion of work)            |
 | `push-branch`: `git push` of a task's clean branch                                                                           | T1567-adjacent (the user's own remote, no new credential)              |
+| `push-branch`: `git push` of a clean branch in another of the task's clones, a carried branch                                | T1567-adjacent (the user's own remotes, no new credential)             |
 | `git pull` + service kickstart as the update path                                                                            | T1195.001                                                              |
 
 The credential-store read is the one row that touches a secret, and the only place the daemon reaches one of Claude
@@ -483,6 +484,10 @@ an EDR needs Séance allowlisted deliberately — and once allowlisted, Séance'
    `record` is prompt text for a successor the same person runs, bounded and never logged; and a false claim to have
    passed only makes the scheduler read the PR head and wait for a successor that fails `pass_abandoned` if it never
    lands (Scheduler, "Passing to a successor").
+   A pass that carries branches in other repos (O4) pushes up to four more, each to its own clone's `origin` only, from
+   a clone of the daemon's own scan set on the task's exclave, clean, never forced, never the default branch. The
+   session's own pass names those branches (a repo and a local branch, never a path), which gains it nothing: a live
+   session can already `git push` them. The outside path pushes only PR heads the leader's own `gh` read.
    A message request (Local op socket, "Session messages") is a new path into a running session, and no new reach: any
    session can already `spawn_session` or `queue_batch` any prompt onto any machine and account, and a request lands
    only in a session already running. What is new is the context it lands in: a session someone may be watching, mid
@@ -5363,6 +5368,15 @@ work that is not finished. Three paths: the outside one (the PWA, `seance pass`,
   | Forward-compat gate on a carried tag     | `TAGS_DEP_SENTINEL` (`{ task: "", after: "tags" }`), "Task tags" |
   | Failure code of an orphaned successor    | `pass_abandoned`                                                 |
   | Route reason                             | `predecessor_account` (stage 3 only)                             |
+  | A branch in another repo the pass pushes | a **carried branch**                                             |
+  | Wire and record shape of one             | `CarriedBranch { repo, remoteBranch, tip, pr? }`                 |
+  | The successor's list                     | `TaskSpec.carried` (at most `CARRIED_BRANCHES_MAX`, 4)           |
+  | Bound on a carried repo's origin key     | `CARRIED_REPO_MAX` (200 units: the preamble names every one)     |
+  | The session's list (self path)           | `branches: [{ repo, branch }]` on `pass_to_successor`            |
+  | The outside path's list                  | `carried: [{ repo, expect }]` on `push-branch`                   |
+  | Capability (carried branches)            | `CAPABILITIES.successorCarried`                                  |
+  | Forward-compat gate on `carried`         | `CARRIED_DEP_SENTINEL` (`{ task: "", after: "carried" }`)        |
+  | Route reason (carried branches)          | `carried_absent`                                                 |
 
 - **Decided by the owner, 2026-11-12.**
   - **O1: the record is the successor's prompt.** The session writes it through `pass_to_successor`, below the
@@ -5372,6 +5386,11 @@ work that is not finished. Three paths: the outside one (the PWA, `seance pass`,
   - **O2: the daemon pushes, clean tree only.** The first write to GitHub the daemon makes, a threat-model change
     ("The push", below). Rejected: daemon WIP commits, never pushing, always pushing to the local branch's name.
   - **O3: the automatic trigger was specced first and built after** ("The automatic trigger").
+  - **O4 (2026-12-11): a pass carries branches in other repos as plain repo/branch tuples.** Séance models no hub and
+    no spoke: beside the task's own branch, a pass pushes the branches the session worked on in other clones and lists
+    them in the successor's prompt, and the successor's session sets those checkouts up itself. The daemon makes no
+    worktree for them. A threat-model change ("Carried branches", below). Rejected: the daemon preparing a worktree
+    per repo at the successor's spawn; a hub/spoke vocabulary in the record.
 - **Ordering, the same for every trigger (D1).** Leader-driven: (0) the in-flight guard; (1) validate (a `cancel` or
   `mark-done` already out for the task is `conflict`); (2) read the PR's head and state when the task has a GitHub PR (a
   merged or closed one is `pr_not_open`); (3) push (outside path: the leader asks the old machine with `push-branch {
@@ -5508,6 +5527,11 @@ work that is not finished. Three paths: the outside one (the PWA, `seance pass`,
   | `push_rejected`          | non-fast-forward or a protected ref: never forced                                                                 |
   | `push_failed`            | git failed, timed out, refused repo config or started late                                                        |
   | `not_launched`           | the old machine's ledger holds no worktree launch of the task                                                     |
+  | `repo_unknown`           | a carried branch's repo or local branch is not one this machine's scan set holds on the task's exclave            |
+  | `branch_ambiguous`       | two checkouts of a carried branch's clone match the PR head (outside path)                                        |
+  | `branch_missing`         | an open PR in another repo has no carried branch of that repo (self path: list it in `branches`)                  |
+  | `too_many_branches`      | more than `CARRIED_BRANCHES_MAX` carried branches                                                                 |
+  | `repo_repeated`          | two of `branches` name one repo (session's own pass only, answered before any push)                               |
   | `pass_failed`            | the successor's create was refused or went unanswered                                                             |
   | `conflict`, `unrecorded` | as for `cancel` (`unrecorded` is wire `internal_error`)                                                           |
 
@@ -5560,6 +5584,64 @@ work that is not finished. Three paths: the outside one (the PWA, `seance pass`,
   (dropping leaves `prless`; a refusal would hold a reserved successor and re-route it to the same machine). The audit
   says `inheritedPr=true`, never the URL. Threat model: the claim's only power is a session closing itself, no more than
   `/exit`.
+- **Carried branches (O4).** A session often works in clones beside its own: one run from a hub repo (skills, docs)
+  reaches sibling clones through `additionalDirectories: [".."]` and commits, pushes and opens PRs there. The mod notes
+  `gh pr create`'s URL whatever repo it ran in, so such a PR became the task's `prUrl` and every pass was refused
+  (`branch_mismatch`, or `no_upstream` on the self path), the quota pass included. A pass now carries those branches.
+  - **Which.** The leader splits the task's PRs (`taskPrs`) by repo: one whose `github.com/<o>/<r>` is the task's own
+    `spec.repo` (by `<o>/<r>` whatever the host, `prInRepo`: an SSH host alias keys a clone `github-work/<o>/<r>`)
+    keeps the PR head cross-check (D14a) unchanged; every other **open** one must be covered by a carried branch of its
+    repo, its head read by the leader's `readPrHead` under the same rules. A merged or closed PR in another repo is
+    left out (that part is done); in the task's own repo it is still `pr_not_open`. Branches without a PR come only
+    from the session: `pass_to_successor`'s `branches: [{ repo, branch }]`, `repo` a scan-set name or an origin
+    resolved in the daemon's own scan set on the task's exclave (never a clone of the task's own origin, never a path,
+    never a clone whose origin is no `host/path` key of at most `CARRIED_REPO_MAX` units; two clones of one origin
+    resolve to the one beside the task's clone, else `branch_ambiguous`), `branch` a local `refs/heads/<branch>` held
+    to `isBranchName`; anything else is `repo_unknown`, and two entries naming one repo (its folder and its origin,
+    say) are `repo_repeated`, a reply to the session alone. The outside path (and the quota and drain triggers)
+    carries only PR heads: `push-branch`'s `carried: [{ repo, expect }]`, `repo` the origin key, sent only to a
+    machine advertising `successorCarried`; a task holding an open PR in another repo on an older machine is
+    `successor_unsupported`. A successor's pass reads its `spec.carried` PRs as more to cover; a leader-driven one also
+    asks again for each PR-less carried branch (`expect` its `remoteBranch`), since no session is there to list it,
+    and routing needs its clone too. A successor's own pass leaves those to the session, which its prompt tells to list
+    them. Rejected: guessing from git activity in sibling clones (it would push other sessions' branches, or the
+    owner's).
+  - **The push.** `pushTaskBranch`'s rules hold per site, with two differences. The site of a carried branch is the
+    checkout (a linked worktree or the main checkout) that has the branch checked out; on the outside path, the one
+    whose branch tracks `origin/<expect>`, else one on a branch named `<expect>`. Only a checkout still holding work
+    (changes, or commits not in the freshly fetched `origin/<expect>`) counts once there are two, since a successor
+    adds its own beside its predecessor's: two that hold work are `branch_ambiguous`, and none is answered as a head
+    with nothing local. A branch checked out nowhere is pushed from its ref (nothing can be dirty); on the outside path
+    a head with no local branch at all is fetched and answered `ok`, `pushed: false`, with origin's tip. Every site is
+    checked (branch, default branch, clean tree, `pushConfigRefusal`) before any is pushed, so a dirty second clone
+    refuses with nothing pushed. A main checkout the session worked in is pushed like a worktree when it is clean and
+    off the default branch; the daemon never switches, stashes or resets it. The task's own branch is **not pushed**
+    when a branch is carried, the task has no PR in its own repo (no `expect`, no `hasPr`: that PR's branch is the
+    work) and its tip is already in the freshly fetched `origin/<default>` (no stray `worktree-<name>` on the hub's
+    origin); the reply then names no own `remoteBranch` and the successor starts from the default branch. A refusal
+    names the repo beside its code. One `audit push` line per site, `repo=<name>`, never a branch; the own branch left
+    unpushed audits `outcome=skipped`.
+  - **The leader.** `SessionPass` gains `carried`, and its own `remoteBranch` and `tip` become optional; the daemon
+    sends either only to a leader advertising `successorCarried` (the MCP tool's gate refuses before any push). On the
+    self path each open PR in another repo is compared with the pushed branch of its repo after the push: a different
+    branch is `branch_mismatch`, none is `branch_missing`. On the outside path a reply whose own branch is not the own
+    PR's head, or a carried entry in the task's own repo, is `branch_mismatch`. `successorSpec` copies the list to
+    `TaskSpec.carried`; the one task sealer appends `CARRIED_DEP_SENTINEL`, which an older leader's parser refuses, and
+    the parser holds each entry to an origin key, `isBranchName`, a 40 or 64 hex tip and an `httpsUrl` PR, at most
+    `CARRIED_BRANCHES_MAX` (4, else `too_many_branches`), never the task's own repo. The leader sets `pr` only from a PR
+    it read in that repo (the parser cannot tell a URL's repo without the watch parser, which imports it).
+  - **Placing.** Routing needs a clone of every `carried[].repo` origin on the candidate exclave, beside the task's own
+    repo (`carried_absent`). It reads `RepoEntry.origin`, which every daemon advertises, and the daemon does nothing
+    new at spawn, so the successor runs on any daemon version. The quota trigger's "would routing place it now"
+    inherits the filter.
+  - **The prompt.** The preamble lists each carried branch: its repo, `origin/<r>`, tip and PR. Its fixed wording tells
+    the successor to find its clone of the repo, add a worktree in that clone's `.claude/worktrees` on a new branch
+    tracking `origin/<r>` (never the owner's checkout, never `git switch <r>`), push with `git push origin HEAD:<r>`
+    into the existing PR, and list the branch in `branches` if it passes on. Without its own remote branch the
+    preamble says to start from the default branch. The bounds are re-derived for four carried branches at their
+    limits; the record is cut first, as before.
+  - **Not here.** A task settles `done` by `merged` on its primary PR alone, so a task with two open PRs finishes when
+    one merges. That is true of every multi-PR task, carried or not, and is its own item.
 - **Rejected.** A capability gate or route filter for `inheritedPr` (the preamble is built at pass time, before
   placement, so a capability cannot make its wording exact, and routing successors only to new daemons would hold work
   off older machines for a convenience); refusing a non-scheduler `inheritedPr` (a new spawn error code with words in
