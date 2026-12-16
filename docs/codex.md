@@ -640,7 +640,16 @@ nothing.
     approval, sandbox and reviewer as overrides), so a resume sends `thread/start`'s settings from `config.json` and
     the spec, with `excludeTurns`; the gate is a capability of its own, `codexContinue`, advertised by every daemon of
     the build (an item-4-to-9 leader refuses the pair and holds it, an older daemon refuses it `not_continuable`); and
-    the agent a continuation runs as is the ledger note's, checked by the daemon, never the spec's alone. _Left:_
+    the agent a continuation runs as is the ledger note's, checked by the daemon, never the spec's alone. _The
+    resume:_ the driver launches as for a fresh Codex task (run dir, `run.sh`, the pane's own server) in the continued
+    worktree, and where a fresh launch sends `thread/start` it sends `thread/resume { threadId, cwd, model,
+    approvalPolicy, sandbox, approvalsReviewer, excludeTurns: true }`, the id only from the note and only once
+    `isAgentSessionId` passed it (`not_continuable` otherwise, before any pane), the settings exactly as `thread/start`'s
+    (a resumed thread would otherwise keep what it was started with), `excludeTurns` because the daemon reads no history
+    from the answer. An error answer (the home's store lost the thread) is `not_continuable`, the window closed and the
+    write-ahead retracted; an answer naming another thread is `launch_error`. The seed, worded for Codex ("only codex
+    itself was killed"), is the first turn, the TUI joins by `resume --remote … -- <thread>`, and the new launch notes
+    the same thread id and `agent: "codex"`, so a continuation of the continuation resumes it again. _Left:_
     `codex-spawn.test.ts`'s `runDirs()` diffs the machine's whole `/tmp`, so a Codex launch by another suite running at
     the same time (another worktree's) is taken for the test's own; its first test then fails before its despawn, and
     the rejoin test dials the pane it left (seen 2026-11-24, never with the file alone). Read the run dir from the

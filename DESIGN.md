@@ -5097,470 +5097,245 @@ plain bookmark ignore the manifest member, and nothing replaces it there.
 
 ### Continuing a session (mode `"continue"`)
 
-A task that failed `session_failed` (an OOM SIGKILL, a crash) or `session_closed` (its window was
-closed from outside), or was cancelled after it was placed, or (2026-11-12, "Blocked PR" below) is
-awaiting its PR's merge with the PR blocked,
-leaves its worktree and its Claude conversation on disk. **Continue** queues a _new_ task that resumes that conversation
-(`claude --resume <id>`, the session id the daemon chose at the old launch) in the same worktree, on the same machine and clone. The PWA's failed or cancelled card
-carries the button, MCP has `continue_task { taskId, prompt? }` and the shell has `seance
-continue <task-id> [--prompt …]`; all three write the same spec (`continuationSpec`,
-`shared/src/continue-task.ts`, the one place that says which tasks offer it — `continueOffer` — and which
-fields carry over), under the same gates.
+A task whose session ran, and whose work nothing says finished, leaves its worktree and its Claude conversation on disk.
+**Continue** queues a _new_ task that resumes that conversation (`claude --resume <id>`, the session id the daemon
+chose at the old launch) in the same worktree, on the same machine and clone. The PWA's card carries the button, MCP
+has `continue_task { taskId, prompt? }` and the shell has `seance continue <task-id> [--prompt …]`; all three write the
+same spec (`continuationSpec`, `shared/src/continue-task.ts`, the one place that says which tasks offer it —
+`continueOffer` — and which fields carry over), under the same gates. The daemon's rules for running one (sealed from
+the scheduler, its own ledger's path and session id, the path owner, the re-add's bounds) are
+`.claude/rules/scheduler.md`, "Continuations"; this section keeps the decisions and their reasons.
 
-- **Whatever ended it** (after a WSL restart on 13.12 left two tasks `running` with no session, and a
-  custodian close on 10.12 left one `done`: Continue refused all three with one generic line). `continueOffer` now
-  asks only that a session ran and nothing says its work finished (`ownRefusal`): any failure after the session
-  landed (`session_failed`, `session_closed`, `lost_expired`, `merge_expired`), a cancel after it started, a `done`
-  by `session` or by hand, and a `done` by `merged` under `until: "reported"` (its post-merge work is what that mode
-  is for). Refused, each with its own reason: not started yet; a failure before a session started
-  (`dispatch_unconfirmed` says its spawn may have landed); `done` by `reported`, or by `merged` under `until:
-  "merged"` ("use Follow up"); `superseded` ("continue successor X"); a session older than the launch ledger keeps,
-  now checked for every state with a `context`, not only a blocked PR's. **A task still read as placed**
-  (`running`, `needs-input`, `lost`) is offered only on a fresh `sessions` read of its machine
-  (`OfferContext.listed`) that lists no session carrying it: `continue_task` and `seance continue` read the machine
-  then (`SchedulerLease.sessions`), the PWA uses the Work screen's last read (`listedSessions`). Its machine offline
-  is "its machine is offline, so whether its session is still alive can't be checked": verifiably not alive means
-  a connected machine's own listing, never a guess. A listed session is "its session in window X is still alive".
-  The daemon stays the authority (it refuses `not_continuable` while a pane carries the task, a session is open in
-  the worktree, a later launch noted it, or the worktree and branch are gone), so a read that aged costs one
-  refusal, never a twin. **The leader settles the predecessor** when the continuation's spawn succeeds on the
-  predecessor's machine and the predecessor still reads placed there (`Scheduler#continued`): the daemon ran it only
-  because no pane carried the predecessor, so it ends as `ended` says with cause "its session was found gone when a
-  continuation of it started" (`failed`, `session_closed`, unless a merge or successor is recorded). No new
-  capability: the continuation's spec, spawn and the daemon's guards are unchanged (`paneRunningTask` has refused a
-  live predecessor since `continueTask` shipped), so an older leader places it too and settles the predecessor at
-  its next sweep. `session_closed` is kept as the code for every "found gone" cause rather than a new one: every
-  reader words and continues it, and the record's message names the cause. Readers word it "its session was gone
-  before it exited (its window was closed, or its machine or tmux server stopped)"; `get_queue` adds the record's
-  message when it is not the window's.
-  _Rejected:_ a new `session_gone` code (an older PWA or leader words an unknown code as a spawn refusal and would
-  not continue it, so it needs a capability for no reader gain); harvesting a pane whose `claude` died while a
-  wrapper kept the pane (no such case seen: a spawn's pane command ends when its `claude` does,
-  and an OOM kill of the tree ends both); continuing a placed task on the leader's view alone (a machine that only
-  sleeps would get a twin).
-- **The flow.** An app (or a keyless process through the broker) writes a `task:` record whose spec
-  has `mode: "continue"` and `continues: { task: <old id>, at: { deviceId, exclave, clone } }` —
-  the old task's `assignment`, copied at enqueue so the old record may be pruned. The leader routes it
-  like any task, with one rule: only the `(deviceId, exclave, clone)` in `at` is a candidate,
-  and only while that machine advertises `CAPABILITIES.continueTask` and `continueSession` (Scheduler,
-  "The library"). Its dispatch is a `spawn { mode: "continue", continues: <old id>, taskId: <new id>, client:
-  "scheduler" }`. The daemon (`handleSpawn`) looks the old id up in its own launch ledger
-  (`EndedTasks.continuation`), checks the noted path, and `spawnContinued` opens a window there
-  running `claude … --resume <noted session id> -- < seed`.
-- **The session id.** Every task spawn (worktree, and `here` for uniformity) runs `claude …
-  --session-id <uuid>`, a `crypto.randomUUID()` the daemon makes per spawn (`spawnUntracked`; an
-  untracked spawn gets none). It reaches the handler on `SpawnOutcome.session` (backend-scoped, never on
-  the wire) and is noted in the launch ledger beside the site (`TaskNote.session`, through
-  `LaunchSite.session` and `startNote`): sticky, internal, never in `TaskProgress`, and kept by
-  `parseNote` only while it is a UUID (`isSessionId`). A `here` launch notes no site, so no id either;
-  nothing continues one. Not write-ahead: a continuation needs the landed note's `path` anyway, and the
-  id is noted with it. It is never read from a frame (a session event carries only `remoteSession`, the
-  bridge's id, display-only) nor found by scanning `~/.claude*/projects`.
-- **Spec and request fields.** `TaskSpec.continues` is present exactly when `mode` is `"continue"`:
-  `parseTaskSpec` refuses either without the other, so a record cannot carry a half. `parseTaskRequest`
-  (route-preview) refuses the mode, so a preview never routes one. `SpawnRequest.continues` is the
-  old task id, bounded by `TASK_ID_PATTERN`, required exactly with the mode. The spec's `at` is display
-  and routing only; **the daemon never reads a path from the wire**.
-- **Refusals** (the new `not_continuable` spawn error code, one code with the reason in the message;
-  each is audited `failed`, and none leaves a ledger entry for the new id). Two groups, by where they
-  fall. _Before the write-ahead `launch`_ (the handler, nothing recorded yet): a spawn not sealed by
-  the scheduler (`from` other than `"scheduler"`, the local socket, or a `client` other than
-  `"scheduler"`), one without its own task id, or one naming itself as the task it continues; no
-  ledger record of the old id (the ledger keeps a week or 128 launches, so continuing works only while
-  it holds the old launch); the old launch still in flight; a later launch in the ledger having noted the same worktree
-  (`EndedTasks.continuation`, below, "Two notes on one path": that later task took over the worktree
-  and the conversation, so the message names its task id and the path); a note with no path (a `here` launch, or
-  one from a daemon predating site notes); a note with a path but no session id (launched by a daemon
-  predating `continueSession`: "resume it by hand", and no `--continue` fallback, since that is what
-  missed the conversation); the noted repo not being the clone `repo` resolved to; a
-  noted path that is not canonical (a symlink anywhere on it) or not under
-  `<clone>/.claude/worktrees/`; the path gone with no branch noted for it, or gone and not exactly
-  `<clone>/.claude/worktrees/<one plain name>` under a canonical parent (no `..`, `.`, trailing or doubled
-  separator; a gone path otherwise passes, for the re-add below);
-  and `repo_not_found` for a repo the scan set no longer
-  holds. _After it_ (`spawnContinued`, the new id already written ahead): the repo gone
-  again by then; the old task still having a live pane; any live pane whose cwd is inside the
-  worktree (a second claude in one worktree would race the first on its transcript and its git
-  state); for a gone path, its branch gone too (merged and swept by reap, or deleted), a repo-local
-  config `repoConfigRefusal` refuses, a stale registration that could not be cleared, and a
-  `worktree add` or the `switch` onto the branch that git refused (the branch checked out in another worktree); a worktree lock that is not a stale Claude one, one that could not be read, and one that
-  could not be unlocked (below). A refusal there is a `SpawnFailure`, so the handler retracts the
-  write-ahead entry (`settle(false)`): nothing launched, and no entry for the new id stays. The code
-  is not `task_running`, which the leader's verdict reads as "the new task is already running" and
-  marks it so, and not a transport code such as `internal_error`, which the verdict cannot settle on
-  and would leave the task reserved: every rule a well-formed request can break answers
-  `not_continuable`, and `internal_error` is left to a request that does not parse. A task record that
-  continues itself is not read at all (`bindTaskRecord` calls it malformed), so it never reaches a
-  daemon. `not_continuable` fails the new task with the daemon's message; the old task stays `failed`.
-- **The argv.** As a worktree spawn, minus `--worktree` and the fetch: tmux `-c <path>`, `claude -n
-  <name> --remote-control --model … --effort …[ --permission-mode plan[ --allow-dangerously-skip-permissions]] --resume <session> -- < seed`.
-  `<session>` is the id the old launch's note holds (above), through `shq()` though it is a UUID the
-  daemon made; the name is the path's basename through `shq()`, and `continues` never enters the shell
-  string. No `--fork-session`: the conversation keeps its id, so a continuation of the continuation
-  resumes it again. The cwd is still the worktree: the exclave's `CLAUDE_CONFIG_DIR` is picked by the
-  owner's shell hook by cwd, so the same path means the same exclave, and the tools run there. The tmux
-  window is named by `-n` and tagged with the new task id as ever.
-  - _Why not `--continue`_ (what this shipped with first). `--continue` resumes the newest conversation
-    in the cwd's project dir only, and interactive Claude files a transcript under the project its
-    process started in. A worktree spawn starts in the clone (`-c <clone> … --worktree <name>`), and
-    on a macOS machine (an exclave, `~/.claude-<exclave>/projects/-Users-…-seance/<id>.jsonl` with
-    `"cwd"` the worktree) the transcript sat under the clone's slug, so every continuation died
-    `claude_died` "No conversation found to continue". Every tasked spawn is worktree mode and `here`
-    runs are never offered Continue, so Continue was broken everywhere it was used. Print mode (`-p`)
-    files differently and is no stand-in for a probe.
-  - _Phase 0, Claude Code 2.1.311 on Linux, 2026-10-27_ (a scratch one-commit repo, interactive claude in
-    a private tmux server, `--model haiku`, the seed on stdin as séance writes it, the
-    `RESUME_NEVER_ASKS` env; every scratch path `claude purge`d after). E1: `-c <clone>` with
-    `--remote-control --worktree w1 --session-id U1` is accepted together, and that run filed `U1.jsonl`
-    under the _worktree's_ slug — so did a control without `--session-id`, and `--continue` in that
-    worktree worked: on this build the clone-slug filing seen on macOS did not reproduce, which is why
-    the fix must not depend on the slug. E2: `-c <worktree> --resume U1 -- < seed2` found it in place
-    (no "cd … && claude --resume" hand-off), seed2 was the next user turn after the earlier ones, and it
-    appended to the same `U1.jsonl`. E3: killed and resumed again with seed3: the chain works, same
-    file. E4 (control): `--session-id U2` started inside the worktree, then `--resume U2` there: works.
-    The macOS shape: `--session-id U3` started in the clone (filed under the clone's slug), then
-    `--resume U3` from the worktree: found in place across the sibling project, appended to the clone's
-    `U3.jsonl`, the new turns' `cwd` the worktree. So `--resume <id>` from the worktree holds wherever
-    claude filed the transcript; E5 was not needed. `--resume` of an id with no transcript exits at once
-    ("No conversation found with session ID: …"), which the spawn reports `claude_died`. E6: no dialog
-    blocked any resume (seed plus `RESUME_NEVER_ASKS`), though these sessions were far below the
-    stale-resume thresholds, so that dialog itself stayed unexercised, as before.
-- **The seed is always written.** A continuation's stdin carries a fixed preamble (and `From the user:
-  <prompt>` when one was given): "This session was resumed by séance in the same git worktree at
-  <path>, after the previous session …", in one of four wordings chosen by the old task's own ledger
-  note (`Continuation.exit` and `.handedOff`, from the ledger and never a frame): nonzero `exit` says it "ended
-  unexpectedly (killed, crashed or out of memory) partway through", zero or none says it "was stopped
-  before it finished (cancelled from séance)", unless the note says `handedOff` (below) with an `exit`
-  of zero or none: it then "ended by handing its pull request off to séance (hand_off_task), which closed it
-  at the end of its turn. Nothing it started was interrupted: …" and nothing of the interrupted-work
-  warning follows, and no exit with the note's `vanished`
-  (`Continuation.vanished`) says it "ended when its window was closed (closed by hand, or its tmux server
-  or machine stopped) partway through" (`session_closed`; only when `exit === undefined`). All go on: "Its last tool call may not have finished, and
-  processes it started in the background may still be running (only claude itself was killed, or was stopped, by the wording chosen):
-  check the worktree's state and running processes before restarting anything, then carry on where it
-  left off." Whether a cancelled pane's exit is noted depends on harvest seeing it before despawn's
-  `kill-pane`; either outcome gives the "stopped" wording. It never claims that background work is
-  gone: the pane checks see claude, not its surviving children. Two reasons, both load-bearing: the
-  model should be told what happened, and Claude Code 2.1.310 shows a blocking "Resume from summary /
-  full session" dialog on a resume of a session at least 70 minutes old and 100k tokens big (the typical
-  OOM'd session) unless an initial message is given, which nothing on a remote can answer. As defence in
-  depth the window's `-e` env also sets `CLAUDE_CODE_RESUME_THRESHOLD_MINUTES` and
-  `CLAUDE_CODE_RESUME_TOKEN_THRESHOLD` very high. That `--resume <id>` combined with `-n`,
-  `--remote-control` and a stdin seed delivers the seed as the next user turn is proven by Phase 0 (E2,
-  E3, above) on Linux; the dev check on a worktree task (cancel, then Continue; the resumed transcript
-  shows the preamble as a new user turn after the earlier ones) is what covers macOS.
-- **Re-adding a removed worktree**. A task's worktree can vanish while its conversation and
-  local branch stay: removed by hand (`git worktree remove`, `rm -rf`), or by `reap`'s nothing-lost rule
-  (Reap, "Nothing lost"; docs/custodian.md C32), which removes an idle clean worktree whose work is pushed and
-  leaves its branch (C34). A worktree reap judged merged loses its branch to the same pass's branch sweep, so
-  it reaches "both gone" below; the re-add serves a worktree whose branch survived: pushed-but-unmerged work
-  such as an awaiting-merge or cancelled task, one removed by hand, or one whose sweep failed or kept the
-  branch. When the noted path is
-  gone, `spawnContinued` (after the pane checks, before the lock read) puts it back at the same path,
-  under reap's lock (`withReapLock`; a held lock refuses `not_continuable`, "try again shortly"), re-adds one at a time within the daemon first (a second continuation waits for the first instead of being refused by the lock its own process holds, and each lock take stages a uniquely named file), because
-  reap's branch sweep deletes with `update-ref -d`, which does not refuse a branch checked out in a
-  worktree. `<branch>` is the note's `branch` (branch-state's last read of the live worktree,
-  `Continuation.branch`) and `<path>` the note's `path`, both this machine's ledger's, never a frame's. The
-  same path is the point: Claude files the transcript by it, the exclave is chosen by it, and the trust
-  entry is for it. In order: `repoConfigRefusal` (a checkout runs the filters repo-local config names,
-  which a session can write); a refusal when `<branch>` is the clone's default branch (the note's branch is
-  the last one branch-state saw, so a session that switched to `main` would otherwise resume there; any
-  other branch it switched to is accepted, as that is where its work was); an `lstat` of the leaf (anything there, a symlink included, refuses: a link
-  to an empty directory would take the checkout); `show-ref --verify -s refs/heads/<branch>` (the exact
-  ref: no revision syntax, no tag or remote branch of the name standing in) for the tip sha; a stale
-  registration (a directory removed by hand stays registered, which `worktree add` refuses) released of a
-  dead Claude lock as below and cleared by `worktree remove <path>` — that one entry, never `worktree
-  prune`, which would clear every missing one; `worktree add --detach -- <path> <sha>`; then `switch
-  --no-guess -- <branch>` inside it, and a check that `HEAD` is that sha on `refs/heads/<branch>` and the
-  path canonical. The add is detached at a full oid because `worktree add <path> <branch>` on a branch
-  deleted since the `show-ref` would make one tracking `origin/<branch>` (or detach at a tag of that
-  name): no ref a remote can move is ever checked out, with or without the lock. A failure after the add
-  runs `worktree remove <path>` (plain first, `--force` only if that fails, since nothing but this call's own
-  fresh checkout is there; both with the add's 60 s timeout) and refuses. If even the forced remove fails,
-  the refusal says the half-added tree is left at the path and `log.warn` names it. _Decided: no further
-  guard, because_ a present path is the ordinary continuation and a detached or dirty tree there is
-  indistinguishable from one the owner made; the next Continue finds it present and resumes in it, so
-  the owner removes the leftover first, as the message says. A failure after the re-add, at the
-  launch, leaves the tree, which the next Continue finds present. Any other throw inside the re-add
-  (the lock directory not creatable, say) is a `not_continuable` refusal too, never an unknown failure, so the
-  write-ahead entry is retracted rather than marked interrupted. The spawn's audit line carries
-  `readded=true` (no branch). One `log.info` names the path, never the branch. The handler lets a gone
-  path through only as a direct child of the clone's canonical `.claude/worktrees`, which may itself be
-  missing under a canonical clone and `.claude`; a present path is re-checked canonical in `continueLocked`
-  too, a link may have appeared since the handler. A re-added tree is a fresh checkout of the branch tip:
-  the work removed was clean, so nothing uncommitted was lost, but files Claude's `--worktree` copied in
-  from `.worktreeinclude` are not copied again, attachments removed with the worktree are not fetched
-  again (the continuation gets no `--add-dir` for them), and git hooks do not run (`hardenedGit` sets
-  `core.hooksPath=/dev/null`, so `post-checkout` hooks such as git-lfs's or husky's are skipped; a global
-  `filter.lfs` smudge still runs). The local tip may be behind origin's (a reviewer, a bot or a successor
-  pushed to the branch): the resumed session works on the stale tip and its next `pushTaskBranch` may be
-  `push_rejected`. The seed tells it it was resumed; fetching is not done on the spawn path.
-  - _Why only the local branch, never origin._ No network on the spawn path. A branch missing locally
-    means reap's merged-branch sweep took it (the work merged) or the owner deleted it; both say
-    there is nothing to resume onto.
-  - _Why the branch is not noted at launch._ Claude creates the branch after the spawn returns, and a
-    note at launch would make branch-state's first read match it and not report the branch to the
-    leader. Branch-state notes it within its minute; reap removes a worktree only after days untouched.
-    A launch with no branch noted (one that ended before a pass, or from a daemon predating this)
-    is refused as before.
-  - _Why not check the branch's tip against the note's `tip`._ Not done: the note holds a tip only for a
-    branch that once held own work, so the guard would be absent for the commonest case (a task stopped
-    before it committed), and a branch of a Claude worktree's name made by hand after the original was
-    deleted would be resumed onto. The session is told it was resumed and checks the worktree's state
-    first (the seed, above).
-- **Trust.** The worktree path is pre-trusted in the clone's exclave config ("Pre-trust on spawn"):
-  claude starts in the worktree itself here, not the repo root, so the dialog would otherwise block it.
-- **The git lock residual.** Claude Code locks the worktree it created for the life of its process
-  (reason `claude session <name> (pid N start <procStart>)`, no ` start …` on Windows; Claude's own
-  parser also takes `claude agent …`), and a SIGKILL leaves it locked, which also makes reap keep
-  it. `spawnContinued` reads the worktree's lock (`worktree list --porcelain -z`, the parser
-  `reap-git.ts` already has): no lock goes on; a lock whose reason matches Claude's own grammar (the
-  same bounds it parses with) and whose pid is not alive (`kill(pid, 0)` answers ESRCH) is unlocked
-  (`worktree unlock`, argv, one `log.info` line naming the path) and the continue goes on; any other
-  lock (another reason, a live pid, a pid it may not signal) refuses `not_continuable` and is left
-  alone. The start time is deliberately not compared against the pid's: a reused pid reads as live and
-  the lock stays, a refusal rather than a guess (fail closed; the operator unlocks by hand). Reap's own handling is unchanged: a locked
-  worktree is kept and reported. The new session locks nothing (it is `--resume`, not `--worktree`),
-  so reap's live-pane rule is what protects the worktree while it runs.
-- **Two notes on one path.** The new task's ledger note records the same `path`, with a newer `siteAt`,
-  and branch-state gives a path to its newest `siteAt` (`pathOwners`, `daemon/src/launch-ledger.ts`, tie to
-  the later launch), so the new task owns the worktree's branch state while it runs. It also records the
-  same `session`, copied by the daemon from the old note (`Continuation.session`, handed back on
-  `SpawnOutcome.session`), never a new id: both notes name one conversation. Continuation uses the
-  same rule: only the path's owner may be continued, since the later task holds the worktree _and_ the
-  conversation (one shared id, and its work sits in the worktree), so continuing the old task again after
-  the new one landed is refused `not_continuable` naming the owner, whatever the client saw. The old note stays until eviction; its late events fall on a
-  `failed` task, which the leader ignores. A continuation that is itself killed can be continued again,
-  since its note has the same path and the same session. The old note's `prUrl`, `branch` and `tip` are not carried:
-  branch-state re-reads the live worktree, and a `session_failed` task under the default `until:
-  "merged"` had no PR by definition.
-- **The link is display-only.** `continues.task` shows "Continues …" on the new card, "Continuing as … ·
-  waiting" on the old one while the new one waits, and hides the button while a waiting or live
-  continuation exists; nothing routes by it, so the old record may be pruned. A
-  continuation is an ordinary new task: it counts against the global, account and quota caps, and
-  `until`, `linear` and the `creator.*` tags carry over (under `until: "reported"` the resumed conversation already
-  holds the report instruction; the leader copies `owner.*` at admission and a leader that does not take tags gets none,
-  "Task tags"). `deps`, `batch`, `skill`, `pin`, `avoid`, `lineage` and `base` do not: the target
-  is exact, and the old task's dependents stay `dependency_failed`.
-- **Blocked PR** (`CAPABILITIES.continueHandoff`; `blockedOffer`,
-  `shared/src/continue-task.ts`). An `awaiting-merge` task whose PR reads blocked (`taskPrBlock`, Scheduler,
-  "PR blocked") is offered Continue as well, and on the card it is the primary button where a failed task's
-  stays quiet: the alert asked for an act, and this is it. The continuation is the same spec as any
-  (`continuationSpec`), plus a fixed prompt (`blockedBrief`, `shared/src/pr-blocked.ts`): the PR's URL, one
-  sentence per reason (a required check failed, merge conflicts with its base branch, the branch behind
-  its base, or nothing armed to merge it: for that last one, arm auto-merge if the repo merges that way,
-  otherwise say so in the summary), the failing check names (already bounded and control-stripped at the
-  read) and an instruction to read the PR with `gh`, fix it in the worktree, push to the same branch, open
-  no new PR and call `hand_off_task` last on every reason, so the session always ends rather than idling at
-  its prompt (an idle continuation reads `running`, which holds back every later alert and offer); any note
-  the person typed follows it. The brief opens "Automated note from séance, not written by the user": the
-  daemon's seed prints a continuation's prompt after "From the user:", and the words are the leader's. It is
-  fixed text built from the leader's reading, never a frame's words. An untitled task's continuation is
-  titled `Unblock PR #<n>` (`offeredSpec`), else its card and window would be named by the brief's first line. Offered only when: the task is `awaiting-merge`, has an assignment, ran in a worktree (not
-  `here`), is not `until: "reported"` (nothing waits on its merge, so no alert, so no button), and
-  `taskPrBlock` names a reason; the caller's leader advertises `continueHandoff` (`OfferContext.leaderHandoff`;
-  PWA `deriveContinueHandoffAvailability`, MCP and the daemon's auto path through `advertises` /
-  `leaderAdvertises`); the machine advertises `continueHandoff` beside the other two; and no continuation of it
-  is underway (`continuationUnderway`, which walks the whole chain, and `continuedBy.live`; `blockedOffer` does
-  no `waitingContinuation` walk of its own). The failed
-  rules' ledger limits hold too: the session offered must be one the machine's launch ledger can still
-  hold, so the offer is refused once `LAUNCH_LEDGER_MAX_AGE_MS` has passed since the launch it resumes
-  (`continuedBy.createdAt`, else the task's own `createdAt`). A refusal says why in a sentence, as the others do.
-  - _Which session._ The task's own, unless the leader has pointed elsewhere: `Task.continuedBy`
-    `{ task, createdAt, live? }`, written by the leader (`continuedChange`, in `#markContinued`, once a pass), names
-    the newest continuation of the task that landed (`newestLanded`, which walks `continues` links and
-    takes the greater `createdAt`, a tie to the greater id, a cycle ending the walk). `live` is set while it runs.
-    The offer resumes `continuedBy.task` (`ContinueOffer.resumes`, `offeredSpec`): the conversation is the
-    one the chain's last launch holds, and a second Continue of the root would be refused by the daemon's
-    path-owner rule. Where the leader is older and writes no pointer, no offer is made at all (the gate above).
-    The pointer is dropped when the task finishes (`advance`), and a malformed one at parse.
-  - _The hand-off a continuation may make._ The session resumed to fix a PR must be able to hand it off
-    again, though it opens none: the new launch's ledger note carries `continuedPr` (`LaunchSite.continuedPr`,
-    `startNote`), copied by the daemon from the launch it continues, and `hand_off_task` accepts it
-    ("Session events", `handoff`). Copied from every launch with a PR but one the scheduler cancelled
-    (`EndedTasks.continuation`), however it ended: a task whose session reported a PR settles `awaiting-merge` whatever the exit (`ended()`, "Done
-    detection"), so a crash, a window closed from outside, a despawn or a pane that kept no status all leave
-    one that is offered this Continue. The one exclusion is the scheduler's own cancel or mark-done: its despawn
-    (`#endSession`, the scheduler's only one) is sealed from the scheduler with `client: "scheduler"`, which
-    the daemon notes `cancelled` beside `closedHere` (`EndedTasks.closing`, `handleDespawn`). That task is
-    no `awaiting-merge` one and nothing watches its PR, so its continuation answers `prless` and keeps
-    watching the PR itself, as before. Only a despawn sealed from the scheduler is noted: another sender's
-    claim of the client changes nothing. A continuation's
-    hand-off ends it `done` (it carries no PR of its own): the task it continued stays `awaiting-merge` and
-    keeps the PR, the alerts and the `after: "merged"` dependents. Residual, accepted: a task handed off and
-    then cancelled has no pane for the cancel to despawn, so it keeps its `handedOff` note without
-    `cancelled`, and its continuation may hand off and close with nothing watching the PR; the daemon cannot
-    see the task's state. The continued launch's own `handedOff` note is what chooses the fourth
-    seed wording. Neither is progress: both stay out of `TaskProgress` and never move a note's `at`, like
-    `closedHere`.
-  - _Rollout._ A client offers it only to a leader and a machine advertising `continueHandoff` ("Forward
-    compatibility"); nothing else changes for a failed or cancelled task.
-- **Gates.** A client writes a continue spec only to a verified leader advertising `continueTask` (the
-  PWA's `deriveContinueAvailability`, the MCP tool's and the CLI's `leaderAdvertises`, the broker before
-  it forwards), and `continueOffer` needs the task's machine to be listed and advertising it as well,
-  and `CAPABILITIES.continueSession` beside it: an older daemon resumes with `--continue`, which misses
-  the conversation (the leader's `continueFilter` applies the same pair, so an older client's spec is
-  never routed to one either; it waits `continue_unsupported`). A
-  `cancelled` task (with an assignment) additionally needs the machine to advertise
-  `CAPABILITIES.continueCancelled`: an older daemon has `continueTask` but applies neither the
-  ledger-owner rule nor the seed wording. A Codex task additionally needs the verified leader and its machine to
-  advertise `CAPABILITIES.codexContinue` ("Continuing a Codex session", below; the broker refuses the enqueue
-  otherwise). The same function, given the list the caller read the task from,
-  also refuses a task whose session a continuation took over (`tookOver`): one that is not `queued`,
-  `blocked` or `ready`, not `failed` with a code outside {`session_failed`, `session_closed`,
-  `lost_expired`, `merge_expired`} (a positive list: a false "did not take over" costs one daemon refusal, a false "took
-  over" strands the conversation), and not `cancelled` without an assignment. So the button moves to the
-  newest continuation that landed: when Y fails `session_failed` or is cancelled after placement,
-  Continue disappears from X and appears on Y, and a Y that failed `continue_expired` or
-  `not_continuable` leaves X offered. A Y still `queued`, `blocked` or `ready` has not taken over (it may
-  never land) but withholds the offer all the same (`waitingContinuation`, the reason naming Y): a second
-  tap would only race it for the path, and the daemon refuses whichever lands second. A landed taker's
-  reason wins when both exist. When Y fails unplaced or is cancelled before placement, X is offered
-  again. The PWA's button, `continue_task`, `seance continue` and
-  `get_queue`'s `continuable` share that one rule. The button shows only while the task was not `here`
-  and has an assignment. Two taps from two clients that have not yet read each other's continuation make
-  two tasks (so does a queue refresh answered before the leader has read Y's create, which can briefly
-  re-offer X; the loser is refused `not_continuable` all the same), and the daemon's per-path lock and
-  live-pane check refuse the second with `not_continuable`. Residuals, each accepted:
-  - _A `ready` continuation that is never placed_ (the target re-keyed, the clone gone, a daemon rolled
-    back; reasons `continue_elsewhere`, `continue_clone_gone` or `continue_unsupported`) no longer waits for a hand
-    cancel: past `SchedulerConfig.continueExpiryMs` (4 days, fixed in `DEFAULT_CONFIG`, below the ledger's
-    age, docs/scheduler.md Settled defaults 19) since `createdAt`, or since its `notBefore` if later, it fails
-    `continue_expired` (Scheduler, "Expiry"; a continuation deferred past the ledger's age fails at dispatch
-    instead, "Not before"). Meanwhile it withholds the old task's offer, and cancelling it (unplaced) releases it. The old task may then be offered again, while its machine still holds its launch (the ledger
-    ages from the old launch, so a continuation made over 3 days after it may find it already evicted; the
-    config-relation test guards only a continuation made soon after the old launch). Existing stuck continuations fail in the first pass of a
-    new leader, which is the clean-up, and visible.
-  - _The list a client sees is at most `QUEUE_MAX_TASKS`_. A finished continuation fallen off it no
-    longer holds the old task, but the daemon's ledger rule (the newest note on the path owns it) refuses
-    that tap, naming the owner, for the whole ledger horizon. A waiting one fallen off it neither
-    withholds the offer nor shows on the old card: X is offered again, and whichever of the two
-    continuations lands second is refused `not_continuable`.
-  - _A cancelled task with an assignment is not proof it landed._ A `lost`-from-`reserved` task carries
-    `assignment` and cancel drops `reservedAt`. Such an X is offered and the daemon refuses it ("no worktree
-    of it was noted" / "holds no launch"), harmless; a Y in that state counts as having taken over and hides
-    X, a narrow stranding.
-  - _`createdAt` is client-written_, so a client clock days behind shortens the 4-day window, as it already
-    does `queue_expired`'s 30.
-  - _A continuation that landed but ended with a code outside the landed list_ (`dispatch_unconfirmed` on a
-    daemon whose ledger doesn't reach the reservation, a `task_launched` re-dispatch refusal) owns the path
-    under the ledger rule while being offered nowhere: that worktree's conversation is unreachable through
-    séance until the ledger forgets it. Rare; `claude --resume` by hand in the worktree still works.
-  - _A note without `siteAt`_ (written by an older daemon, e.g. after a rollback and re-upgrade) counts as
-    oldest, so a newer continuation noted by the old daemon loses ownership to an older note with `siteAt`:
-    the same rule branch-state uses; accepted.
-  - _A cancel cut by a leader change_ (the despawn ran, the term ended before the write) leaves the task
-    to the new leader, whose takeover settles the gone session `done` or `failed` by its exit
-    (Scheduler, "States"): Continue is then offered only for a nonzero exit.
-  - _A cancelled task stopped before it committed_ has a clean worktree whose tip is merged by reap's rules,
-    so reap (default `minAgeDays`) may remove it while Continue is still offered; its merged-branch sweep
-    takes the branch with it, so the daemon then refuses "its worktree … and its branch are both gone", an
-    expected refusal (a branch the sweep kept is re-added: "Re-adding a removed worktree").
+- **Whatever ended it.** `continueOffer` asks only that a session ran and nothing says its work finished
+  (`ownRefusal`): any failure after the session landed (`LANDED_FAILURES`), a cancel after it started, a `done` by
+  `session` or by hand, a `done` by `merged` under `until: "reported"` (its post-merge work is what that mode is for),
+  and an `awaiting-merge` task whose PR is blocked ("Blocked PR", below). Each refusal names its reason: not started
+  yet, a failure before a session started, a `done` that settled the work ("use Follow up"), `superseded` ("continue
+  successor X"), or a session older than the launch ledger keeps. **A task still read as placed** (`running`,
+  `needs-input`, `lost`) is offered only on a fresh `sessions` read of its machine (`OfferContext.listed`) that lists no
+  session carrying it; an offline machine is "can't be checked": verifiably not alive means a connected machine's own
+  listing, never a guess. The daemon stays the authority (it refuses `not_continuable` while a pane carries the task, a
+  session is open in the worktree, a later launch noted it, or the worktree and branch are gone), so a read that aged
+  costs one refusal, never a twin. **The leader settles the predecessor** when the continuation's spawn succeeds on the predecessor's machine and the predecessor still reads placed there (`Scheduler#continued`): the daemon ran it only because no pane carried the predecessor, so it ends as `ended` says, with cause "its session was found
+  gone when a continuation of it started". No new capability: the spec, spawn and the daemon's guards are unchanged (`paneRunningTask` has always refused a live predecessor), so an older leader places it too and settles the
+  predecessor at its next sweep. `session_closed` stays the code for every "found gone" cause, the record's message
+  naming which. _Rejected:_ a new `session_gone` code (an older PWA or leader words an unknown code as a spawn refusal
+  and would not continue it: a capability for no reader gain); harvesting a pane whose `claude` died while a wrapper
+  kept the pane (no such case seen: the pane command ends with its `claude`); continuing a placed task on the leader's
+  view alone (a machine that only sleeps would get a twin).
+- **The flow.** A client (or a keyless process through the broker) writes a `task:` record whose spec has
+  `mode: "continue"` and `continues: { task: <old id>, at: { deviceId, exclave, clone } }`, the old `assignment`
+  copied at enqueue so the old record may be pruned. The leader routes it like any task, with one rule: only the
+  `(deviceId, exclave, clone)` in `at` is a candidate, and only while that machine advertises `continueTask` and
+  `continueSession`. Its dispatch is a `spawn { mode: "continue", continues: <old id>, taskId: <new id>, client:
+  "scheduler" }`; the daemon looks the old id up in its own launch ledger (`EndedTasks.continuation`), checks the
+  noted path, and `spawnContinued` opens a window there running `claude … --resume <noted session id> -- < seed`.
+- **The session id.** Every task spawn runs `claude … --session-id <uuid>`, a `crypto.randomUUID()` the daemon makes
+  per spawn, noted in the launch ledger beside the site (`TaskNote.session`): sticky, internal, never in
+  `TaskProgress`, kept only while it is a UUID. A `here` launch notes no site and nothing continues one. Not write-ahead: a continuation needs the landed note's `path` anyway, and the id is noted with it. It is never
+  read from a frame (a session event's `remoteSession` is the bridge's, display-only) nor found by scanning
+  `~/.claude*/projects`. **The daemon never reads a path from the wire**: the spec's `at` is display and routing only.
+  `parseTaskSpec` refuses `continues` without the mode or the mode without it, so a record cannot carry a half, and
+  route-preview refuses the mode.
+- **Refusals.** One spawn error code, `not_continuable`, with the reason in the message; each is audited `failed` and
+  leaves no ledger entry for the new id. _Before the write-ahead `launch`_: a spawn not sealed by the scheduler, one
+  naming no task id or itself; a ledger with no record of the old id (it keeps a week or 128 launches), or the old
+  launch still in flight; a later launch noting the same worktree ("Two notes on one path", below; the message names
+  its task); a note with no path, or with no session id ("resume it by hand": no `--continue` fallback, since that is
+  what missed the conversation); a noted repo that is not the clone `repo` resolved to; a noted path that is not
+  canonical or not under `<clone>/.claude/worktrees/`, or gone with no branch noted for it, or gone and not exactly one plain name there; and
+  `repo_not_found`. _After it_ (`spawnContinued`): the old task's live pane, any live pane whose cwd is in the worktree
+  (a second claude would race the first on its transcript and git state), the re-add's refusals (below), and a lock that is not a stale Claude one, could not be read, or could not be unlocked. A refusal there is a `SpawnFailure`, so the write-ahead entry is retracted. The code
+  is neither `task_running` (the leader's verdict reads it as "the new task is already running") nor a transport code
+  such as `internal_error` (the verdict cannot settle on it and the task would stay reserved): every rule a
+  well-formed request can break answers `not_continuable`. A record that continues itself is malformed at
+  `bindTaskRecord` and never reaches a daemon. The new task fails with the daemon's message; the old one stays as it
+  was.
+- **The argv.** As a worktree spawn, minus `--worktree` and the fetch: tmux `-c <path>`, `claude -n <name>
+  --remote-control --model … --effort …[ --permission-mode plan[ --allow-dangerously-skip-permissions]] --resume
+  <session> -- < seed`, every value through `shq()` and `continues` never in the shell string. No `--fork-session`:
+  the conversation keeps its id, so a continuation of the continuation resumes it again. The cwd is the worktree, so
+  the owner's shell hook picks the same exclave's `CLAUDE_CONFIG_DIR` and the tools run there.
+  - _Why not `--continue`._ It resumes the newest conversation in the cwd's project dir only, and interactive Claude
+    files a transcript under the project its process started in; a worktree spawn starts in the clone, and on macOS the
+    transcript sat under the clone's slug, so every continuation died "No conversation found to continue". Tried on
+    Linux, `--resume <id>` from the worktree finds the transcript wherever claude filed it (the clone's slug included)
+    and appends the seed as the next user turn, so the fix does not depend on the slug. That proof is Linux's; a dev check on a worktree task (cancel, then Continue) covers macOS, and the stale-resume dialog below stayed unexercised. `--resume` of an id with no
+    transcript exits at once, which the spawn reports `claude_died`.
+- **The seed is always written.** A continuation's stdin carries a fixed preamble (and `From the user: <prompt>` when
+  one was given): "This session was resumed by séance in the same git worktree at <path>, after the previous session
+  …", worded by the old task's own ledger note (`Continuation.exit`, `.vanished`, `.handedOff`, never a frame): ended
+  unexpectedly (nonzero exit), stopped before it finished (zero or no exit), ended when its window was closed
+  (`vanished`, no exit), or ended by handing its PR off (`handedOff`, zero or no exit: nothing was interrupted, and no
+  warning follows). The others go on to warn that its last tool call may not have finished and background processes
+  may still run, so it checks the worktree's state and processes before restarting anything; it never claims background work is gone, since the pane checks see claude, not its children. Whether a cancelled pane's exit is noted depends on harvest seeing it before despawn's `kill-pane`; either gives the "stopped" wording. Two reasons, both load-bearing: the
+  model should be told what happened, and Claude Code shows a blocking "Resume from summary / full session" dialog on
+  a resume of a session at least 70 minutes old and 100k tokens big (the typical OOM'd session) unless an initial
+  message is given, which nothing on a remote can answer. As defence in depth the window's env sets
+  `CLAUDE_CODE_RESUME_THRESHOLD_MINUTES` and `CLAUDE_CODE_RESUME_TOKEN_THRESHOLD` very high.
+- **Re-adding a removed worktree**. A worktree can vanish while its conversation and local branch stay: removed by hand,
+  or by reap's nothing-lost rule (Reap, "Nothing lost"; docs/custodian.md C32), which keeps the branch (C34). A worktree
+  reap judged merged loses its branch to the same pass's sweep, so it reaches "both gone". When the noted path is gone,
+  `spawnContinued` (after the pane checks, before the lock read) puts it back at the same path, because Claude files the
+  transcript by it, the exclave is chosen by it, and the trust entry is for it. It runs under reap's lock
+  (`withReapLock`; held is `not_continuable`, "try again shortly"), one re-add at a time within the daemon, because
+  reap's branch sweep deletes with `update-ref -d`, which does not refuse a branch checked out in a worktree. The
+  branch and path are this machine's ledger's (`Continuation.branch`, branch-state's last read), never a frame's. In
+  order, each refusing:
+  1. `repoConfigRefusal`: a checkout runs the filters repo-local config names, which a session can write.
+  2. The branch is the clone's default branch: a session that switched to `main` would otherwise resume there (any
+     other branch it switched to is accepted, as that is where its work was).
+  3. An `lstat` of the leaf finds anything, a symlink included: a link to an empty directory would take the checkout.
+  4. `show-ref --verify -s refs/heads/<branch>` for the tip sha: the exact ref, no revision syntax, no tag or remote
+     branch standing in.
+  5. A stale registration (a directory removed by hand stays registered, which `worktree add` refuses) is released of
+     a dead Claude lock as below and cleared by `worktree remove <path>`, that one entry, never `worktree prune`, which
+     would clear every missing one.
+  6. `worktree add --detach -- <path> <sha>`, then `switch --no-guess -- <branch>` inside it, then a check that `HEAD`
+     is that sha on `refs/heads/<branch>` and the path canonical. Detached at a full oid because `worktree add <path>
+     <branch>` on a branch deleted since the `show-ref` would track `origin/<branch>` (or detach at a tag): no ref a
+     remote can move is ever checked out.
 
-- **A session refused as gone is not offered again**. Of the `not_continuable` refusals, "worktree and
-  branch both gone" is the one no retry on that session gets past: the re-add never checks out origin's ref, so
-  nothing brings the worktree back. Before, the refused continuation counted as unlanded and the offer returned, and
-  each tap queued a task that waited for the machine and failed the same way (seen on an Unblock, after its first
-  try had failed so). `continueOffer` now withholds the offer, failed, cancelled and blocked alike, while `tasks`
-  holds a continuation of the session it would resume (`goneContinuation`: the leader's pointer, else the task)
-  failed `not_continuable` with the daemon's words `WORKTREE_AND_BRANCH_GONE` (`shared/src/continue-task.ts`; the
-  daemon builds its message around that constant, and an older daemon's message already carries the same words),
-  naming that task. The Queue card says "Can't continue: its worktree and its branch are gone" in the line that
-  otherwise names a waiting continuation, with no reveal (the refused card may sit in Older); the daemon's message,
-  with the path, stays on the refused card. Every other refusal (a lock, an open session, the reap lock) can clear,
-  so it still re-offers.
-  - _Matched by words, not a code._ A new spawn error code would need a leader that knows it, or an older one's
-    verdict leaves the task reserved; a field on the failure would need a new leader and parser. The words are one
-    exported constant, so they drift only by an edit that a test fails on (`daemon/test/spawn.test.ts` asserts the
-    refusal carries it). A changed constant against an older daemon reads its refusal as passing: one more re-offer,
-    the old behaviour.
-  - _Fallen off the list._ A refused continuation past `QUEUE_MAX_TASKS` is missed and the offer stands, as before.
-  - _Rejected for now: a fresh session on the PR's branch_ in place of an Unblock that cannot resume. A fresh
-    worktree on any machine with the repo, its session checking out the PR head itself as a successor does, is a
-    different act from a continuation (which never checks out origin's ref on the spawn path) and needs leader
-    and state work; left for a later change.
+  A failure after the add runs `worktree remove` (plain, then `--force`: only this call's fresh checkout is there) and
+  refuses; if even that fails, the refusal says the half-added tree is left at the path. _Decided: no further guard,
+  because_ a present path is the ordinary continuation and a tree there is indistinguishable from one the owner made;
+  the next Continue resumes in it, so the owner removes the leftover first, as the message says. Any other throw in the
+  re-add is a `not_continuable` refusal too, so the write-ahead entry is retracted, never marked interrupted. The audit line carries `readded=true` and no branch. A present path is re-checked canonical in `continueLocked` too, since a link may have appeared since the handler. A re-added tree is a fresh checkout of the branch tip: nothing uncommitted
+  was lost (reap removed it clean), but `.worktreeinclude` files and attachments are not copied again, git hooks do not
+  run (`hardenedGit`), and the local tip may be behind origin's, so the next `pushTaskBranch` may be `push_rejected`;
+  the seed says it was resumed, and the spawn path does not fetch.
+  - _Why only the local branch, never origin._ No network on the spawn path, and a branch missing locally means the work
+    merged and the sweep took it, or the owner deleted it: nothing to resume onto.
+  - _Why the branch is not noted at launch._ Claude creates it after the spawn returns, and a note at launch would make
+    branch-state's first read match and not report it to the leader. Branch-state notes it within its minute; reap
+    removes a worktree only after days.
+  - _Why not check the tip against the note's `tip`._ The note holds one only for a branch that once held own work, so
+    the guard would be absent in the commonest case (stopped before it committed), and a branch of the same name made
+    by hand would pass anyway. The seed tells the session to check the worktree first.
 
-- **Moved out of Rejected:** the daemon refusing any task whose path a newer ledger note owns. The objection
-  was that a continuation cancelled or failed after it ran would be offered no Continue itself and the
-  conversation stranded; every terminal state that can still land a continuation now offers Continue itself.
-- **Not offered:** a `superseded` task ("Passing to a successor": its session was ended on purpose and its account is out), a task cancelled before it was placed (no session), a task cancelled after its session
-  had finished (`endedAt`, from `awaiting-merge`: nothing to resume, like `done`), `done`, `here` runs, an
-  `awaiting-merge` task whose PR is not blocked, or is `until: "reported"` (Blocked PR, above), an
-  automatic continue after an OOM kill (manual by decision), and failures other than `session_failed`
-  and `session_closed` (both offered, from one `RESUMABLE_FAILURES` set): `lost_expired`, `merge_expired` and `dispatch_unconfirmed` all fire after the ledger's 7-day eviction
-  clock or mean the ledger proved nothing, so the daemon would refuse. The relation is pinned by a test
-  (`scheduler/test/expiry.test.ts`: `continueExpiryMs` below `LAUNCH_LEDGER_MAX_AGE_MS`, `lostExpiryMs` and
-  `mergeExpiryMs` at or above it); shortening either side means revisiting this paragraph.
-- **Rollout.** No relay change (the app leg already creates under `task:`). The new mode is the
-  forward-compat gate: an older leader's `parseTaskRequest` refuses `"continue"`, so a record carrying
-  `continues` (which always carries the mode) is held unreadable there, never spawned as a fresh worktree
-  (a bare extra field would be stripped by an older parser, and the task would fail open). An older
-  daemon's `isSpawnRequest` refuses the mode; the leader routes only to machines advertising
-  `continueTask`; an older app's lenient queue parser drops the task from its list (the same residual as
-  `pinAccount`). Order does not matter.
-  - _Resuming by session id_ (2026-10-27, `CAPABILITIES.continueSession`): advertised by a daemon that
-    notes session ids and resumes by `--resume`. A client offers Continue only when the task's machine
-    advertises it (on top of `continueTask`, and `continueCancelled` for a cancelled task), and the leader
-    routes a continuation only to such a machine, so an older daemon, which would run `--continue`, never
-    gets one; an older client's spec then waits `continue_unsupported` until `continue_expired`. A task
-    launched before the upgrade has no noted session and is refused `not_continuable` ("resume it by
-    hand"). One PR, no rollout order.
-- **Rejected:** relaunching the same task id (the launch ledger refuses it, `task_launched`, and the
-  old record is terminal); a new scheduler op (a spawn already carries everything, and a new op is a new
-  wire surface); `continues` without a new mode (an older leader strips it and spawns a fresh worktree:
-  fails open); reusing `pin.exclave` or `PIN_SENTINEL` (the current `parsePin` ignores it);
-  `pin.deviceId` + `pin.account` (a re-login strands the pin, and another clone of the same origin can be
-  chosen); `lineage` (stickiness is a bonus, never a filter); a path on the wire (the daemon's ledger is
-  the only authority on it); `--continue` (misses a worktree spawn's conversation, "The argv"); a
-  session id read from a frame (`remoteSession` is the bridge's, display-only) or found by scanning
-  `~/.claude*/projects` (a guess, and a path the daemon did not choose); `--fork-session` (a new id per
-  continuation would break the chain's one conversation, for nothing gained); a `--continue` fallback
-  for a note without a session (it fails the same way); copying or linking a transcript into the
-  worktree's project dir; reusing `--worktree <name>` (untested, and it starts a new
-  conversation); offering continue on the direct `spawn` op or the local socket (scheduler-only keeps
-  the surface at one); automatic continuation (manual by decision). A hand-run `claude --resume` in
-  the worktree stays untracked by design — its session events bind to no tagged pane — which is why the
-  shell has `seance continue` rather than a documented recipe.
-- **Moved out of Rejected:** `claude --resume <id>`. It was rejected because the daemon knew no Claude
-  session id; `--session-id` on every task spawn gives it one of its own choosing (2026-10-27).
-- **Continuing a Codex session** (docs/codex.md item 10; `CAPABILITIES.codexContinue`). A Codex
-  task continues as Codex, in its own worktree and thread, under every rule above; only the resume differs.
-  - _The agent is the ledger's._ `continuationSpec` copies `agent`, and `EndedTasks.continuation` hands the
-    handler the note's `agent` beside its path and session. The handler refuses, before the write-ahead, a
-    continuation whose `agent` is not the note's (`not_continuable` "it ran as Codex; a continuation keeps its
-    agent", and the reverse), so a Codex thread never reaches `claude --resume` and a Claude conversation never
-    reaches a Codex server. The leader does no such check: the spec's `agent` is the client's copy, and the ledger is
-    the authority.
-  - _The resume._ The driver launches as for a fresh Codex task (run dir, `run.sh`, the pane's own server), in the
-    continued worktree as the Claude path does, and where a fresh launch sends `thread/start` it sends
-    `thread/resume { threadId: <noted id>, cwd, model, approvalPolicy, sandbox, approvalsReviewer, excludeTurns: true
-    }`: the id only from the note and only once `isAgentSessionId` passed it (`not_continuable` otherwise, before any
-    pane), the settings exactly as `thread/start`'s (the worktree, the spec's model else `DEFAULT_CODEX_MODEL`, the
-    rest from `config.json`), since Codex 0.172.0's `ThreadResumeParams` takes them as overrides and a resumed thread
-    would otherwise keep whatever it was started with. `excludeTurns` because the daemon reads no history from the
-    answer. An error answer (the home's store lost the thread) is `not_continuable`, the window closed and the
-    write-ahead retracted as for any refusal after it; an answer naming another thread is `launch_error`. The seed
-    (the preamble, worded for Codex: "only codex itself was killed") is the first turn, as a fresh launch's prompt,
-    and the TUI joins by `resume --remote … -- <thread>` as ever. The new launch notes the same thread id and
-    `agent: "codex"`, so a continuation of the continuation resumes it again.
-  - _Why `codexContinue` and not `codex`._ `codex` says a machine runs Codex now and goes away with its login; a
-    continuation needs a daemon that can resume, which is a build fact. A separate flag also tells the clients and
-    the leader apart from an item-4-to-9 leader, which refuses the pair and would hold the record forever.
+- **Trust.** The worktree path is pre-trusted in the clone's exclave config ("Pre-trust on spawn"): claude starts in the
+  worktree itself here, so the dialog would otherwise block it.
+- **The git lock residual.** Claude Code locks the worktree it created for the life of its process (reason `claude
+  session <name> (pid N start <procStart>)`), and a SIGKILL leaves it locked, which also makes reap keep it.
+  `spawnContinued` reads the lock (`worktree list --porcelain -z`, `reap-git.ts`'s parser): none goes on; one whose
+  reason matches Claude's own grammar and whose pid is not alive (`kill(pid, 0)` answers ESRCH) is unlocked and the
+  continue goes on; any other (another reason, a live pid, a pid it may not signal) refuses and is left alone. The start
+  time is deliberately not compared: a reused pid reads as live and the lock stays, a refusal rather than a guess (fail
+  closed; the operator unlocks by hand). The new session locks nothing (`--resume`, not `--worktree`), so reap's
+  live-pane rule protects the worktree while it runs.
+- **Two notes on one path.** The new task's ledger note records the same `path` with a newer `siteAt`, and
+  branch-state gives a path to its newest `siteAt` (`pathOwners`, `daemon/src/launch-ledger.ts`, a tie to the later
+  launch), so the new task owns the worktree's branch state while it runs. It records the same `session`, copied from
+  the old note, never a new id: both notes name one conversation. Continuation uses the same rule: only the path's
+  owner may be continued, since the later task holds the worktree _and_ the conversation, so continuing the old task
+  again is refused naming the owner, whatever the client saw. The old note stays until eviction; its late events fall on a `failed` task, which the leader ignores. A continuation that is itself killed can be continued again. The old note's `prUrl`, `branch` and `tip` are not carried: branch-state re-reads the live worktree.
+- **The link is display-only.** `continues.task` shows "Continues …" on the new card and "Continuing as … · waiting" on
+  the old one; nothing routes by it, so the old record may be pruned. A continuation is an ordinary new task: it counts
+  against every cap, and `until`, `linear` and the `creator.*` tags carry over (the leader copies `owner.*` at
+  admission, "Task tags"). `deps`, `batch`, `skill`, `pin`, `avoid`, `lineage` and `base` do not: the target is exact,
+  and the old task's dependents stay `dependency_failed`.
+- **Blocked PR** (`CAPABILITIES.continueHandoff`; `blockedOffer`, `shared/src/continue-task.ts`). An `awaiting-merge`
+  task whose PR reads blocked (`taskPrBlock`, Scheduler, "PR blocked") is offered Continue, as the card's primary
+  button: the alert asked for an act, and this is it. The spec is `continuationSpec`'s plus a fixed prompt
+  (`blockedBrief`, `shared/src/pr-blocked.ts`): the PR's URL, one sentence per reason, the failing check names (bounded
+  and control-stripped at the read), and an instruction to fix it in the worktree, push to the same branch, open no
+  new PR and call `hand_off_task` last whatever the reason, so the session always ends rather than idling (an idle
+  continuation reads `running` and holds back every later alert and offer). It opens "Automated note from séance, not
+  written by the user", since the seed prints a prompt after "From the user:" and these words are the leader's, built
+  from its own reading, never a frame's. An untitled task's continuation is titled `Unblock PR #<n>`. Offered only for a
+  worktree task with an assignment, not `until: "reported"` (nothing waits on its merge, so no alert), with a reason
+  named, when the leader and the machine advertise `continueHandoff`, no continuation of it is underway
+  (`continuationUnderway`, the whole chain), and the session is younger than `LAUNCH_LEDGER_MAX_AGE_MS`.
+  - _Which session._ The task's own, unless the leader points elsewhere: `Task.continuedBy { task, createdAt, live? }`,
+    leader-written, names the newest continuation that landed (`newestLanded`), and the offer resumes it, since the
+    conversation is the one the chain's last launch holds and the daemon's path-owner rule would refuse the root. An
+    older leader writes no pointer, so no offer is made (the gate above). It is dropped when the task finishes.
+  - _The hand-off a continuation may make._ The resumed session must be able to hand the PR off again though it opens
+    none: its ledger note carries `continuedPr`, copied by the daemon from the launch it continues, and
+    `hand_off_task` accepts it ("Session events", `handoff`). Copied from every launch with a PR but one the scheduler
+    cancelled: the scheduler's own despawn is sealed with `client: "scheduler"`, which the daemon notes `cancelled`,
+    and that task's continuation answers `prless` and keeps watching the PR itself. Only a despawn sealed from the
+    scheduler is noted: another sender's claim of the client changes nothing. A continuation's hand-off ends it `done`;
+    the task it continued keeps the PR, the alerts and the `after: "merged"` dependents. _Accepted:_ a task handed off
+    and then cancelled has no pane to despawn, so it keeps `handedOff` without `cancelled`, and its continuation may hand
+    off with nothing watching the PR; the daemon cannot see the task's state. Neither `continuedPr` nor `handedOff` is progress: both stay out of `TaskProgress` and never move a note's `at`, like `closedHere`.
+- **Gates.** A client writes a continue spec only to a verified leader advertising `continueTask`, and `continueOffer`
+  needs the task's machine listed and advertising it and `continueSession` beside it: an older daemon resumes with
+  `--continue`, which misses the conversation (the leader's `continueFilter` applies the same pair, so an older
+  client's spec waits `continue_unsupported`). A `cancelled` task also needs `continueCancelled` (an older daemon
+  applies neither the ledger-owner rule nor the seed wording), and a Codex task `codexContinue`. Given the list the
+  caller read, the same function refuses a task whose session a continuation took over (`tookOver`), judged by a
+  positive list of states that did not take over: a false "did not" costs one daemon refusal, a false "did" strands
+  the conversation. So the button moves to the newest continuation that landed, and a Y that failed `continue_expired`
+  or `not_continuable` leaves X offered. A Y still waiting withholds the offer too (`waitingContinuation`): a second tap
+  would only race it for the path. The PWA, `continue_task`, `seance continue` and `get_queue`'s `continuable` share
+  that one rule. Two taps from two clients that have not read each other's continuation make two tasks, and the
+  daemon's per-path lock and live-pane check refuse the second. Residuals, each accepted:
+  - _A `ready` continuation that is never placed_ (the target re-keyed, the clone gone, a daemon rolled back) fails
+    `continue_expired` after `continueExpiryMs` (4 days, below the ledger's age; Scheduler, "Expiry", and "Not before"
+    for a deferred one); meanwhile it withholds the old task's offer, and cancelling it releases it. The old task may then be offered again while its machine still holds its launch: the ledger ages from the old launch, so a continuation made over 3 days after it may find it evicted, and the config-relation test guards only one made soon after.
+  - _The list a client sees is at most `QUEUE_MAX_TASKS`_. A finished continuation fallen off it no longer holds the old task, but the daemon's path-owner rule refuses that tap, naming the owner, for the whole ledger horizon. A waiting one fallen off it neither withholds the offer nor shows on the old card: X is offered again, and whichever continuation lands second is refused.
+  - _A cancelled task with an assignment is not proof it landed_ (a `lost`-from-`reserved` one): offered and refused,
+    harmless; as a Y it hides X, a narrow stranding.
+  - _`createdAt` is client-written_, so a clock days behind shortens the 4-day window.
+  - _A continuation that landed but ended outside the landed list_ owns the path while offered nowhere; `claude
+    --resume` by hand in the worktree still works.
+  - _A note without `siteAt`_ (an older daemon's) counts as oldest, as branch-state counts it.
+  - _A cancel cut by a leader change_ is settled by the new leader's takeover by its exit (Scheduler, "States"), so
+    Continue is then offered only for a nonzero exit.
+  - _A cancelled task stopped before it committed_ has a clean, merged-looking worktree that reap may remove with its
+    branch while Continue is still offered: an expected "both gone" refusal.
+- **A session refused as gone is not offered again**. "Worktree and branch both gone" is the one `not_continuable`
+  refusal no retry gets past, since the re-add never checks out origin's ref. `continueOffer` withholds the offer while
+  `tasks` holds a continuation of that session failed with the daemon's words `WORKTREE_AND_BRANCH_GONE`
+  (`goneContinuation`; an older daemon's message already carries the same words), and the card says "Can't continue: its worktree and its branch are gone". Every other refusal
+  can clear, so it still re-offers.
+  - _Matched by words, not a code._ A new spawn error code needs a leader that knows it, or an older one leaves the task reserved; a field on the failure needs a new leader and parser. The words are one exported constant, held by a test, and a changed constant against an older daemon costs one more re-offer.
+  - _Fallen off the list._ A refused continuation past `QUEUE_MAX_TASKS` is missed and the offer stands.
+  - _Rejected for now: a fresh session on the PR's branch_ in place of an Unblock that cannot resume: a different act
+    (it checks out origin's ref) that needs leader and state work.
+- **Not offered:** a `superseded` task (its session was ended on purpose and its account is out), a task cancelled
+  before it was placed (no session) or after its session finished (nothing to resume, like `done`), a `done` that
+  settled the work, `here` runs, an `awaiting-merge` task whose PR is not blocked or that is `until: "reported"`, a
+  failure before a session started, and an automatic continue after an OOM kill (manual by decision). A failure that
+  fires after the ledger's 7-day eviction is refused by the offer's ledger-age check: `continueExpiryMs` sits below
+  `LAUNCH_LEDGER_MAX_AGE_MS` and `lostExpiryMs` and `mergeExpiryMs` at or above it, pinned by
+  `scheduler/test/expiry.test.ts`; shortening either side means revisiting this paragraph.
+- **The new mode is the forward-compat gate.** An older leader's `parseTaskRequest` refuses `"continue"`, so a record
+  carrying `continues` is held unreadable there, never spawned as a fresh worktree (a bare extra field would be
+  stripped and the task would fail open). An older daemon's `isSpawnRequest` refuses the mode; an older app's lenient
+  queue parser drops the task from its list. No relay change.
+- **Rejected:** relaunching the same task id (the ledger refuses it, `task_launched`, and the old record is terminal);
+  a new scheduler op (a spawn already carries everything, and a new op is new wire surface); `continues` without a new
+  mode (an older leader strips it: fails open); reusing `pin.exclave` or `PIN_SENTINEL` (`parsePin` ignores it);
+  `pin.deviceId` + `pin.account` (a re-login strands the pin, and another clone of the same origin can be chosen);
+  `lineage` (stickiness is a bonus, never a filter); a path on the wire (the daemon's ledger is the only authority);
+  `--continue`, or a `--continue` fallback for a note without a session (misses a worktree spawn's conversation, "The
+  argv"); a session id read from a frame or found by scanning `~/.claude*/projects` (a guess, and a path the daemon did
+  not choose); `--fork-session` (a new id per continuation breaks the chain's one conversation, for nothing gained);
+  copying or linking a transcript into the worktree's project dir; reusing `--worktree <name>` (untested, and it starts
+  a new conversation); continue on the direct `spawn` op or the local socket (scheduler-only keeps the surface at one);
+  automatic continuation (manual by decision). A hand-run `claude --resume` in the worktree stays untracked by design,
+  its events binding to no tagged pane, which is why the shell has `seance continue` rather than a recipe.
+- **Continuing a Codex session** (docs/codex.md item 10; `CAPABILITIES.codexContinue`). A Codex task continues as
+  Codex, in its own worktree and thread, under every rule above; only the resume differs (`thread/resume` of the noted
+  thread id, mechanics in docs/codex.md item 10). The agent is the ledger note's, never the spec's: the daemon refuses,
+  before the write-ahead, a continuation whose `agent` is not the note's, so a Codex thread never reaches `claude
+  --resume` and a Claude conversation never reaches a Codex server. `codexContinue` rather than `codex` because
+  resuming is a build fact while `codex` goes away with the login, and a separate flag keeps the pair from an
+  item-4-to-9 leader, which would refuse it and hold the record forever.
 
 ### Passing to a successor
 
-A task running on an account that runs out of usage can **pass** its work to a **successor**: a
-new task, free to land on another account, that starts from the old task's pushed branch and a
-written record. Continue (above) cannot do this, since it resumes the Claude conversation in the
-same worktree on the same machine and account. It is not the hand-off (`hand_off_task`, "Session
-events"), which ends a session whose work is finished and whose PR awaits merge; a pass moves work
-that is not finished. The outside path (stage 2a: the PWA, `seance pass`, MCP `pass_task`) and the
-session's own (stage 2b: MCP `pass_to_successor`) are built; the automatic trigger is not, and its
-entries below say so.
-docs/scheduler.md, "Successor", has the stages and is where each is marked done.
+A task running on an account that runs out of usage can **pass** its work to a **successor**: a new task, free to land
+on another account, that starts from the old task's pushed branch and a written record. Continue (above) cannot do
+this, since it resumes the conversation in the same worktree on the same machine and account. It is not the hand-off
+(`hand_off_task`, "Session events"), which ends a session whose work is finished and whose PR awaits merge; a pass moves
+work that is not finished. Three paths: the outside one (the PWA, `seance pass`, MCP `pass_task`), the session's own
+(MCP `pass_to_successor`), and the leader's automatic trigger (quota, and a closed machine's drain). docs/scheduler.md,
+"Successor", has the stages.
 
-- **Names.** One vocabulary, binding for every PR; no identifier of this feature contains the
-  hand-off's names.
+- **Names.** One vocabulary, binding everywhere; no identifier of this feature contains the hand-off's names.
 
   | Concept                                  | Name                                                             |
   | ---------------------------------------- | ---------------------------------------------------------------- |
@@ -5587,236 +5362,128 @@ docs/scheduler.md, "Successor", has the stages and is where each is marked done.
   | Route reason                             | `predecessor_account` (stage 3 only)                             |
 
 - **Decided by the owner, 2026-11-12.**
-  - **O1: the record is the successor's prompt.** The session writes it through
-    `pass_to_successor`, below the leader's fixed preamble; the existing `forgetPrompt` drops it at
-    finish (`superseded` joins the finished states), so there is no new storage and nothing on the
-    branch. It is prompt text for a session the same person runs, so it belongs to the prompt-injection
-    item (Threat model, item 6), not a new class. Rejected: a state file committed on the branch.
-  - **O2: the daemon pushes, clean tree only.** The first write to GitHub the daemon makes, a
-    threat-model change ("The push", below). Rejected: daemon WIP commits, never pushing, always
-    pushing to the local branch's name.
+  - **O1: the record is the successor's prompt.** The session writes it through `pass_to_successor`, below the
+    leader's fixed preamble; `forgetPrompt` drops it at finish (`superseded` is a finished state), so there is no new
+    storage and nothing on the branch. It is prompt text for a session the same person runs, so it belongs to the
+    prompt-injection item (Threat model, item 6), not a new class. Rejected: a state file committed on the branch.
+  - **O2: the daemon pushes, clean tree only.** The first write to GitHub the daemon makes, a threat-model change
+    ("The push", below). Rejected: daemon WIP commits, never pushing, always pushing to the local branch's name.
   - **O3: the automatic trigger was specced first and built after** ("The automatic trigger").
-- **Ordering, the same for every trigger (D1).** Leader-driven: (0) the in-flight guard; (1) validate (a `cancel` or `mark-done` already out for the task is `conflict`);
-  (2) read the PR's head and state when the task has a GitHub PR (a merged or closed one is
-  `pr_not_open`); (3) push (outside path: the leader asks the old
-  machine with `push-branch { taskId, expect }`, `expect` being that head; self path: the daemon
-  pushed before the event and sends `{ remoteBranch, tip }`, and the leader compares `remoteBranch`
-  with the head and refuses `branch_mismatch` there, the push already done; a task whose ledger holds
-  a PR was refused `no_upstream` by the daemon before it pushed, so a stray remote branch needs a PR
-  the session never reported); (4) create the successor `queued` through the leader's app-role leg;
-  (5) the **commit point**: the leader notes the pass in `#passing` ("Closing"), then overwrites the
-  old task with `successor: <new id>`; (6) close the old session;
-  (7) settle the old task `superseded`. Failure before step 4 changes nothing but a pushed branch,
-  which is harmless. After step 3 the leader re-reads the task: no longer `running` (or `needs-input`, on the
-  self path) on the same machine, or a stop out for it, is `conflict`, with a pushed branch the only trace; a
-  task another pass has meanwhile named a successor for answers `ok` with that one. Step 4's create is re-sent
-  once, identically, when its reply is lost (a `landedEarlier` answer counts as created), and read back when the
-  re-send is lost too; a refused create, or one neither answered nor seen, answers `pass_failed`: one that landed
-  unseen waits `blocked`. The leader keeps that id (`#unsureSuccessors`, memory only, also after a create that
-  threw) until a create is confirmed or refused, and the task's next pass, the automatic quota retry included,
-  creates under it: the relay reads the create as landed (`landedEarlier`) if it did, so a retry never leaves a
-  second successor, and `pass_failed` is not a reason to hold the quota retry back. A new term has no such memory:
-  its pass makes a new id, and the orphan ends with the task (`done` by `merged` if the task merges,
-  `pass_abandoned` otherwise). A failed
-  read-back of the created successor (the leader's `refresh`) is reported and the pass goes on to step 5, so a
-  retry never leaves a second successor beside an orphan; step 5 declining because another pass named a
-  successor first (its write pulled in by the create's refresh) answers `ok` with the named successor, as the
-  check after step 3 does (D15), ours left an orphan that ends with the task; step 5
-  failing (a conflict after retries, `StoreRevoked`) leaves a successor its predecessor never names,
-  which admission holds `blocked` and fails `pass_abandoned` once the predecessor finishes any other
-  way, with no close armed; step 6 failing answers `ok` with the old task still `running` and
-  `successor` set, and the deadline and reconcile retry the close; a takeover between 5 and 7 is
-  finished by reconcile.
-- **One pass per task at a time (D15).** `Scheduler` keeps `#passInFlight: Map<taskId,
-  Promise<PassResult>>` for every trigger. A second `pass` of a task while one is in flight waits for
-  the first and answers its result, so a client retrying after a timeout gets the real outcome; a
-  self-path pass joining an outside one gets the outside result, its record dropped and logged as
-  `pass joined`. A task `running`, `needs-input` or `lost` that already carries `successor` answers
-  `ok` with it, no push and no create, and so does a `superseded` one. The entry is deleted in a
-  `finally`. Rejected: a `passing` refusal code, which makes every client handle a retry for nothing.
-- **The push (O2, Q7).** `pushTaskBranch(site, { expect?, hasPr? })` in `daemon/src/push-branch.ts` serves the
-  relay handler, the leader in process and the session's frame. The site is the noted worktree of
-  this machine's own launch ledger, never a path from the wire, and a `here` launch has none.
-  In order:
-  1. The worktree must be a linked worktree of the noted clone, else `not_launched`.
-  2. The local branch `<b>` is the one that worktree has checked out (a null one is `detached_head`),
-     held to `isBranchName`.
-  3. The **remote branch** `<r>` is the branch's configured upstream when `branch.<b>.remote` is
-     exactly `origin` and `branch.<b>.merge` is `refs/heads/<x>` (`<r>` is `<x>`; a malformed one is
-     `push_failed`, an unset one, or one on another remote, is "no upstream", never a failure),
-     because daemon worktrees sit on `worktree-<name>` while sessions push `HEAD:<user>/…`.
-  4. Three cases, in order. **An upstream is set**: `<r>` is it, and an `expect` that differs is
-     `branch_mismatch`, nothing pushed; an upstream always wins and is never overridden by
-     `expect`. **No upstream, `expect` given** (a rate-limited session cannot set one): the daemon
-     validates `expect` with the same ref-format rule, fetches it into `refs/remotes/origin/<expect>`
-     together with the default branch's own tracking ref (one `networkGit` fetch, 15 s: "already merged" is
-     judged against what origin holds now, not as of the last reap), and if that remote tip is an ancestor of
-     the local tip (`merge-base --is-ancestor`) and not of the fetched default branch's tip takes
-     `<r> = expect`: the PR head is this worktree's own line of work. Otherwise (not an ancestor, already in the default branch, or
-     origin has no such branch) `branch_mismatch`; a fetch that failed for any other reason (auth,
-     network: `git ls-remote --exit-code` says whether the branch is absent, answer 2) is
-     `push_failed`, which the surfaces do not advise setting an upstream for; so is a clone whose
-     `origin/HEAD` names no default branch, which leaves nothing to refresh (_Decided_, round 2 of 2a: fail
-     closed, because judging against a stale `origin/main` would let a merged branch through; reap and
-     self-update keep `origin/HEAD` set). An `expect` that is the
-     default branch is `default_branch`, before the fetch. _Decided_ (review of 2a): the gate stays the
-     ancestry the owner approved, plus "not already merged", because an open PR's head always has a
-     commit the default lacks, so a `develop` or release branch the worktree was cut past is refused
-     while the task's own branch passes. A branch ahead of the default that the worktree was cut from
-     (a release branch) is still adopted: the session could have pushed it itself. **No upstream, no
-     `expect`**:
-     pushes to `<b>` when the task has no PR; when the caller says it holds one (`hasPr`, the self
-     path, from the PR URL its ledger noted, or the one it inherited at launch, a continuation's or a
-     successor's: it has no `expect`, and the leader would refuse another
-     branch after the push) it is `no_upstream`, nothing pushed, and the session is told to run
-     `git push -u origin HEAD:<pr branch>` or set the upstream and call again, which it can, being
-     live. `expect` comes only from a scheduler-sealed request, never a session frame; `hasPr` is the
-     daemon's own ledger. A successor that inherited a PR (never under `until: "reported"`, whose dispatch
-     withholds it) whose worktree branch has no upstream is thus `no_upstream` before any push, where it
-     once pushed to `<b>` and met the leader's `branch_mismatch`.
-  5. `<b>` or `<r>` equal to the repo's default branch (resolved from `refs/remotes/origin/HEAD` as
-     branch-state's `repoBase` does; with none, `main` and `master`) is `default_branch`.
-  6. Uncommitted or untracked changes are `dirty_worktree` (`pendingChanges`; unreadable is
-     `push_failed`).
-  7. HEAD already equal to `refs/remotes/origin/<r>` is not taken as proof: the tracking ref is as old
-     as the last fetch, and origin's branch may have been rewritten since. The push is made all the
-     same, and git answers `=` (up to date, `pushed: false`) or rejects the rewritten branch.
-  8. A repo-local `remote.*.pushurl` or `url.*.pushinsteadof` is `push_failed`, beside the family
-     `networkGit` already refuses: a push must reach the URL the successor fetches from.
-  9. Last check, immediately before the push: a scheduler-sealed request is not started more than
-     `PUSH_START_DEADLINE_MS` (30 s) after the daemon began handling it (the clock starts when the push
-     routine is entered, so it covers the fetch and `ls-remote` of item 4, not time in relay transit or
-     before the handler ran): it is `push_failed` with nothing pushed. That keeps the push's landing inside
-     the leader's window when git is slow, so a leader that has given up is not followed by a late push (not a
-     guarantee: a push started just inside the deadline still has its own 45 s). The session's own frame sets
-     no deadline. Then `networkGit(path, ["push", "--porcelain", "--no-verify", "--no-follow-tags",
-     "--no-recurse-submodules", "--no-signed", "origin", "<tip sha>:refs/heads/<r>"], 45_000)`
-     (the sha `HEAD` resolved to after the clean check, so a commit the live session makes meanwhile
-     cannot leave origin holding something the successor's prompt does not name):
-     never forced, no pre-push hook (`core.hooksPath=/dev/null`), a `!` flag in the porcelain
-     output is `push_rejected` whatever the exit code (bar item 10), any other failure, a timeout or a refusal
-     `push_failed`; success is exit 0 **and** exactly one ref line (`=` up to date, any other flag
-     pushed), never exit 0 alone. git's stderr
-     can carry a credentialed URL, so a reply and an audit line hold fixed text and the exit code,
-     never the stderr.
-     Audit: `audit push origin=<relay|leader|successor> task=<id> repo=<name> outcome=<code|pushed|unchanged>
-     tip=<7 hex>`, never either branch name (branch-state's rule), under the origin of the sender: `relay`
-     for a request from another machine's leader, `leader` in process (settled default 3), `successor` for
-     the session's own frame. A refusal before the repo is known writes `audit push origin=<o> task=<id>
-     outcome=<code>`, and a scheduler-sealed request that did not parse, `task=- outcome=invalid_request`;
-     a `pass-close` that did not parse is audited the same way (`audit pass-close origin=<o> task=-
-     outcome=invalid_request`). Both name no task, since nothing in them parsed.
-  10. A `!` refusal is read once more: origin's branch may have moved on past this worktree from elsewhere
-      (GitHub's "Update branch", a bot's commit) while the local tip is already part of it, so nothing is
-      unpushed. The daemon fetches `<r>` (the same fetch as step 4, 15 s) and, when the pushed sha is an
-      ancestor of origin's tip, answers `ok` with `pushed: false` and **origin's tip** as `tip` (what the
-      successor resets to). A branch holding other work, a rewrite, a failed or timed-out fetch stays
-      `push_rejected`. _Decided_ (round 2 of 2a): never forced and never merged or rebased, since a
-      divergence is the session's to resolve, and the pass the feature exists for (a rate-limited session
-      that cannot pull) must not be refused for work origin already holds.
-- **The PR head cross-check (D14a).** When the task has a GitHub PR (`prUrl`), the leader reads its
-  `headRefName`, `isCrossRepository` and `state` with its own `gh` ("PR status") before any push. A
-  fork is `branch_mismatch`, an unreadable PR `pr_unreadable`, a merged or closed one `pr_not_open`
-  (its head branch may be deleted, and the push would recreate it), nothing pushed in any case. A non-GitHub URL
-  skips the check, logged once without the URL. A leader with no `gh`, or no injected port, refuses a
+- **Ordering, the same for every trigger (D1).** Leader-driven: (0) the in-flight guard; (1) validate (a `cancel` or
+  `mark-done` already out for the task is `conflict`); (2) read the PR's head and state when the task has a GitHub PR (a
+  merged or closed one is `pr_not_open`); (3) push (outside path: the leader asks the old machine with `push-branch {
+  taskId, expect }`, `expect` being that head; self path: the daemon pushed before the event and sends `{ remoteBranch,
+  tip }`, and the leader refuses `branch_mismatch` if `remoteBranch` is not the head, the push already done; a task
+  whose ledger holds a PR was refused `no_upstream` by the daemon before it pushed); (4) create the successor `queued`
+  through the leader's app-role leg; (5) the **commit point**: the leader notes the pass in `#passing` ("Closing"), then
+  overwrites the old task with `successor: <new id>`; (6) close the old session; (7) settle the old task `superseded`.
+  - Failure before step 4 changes nothing but a pushed branch, which is harmless. After step 3 the leader re-reads the
+    task: no longer `running` (or `needs-input`, on the self path) on the same machine, or a stop out for it, is
+    `conflict`; a task another pass has meanwhile named a successor for answers `ok` with that one.
+  - Step 4's create is re-sent once, identically, when its reply is lost (`landedEarlier` counts as created), and read
+    back when the re-send is lost too; a refused or unseen create answers `pass_failed`. The leader keeps that id
+    (`#unsureSuccessors`, memory only) until a create is confirmed or refused, and the task's next pass, the quota
+    retry included, creates under it, so a retry never leaves a second successor. A new term has no such memory: the
+    orphan ends with the task (`done` by `merged`, else `pass_abandoned`). A failed read-back after the create is
+    reported and the pass goes on to step 5.
+  - Step 5 declining because another pass named a successor first answers `ok` with that one (D15), ours an orphan;
+    step 5 failing leaves a successor its predecessor never names, which admission holds `blocked` and fails
+    `pass_abandoned` once the predecessor finishes any other way, with no close armed. Step 6 failing answers `ok`
+    with the old task still `running` and `successor` set; the deadline and reconcile retry the close, and reconcile
+    finishes a takeover between 5 and 7.
+- **One pass per task at a time (D15).** `Scheduler#passInFlight: Map<taskId, Promise<PassResult>>` for every trigger.
+  A second `pass` while one is in flight waits for the first and answers its result, so a client retrying after a
+  timeout gets the real outcome; a self-path pass joining an outside one gets the outside result, its record dropped
+  and logged. A task `running`, `needs-input` or `lost` that already carries `successor`, or a `superseded` one,
+  answers `ok` with it, no push and no create. Rejected: a `passing` refusal code, which makes every client handle a
+  retry for nothing.
+- **The push (O2, Q7).** `pushTaskBranch` (`daemon/src/push-branch.ts`) serves the relay handler, the leader in process
+  and the session's frame, on the noted worktree of this machine's own launch ledger, never a path from the wire. Its
+  rules are `.claude/rules/github.md`, "The one write: `pushTaskBranch`"; the decisions:
+  - **Never forced, no hooks** (`--no-verify`, `core.hooksPath=/dev/null`), never merged or rebased: a divergence is
+    the session's to resolve.
+  - **The sha, not the branch**: `<tip sha>:refs/heads/<r>`, the sha `HEAD` resolved to after the clean check, so a
+    commit the live session makes meanwhile cannot leave origin holding something the successor's prompt does not
+    name. HEAD equal to the tracking ref is no proof: the push is made all the same, and git answers `=` or rejects a
+    rewritten branch.
+  - **Success is exit 0 and exactly one ref line** (`=` up to date, any other flag pushed), never exit 0 alone; a `!`
+    is `push_rejected` whatever the exit code, unless a refetch shows the pushed sha already in origin's branch (moved
+    on by "Update branch" or a bot), which answers `ok` with origin's tip as `tip`: the pass the feature exists for (a
+    rate-limited session that cannot pull) must not be refused for work origin already holds.
+  - **An upstream wins over `expect`**: `<r>` is the branch's upstream on `origin` when set (worktrees sit on
+    `worktree-<name>` while sessions push `HEAD:<user>/…`), and a differing `expect` is `branch_mismatch`, nothing
+    pushed. With no upstream, `expect` (a rate-limited session cannot set one) is adopted only when origin's tip of it is
+    an ancestor of the local tip and not of the freshly fetched default branch. _Decided_: that is the ancestry the
+    owner approved plus "not already merged", since an open PR's head always has a commit the default lacks, so a
+    `develop` or release branch the worktree was cut past is refused while the task's own passes; a clone with no
+    `origin/HEAD` fails closed (`push_failed`), since a stale `origin/main` would let a merged branch through. With
+    neither, it pushes to the local branch unless the task holds a PR (`hasPr`, the daemon's own ledger), which is
+    `no_upstream` and tells the session how to set one. `expect` comes only from a scheduler-sealed request, never a
+    session frame.
+  - **The 30 s start deadline**: a scheduler-sealed request not started within `PUSH_START_DEADLINE_MS` of the daemon
+    entering the push routine is `push_failed`, nothing pushed, so a leader that has given up is not followed by a late
+    push (not a guarantee: a push started inside it has its own 45 s). The session's own frame sets none.
+  - **The audit never names a branch** (branch-state's rule), and git's stderr, which can carry a credentialed URL,
+    reaches no reply or audit line. Origins: `relay`, `leader` in process, `successor` for the session's frame.
+- **The PR head cross-check (D14a).** When the task has a GitHub PR, the leader reads its `headRefName`,
+  `isCrossRepository` and `state` with its own `gh` ("PR status") before any push. A fork is `branch_mismatch`, an
+  unreadable PR `pr_unreadable`, a merged or closed one `pr_not_open` (its head branch may be deleted, and the push would
+  recreate it), nothing pushed in any case. A non-GitHub URL skips the check. A leader with no `gh` refuses a
   PR-carrying task `pr_unreadable`. The head is validated with `isBranchName` and never logged.
-- **The successor (D7, D8).** `successorSpec(task, account, trigger)` in `shared/src/successor.ts`
-  beside `continuationSpec`: it carries `repo`, `mode: "worktree"`, `title`, `model`, `effort`,
-  `until`, `linear`, `skill`, `avoid`, `requires`, its `creator.*` tags ("Task tags": the leader copies `owner.*` at
-  admission), `autonomy` and `plan`, the last two as
-  `continuationSpec` carries them: `auto` stays `auto` and `checkpoint` stays `checkpoint` (an unattended failover must
-  not stop at its first choice), and `steer` becomes `autonomy: "checkpoint"` with `plan` dropped, the
-  plan having been approved (`withAutonomy` refuses `plan: true` beside `checkpoint`); `client` is
-  `"scheduler"`. It drops `pin` (an account pin is the old account by
-  definition, and a machine pin would often have no other account; `repo_absent` covers a repo
-  present on one machine only), `deps` (already satisfied), `batch` (not a new member), and `lineage`,
-  `base`, `continues` and `attachments`. `succeeds` is described under "Task records". There is no new
-  `mode`: the spawn is a plain worktree spawn, so no daemon needs to know about successors to run one
-  (the dispatch adds `inheritedPr`, which an older daemon ignores), and the forward-compat gate is the
-  sentinel alone. Passing the same task twice makes one successor
-  (D15). The leader creates it through its app leg (`LeaderRelay extends AppRelay`, which has
-  `createTask`), which binds through `bindTaskRecord`, seals the parsed copy and refuses `too_large`
-  locally past `STORE_CREATE_MAX_CT_LENGTH`; one more `task:` record against the cap of 128 and the
-  app write floor of 60 per 60 s.
-- **The fallback prompt (O1).** With no record (every outside pass, or a session that sends none) the
-  leader composes the prompt in `successorPrompt`, pure and deterministic: the preamble (its fixed
-  wording with the remote branch, sha, old task id and PR URLs, `Task.prs` else `prUrl`, substituted,
-  never cut), the old prompt and the Linear key. Two bounds hold the composed prompt, both measured
-  after substitution: `TASK_REQUEST_LIMITS.prompt` (8 192 UTF-16 units) and
-  `SUCCESSOR_PROMPT_BYTES` (16 384 UTF-8 bytes, the size the create cap is built for with
-  two-byte characters; three-byte text would pass the unit bound and come back `too_large` after the
-  push). The old prompt is cut first; a record is cut only when it and the preamble still pass a
-  bound, from its end at a code point, and the prompt then ends with a fixed line saying so; the leader
-  logs `pass record cut` and no content. `SUCCESSOR_PREAMBLE_MAX` (1 024) bounds the fixed wording
-  alone: the values substituted are each held by their own limit (`BRANCH_MAX_LENGTH` 255, up to five
-  times, a PR URL up to 2 048, a sha 64), so the whole preamble stays under about 4 500 units and a
-  record of about 3 700 always fits whole, a longer one (up to `SUCCESSOR_RECORD_MAX`, 7 168, the most
-  a session may send) when the values are short, as they are in practice. The tool counts
-  `record.length`, UTF-16 units, itself and refuses before the push (a JSON-schema `maxLength` counts
-  code points). A successor carries no attachments, so the 6 144 attachment bound does not apply, and
-  the fallback names that the old task had some and that they are not available. The preamble names
-  the remote branch `<r>`, never the old local branch, and tells the successor to: (1) know it
-  continues task `<old id>`, which an earlier session began and pushed to `origin/<r>` at
-  `<sha>`; (2) keep its fresh worktree and its own new branch, and run, in order, `git fetch origin
-  <r>`, `git reset --hard origin/<r>` (nothing is lost, the worktree is fresh) and `git branch
-  --set-upstream-to=origin/<r>`, and never `git switch <r>`, since a local branch of that name may
-  be checked out in an older worktree; (3) rebuild state from `git log`, `git diff origin/HEAD...` and
-  `gh pr view <url>` for each PR; (4) push with `git push origin HEAD:<r>`, keep the existing PR and
-  never open a second for the same work; and, when there is a PR, (5) without `until: "reported"`, call `hand_off_task`
-  last once what merges the PR is in place (auto-merge armed, or a reviewer asked), and, if that is refused,
-  keep the PR open and carry it through itself. The hand-off is taken because the leader's dispatch carried
-  the PR as `inheritedPr` (the hand-off, below); the scheduler then settles the task `awaiting-merge` and
-  `done` when the PR merges. Under `until: "reported"` the line says not to call it: a hand-off leaves no
-  session to report, and a merge alone settles nothing, so the successor keeps the PR open, carries it
-  through itself and reports done. The fixed wording is held under `SUCCESSOR_PREAMBLE_MAX` for both
-  (1000 and 902 of 1 024 units before the URLs and ids it substitutes), so the `merged` line is not to
-  grow. An `until: "reported"` task's report
-  instruction (`REPORT_DONE_INSTRUCTION`) is taken off the old prompt and added after everything, the record
-  and the Linear key included, and is never cut, so the successor is still told how to report done. Chained passes on one clone are safe: each worktree keeps
-  its own local branch tracking `origin/<r>` and nothing ever checks `<r>` out locally.
-- **Closing (D6).** An outside pass closes through the leader's `#endSession` at once, as `cancel`
-  does, because the person asked. The **self path** (2b) is closed by the **daemon**, at the
-  pane's next `idle` carrying `turnEnded` (the turn's own end, never a hooks-worker respawn's plain
-  idle), reusing the hand-off's pane marking in `daemon/src/session-events.ts` and its graceful
-  despawn, audited `origin=successor`, after a re-read that the pane still carries the task
-  (`createTurnEndClose` takes the origin; `createHandOff` and `createPassClose` are it for `handoff` and
-  `successor`, and the hand-off's behaviour and name stay).
-  The close starts only once the leader confirms the commit point, because daemon → scheduler sends
-  are fire-and-forget: that confirmation is `pass-close`, sent right after step 5 to the task's
-  `assignment.deviceId` (in process on its own machine). The daemon keeps, per pane,
-  `{ taskId, confirmed, turnEnded }`. The `pass` frame creates the entry unconfirmed; a `turnEnded`
-  idle sets `turnEnded`, and a later `busy` or `needs-input` frame for that pane clears it, so a turn begun after an unconfirmed pass (a person prompting the session
-  again) is never cut by a late `pass-close`; `pass-close` sets `confirmed` (creating the entry from the
-  live pane carrying the task if none exists, as after a daemon restart: that entry has seen no turn
-  end, so a session already idle is closed only by the backstop below); the daemon closes when both
-  hold, whichever lands second. A failed pass never sends `pass-close`, so it never closes the
-  session. `pass-close` answers at once and never waits for the close. Work after the commit point
-  is not carried: the successor starts from the pushed tip, and the graceful despawn keeps the old
-  worktree, so a commit made after the push stays there, recoverable manually (accepted); the tool
-  tells the session to end its turn whatever it answers, never to keep working. **Backstop:** the
-  leader keeps `#passing: Map<taskId, { deadline }>` in memory, inserted before the commit write so
-  no tick sees a task carrying `successor` that no entry covers, the deadline being the commit plus
-  `PASS_CLOSE_GRACE_MS` (120 000). On each `tick` past it the leader closes through `#endSession` (a
-  session that never reports a `turnEnded` idle, or whose daemon restarted and lost the entry) and
-  keeps the entry, so a failed close retries every tick; an entry is dropped only when its task no
-  longer is `running`, `needs-input` or `lost` carrying `successor`. It never acts on `idle` events.
-  **Reconcile:** from the first tick after takeover (which the host runs at once) and on every tick, each `running`, `needs-input` or connected `lost`
-  task carrying `successor`, in neither `#passing` nor `#passInFlight`, gets an entry with a fresh
-  deadline and: when its successor's `succeeds.trigger` is `"session"` (or `"drain"` on a machine that also
-  advertises `drainAsk`, where the daemon's ask made the pass), or the successor cannot be
-  read, and its machine advertises `successorSelf`, `pass-close` is re-sent (idempotent; a close at
-  the next turn's end is the gentler error); otherwise it is closed at once through `#endSession`.
-  Only the leader-written `successor` and the leader's own `pass-close` ever close a session for a
-  pass: a forged successor record (any PSK holder can create one) closes nothing, it only waits and
-  then fails `pass_abandoned`.
-  Rejected: the leader closing at an `idle` event (the forwarded `SessionEvent` has no `turnEnded`, and
-  a respawn's idle would close mid-turn); despawning at once on the self path (it interrupts the
-  session's final message with Esc); the daemon deferring a scheduler `despawn`'s reply (it changes
-  `despawn`'s semantics and exceeds its 20 s timeout); the daemon closing on the `pass` frame alone (it
-  would close a session whose pass the leader then refused); keeping the old session open until the
-  successor is placed (two sessions able to write one branch, and a full account kept busy).
-- **The `pass` op and its refusals (D11).** The same structured codes on every outside surface (PWA,
-  `seance pass`, `pass_task`):
+- **The successor (D7, D8).** `successorSpec(task, account, trigger)` (`shared/src/successor.ts`) carries `repo`,
+  `mode: "worktree"`, `title`, `model`, `effort`, `until`, `linear`, `skill`, `avoid`, `requires`, its `creator.*` tags
+  ("Task tags"), and `autonomy` and `plan` as `continuationSpec` carries them (`auto` and `checkpoint` stay, since an
+  unattended failover must not stop at its first choice; `steer` becomes `checkpoint` with `plan` dropped, the plan
+  having been approved). It drops `pin` (an account pin is the old account by definition, and a machine pin would often
+  have no other account), `deps` (already satisfied), `batch`, `lineage`, `base`, `continues` and `attachments`. There
+  is no new `mode`: the spawn is a plain worktree spawn, so no daemon needs to know about successors to run one, and the
+  sentinel alone is the forward-compat gate. The leader creates it through its app leg, which binds through
+  `bindTaskRecord` and seals the parsed copy; one more `task:` record against the caps and the app write floor.
+- **The fallback prompt (O1).** With no record (every outside pass, or a session that sends none) the leader composes
+  the prompt in `successorPrompt`, pure and deterministic: the preamble (fixed wording with the remote branch, sha, old
+  task id and PR URLs substituted, never cut), the old prompt and the Linear key. Two bounds hold it, measured after
+  substitution: `TASK_REQUEST_LIMITS.prompt` in UTF-16 units and `SUCCESSOR_PROMPT_BYTES` in UTF-8 bytes, since
+  three-byte text would pass the unit bound and come back `too_large` after the push. The old prompt is cut first; a
+  record is cut only when it and the preamble still pass a bound, from its end at a code point, and the prompt then says
+  so; the log carries no content. `SUCCESSOR_PREAMBLE_MAX` bounds the fixed wording alone so a typical record always fits
+  whole, and the tool refuses a record past `SUCCESSOR_RECORD_MAX` before the push, counting `record.length` itself (UTF-16 units), since a JSON-schema `maxLength` counts code points. A successor carries no attachments,
+  and the fallback says the old task had some. The preamble names the remote branch `<r>`, never the old local branch,
+  and tells the successor to: (1) know it continues task `<old id>`, pushed to `origin/<r>` at `<sha>`; (2) keep its
+  fresh worktree and own branch, `git fetch origin <r>`, `git reset --hard origin/<r>` and `git branch
+  --set-upstream-to=origin/<r>`, never `git switch <r>`, since a local branch of that name may be checked out in an older
+  worktree; (3) rebuild state from `git log`, `git diff origin/HEAD...` and `gh pr view` for each PR; (4) push with `git
+  push origin HEAD:<r>`, keep the existing PR and open no second; and with a PR, (5) without `until: "reported"`, call
+  `hand_off_task` last once what merges the PR is in place, carrying it through itself if refused; under `until:
+  "reported"` not to call it (a hand-off leaves no session to report), but carry the PR through and report done. Both wordings sit near `SUCCESSOR_PREAMBLE_MAX`, so the `merged` line is not to grow. An
+  `until: "reported"` task's report instruction is moved to the very end and never cut. Chained passes on one clone are
+  safe: each worktree keeps its own local branch tracking `origin/<r>` and nothing checks `<r>` out locally.
+- **Closing (D6).** An outside pass closes through the leader's `#endSession` at once, as `cancel` does, because the
+  person asked. The **self path** is closed by the **daemon**, at the pane's next `idle` carrying `turnEnded` (the turn's
+  own end, never a hooks-worker respawn's idle), through the hand-off's graceful despawn, audited `origin=successor`,
+  after a re-read that the pane still carries the task (`createTurnEndClose`). The close starts only once the leader
+  confirms the commit point, because daemon → scheduler sends are fire-and-forget: `pass-close`, sent right after step 5
+  to the task's machine. The daemon keeps, per pane, `{ taskId, confirmed, turnEnded }` and closes when both hold,
+  whichever lands second; a later `busy` or `needs-input` clears `turnEnded`, so a turn begun after an unconfirmed pass is
+  never cut by a late `pass-close`. A failed pass never sends `pass-close`, so it never closes the session. Work after
+  the commit point is not carried: the graceful despawn keeps the old worktree, so a later commit stays there,
+  recoverable by hand (accepted); the tool tells the session to end its turn whatever it answers.
+  **Backstop:** the leader keeps `#passing: Map<taskId, { deadline }>` in memory, inserted before the commit write so no
+  tick sees a `successor` no entry covers, the deadline the commit plus `PASS_CLOSE_GRACE_MS` (2 min). Past it, each tick
+  closes through `#endSession` (a session that never reports a `turnEnded` idle, or whose daemon lost the entry) and
+  keeps the entry, so a failed close retries. **Reconcile:** from the first tick after takeover, each `running`,
+  `needs-input` or connected `lost` task carrying `successor` and in neither map gets an entry and: when its successor's
+  trigger is `"session"` (or `"drain"` where the daemon's ask made the pass), or the successor cannot be read, and the
+  machine advertises `successorSelf`, `pass-close` is re-sent (a close at the next turn's end is the gentler error);
+  otherwise it is closed at once. Only the leader-written `successor` and the leader's own `pass-close` ever close a
+  session for a pass: **a forged successor record closes nothing** (any PSK holder can create one); it only waits and
+  then fails `pass_abandoned`. Rejected: the leader closing at an `idle` event (the forwarded `SessionEvent` has no
+  `turnEnded`, and a respawn's idle would close mid-turn); despawning at once on the self path (it interrupts the
+  session's final message with Esc); the daemon deferring a scheduler `despawn`'s reply (it changes `despawn`'s
+  semantics and exceeds its 20 s timeout); the daemon closing on the `pass` frame alone (it would close a session whose
+  pass the leader then refused); keeping the old session open until the successor is placed (two sessions able to write
+  one branch, and a full account kept busy).
+- **The `pass` op and its refusals (D11).** The same structured codes on every outside surface (PWA, `seance pass`,
+  `pass_task`):
 
   | Code                     | When                                                                                                              |
   | ------------------------ | ----------------------------------------------------------------------------------------------------------------- |
@@ -5841,160 +5508,80 @@ docs/scheduler.md, "Successor", has the stages and is where each is marked done.
   | `pass_failed`            | the successor's create was refused or went unanswered                                                             |
   | `conflict`, `unrecorded` | as for `cancel` (`unrecorded` is wire `internal_error`)                                                           |
 
-  A `needs-input` task is refused on the outside paths in v1 (decided by the orchestrator): the person
-  can answer or cancel first, and widening it is cheap later. The self path accepts it (_Decided_: a
-  session calling a tool is waiting on nobody, and the leader's view can lag the session's answer by
-  an event, which would silently drop a pass the daemon already pushed). `successor_unsupported` is
-  checked before `push-branch` is sent, since an old daemon would ignore the op and the call would time
-  out. The `pass` op takes a `TaskRef` only; the leader audits it like `cancel`, plus `trigger=manual`,
-  and a refusal is that request line's `outcome=<code>`, with no line of its own, as `cancel`'s are. At
-  the commit point it logs `audit pass task=<id> successor=<id> trigger=<t>`. `no_upstream` is the self
-  path's alone, answered to the session by the daemon (above); the `pass` op never returns it.
+  A `needs-input` task is refused on the outside paths: the person can answer or cancel first. The self path accepts it
+  (_Decided_: a session calling a tool is waiting on nobody, and the leader's view can lag the session's answer by an
+  event, which would silently drop a pass the daemon already pushed). `successor_unsupported` is checked before
+  `push-branch` is sent, since an old daemon would ignore the op and the call would time out. The leader audits `pass`
+  like `cancel`, plus `trigger=manual`, and logs `audit pass task=<id> successor=<id> trigger=<t>` at the commit point.
+  `no_upstream` is the self path's alone; the `pass` op never returns it.
 
-- **Clients.** `passOffer(task, machines, leader)` in `shared/src/successor.ts` is the one eligibility
-  rule (state, mode, machine capability, leader capability), as `continueOffer` is, so the PWA, MCP
-  and the CLI cannot drift. The PWA's "Pass to successor" sits in the card menu beside Continue, behind
-  the confirm a cancel of a running task has ("Pushes its branch and ends this session; a new task
-  picks it up."), and the old card reads "Passed to a successor"; the successor's card shows its
-  `succeeds` line. Not offered: a `here` task, a task waiting on a person, anything not running. Continue
-  does not offer a `superseded` task either, since only `failed` and `cancelled` qualify: its session
-  was ended on purpose and its account is out. `seance pass <task-id>` takes no aliases; neither it nor MCP
-  `pass_task` writes an audit line of its own: the record is the leader's `audit queue origin=relay op=pass`
-  line, and the broker's where it carried the call. `passOffer` words a finished task and a reserved one as
-  the leader's refusals do, and a client that finds the task already passed answers with its successor and
-  sends nothing (the leader would answer `ok` with it too). The PWA's after sheet does not offer a
-  `superseded` task: its successor is listed and carries the work, and an edge the form already holds on one
-  stays so it can be removed.
-  `shared/src/successor.ts` and the MCP tool code import no logging, since `seance mcp` reaches them.
-- **The automatic trigger (stage 3, built 2026-11-12).** As built: `exhaustion` (`scheduler/src/route.ts`)
-  folds readings through routing's `newestQuotaByAccount` (the fleet record included) and counts one only
-  while the machine that observed the newest reading is connected with a status that is not stale;
-  `fullWindow` at zero projected usage decides "full", so a forecast never acts, and a full window is
-  exhausted whether or not the exclave is spending credits (the owner chose that an auto task is
-  moved off credits too). `quotaDue` (`scheduler/src/quota-trigger.ts`) selects a `running` task not
-  `here`, not yet stamped for this account, window and reset (a stamp without a reset covers a reading
-  that gains one). The leader writes `Task.quotaExhausted` (`quotaExhausted`, parsed leniently: dropped
-  when malformed, unlike `spillAlert`) before it passes or alerts, so a new leader repeats neither; it is
-  dropped on finishing. An `auto` task is passed only when routing would place its successor now: the
-  leader routes the spec `successorSpec` builds (`succeeds.trigger: "quota"`, the old account, the
-  predecessor's slot released, the prompt `successorPrompt` will give it) and needs a chosen candidate, so no
-  filter is restated; otherwise it alerts, as does every other level, and an auto task so alerted is stamped
-  `waiting`: its successor's placement is re-checked every tick of the window and it is passed without a
-  second alert once routing would place it. At most one automatic pass is out per slot (machine, account)
-  its successor would take, the rest judged on a later tick. A task whose machine fails `passOffer` is left for the next tick, a `here`
-  task is never touched, and neither gets an alert. A refusal that can pass (and a pass that throws) is
-  retried once after `quotaPassRetryMs` (5 min), then alerts; a retry that comes due with no pass to run
-  alerts too. A refusal waiting cannot clear alerts at once as reason `refused`; dirty and mismatched
-  branches as `dirty` and `branch`. A `needs_input`, `not_running` or `conflict` outcome clears the stamp
-  while the task is unfinished with no `successor`, so it is looked at again; a `conflict` after the
-  successor's create keeps it and alerts, so no second successor is made; a `pass_failed` after a create that
-  landed unseen is retried under the same successor id (step 4), so none is made then either. A stamp's `since` survives the
-  retry. A task whose dispatch
-  routing spilled onto the very window that is full has already had the spending spill alert: the
-  `quota-exhausted` one is stamped and logged, not pushed. A session's own pass the leader refuses
-  raises `pass-refused` (once per task per term). The log carries `successor placed task=<id> after=<ms>
-  from=since|created`. The close is at once, since a session out of usage cannot finish a turn. The
-  automatic pass has no `audit queue origin=` line of its own: its record is the scheduler's `audit pass
-  ... trigger=quota` line, and what it causes audits under its own origins.
-  A forecast (an over-the-line projection, or a `spill` without `spending`) never acts, and may at most
-  raise the existing spill alert. The alerts are `PushAlert` kind `quota-exhausted { taskId, at, window,
-  reason? }` with fixed wording in `push-sw.js`, its `window` shown only as one of the known `5h` and
-  `7d` and omitted otherwise, and a tap opening `/?task=<id>`.
-- **Mixed versions (each checked against the code path).** New PWA, MCP or CLI against an old leader:
-  `passOffer` and the leader gate hide the button and refuse the call, and the broker refuses too
-  (without the gate an old leader answers an unknown app op `invalid_request`, never a timeout). New
-  leader, old daemon holding the task: refused `successor_unsupported` before any `push-branch`. New
-  leader (2b), a 2a daemon: it never gets `pass-close` (only a `session-pass` causes one, and a 2a daemon
-  never sends it; reconcile re-sends only for a session-trigger successor whose old machine is 2b by
-  construction, and a downgraded one times out and the deadline closes the session). New leader,
-  successor placed on an old daemon: fine, since it is a plain worktree spawn and the recipe is prompt
-  text. New `seance mcp` (2b) against an old daemon process: the frame answers `invalid` and the tool
-  says to restart `seanced`. New daemon, old leader, and a 2b daemon against a 2a leader (which
-  advertises `successor` but not `successorSelf`, and would drop `session-pass`): the MCP tool's leader
-  gate, on `successorSelf`, refuses before any push, and only that tool sends a `pass` frame
-  (`seance session-event` drops one). The hand-off of an inherited PR: a new leader and an older daemon
-  placed the successor, so the field is ignored and its `hand_off_task` answers `prless` (the preamble
-  already says to carry the PR itself if refused); an older leader and a new daemon, no field arrives
-  and the old preamble says not to call the tool; a successor an older leader created and a new leader
-  dispatches gets the field (its record already holds `prUrl`) with the old prompt, which says not to
-  call it, harmless.
-- **Platform.** The push needs credentials the daemon's environment can use. Fetch already works
-  through the same `networkGit`, so an HTTPS clone with a global helper (`gh auth git-credential`) pushes
-  too. An SSH remote whose key lives only in a login session's agent fails under launchd or systemd.
-  `sshBatchEnv` forces nothing there (it returns no override when the daemon has no controlling
-  terminal, as a service has none), so the push fails because ssh has no terminal or askpass to
-  prompt with, as `push_failed`, and the 45 s timeout and process-group kill bound a hang. The self path
-  answers that at once, and the session can push itself and call again (the daemon then finds `pushed:
-  false`). The leader's `gh` for `readPrHead` is the PR poller's own binary and auth. `GCM_INTERACTIVE=never`
-  already applies on Windows and WSL. docs/platform-notes.md gets this when 2a lands.
-- **Data.** No migration: new optional fields only, absent on every existing record. A `superseded` task
-  prunes like any finished task, except while a waiting dependent's chain names it. The version floor
-  is unaffected: a successor is a new record at version 1 and the old task's writes are ordinary
-  overwrites. A successor carries `linear`, so a closed issue marks it done like any task (the old
-  one is already `superseded`); a successor whose session ends with the PR open goes `awaiting-merge`
-  like any task, the old one never does.
-- **Measures**, read from audit and leader logs with no new storage: passes per week by trigger (the
-  leader's `audit pass … trigger=<t>` line, `<t>` being `manual`, `session`, `quota` or `drain`); time from limit to successor running (a quota pass
-  stamps `succeeds.since`, and the leader logs `successor placed task=<id> after=<ms> from=since|created`
-  each time the successor moves from `reserved` to `running` or `needs-input`, counted from `since` for a
-  quota pass and from its `createdAt` otherwise; for a manual or session pass, which has no limit time, it measures the pass to the
-  start, not the limit to it); successors that end merged (the leader logs `successor settled task=<id>
-  state=<s>[ doneBy=<d>][ failure=<code>]` when a task carrying `succeeds` finishes, read as the share
-  ending `done` by `merged` against `pass_abandoned`, `failed` and `cancelled`, over the ids an `audit pass …
-  successor=<id>` line names: an orphan (a create that landed unseen, or one whose commit never landed) never
-  ran, and its settle would count as a merge it did not carry).
-- **The successor's hand-off.** A successor inherits its predecessor's PR, which its own
-  launch never reports, so `hand_off_task` answered `prless` and its preamble said not to call it.
-  - The leader side needed no change: `#runPass` creates the successor with the predecessor's `prUrl` and
-    `prs`, and `ended()` (`scheduler/src/done.ts`) settles any ended task whose record holds a PR
-    `awaiting-merge` before it reads the exit, a graceful close included. The PR poller and the merge
-    settle read the leader's own record, never the daemon's note.
-  - Only the daemon's permission was missing. `#dispatch` adds `inheritedPr: task.prUrl` for a task carrying
-    `succeeds` and a `prUrl`, never under `until: "reported"` (after a hand-off no session is left to
-    report, so the task would wait `awaiting-merge` until `merge_expired`; withholding it keeps `prless`).
-    It is read from the successor's own record at dispatch, so no record shape or sentinel is added, and a
-    pruned predecessor breaks nothing.
-  - `handleSpawn` notes it as the launch's existing `continuedPr` (`handoffCheck`, `hasPr` and
-    `continuation()` already read it; `notedPr` and `progress` already leave it out), only when the
-    spawn is sealed `from` the scheduler (or the leader in process) with `client: "scheduler"` and a task
-    id, and the value is `httpsUrl`-exact. From any other sender, or an unreadable value, it is dropped with
-    one warn naming the task, never refused: dropping leaves `prless`, as today, and a refusal would hold a
-    reserved successor and route it again to the same machine under a version gap. A `mode` other than
-    `worktree` drops it the same way, from any sender (`isSpawnRequest` holds no rule on the field, so a
-    stray claim beside `here` leaves a plain spawn as it was). The audit line says `inheritedPr=true`,
-    never the URL; the warn names the task only.
-  - Threat model: the carried claim's only power is a session closing itself, which can do no more than
-    one that runs `/exit`; the `awaiting-merge` settle reads the leader's own record.
-- **Later.** None for this item.
-- **Rejected.** A capability gate or route filter for `inheritedPr` (the preamble is built at pass time,
-  before placement, so a capability cannot make its wording exact, and routing successors only to new
-  daemons would hold work off older machines for a convenience); refusing a non-scheduler `inheritedPr`
-  (a new spawn error code with words in the PWA and MCP, for a case no client produces, where dropping
-  it is the safe outcome); a separate ledger note field (the same concept as `continuedPr`, and one
-  that an older daemon still reads on rollback). Automatic continue of the old session (it cannot cross accounts); a new `mode` for the
-  successor; the daemon-leg create; a failure code or `done` for the old task; stacking or `baseBranch`
-  for the successor (no daemon implemented `baseBranch` then, so the successor resets its own branch
-  to the pushed one); moving a task that waits on a person; attachments carried over (listed under
-  docs/scheduler.md's Later). Not changed: no relay store rule, and Raycast, which is spawn-only and
-  reads no task states.
+- **Clients.** `passOffer(task, machines, leader)` (`shared/src/successor.ts`) is the one eligibility rule, as
+  `continueOffer` is, so the PWA, MCP and the CLI cannot drift. The PWA's "Pass to successor" sits in the card menu
+  behind a confirm ("Pushes its branch and ends this session; a new task picks it up."). A client that finds the task
+  already passed answers with its successor and sends nothing. Neither `seance pass` nor `pass_task` audits on its own:
+  the record is the leader's line, and the broker's where it carried the call. `shared/src/successor.ts` and the MCP
+  tool code import no logging, since `seance mcp` reaches them.
+- **The automatic trigger (stage 3).** `exhaustion` (`scheduler/src/route.ts`) counts a reading only while the machine
+  that observed the newest one is connected and not stale, and judges "full" at zero projected usage, so a forecast
+  never acts; a full window is exhausted whether or not the exclave spends credits (the owner chose that an auto task
+  moves off credits too). `quotaDue` (`scheduler/src/quota-trigger.ts`) selects a `running` worktree task not yet
+  stamped for this account, window and reset. The leader writes `Task.quotaExhausted` (parsed leniently) before it
+  passes or alerts, so a new leader repeats neither. An `auto` task is passed only when routing would place its
+  successor now (the leader routes the spec `successorSpec` builds and needs a chosen candidate, so no filter is
+  restated); otherwise it alerts, as every other level does, and a `waiting` stamp re-checks placement each tick and
+  passes without a second alert. At most one automatic pass is out per slot its successor would take. A task whose
+  machine fails `passOffer` is left for the next tick, and a `here` task is never touched. A refusal that can pass is
+  retried once after `quotaPassRetryMs` (5 min), then alerts; one that cannot clear alerts at once. A `needs_input`,
+  `not_running` or `conflict` outcome clears the stamp while the task has no `successor`; a `conflict` after the create
+  keeps it, and a `pass_failed` after an unseen create retries under the same id, so no second successor is made. A
+  dispatch that already spilled onto the full window had the spill alert, so `quota-exhausted` is not pushed again. A
+  session's own pass the leader refuses raises `pass-refused`. The close is at once, since a session out of usage
+  cannot finish a turn. Alerts are `PushAlert` kind `quota-exhausted` with fixed wording (`.claude/rules/push.md`).
+- **Mixed versions (each checked against the code path).** New clients against an old leader: `passOffer` and the
+  leader gate hide the button and refuse the call, as the broker does. New leader, old daemon: `successor_unsupported`
+  before any `push-branch`. A new leader never sends `pass-close` to a 2a daemon (only a `session-pass` causes one; a
+  downgraded daemon times out and the deadline closes the session). A successor placed on an old daemon is fine: a plain
+  worktree spawn, the recipe prompt text. A new `seance mcp` against an old daemon process gets `invalid` and says to
+  restart `seanced`; against a 2a leader (no `successorSelf`, which would drop `session-pass`) the MCP tool's gate
+  refuses before any push. An inherited PR across versions degrades to `prless`, and the preamble already says to carry
+  the PR itself if refused.
+- **Platform.** The push uses the operator's own git credentials, non-interactive (an SSH key only in a login session's agent fails under a service): docs/platform-notes.md, "Pushing a task's branch". A credential a service cannot reach fails `push_failed` with the 45 s timeout and process-group kill
+  bounding a hang; the self path answers at once, and the session can push itself and call again (then `pushed: false`).
+- **The successor's hand-off.** A successor inherits its predecessor's PR, which its own launch never reports. The leader
+  creates it with the predecessor's `prUrl` and `prs`, and `ended()` settles any ended task whose record holds a PR
+  `awaiting-merge`; the PR poller reads the leader's own record. The daemon's permission is the dispatch's `inheritedPr:
+  task.prUrl`, sent for a task carrying `succeeds`, never under `until: "reported"` (no session would be left to report,
+  and the task would wait until `merge_expired`), read from the successor's own record so a pruned predecessor breaks
+  nothing. `handleSpawn` notes it as the launch's `continuedPr` only from a spawn sealed from the scheduler with `client:
+  "scheduler"` and a task id, `httpsUrl`-exact, in worktree mode; otherwise it is dropped with one warn, never refused
+  (dropping leaves `prless`; a refusal would hold a reserved successor and re-route it to the same machine). The audit
+  says `inheritedPr=true`, never the URL. Threat model: the claim's only power is a session closing itself, no more than
+  `/exit`.
+- **Rejected.** A capability gate or route filter for `inheritedPr` (the preamble is built at pass time, before
+  placement, so a capability cannot make its wording exact, and routing successors only to new daemons would hold work
+  off older machines for a convenience); refusing a non-scheduler `inheritedPr` (a new spawn error code with words in
+  the PWA and MCP, for a case no client produces, where dropping it is the safe outcome); a separate ledger note field
+  (the same concept as `continuedPr`, and one an older daemon still reads on rollback). Automatic continue of the old
+  session (it cannot cross accounts); a new `mode` for the successor; the daemon-leg create; a failure code or `done`
+  for the old task; stacking or `baseBranch` for the successor (no daemon implemented `baseBranch` then, so the
+  successor resets its own branch to the pushed one); moving a task that waits on a person; attachments carried over
+  (docs/scheduler.md's Later). Not changed: no relay store rule, and Raycast, which is spawn-only.
 
 ### Tags and session identity
 
-The model behind four built parts, each recorded where it lives: the vocabulary, the frame's `agent` claims, the
-conversation table and its verification ("Session events", "Session identity"); the owner's label on an untasked
-session (there, "The owner's label"); task tags ("Task tags", below); and the adapter subscription and adapter tags
-("Adapters", "The subscription" and "Tags"). docs/tags.md keeps the open questions and the spikes' evidence (S1–S3,
-macOS and Linux) that `agent.session`'s verification rests on. The PWA's "Label…" sets one tag, `owner.label`:
-a label is that tag, and tags are the mechanism (2026-12-02, TAXONOMY.md).
+The model behind four parts, each recorded where it lives: the vocabulary, the frame's `agent` claims, the conversation
+table and its verification ("Session events", "Session identity"); the owner's label on an untasked session (there,
+"The owner's label"); task tags ("Task tags", below); and the adapter subscription and adapter tags ("Adapters", "The
+subscription" and "Tags"). docs/tags.md keeps the open questions and the spikes' evidence (S1–S3, macOS and Linux) that
+`agent.session`'s verification rests on. The PWA's "Label…" sets one tag, `owner.label`: a label is that tag, and tags
+are the mechanism (TAXONOMY.md).
 
 **The problem.** Three parties want to hang facts on a session, and each had grown its own field: the person (a
-hand-started session showed as "zsh" or a slug, and a task's session could be renamed only by amending the task's
-title), the session (what it is doing, docs/doing.md's `self.doing`), and a tool (the adapter seam), which wanted its
-own ids on a session and a way to keep reaching it across restarts and `--resume`. The adapter seam as drafted keyed a
-session by `<pid>:<start time>`, which dies with the process and which the session cannot learn, and a reply handle
-lives an hour. Meanwhile `remoteSession`, `TaskSpec.linear` (a field naming a tool, read by nothing) and
-orchestrator.md's proposed `ref` were each one-offs, and the one stable identity every agent has, its conversation id,
-was refused as an address.
+hand-started session showed as "zsh", and a task's session could be renamed only through the task's title), the session
+(what it is doing, docs/doing.md's `self.doing`), and a tool (the adapter seam), which wanted its own ids on a session
+and a way to keep reaching it across restarts and `--resume`; a `<pid>:<start time>` key dies with the process and the
+session cannot learn it. Meanwhile `remoteSession`, `TaskSpec.linear` and orchestrator.md's `ref` were each one-offs,
+and the one stable identity every agent has, its conversation id, was refused as an address.
 
 **Decided by the owner (2026-11-17).**
 
@@ -6014,7 +5601,7 @@ was refused as an address.
   `scheduler.*` (the leader; no keys in v1, reserved so a leader-made display fact needs no new field). `creator.*` has
   no single writer: any app-role client that enqueues writes it, so it is trusted as a task's title is, no more.
   `linear` and orchestrator.md's `ref` became `creator.ref` and `creator.ref-url`. The key count was sized at six
-  (three, two, one) at step 3 ("Task tags", "The bound").
+  (three, two, one; "Task tags", "The bound").
 
 **Three levels and the task.** "Session" had meant three things with different lifetimes, and a fact belongs at the
 level whose lifetime it shares:
@@ -6048,16 +5635,13 @@ conversation's owner label and its adapter subscriptions) is at rest in the daem
 | `creator.*`        | task                   | whoever enqueues the task, at create only                          | `ref`, `ref-url` known; any other suffix opaque |
 | `scheduler.*`      | task                   | the leader, through the one task sealer                            | known keys only; none in v1 (reserved)          |
 
-- **Namespace is writer, and writer is path.** No frame names its own namespace: every write carries bare suffixes
-  (the frame's `agent`, `set_self_tag`, the adapter's `tag`, `session-tag`, `creatorTags`, `ownerTags`), and only what
-  a writer builds itself holds full keys (the task record, every read-side view). A full key on a write is refused
-  `invalid`, never re-homed. The parser splits at the last dot, so `adapter.x.y` is namespace `adapter.x`, suffix `y`.
-- **Values** pass `displayLine` (the one printable-text rule) and `TAG_VALUE_MAX` (256 UTF-8 bytes, cut on a code
-  point); empty clears the key. Known keys have strict parsers; an opaque value is display text and nothing else.
-- **Caps.** At session scope `TAGS_PER_WRITER_MAX` (4) per namespace, and `TAGS_PER_PANE_MAX` (16) over a session's
-  tags outside `adapter.*`; each adapter has its own 4 per target on top, so with `ADAPTERS_MAX` adapters a session's
-  worst case is 32 keys. Past a cap a write is refused `full`, never a silent drop of another key. Task scope:
-  "Task tags".
+- **Namespace is writer, and writer is path.** No frame names its own namespace: every write carries bare suffixes,
+  and only what a writer builds itself holds full keys (the task record, every read-side view). A full key on a write
+  is refused `invalid`, never re-homed.
+- **Values** pass `displayLine` (the one printable-text rule) and `TAG_VALUE_MAX`; empty clears the key. Known keys
+  have strict parsers; an opaque value is display text and nothing else.
+- **Caps** are per writer and per session (`shared/src/tags.ts`); past a cap a write is refused `full`, never a silent
+  drop of another key. Task scope: "Task tags".
 - **Parsers are strict in shape and lenient in membership** (`parseTags`): a key a reader does not know, or whose value
   fails its parser, is dropped, never the record, so a newer writer never breaks an older reader.
 
@@ -6067,12 +5651,11 @@ put in argv, `progress`, `MachineStatus`, a push payload or a push's text, or re
 drain or any custodian verdict.
 
 **Retention for hand-started sessions (T4), and what it costs.** The gate moved from `ours` to "a peer whose chain
-holds a `claude` process", tasked or not, `ours` or not ("Session identity", "Retention"). The daemon keeps per-process
-memory for panes it did not start, bounded by the caps and pruned at its listings, and holds no new act on them: every
-custodian verb and the drain still require `ours` and a launch-ledger task. A same-uid process typing `claude` in the
-daemon's tmux server can put lines on the Fleet screen; it could already put a pane and a window title there.
-Sessions outside the daemon's tmux server (an IDE terminal) stay out: the mod skips them (`TMUX_PANE` unset) and no
-pane binds them.
+holds a `claude` process", tasked or not ("Session identity", "Retention"). The daemon keeps per-process memory for
+panes it did not start, bounded by the caps and pruned at its listings, and holds no new act on them: every custodian
+verb and the drain still require `ours` and a launch-ledger task. A same-uid process typing `claude` in the daemon's
+tmux server can put lines on the Fleet screen; it could already put a pane and a window title there. Sessions outside
+the daemon's tmux server (an IDE terminal) stay out: the mod skips them and no pane binds them.
 
 **What verification proves, and what it does not.** It defeats a confused or lying peer in the wrong place: a Bash
 child of session B claiming A's id from B's pane is not verified, because the file for B's `claude` names B's
@@ -6085,9 +5668,10 @@ per-platform `procStart` read come from the spikes (docs/tags.md, "Spikes").
 **The join and the name.** `joinTags(task?, conversation?, process?)` is the one place precedence lives; a key exists
 at one scope by construction, bar `owner.label`, where the task's wins. `displayName` is used only on the owner's own
 surfaces (the PWA) and in an adapter's `Session`; anything that puts a name in another agent's context (a message
-wrapper, a receipt, the custodian's `sessions`, MCP, the `seance` CLI: a session can run it) keeps the task's title or the window, since `self.name` is
-session-chosen text. The reader joins, since no single process holds both scopes; the daemon gets only a task's ref
-(`SpawnRequest.ref`, for adapters), never `owner.*`, so there is no stale second copy of the owner's label.
+wrapper, a receipt, the custodian's `sessions`, MCP, the `seance` CLI: a session can run it) keeps the task's title or
+the window, since `self.name` is session-chosen text. The reader joins, since no single process holds both scopes; the
+daemon gets only a task's ref (`SpawnRequest.ref`, for adapters), never `owner.*`, so there is no stale second copy of
+the owner's label.
 
 | Surface                                    | Gets                                                                                 |
 | ------------------------------------------ | ------------------------------------------------------------------------------------ |
@@ -6101,68 +5685,35 @@ session-chosen text. The reader joins, since no single process holds both scopes
 | `MachineStatus`, push, logs, audit, argv   | never                                                                                |
 | archive                                    | `creator.ref`, `creator.ref-url` only                                                |
 
-**The PWA's per-namespace view** (`sessionRows` in `pwa/src/fleet-view.ts`; off the machine card
-since 2026-11-19, on the Queue screen since 2026-11-24, docs/work.md Order step 2: a session's row there, or the row of
-the task it carries, is built from that model): each session row folds its joined tags (`SessionEntry.tags` joined with its task's record, `taskTagEntries`) under a
-`Tags` disclosure, grouped by namespace, each group naming its writer from this table and each tag its scope and age,
-`verified` shown on a verified `agent.session`. A task tag's age is its task's creation (a record holds no per-key
-time). Values pass `displayLine`; only `creator.ref-url` is linked, and only as `httpsUrl` passes it. Joining the task
-layer means a task's `owner.label` names its session, over the session's own label and the task's title.
+**The PWA's per-namespace view** (`sessionRows`, `pwa/src/fleet-view.ts`; where its rows sit: docs/work.md, Order step
+2). A session's row folds its tags joined with its task's record under a `Tags` disclosure, grouped by namespace, each
+group naming its writer from the table above and each tag its scope and age (a task tag's age is its task's creation),
+`verified` shown on a verified `agent.session`. Values pass `displayLine`; only `creator.ref-url` is linked, and only as
+`httpsUrl` passes it. An adapter never sees another adapter's tags: each is a separate third party.
 
-An adapter never sees another adapter's tags: each is a separate third party.
+**Live state and the session generation** (docs/work.md Order step 1; `daemon/src/session-view.ts`). The Work screen
+places a session that is not a task by its live state (docs/work.md WS1–WS4), so the state is on the wire:
 
-**Live state and the session generation** (docs/work.md Order step 1; `daemon/src/session-view.ts`).
-The Work screen places a session that is not a task by its live state (docs/work.md WS1–WS4), so the state is on the
-wire, beside the tags and from the same table:
+- **`SessionEntry.live`**: the pane's newest live `claude` process's last state as the conversation table holds it.
+  Absent when none is retained, which a reader shows as unknown, never idle. On an app's `sessions` only: never a
+  scheduler-sealed reply (the leader keeps its own idle list), and stripped from MCP `get_sessions` (WS6).
+- **`MachineStatus.sg`**: a client re-reads a machine's sessions only on a `sess` change, and busy to idle changes no
+  count, so each status tick hashes the app's session view and a differing hash bumps the generation. Memory only,
+  seeded at boot with the time, so a restart starts above its predecessor unless the clock went back or it bumped over 1000 a second, and a reader compares for inequality only; a failed read drops `sg` with `sess` for the tick; a change reaches the next 30 s beat.
+  _Rejected:_ a status refresh on each state change (each status is a push to every app, and the beat is wall-clock
+  aligned for one radio wake a phone), per-session state in the status (its size budget), a timer poll by clients.
+- **`CAPABILITIES.sessionLive`**, advertised unconditionally, gates live placement. Threat model: display-only, a
+  reading of what ingest bound (the adapter feed already sends every session's state); nothing is run, sent, routed or
+  decided on `live` or `sg`, neither reaches a log, audit line, argv or push, and `sg` is a counter. No new act.
 
-- **`SessionEntry.live`** (`{state, since, turnEnded?, reason?}`, `shared/src/types.ts`): the pane's newest live
-  `claude` process's last state as the conversation table holds it (`ProcessView`: `state`, `since`, `turnEnded`
-  beside `idle` only, `reason` beside `needs-input` only), joined by `appSessionView` in `withTags`'s pass. Absent
-  when no state is retained (a process that never sent a frame: no hooks, an exclave without the mod), which a reader
-  shows as state unknown, never idle. On an app's `sessions` only, as the table above says: never a scheduler-sealed
-  reply (the leader keeps its own idle list from forwarded events), and never MCP `get_sessions`, which strips it
-  (WS6: what one session may learn of another's state is docs/doing.md's question). A reader parses it with
-  `parseSessionLive`, a bad one dropped alone, never the entry.
-- **`MachineStatus.sg`**: the client re-read a machine's sessions only on a `sess` change, and busy to idle changes no
-  count. Each status tick sweeps the conversation table (as a `sessions` reply does; display-only, a failed sweep
-  shown as the table held it, one tmux read and the unreported panes' `sessions/<pid>.json` per sample), runs
-  `appSessionView` over its own sessions read (the one `sess` and the drain's empty watch use; no read of its own)
-  and hashes the whole view, `live.since` and a tag's `at` included (both restamp only when the value changes, so a
-  state that returns to itself within a beat, idle to busy to idle, still moves it) with tags in key order (an
-  adapter's replay reorders the table's map); a differing hash bumps the generation, at most once per sample.
-  Memory only, seeded at boot with the time in unix milliseconds, so a restart starts above anything its predecessor
-  reached unless the clock went back or it bumped over 1000 a second: a reader compares for inequality only. A failed read drops `sg` with `sess` for the tick. Latency: a change reaches the next
-  beat (`STATUS_INTERVAL_MS`, 30 s, or a refresh that comes sooner), then the client's own spacing. _Rejected:_ a
-  status refresh on each state change (each status is a push to every app, and the beat is wall-clock aligned for one
-  radio wake a phone), per-session state in the status (its size budget and `fitStatus`), a timer poll by clients.
-- **`CAPABILITIES.sessionLive`**: a daemon sending both, advertised unconditionally as `sessionTag` is (the table
-  always runs). A client gates the Work screen's live placement on it.
-- **Threat model.** Display-only, a reading of what ingest bound (the `adapter` feed already sends every session's
-  state to adapters, `ADAPTER_SESSION_STATES`, so a PSK holder learns nothing new). Nothing is run, sent, routed or
-  decided on `live` or `sg`; neither reaches a log, an audit line, argv or a web push, and `sg` is a counter, no
-  text. No new act, frame or op.
-
-**A session's account: `SessionEntry.accountId`** (docs/session-view.md D6, build step V1b;
-`daemon/src/session-view.ts`). A Work card names the account its session runs under, and an untasked session has no
-placement to name it from, so the daemon names it:
-
-- **`SessionEntry.accountId`** (`sessionAccountOf`, by the pane's `agent.kind`): a Codex session's is the machine's
-  Codex login's `AgentLogin.accountId`; a Claude session's the `ExclaveInfo.accountId` of the exclave its pane's path
-  lies in, by `exclaveOf` over the last scan, the rule spawns and the clone scan use (longest named root, else
-  `default`). Absent while that login is signed out, and while the kind is unknown (a Codex pane of ours before its
-  first event would otherwise read by folder as Claude; a hook-less `claude` has its kind from its adoption). Joined by `appSessionView` beside `tags` and `live`, so `sg` moves with it.
-  On an app's `sessions` only: never a scheduler-sealed reply, and MCP `get_sessions` strips it (no tool needs it). A
-  Claude session's is by folder, so a hand-started `claude` that set its own `CLAUDE_CONFIG_DIR` is mislabelled; the
-  card says "by folder". _Rejected:_ reading the process's environment (macOS gives no other process's); sending the
-  exclave and resolving it in the PWA, as a task's placement does (a card shows an account, and the daemon already
-  holds both the folder rule and the logins, Codex's included).
-- **`CAPABILITIES.sessionAccount`**: advertised unconditionally, the scan always runs. The PWA reads `accountId` only
-  from a machine advertising it, and only an id that machine's own sealed register blob lists where the entry's
-  `agent.kind` points (an exclave's for Claude, that agent's login's otherwise). A Codex task's link names no account:
-  a claude.ai link reaches none of Codex's.
-- **Threat model.** Display-only: an account id the app already sees in every machine's blob. Nothing binds, routes,
-  places or decides on it; it reaches no log, audit line, argv or push, and no session reads it. No new act, frame or
-  op.
+**A session's account: `SessionEntry.accountId`** (docs/session-view.md D6). An untasked session has no placement to
+name its account from, so the daemon names it (`sessionAccountOf`): a Codex session's from the machine's Codex login,
+a Claude session's from the exclave its pane's path lies in (`exclaveOf`), absent while signed out or the kind is
+unknown; on an app's `sessions` only. By folder, so a hand-started `claude` with its own `CLAUDE_CONFIG_DIR` is
+mislabelled, and the card says "by folder". _Rejected:_ reading the process's environment (macOS gives no other
+process's); resolving the exclave in the PWA (the daemon already holds the rule and the logins). The PWA reads it only
+from a machine advertising `CAPABILITIES.sessionAccount`, and only an id that machine's sealed register blob lists.
+Display-only, an id the app already sees: it decides nothing and reaches no log, audit line, argv or push.
 
 **Another agent's context: by writer, not by reader, and narrow.** `AGENT_VISIBLE_TAG_KEYS` is `agent.kind`,
 `creator.ref` and `owner.label`. Not `creator.ref-url` or an opaque `creator.*` key (when a session enqueued, those are
@@ -6176,56 +5727,40 @@ be a claim.
 local frame sends `agent.remote` and, until the mod's floor moves, `remoteSession` (read as its fallback, through the
 one `isRemoteSessionId`); `SessionEvent.remoteSession` keeps its name on the sealed op an older leader parses;
 `Task.remoteSession` keeps its name and rule, a task field and not a tag, which the PWA falls back to outside the tag
-map; the custodian round's link is unchanged. Codex will supply its own `agent.remote` through the same key.
+map; the custodian round's link is unchanged. Codex supplies its own `agent.remote` through the same key.
 
-**Finding a session by its link** (`shared/src/claude-link.ts`, `daemon/src/find-session.ts`, MCP
-`find_session`, `seance find`). The owner asked a session to move `https://claude.ai/code/cshk_…` off an offline
-machine, and nothing in Séance could say which task that was: no tool took a link, `get_queue` shows no
-`remoteSession`, and the link was not even the `session_…` form Séance records.
+**Finding a session by its link** (`shared/src/claude-link.ts`, `daemon/src/find-session.ts`, MCP `find_session`,
+`seance find`). A `https://claude.ai/code/cshk_…` link is not the `session_…` form Séance records, and no tool took one.
 
-- **What `cshk_` is.** Not in anything Séance sees: no env var (`$CLAUDE_CODE_BRIDGE_SESSION_ID` is the `session_…`
-  id), not in `sessions/<pid>.json` (it holds `bridgeSessionId`, the same), not in the mod's reads. Claude Code 2.1.346
-  parses it by `^cshk_((?:[a-z0-9]{1,16}_)*01[base58]{22})[base58]{22}$`: a remote session id's body (`01` and 22
-  base58 characters, the shape every `session_…` id in the fleet's records has) followed by a 22-character secret, and
-  its redaction list masks `cshk_` as a credential. So a `cshk_` key is a share key: `session_<body>` plus a bearer
-  secret. Séance maps it to `session_<body>`. **Inferred, not documented by Anthropic**: checked against the shape and
-  time-ordered prefixes of the fleet's live ids (2026-12-14: the incident's `01MU7dw…` body shares its prefix with two
-  running tasks' ids on other machines), not against the incident's own session, whose machine was offline. A wrong
-  mapping costs a miss (no id holds the body), never another session's match; a tagged body (`<tag>_01…`, which
-  Claude Code's pattern allows) is refused `unknown_form`, since no `session_` id passing `isRemoteSessionId` holds it.
+- **What `cshk_` is.** Claude Code parses it as a remote session id's body (`01` and 22 base58 characters) followed by
+  a 22-character secret it masks as a credential: a share key. Séance maps it to `session_<body>`. **Inferred, not
+  documented by Anthropic**: checked against the shape and time-ordered prefixes of the fleet's live ids, not against
+  the session that prompted it. A wrong mapping costs a miss, never another session's match; a tagged body
+  (`<tag>_01…`) is refused `unknown_form`.
 - **The secret is never kept.** `parseClaudeLink` captures the body alone; the secret reaches no field, request, reply,
-  log or audit line, and every refusal is a fixed text (`CLAUDE_LINK_REFUSALS`), so a refused link is never echoed.
-- **Nothing new is recorded.** The body is the bridge id's own, which `Task.remoteSession` and `agent.remote` already
-  hold under `isRemoteSessionId`.
-- **One read, not a link in every acting tool.** `pass_task`, `continue_task`, `send_message`, `cancel_task` and `seance
-  pass` keep taking an exact task id. A pass closes a session, and a link resolves through a session's claim (below):
-  resolving it inside the act would act on that claim unseen. The lookup answers the task's id, state, title and
-  machine first, and the caller acts by id through the act's own checks. It also keeps one parser site.
-- **It hands out no bridge id.** "Another agent's context" keeps `agent.remote` and `remoteSession` out of MCP; the
-  owner kept it so (2026-12-14: `get_queue` does not show `remoteSession`). The lookup matches only the id the caller
-  gives, echoes only that, and reads live sessions' `agent.remote` in the MCP process without printing any.
-- **T1 holds: a claim is looked up, never trusted.** `remoteSession` and `agent.remote` are a session's claim, so a
-  same-uid process can make its task answer another session's link. What that buys is a task id the caller could
-  already read in `get_queue` and act on with the same tools and checks: the lookup binds, routes and authorizes
-  nothing. Every claimant is answered, with a warning when there are several, and each with its title and machine.
-- **Past the queue's cap.** `QueueRequest.remote` asks the leader for the tasks holding that id, finished ones
-  included, sent only to a verified leader advertising `CAPABILITIES.queueRemote` (and carried by the broker only to
-  one). An older leader answers its capped list; the client filters any reply itself and says only that list was
-  searched.
-- **Live sessions.** Every connected machine's `sessions` (an app's, so it carries tags) is matched on `agent.remote`;
-  a match names its machine, window, pane and any task. A task on a machine that is not connected is answered with a
-  note that passing or continuing it waits for that machine (a pass needs it to push, a continue its ledger).
+  log or audit line, and every refusal is a fixed text, so a refused link is never echoed. Nothing new is recorded:
+  the body is the bridge id `Task.remoteSession` and `agent.remote` already hold.
+- **One read, not a link in every acting tool.** The acts (`pass_task`, `continue_task`, `send_message`, `cancel_task`,
+  `seance pass`) keep taking an exact task id: a link resolves through a session's claim, and resolving it inside the
+  act would act on that claim unseen. The lookup answers id, state, title and machine; the caller acts by id through
+  the act's own checks.
+- **It hands out no bridge id** ("Another agent's context"): it matches and echoes only the id the caller gives.
+- **T1 holds: a claim is looked up, never trusted.** A same-uid process can make its task answer another session's
+  link, which buys a task id the caller could already read in `get_queue`. Every claimant is answered, with a warning
+  when there are several.
+- **Reach.** `QueueRequest.remote` asks a leader advertising `CAPABILITIES.queueRemote` for every task holding the id,
+  finished ones included (an older leader answers its whole capped list, so the client filters any reply itself and says only that list was searched); every connected machine's
+  app `sessions` is matched on `agent.remote`. A task on a machine not connected is answered with a note that passing
+  or continuing it waits for that machine.
 - **Rejected: telling the leader a hand-started session's remote id**, so it could be found while its machine is
-  offline. Nothing can be done with it then: it has no task to pass or continue, a pass would need its machine to push,
-  a message needs its pane, a close needs its daemon, and nothing on that disk is reachable. The one gain is naming
-  which offline machine holds it, and the answer already names the machines that are not connected. The cost is a new
-  sealed report and leader-side retention of untasked sessions, whose events today go nowhere: a threat-model change
-  for a convenience. Revisit if a session could ever be resumed on another machine.
+  offline: nothing can be done with it then (no task, and a message, close or push needs its machine), the answer
+  already names the machines not connected, and it costs a new sealed report and leader-side retention of untasked
+  sessions, a threat-model change for a convenience. Revisit if a session could ever be resumed on another machine.
 
-**The adapter subscription** (amends docs/messaging.md D3; built: "Adapters", "The subscription"). A tool's asks live
-for days, and a session that joined it by messaging `adapter:<name>` was answerable only by reply, for the `sent`
-table's hour, and only while the same `claude` ran: a restart, a `--resume`, a `continue_task` or an hour's silence cut
-it off. So a session's message to `adapter:<name>` subscribes its verified conversation for the conversation's life.
+**The adapter subscription** (amends docs/messaging.md D3; "Adapters", "The subscription"). A tool's asks live for
+days, and a session that joined it by messaging `adapter:<name>` was answerable only by reply, for the `sent` table's
+hour, and only while the same `claude` ran. So a session's message to `adapter:<name>` subscribes its verified
+conversation for the conversation's life.
 
 - **Why D3's one-hour bearer reason does not apply.** A reply handle is a bearer: a message id that crossed the wire,
   valid from any machine through the leader. A subscription's authority is the session's own act, recorded by the
@@ -6236,260 +5771,172 @@ it off. So a session's message to `adapter:<name>` subscribes its verified conve
 
 **Rejected:**
 
-- **One per-pane bag of tags** (no levels): it loses conversation facts at every restart or keeps process facts past
-  their truth.
-- **Tags in `MachineStatus`**: 1.5 KiB of ciphertext for the whole machine.
-- **Session tags in the store** (a leader-held map keyed by conversation): every change a term-fenced write and a push
-  to every app, and a leader holding session text.
-- **A free-for-all namespace** (any writer, any key): a session could set `owner.label` and a tool `agent.session`;
-  access rules would have to be per key and would drift.
-- **Trusting the mod's `agent.session` without verification**: a Bash child of one session could claim another's
-  conversation from its own pane.
-- **The pane id or `<pid>:<start time>` as the adapter's key**: neither survives a restart, and the session cannot
-  learn either.
-- **Persisting every session tag**: process tags are false after a restart, and conversation tags other than the
-  owner's label and subscriptions are re-sent by their writers.
+- **One per-pane bag of tags** (no levels): loses conversation facts at every restart or keeps process facts past
+  their truth. **Persisting every session tag**: process tags are false after a restart, and the rest are re-sent.
+- **Tags in `MachineStatus`** (1.5 KiB of ciphertext for the whole machine); **session tags in the store** (every
+  change a term-fenced write and a push to every app, and a leader holding session text).
+- **A free-for-all namespace**: a session could set `owner.label` and a tool `agent.session`; per-key access rules
+  would drift. **Trusting the mod's `agent.session` without verification**: a Bash child of one session could claim
+  another's conversation from its own pane.
+- **The pane id or `<pid>:<start time>` as the adapter's key** (neither survives a restart, and the session cannot
+  learn either); **extending the reply handle's TTL for adapters** (a longer-lived bearer, still bound to one process,
+  still useless across `--resume`).
 - **A separate `set-task-tags` op, a changeable `creator.*`, and adapter task tags**: each another path into the
   sealer.
-- **Extending the reply handle's TTL for adapters** instead of a subscription: a longer-lived bearer, still bound to
-  one process, still useless across `--resume`.
 
-**Threat model.** What this adds, and what bounds it (Threat model item 6 and `.claude/rules/adapters.md` carry the invariants):
-
-- **Session-chosen and tool-chosen strings other readers display** (`self.*`, `adapter.*`): scrubbed by
-  `displayLine`, capped, scoped, kept out of MCP and pushes.
-- **Retention for hand-started panes**: memory per bound `claude` process, bounded and pruned, no new act.
-- **A verified conversation id names three acts**: the owner's `session-tag`, adapter delivery on one machine to a
-  subscribed conversation, and the owner's reply to an untasked session (2026-12-08, "Session messages", "The owner's
-  reply"); all refused when ambiguous, all re-verified at the act. It is read by the daemon from its
-  ledger or the agent's own per-process file, never taken from a frame to bind anything.
-- **A long-lived subscription**: the session's own act, at rest in one 0600 file of conversation ids, adapter names,
-  adapter fingerprints and times, beside the owner's labels (its one text, the owner's own), with one writer.
-- **Task tags**: display text sealed like a title, held to the sentinel, the gate and the archivist's strip.
+**Threat model** (invariants: Threat model item 6, `.claude/rules/adapters.md`). Session- and tool-chosen strings are
+scrubbed, capped, scoped and kept from MCP and pushes; a verified conversation id names three acts, each refused when
+ambiguous and re-verified at the act; a subscription is the session's own act, at rest in one 0600 file, one writer.
 
 ### Task tags
 
 A task carries display tags in `TaskSpec.tags` (full keys, `creator.*`, `owner.*`, `scheduler.*`), the task-scope half
-of the tags model ("Tags and session identity"). They label a task for people and for the adapter feed; nothing routes, binds, places, settles
-or alerts on one.
+of the tags model ("Tags and session identity"). They label a task for people and for the adapter feed; nothing routes,
+binds, places, settles or alerts on one.
 
-- **Vocabulary** (`shared/src/tags.ts`). At most `TASK_TAGS_MAX` (6) keys per task, within `TASK_TAG_BUDGET`
-  (`creator` 3, `owner` 2, `scheduler` 1), each value at most `TAG_VALUE_MAX` (256) and held to `parseTagValue`. A
-  `creator.ref-url` is the one key refused past that cap, never cut: it is held to 256 bytes both as typed and as the
-  normalised `href` (non-ASCII and quotes percent-encode and grow), so what is stored is a fixed point of every later
-  parse and a link is never a truncation of another.
-  `creator.ref` (`source:id`, `parseRef`) and `creator.ref-url` (https only) are the two keys a surface writes today; any
-  other `creator.*` key is opaque to the surfaces and shown only on the verdict's list. `owner.label` is the owner's.
-  `scheduler.*` is reserved: it has no known key in v1, so the leader writes none and a client's is refused.
+- **Vocabulary** (`shared/src/tags.ts`). At most `TASK_TAGS_MAX` keys per task within `TASK_TAG_BUDGET` per namespace,
+  each value held to `parseTagValue`. A `creator.ref-url` is the one key refused past the value cap, never cut, both as
+  typed and as the normalised `href`, so what is stored is a fixed point of every later parse and a link is never a
+  truncation of another. `creator.ref` (`source:id`) and `creator.ref-url` (https only) are the keys a surface writes;
+  any other `creator.*` key is opaque. `scheduler.*` has no known key in v1, so the leader writes none and a client's
+  is refused.
 - **The sentinel.** A record carrying `tags` always carries `TAGS_DEP_SENTINEL`, `{ task: "", after: "tags" }`,
-  appended by the one task sealer (`taskRecordAtRest`). An older leader's dep parser refuses the empty `task` and the
-  unknown `after`, so it holds the record unreadable instead of sealing it back without the label and the ref. This is
-  the one sentinel that guards display data: an older leader's next write would erase the owner's label and the
-  creator's ref silently, and unlike an attachment manifest, tags stay on finished records. It is therefore an
-  exception to "sentinels exist where an older leader would _act_ wrongly on a field it drops" (the skew list, below),
-  and its cost is accepted: while an older daemon leads, every tagged record is unreadable to it, so running tagged
-  tasks cannot be moved by their session events, their dependents block, and labelled finished records cannot be
-  pruned. Its `after` is `tags`, where the attachments, requires and successor sentinels are `merged`, `opened` and
-  `done`, so each stays tied to its own field. The parser drops it only beside `tags` and nulls the spec over the
-  sentinel without them. It guards against leaders that predate tags and no further: a leader of this build drops a key
-  it does not know (`scheduler.*` has none in v1) and re-seals without it, with the sentinel still on the record. A
-  later build that defines a `scheduler.*` key, or any key an older tag-aware leader would drop, needs its own guard (a
-  new sentinel `after`, or a capability gate on its writer) or it is erased by the first leader that takes the term
-  before the update reaches it.
-- **Who writes what.** A client's create seals `creator.*` alone, so the record is version 1 and `bindTaskRecord`
-  strips every other key from it (`onlyCreatorTags`): an app cannot create a task wearing an owner's label or a
-  scheduler key. `owner.*` is written only by the leader, on an `amend` carrying `ownerTags`, and `AmendRequest.
-  ownerTags` is sent only by the PWA: `parseAmendDraft` refuses it, so neither the broker nor MCP's `amend_task` nor the
-  CLI carries it ("Amending a waiting task"). Adapters write none.
+  appended by the one task sealer, so an older leader holds the record unreadable instead of sealing it back without the
+  label and the ref. It is the one sentinel that guards display data, an exception to "sentinels exist where an older
+  leader would _act_ wrongly on a field it drops" (the skew list), because an older leader's next write would erase the
+  owner's label and the creator's ref silently, and tags stay on finished records. Its cost is accepted: while an older
+  daemon leads, tagged records are unreadable to it, so their running tasks do not move, their dependents block, and
+  labelled finished records are not pruned. Its `after` is its own, so it stays tied to its field. It guards against
+  leaders that predate tags and no further: a later build that defines a `scheduler.*` key, or any key an older
+  tag-aware leader would drop, needs its own guard (a new sentinel `after`, or a capability gate on its writer). Parser
+  mechanics: `.claude/rules/task-records.md`.
+- **Who writes what.** A client's create seals `creator.*` alone, and `bindTaskRecord` strips every other key from a
+  version-1 record (`onlyCreatorTags`): an app cannot create a task wearing an owner's label or a scheduler key.
+  `owner.*` is written only by the leader, on an `amend` carrying `ownerTags`, which only the PWA sends:
+  `parseAmendDraft` refuses it, so neither the broker, MCP's `amend_task` nor the CLI carries it ("Amending a waiting
+  task"). Adapters write none.
 - **The gate.** A client writes `tags` or `ownerTags` only to a verified leader advertising `CAPABILITIES.taskTags`
-  (`taskTagsGateError`, `daemon/src/auto.ts`): the CLI, MCP and the broker refuse a `--ref` / `ref` create with a
-  message naming the flag, and the PWA hides its inputs. A continuation or successor is the exception: display data must
-  not block a resume, so `offeredSpec` drops the copied `creator.*` tags when the leader lacks the capability.
-- **The bound.** Measured at the true worst case (`parse.test.ts`: opaque values of 256 `"`, which JSON-escape to two
-  bytes each, a 256-byte ref URL, a 96-character ref and a 200-character label, beside a full prompt, a full manifest
-  and every other field at its cap): a create with the three creator keys seals to 28252 of the 28672 create cap (420
-  spare; 144 with the legacy `linear` kept beside them, which no writer sets). Six keys do not fit the 40 KiB record
-  cap beside eight candidates, which have 216 bytes spare before any tag, so the leader's `#update` retries a
-  `too_large` write once with the held decision cut to its winner (`winnerOnly`; it does not retry a record that has
-  nothing to cut): the five keys a leader writes then fit with 1420 spare, and 2920 spare with no decision. A store
-  refusal of a label alone answers `tags_full`, never `prompt_too_long`. The key count was kept at six on that basis
-  rather than cut ("Tags and session identity", "Decided by the owner").
+  (`taskTagsGateError`): the CLI, MCP and the broker refuse a `ref` create naming the flag, and the PWA hides its inputs.
+  A continuation or successor is the exception: display data must not block a resume, so `offeredSpec` drops the copied
+  `creator.*` tags when the leader lacks the capability.
+- **The bound.** Measured at the true worst case (`parse.test.ts`), three creator keys fit a create beside a full
+  prompt and every other field at its cap, and six keys fit the record cap once the leader's `#update` retries a
+  `too_large` write with the held decision cut to its winner (`winnerOnly`). A store refusal of a label alone answers
+  `tags_full`, never `prompt_too_long`. The key count was kept at six on that basis rather than cut ("Tags and session
+  identity", "Decided by the owner").
 - **Chains.** `continuationSpec` and `successorSpec` copy the predecessor's `creator.*` tags (`chainTags`), never
-  `owner.*` and never `scheduler.*`. The leader copies the predecessor's `owner.*` onto the new task at its first move
-  out of `queued` (`scheduler/src/chain-tags.ts`: the resumed or passed-from task, by `continues` or `succeeds`), so the
-  label follows the work even though the client's create was version 1. It copies only for a record still at store
-  version 1 (the client's create, which the leader has not written): an amend while it waited, a label set and cleared
-  included, leaves no key to show the owner spoke, so any leader write forgoes the copy and the owner's word stands. A
-  task already `blocked` moving on takes none either. The cost is a successor whose prompt was amended before its first
-  move carries no copied label. A successor's preamble carries a `Ref:` line from `creator.ref`
-  where it carried `Linear issue:`.
-- **The reserve compare ignores tags.** `#reserve` declines a reservation whose routed spec differs from the held one
-  (`isDeepStrictEqual`); a label set while the decision was in flight must not cost the task its placement, so both
-  sides pass `withoutTaskTags` first.
-- **`SpawnRequest.ref`** (`{ ref, url? }`). The leader's `#dispatch` sends `taskRef(spec.tags)` only to a daemon
-  advertising `taskTags`. `handleSpawn` takes it only from a spawn sealed from the scheduler with `client:
-  SCHEDULER_CLIENT` and a task id, in any mode (`refOf`), and notes it in the launch ledger (`TaskNote.ref`, re-checked
-  on read as `parseRef`/`httpsUrl` hold it, never in `progress`); any other sender's is ignored, as an older daemon
-  ignores it. The adapter feed sends it as `AdapterSession.task.ref` (`EndedTasks.ref`). Never logged: the audit line
-  for a spawn carries no ref.
-- **The join.** `taskTagEntries(spec, at)` is a task's tags as `TagEntry` records with `at` = the task's `createdAt`
-  (a task has no per-key time, so an amended label shows the task's age), and a legacy `linear` with no `creator.ref`
-  of its own reads as `creator.ref` = `linear:<issue>` (and `creator.ref-url` with a URL): mapped at the join only,
-  never parsed into `tags` and never written back. A writer whose `linear` fails the ref's rules keeps writing
-  `linear`.
-- **Readers.** MCP's `get_queue` carries only the allowlisted keys (`AGENT_VISIBLE_TAG_KEYS`: `creator.ref` and
-  `owner.label`, never `creator.ref-url` or an opaque `creator.*` key) as `tags` in place of the `linear` field it had.
-  The archivist keeps `creator.ref` and `creator.ref-url` and
-  drops every other tag. The PWA shows the label in place of the title (T2's precedence; the Label dialog still shows the title) and the ref linked to its https URL, and the verdict
-  lists every key. A push, a log line or an audit line never carries a tag; an audit line names `fields=ownerTags`.
+  `owner.*` or `scheduler.*`. The leader copies the predecessor's `owner.*` onto the new task at its first move out of
+  `queued` (`scheduler/src/chain-tags.ts`), so the label follows the work though the client's create was version 1, and
+  only while the record is still at store version 1: any leader write (an amend, a label set and cleared) leaves no key
+  to show the owner spoke, so the copy is forgone and the owner's word stands. A task already `blocked` moving on takes none either, and a successor whose prompt was amended before its first move carries no copied label. A successor's preamble carries a `Ref:` line from `creator.ref`.
+- **The reserve compare ignores tags.** `#reserve` declines a reservation whose routed spec differs from the held one;
+  a label set while the decision was in flight must not cost the task its placement, so both sides pass
+  `withoutTaskTags` first.
+- **`SpawnRequest.ref`** (`{ ref, url? }`). The leader sends `taskRef(spec.tags)` only to a daemon advertising
+  `taskTags`, and `handleSpawn` takes it only from a spawn sealed from the scheduler with a task id, notes it in the
+  launch ledger (`TaskNote.ref`, never in `progress`) and hands it to the adapter feed; any other sender's is ignored.
+- **The join.** `taskTagEntries(spec, at)` gives a task's tags with `at` = the task's `createdAt` (a task has no per-key
+  time), and a legacy `linear` with no `creator.ref` reads as `creator.ref` = `linear:<issue>`: mapped at the join only,
+  never written back.
+- **Readers.** MCP's `get_queue` carries only `AGENT_VISIBLE_TAG_KEYS`; the archivist keeps `creator.ref` and
+  `creator.ref-url` and drops every other tag; the PWA shows the label in place of the title (T2) and the ref linked,
+  and the verdict lists every key. A push, a log line or an audit line never carries a tag; an audit line names
+  `fields=ownerTags`.
 
 ### Amending a waiting task
 
-A queued stack learns things as it runs: session 1 finds what sessions 6, 8 and 9 should be told.
-Cancelling and requeuing them loses their ids, so every `after` naming them breaks. `amend` changes a
-waiting task's prompt, title, model, effort and not-before time in place, under its own id. The
-not-before time takes a number or `null` (clear), needs no `basis` (the last write wins, as for title,
-model and effort), and is audited as `fields=notBefore`, never the time ("Not before").
+A queued stack learns things as it runs: session 1 finds what sessions 6, 8 and 9 should be told. Cancelling and
+requeuing them loses their ids, so every `after` naming them breaks. `amend` changes a waiting task's prompt, title,
+model, effort, not-before time and deps in place, under its own id. The not-before time needs no `basis` (the last write
+wins, as for title, model and effort) and is audited as `fields=notBefore`, never the time ("Not before").
 
-- **The op.** `amend` (wire spec above), sent `from: "app"`, parsed by `parseAmendRequest` into a fresh
-  value, checked against the one `schedulerGuard`, and run by `Scheduler.amend` through `#update`, the
-  per-task serialized write path ("One write at a time per task"). The id stays, so dependents' `after`
-  links and a held successor's `succeeds` link are untouched. It forgets the task's held decision and
+- **The op.** `amend`, sent `from: "app"`, parsed by `parseAmendRequest` into a fresh value, checked against the one
+  `schedulerGuard`, and run by `Scheduler.amend` through `#update`, the per-task serialized write path. The id stays, so
+  dependents' `after` links and a held successor's `succeeds` link are untouched. It forgets the task's held decision and
   ticks, since that decision routed the old spec.
-- **Tags-only, in any state** ("Task tags"). An `amend` carrying `ownerTags` and none of the other fields
-  is taken whatever the task's state, finished included, because a label changes nothing the leader routes: it
-  needs no `basis`, meets no state rule beyond `not_found` and forgets no decision. `ownerTags` holds bare `owner.*`
-  suffixes (`""` clears one); past `TASK_TAG_BUDGET.owner`, or when the store refuses the record as too large with
-  nothing left to cut, the leader answers `tags_full`, which reaches a client as `invalid_request`. Beside another field it meets the rules below. Only the PWA sends it, to a verified leader
-  advertising `taskTags`. Because the record is rewritten through the one sealer, a label on a finished record leaves
-  `TAGS_DEP_SENTINEL` on it, which is why the prune age is unchanged but an older leader cannot read it.
-- **Only before dispatch.** Accepted only while the task is `queued`, `blocked` or `ready` with no spawn
-  out. A `reserved` task, or one whose spawn is in `#dispatches`, is `dispatching`; anything placed is
-  `placed` (the session already has its prompt; there is no live edit); a finished one is `finished`.
-  Each check runs again inside the write, against the copy held when its turn comes. A reservation
-  routed before the amend landed declines on the spec check in `#reserve`, so the spawn never carries
-  a spec the leader no longer holds, and the next pass routes the amended one. A race with dispatch is
-  lost cleanly, with a code, never half-applied.
-- **Append or replace, explicit (owner's choice, 2026-11-12).** `prompt.mode` is `append` (joined after
-  a blank line, `appendToPrompt`) or `replace`. Either names `basis`, the SHA-256 of the prompt it was
-  read at, and a held prompt that hashes otherwise is `prompt_changed`. For `replace` that stops a stale
-  edit from writing over a newer one. For `append` it is what makes a replay safe: a replayed append,
-  even to a new leader process whose guard never saw it, finds the prompt already moved. A client with
-  no basis of its own (MCP's and the CLI's default append) reads the record through the store
-  (`sendAmend`, `shared/src/amend-client.ts`) and re-sends only on `prompt_changed`, at most three times;
-  a lost answer is never re-sent, since it may have landed. A `replace` from a client that read the
-  prompt itself carries the basis of what it read, so its edit lands only on that text. A
-  successor (`succeeds`) takes `append` only (`append_only`): its prompt is the leader's preamble around
-  the predecessor's record, and a replace would drop the branch reset.
-- **An effort the task's agent refuses** ("Codex tasks"). Effort `max` on a task carrying
-  `agent: "codex"` (`codexAmendRefusal`, `shared/src/codex.ts`) would leave a record routing places nowhere, so
-  it is refused before any write, twice. `sendAmend` reads the task whenever the draft sets effort `max` (as it
-  does for a `basis`) and answers `agent_unsupported` unsent, in `codexRefusalText`'s words, so MCP, the CLI and
-  the broker refuse it alike. The leader's `amendSpec` refuses it again, the authority for a bare relay client or an
-  older daemon's `sendAmend`, as `agent_unsupported`, which reaches a client as `invalid_request` with that
-  wording: a code every build words, as `tags_full` is. Decided over a new wire code because only a client that
-  skipped the check meets it, and such a client predates any new code too.
-- **Bounds.** The amended prompt meets a create's: `TASK_REQUEST_LIMITS.prompt` (8 192 UTF-16 units),
-  `ATTACHMENT_LIMITS.prompt` beside attachments, and `SUCCESSOR_PROMPT_BYTES` in UTF-8
-  (`amendedPromptFits`), else `prompt_too_long` with nothing written. A store `too_large` on the write
-  reads as the same code, so the record bound holds too. The transport's own `too_large` is not reused:
-  it means "may have landed".
-- **Sentinels.** The amended record is written through the one task sealer like every leader write, so
-  `pin.exclave: ""` and the attachments, requires and successor dep sentinels are emitted again for
-  their fields. `amendSpec` touches the six fields (`notBefore` is the fifth, with no `basis`; `deps` the sixth, with
-  its own) and keeps every other one as it was.
-- **Capability.** `CAPABILITIES.amend`; MCP and the CLI offer amend only to a verified leader
-  advertising it, and the broker's gate refuses for a ready leader without it. An older leader answers
-  the unknown op `invalid_request`. `OP_TIMEOUT_MS.amend` is 10 s, under the relay's reply window, so
-  the relay needs no redeploy.
-- **Never logged.** The leader audits field names, mode and the amended prompt's length, never a value
-  (leader, "All five are audited"). The broker logs the op and task id only. No surface echoes the
-  prompt back: MCP and the CLI answer with the fields changed and the task's state.
-- **Threat-model change (accepted 2026-11-12).** Before this, a task record's spec was fixed at its
-  create: the leader rewrote state, never the prompt a machine would run. Now any PSK holder can
-  change the prompt of a task it did not write, until the task is placed. Acceptable because it is
-  exactly what that holder could already do by cancelling the task and queueing one with the new
-  prompt (it holds the key that seals `from: "app"`), the change is the leader's own write under the
-  term fence, never an app overwrite (the store rule that the app leg creates only under `task:` is
-  unchanged), and what runs is still decided at dispatch by the leader. The keyless broker peer gains
-  it too ("Fleet broker").
-- **Surfaces.** MCP `amend_task` (`append` by default, `replacePrompt` to replace; `title`, `model` and
-  `effort`, null to clear; `not_before`, ISO 8601 with an offset, null to clear; `add_after`, `drop_after` and
-  `replace_after`, the deps change above). `seance amend <task-id> [text…] [--replace] [--title t] [--model m]
-  [--effort e] [--at <time> | --in <duration> | --not-before none] [--after <id>[:opened|merged|done]]…
-  [--drop-after <id>]… [--replace-after]` (`--title ""` and `default` clear; a repeated `--at` or `--in`
-  is a usage error, and the success line names the resolved time with its zone; `--after` defaults to `opened`, and
-  `--replace-after` makes the `--after` list the whole list, none clearing it). Raycast is spawn-only and unchanged. **No PWA
-  surface in V1 (owner, 2026-11-12):** amending is an orchestration act, done from a Claude planning
-  or orchestration session that queued the stack and learns what later sessions need, so MCP and the
-  CLI are where it is asked for. A Queue-screen editor is deferred until it is wanted.
-- **Unknown keys refuse the request.** `parseAmendRequest` (and the broker's `parseAmendDraft` through
-  it) refuses any key it does not take, at the top or inside `prompt`, rather than dropping it as most
-  parsers here do. An amendment is a set of changes. A leader that applied some of them and ignored a
-  field a newer client added would answer `ok` for a change it never made, so every later field fails
-  closed on an older leader as `invalid_request`. A newer client still checks the capability first. `deps` was the
-  first field to rely on it.
-- **Amending `deps`** (docs/orchestrator.md milestone 1). New information at step 3 of a stack
-  can change what steps 6 and 7 wait on: a task gains a dependency, loses one, swaps one, or moves an edge from
-  `opened` to `merged`. Before this the only way was cancel and requeue, which minted a new id and failed every
-  dependent `dependency_failed`.
+- **Tags-only, in any state** ("Task tags"). An `amend` carrying only `ownerTags` is taken in any state, finished
+  included, because a label changes nothing the leader routes: no `basis`, no state rule beyond `not_found`, no decision
+  forgotten. Past `TASK_TAG_BUDGET.owner`, or a record too large with nothing left to cut, it answers `tags_full`. Beside
+  another field it meets the rules below. A label on a finished record leaves `TAGS_DEP_SENTINEL` on it, so an older
+  leader cannot read it.
+- **Only before dispatch.** Accepted only while the task is `queued`, `blocked` or `ready` with no spawn out; `reserved`
+  or a spawn in flight is `dispatching`, anything placed `placed` (the session already has its prompt; there is no live
+  edit), a finished one `finished`. Each check runs again inside the write, and a reservation routed before the amend
+  landed declines on the spec check in `#reserve`, so the spawn never carries a spec the leader no longer holds. A race
+  with dispatch is lost cleanly, with a code, never half-applied.
+- **Append or replace, explicit (owner's choice, 2026-11-12).** `prompt.mode` is `append` (after a blank line) or
+  `replace`. Either names `basis`, the SHA-256 of the prompt it was read at, and a held prompt that hashes otherwise is
+  `prompt_changed`. For `replace` that stops a stale edit from writing over a newer one; for `append` it makes a replay
+  safe, even to a new leader whose guard never saw it. A client with no basis of its own (MCP's and the CLI's default
+  append) reads the record (`sendAmend`, `shared/src/amend-client.ts`) and re-sends only on `prompt_changed`, at most
+  three times; a lost answer is never re-sent, since it may have landed. A successor takes `append` only
+  (`append_only`): its prompt is the leader's preamble around the predecessor's record, and a replace would drop the
+  branch reset.
+- **An effort the task's agent refuses** ("Codex tasks"). Effort `max` on a Codex task would leave a record routing
+  places nowhere, so it is refused before any write, twice: `sendAmend` answers `agent_unsupported` unsent, and the
+  leader's `amendSpec` refuses it again for a bare relay client, as `invalid_request` with that wording. Decided over a
+  new wire code because only a client that skipped the check meets it, and such a client predates any new code too.
+- **Bounds.** The amended prompt meets a create's bounds (`amendedPromptFits`), else `prompt_too_long` with nothing
+  written; a store `too_large` reads as the same code. The transport's own `too_large` is not reused: it means "may have
+  landed".
+- **Sentinels.** The amended record goes through the one task sealer like every leader write, so every sentinel is
+  emitted again for its field; `amendSpec` touches only the amendable fields.
+- **Capability.** `CAPABILITIES.amend`; MCP and the CLI offer amend only to a verified leader advertising it, and the
+  broker refuses for a ready leader without it. An older leader answers the unknown op `invalid_request`.
+  `OP_TIMEOUT_MS.amend` (10 s) sits under the relay's reply window, so the relay needs no redeploy.
+- **Never logged.** The leader audits field names, mode and the amended prompt's length, never a value. No surface
+  echoes the prompt back: MCP and the CLI answer with the fields changed and the task's state.
+- **Threat-model change (accepted 2026-11-12).** Before this, a task's spec was fixed at its create: the leader rewrote
+  state, never the prompt a machine would run. Now any PSK holder can change the prompt of a task it did not write,
+  until the task is placed. Acceptable because it is exactly what that holder could already do by cancelling and
+  queueing one with the new prompt (it holds the key that seals `from: "app"`), the change is the leader's own write
+  under the term fence, never an app overwrite, and what runs is still decided at dispatch by the leader. The keyless
+  broker peer gains it too ("Fleet broker").
+- **Surfaces.** MCP `amend_task` (append by default, `replacePrompt`, the other fields, `not_before`, and `add_after`,
+  `drop_after`, `replace_after` for deps) and `seance amend <task-id>` with matching flags (`daemon/src/cli.ts`).
+  **No PWA surface in V1 (owner, 2026-11-12):** amending is an orchestration act, done from the session that queued the
+  stack, so MCP and the CLI are where it is asked for. Raycast is spawn-only and unchanged.
+- **Unknown keys refuse the request.** `parseAmendRequest` (and the broker's `parseAmendDraft`) refuses any key it does
+  not take, at the top or inside `prompt`, rather than dropping it. An amendment is a set of changes: a leader that
+  applied some and ignored a field a newer client added would answer `ok` for a change it never made, so every later
+  field fails closed on an older leader. A newer client still checks the capability first. `deps` was the first field
+  to rely on it.
+- **Amending `deps`** (docs/orchestrator.md milestone 1). New information at step 3 of a stack can change what steps 6
+  and 7 wait on, and cancel and requeue minted a new id and failed every dependent `dependency_failed`.
   - **The wire carries the whole list, against a basis.** `AmendRequest.deps` is `{ list, basis }`: the complete new
-    list in order, held to a create's rules (`parseDepList`: `parseDep`, at most `TASK_SPEC_LIMITS.deps`; `[]`
-    clears every edge), and `depsBasis` of the list it was made against (SHA-256 of the canonical JSON
-    `[{task, after}]` in order, `[]` for none, lowercase hex as `promptBasis`). A held list that hashes otherwise is
-    `deps_changed`, so two orchestrators editing one stack never merge edges silently. It rides with any field but
-    `ownerTags` (Q3 below), every field and both bases checked before anything is written.
-  - **Refuse, don't fail.** The leader judges the amended graph before it writes, and again inside the write against
-    the copy held when its turn comes (`depsAmendRefusal`, `scheduler/src/deps.ts`). Each answers with nothing
-    written: `deps_successor` (the task carries `succeeds`: admission reads only its predecessor, so an edge on it
-    would never be read), `dep_self`, `dep_unknown` (a task the leader does not hold after one store read of that
-    key), `dep_unreadable` (a record held unreadable: a loop through it cannot be checked), `dep_ended` (an edge whose
-    holder, through any `superseded` chain, ended `failed` or `cancelled`, as a create would fail on it) and
-    `dep_cycle` (`cycles` over the held set with this task's list replaced). A create's loop fails the task
-    `dependency_cycle`; an amend must never turn a waiting task into a failed one.
-  - **State follows the list in the same write.** A `ready` task with an unmet edge goes back to `blocked` (the one
-    move into `blocked` from `ready` that `TRANSITIONS` allows, a deps amend's alone: "States"), a `blocked` one whose
-    every edge is met goes to `ready`, and a `queued` one stays `queued`, since admission makes its first move (the
-    expiry check and the chain-tag copy with it). An edge to a `done` task is met at once; one to a `superseded` task
-    follows its chain (`holder`), as admission does (`depsReleased`). The decision is forgotten and the leader ticks,
-    as for every amend.
-  - **One deps amend at a time, leader-wide.** Two amends on different tasks, each checked before the other landed,
-    could close a loop between them (a → b on one, c → d on the other, beside b → c and d → a) that admission would
-    then fail both on. The per-task serial cannot see it, since neither amend names the task the other writes, so deps
-    amends queue on one chain (`#depsTurn`). Other amends and every other write are untouched; a deps amend is one
-    serialized write, so the queue is short.
-  - **The names are made current before the check** (`#settleNames`). A named task the leader does not hold is read
-    from the store once, so an orchestrator can add an edge to a task it created seconds ago, before that create's
-    `store-changed` arrives. One it holds waits out any write queued on it first.
-  - **Prune holds the names.** `unprunable` reads the held copy, which is the old list until the write lands, so the
-    names a deps amend adds are held unprunable (`#amendNames`) from before its check until its write settles. A prune
-    whose delete was already queued lands before the check (the settle above waits for it) and is refused
-    `dep_unknown`, never a dangling edge.
-  - **Sentinels stay the sealer's.** The attachments, requires, successor, tags and agent sentinels live in the stored
-    deps array but never in `spec.deps`, so the amend replaces `spec.deps` and the sealer adds them back. A
-    successor's link to its predecessor (`succeeds`) is not in `deps` and cannot be amended.
-  - **Clients send a change, the leader a list.** A draft carries `add` (edges; one naming a task already in the list
-    replaces that edge in place, which is how an edge's `when` changes) with or without `drop` (task ids), or
-    `replace` alone (`DepsChange`, `parseDepsChange`). A task in both, or named twice, is refused. `sendAmend` reads
-    the record, applies the change (`applyDepsChange`), and sends the list with its basis; on `deps_changed` it reads
-    again and re-applies, at most three times in all, and never re-sends a lost answer. One read serves a prompt basis
-    beside it. A change that would leave more than `TASK_SPEC_LIMITS.deps` edges is refused unsent (`deps_full`, a
-    client's code like `unread`).
-  - **Capability and older peers.** `CAPABILITIES.amendDeps`, advertised by a leader on this build. MCP and the CLI
-    send deps only to a verified leader advertising it, and the broker refuses for a ready leader without it, each
-    naming the flag. An older leader reached anyway (a takeover between the gate and the send) refuses the key in its
-    strict parse (`invalid_request`, "malformed amend request"), which the surfaces word as nothing changed; an older
-    broker daemon refuses the draft the same way ("malformed amendment"), which `fleet.ts` words as this machine's
-    daemon being older. No record changes shape: an amended record is an ordinary one, which an older leader taking
-    the term reads as written. `OP_TIMEOUT_MS.amend` stays 10 s; no relay change.
-  - **Never logged.** The leader's audit line gains `deps` in `fields` and `edges=<n>` (the new list's length): no
-    task id but the amended task's, no basis. A refusal is audited by its code. MCP and the CLI answer with the edge
-    count and the state, never an id.
+    list in order, held to a create's rules (`[]` clears), and `depsBasis`, the SHA-256 of the canonical list it was
+    made against. A held list that hashes otherwise is `deps_changed`, so two orchestrators editing one stack never
+    merge edges silently. It rides with any field but `ownerTags`, all checked before anything is written.
+  - **Refuse, don't fail.** The leader judges the amended graph before it writes and again inside the write
+    (`depsAmendRefusal`, `scheduler/src/deps.ts`), answering with nothing written for an edge on a successor
+    (admission reads only its predecessor), a self-edge, an unknown or unreadable task, an edge whose holder ended
+    `failed` or `cancelled`, or a cycle. A create's loop fails the task; an amend must never turn a waiting task into a
+    failed one.
+  - **State follows the list in the same write.** A `ready` task with an unmet edge goes back to `blocked` (the one move
+    `TRANSITIONS` allows from `ready` to `blocked`, a deps amend's alone: "States"), a `blocked` one whose every edge is
+    met goes to `ready`, and a `queued` one stays for admission's first move. An edge to a `done` task is met at once; one to a `superseded` task follows its chain, as admission does.
+  - **One deps amend at a time, leader-wide** (`#depsTurn`). Two amends on different tasks, each checked before the
+    other landed, could close a loop between them (a → b on one, c → d on the other, beside b → c and d → a) that
+    admission would then fail both on; the per-task serial cannot see it, since neither names the task the other
+    writes. Other writes are untouched, and the queue is short.
+  - **Names are made current before the check** (`#settleNames`): a task the leader does not hold is read from the
+    store once, so an orchestrator can add an edge to a task it created seconds ago; and the names a deps amend adds
+    are held unprunable (`#amendNames`) until its write settles, so a prune never leaves a dangling edge.
+  - **Sentinels stay the sealer's**: they live in the stored deps array, never in `spec.deps`, so the amend replaces
+    `spec.deps` and the sealer adds them back. `succeeds` is not in `deps` and cannot be amended.
+  - **Clients send a change, the leader a list.** A draft carries `add` (an edge to a task already listed replaces it,
+    which is how a `when` changes) with or without `drop`, or `replace` alone (`DepsChange`); `sendAmend` reads the
+    record, applies it, sends the list with its basis, and on `deps_changed` re-reads and re-applies, at most three
+    times, never re-sending a lost answer.
+  - **Capability and older peers.** `CAPABILITIES.amendDeps`; MCP, the CLI and the broker send deps only to a leader
+    advertising it. An older leader reached anyway refuses the key in its strict parse, which the surfaces word as
+    nothing changed. No record changes shape.
+  - **Never logged.** The audit line gains `deps` in `fields` and `edges=<n>`: no other task id, no basis. MCP and the CLI answer with the edge count and the state, never an id.
   - **Threat-model change (accepted 2026-11-26).** Amend's acts widen from what a waiting task does to what it waits
-    on. A PSK holder, or a keyless broker peer, can now hold a waiting task back behind any task, or release it early
-    by dropping an edge. Acceptable on V1's ground: it is what that holder can already do by cancelling and requeuing
-    with other deps, the write is the leader's own under the term fence, and the leader's checks mean no amend can fail
-    a task (a loop, an unknown edge or an ended one is refused instead).
+    on. A PSK holder, or a keyless broker peer, can now hold a waiting task back behind any task, or release it early by
+    dropping an edge. Acceptable on V1's ground: it is what that holder can already do by cancelling and requeuing with
+    other deps, the write is the leader's own under the term fence, and the leader's checks mean no amend can fail a
+    task (a loop, an unknown edge or an ended one is refused instead).
   - **Decided by the owner (2026-11-26)** (docs/orchestrator.md, Q1–Q4, which point here).
     - _Q1, the shape:_ whole list against a basis; unknown ids, self-edges and cycles refused before writing;
       `ready`/`blocked` re-evaluated in the same write; sentinels left to the sealer; its own capability. With four
@@ -6511,11 +5958,11 @@ model and effort), and is audited as `fields=notBefore`, never the time ("Not be
       create (`withReportedPrompt`), and amending `until` alone would leave a session never told to report. Rejected
       for now: amending `until` with the client rewriting the instruction in the same write, reopened only if the
       orchestrator dry run shows the need.
-- **Rejected.** A live edit of a placed task (its session is the prompt's reader by then; message it
-  instead). Amending `repo`, `pin`, `avoid`, `requires` or attachments in V1: they change where the
-  task runs and what it carries, and stay a cancel and requeue's job until there is a need. The
-  op's strict keys leave room for them as they left it for `deps`. A version-number `expect` in place of `basis`: an app never sees the store
-  version of a leader write it did not make, and a hash survives a leader rewriting only state.
+- **Rejected.** A live edit of a placed task (its session is the prompt's reader by then; message it instead). Amending
+  `repo`, `pin`, `avoid`, `requires` or attachments in V1: they change where the task runs and what it carries, and stay
+  a cancel and requeue's job until there is a need; the op's strict keys leave room for them as they did for `deps`. A
+  version-number `expect` in place of `basis`: an app never sees the store version of a leader write it did not make,
+  and a hash survives a leader rewriting only state.
 
 ## Closing a machine (`availability`)
 
