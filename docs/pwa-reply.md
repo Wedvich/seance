@@ -281,17 +281,17 @@ audit owner-reply origin=owner-reply to=<"<task>"|untasked> bytes=<n> waiting=<-
 ### PWA surfaces
 
 - **Task card** (Work screen, docs/work.md). A running, `needs-input` or idle task on an `ownerReply` machine gets a
-  **Reply** action. It opens a bottom sheet with the composer, the account and the agent (Claude/Codex badge, as the
+  **Reply…** item in its ⋯ menu (a menu item, not a button on the card). It opens a bottom sheet with the composer, the account and the agent (Claude/Codex badge, as the
   session view's cards show), and the window title.
   - With `needs-input` (any `waiting`), the sheet leads with "Waiting on a question in
     the Claude app (account `<alias>`). A reply will be read after it is answered", and the composer stays enabled.
   - A task under Needs you because its turn ended asking in prose (`asks`, docs/work.md WS9) is the case Reply is
-    for: there is no dialog, so the sheet carries no warning and `waiting` stays unset. Reply sits beside the row's
-    Answer link.
-- **Live session rows.** An untasked session's row offers Reply only while its conversation id is verified.
+    for: there is no dialog, so the sheet carries no warning and `waiting` stays unset. Reply sits in the menu
+    beside Open in Claude; the Answer link stays on the card.
+- **Live session rows.** An untasked session's row offers Reply… in its menu only while its conversation id is verified.
 - **Push deep link `/?task=<id>`.** Unchanged in shape: the service worker builds only that path from an id that
   passed `isTaskId` (`.claude/rules/push.md`). The app focuses the card as it does today (`pwa/src/deep-link.ts`); the
-  card's Reply is one tap away. No `&reply=1` parameter: a link must not open a composer the owner did not ask for,
+  card's Reply… is in its ⋯ menu. No `&reply=1` parameter: a link must not open a composer the owner did not ask for,
   and the push rules keep the path set fixed.
 - **Session view composer.** It sits in the footer of the session view when `canReply` is true. Send is disabled
   while the relay is not `connected` (`ConnectionState`, `pwa/src/view.ts:69`). The sent turn appears in the stream as

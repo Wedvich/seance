@@ -12886,7 +12886,8 @@ as the default.
   read as this one. No block while the relay is down, the machine is away, or the entry names no pane. The read is
   the one D1 records (Threat model, "A session's digest is display for the owner's app only"): the PWA adds no act.
 - **Reply on a row** (2026-12-10, docs/pwa-reply.md step 3; Daemon, "Session messages", "The owner's reply"). A Work
-  row whose session a machine advertising `CAPABILITIES.ownerReply` lists carries a quiet **Reply** that opens a sheet
+  row whose session a machine advertising `CAPABILITIES.ownerReply` lists carries a **Reply…** item in its ⋯ menu
+  (2026-12-16: moved off the card, where a quiet button sat, so the card keeps only its status and PR) that opens a sheet
   (`ReplySheet`, `pwa/src/components/reply.tsx`; the target is `replyOf` in `work-view.ts`): a running or
   `needs-input` task's row only on its assignment's machine (the daemon delivers by its own ledger) and addressed
   `{ task }`; an untasked row only while its `agent.session` tag is verified, addressed `{ pane, session }`; an

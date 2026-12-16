@@ -789,6 +789,7 @@ function WorkCard(props: {
     row.canPass ||
     row.canLabel ||
     row.canStopRepeating ||
+    reply !== null ||
     row.session !== null;
   const ends = row.canMarkDone || row.canCancel || row.close !== null;
   const hasMenu = opens || ends;
@@ -893,6 +894,9 @@ function WorkCard(props: {
                   onClick={() => props.onStopRepeating(row.id)}
                 />
               )}
+              {reply !== null && onReply !== undefined && (
+                <MenuItem label="Reply…" icon={<ReplyIcon />} onClick={() => onReply(reply)} />
+              )}
               {row.session !== null && (
                 <MenuItem label={openLabel(row.sessionAccount)} icon={<ExternalIcon />} href={row.session} external />
               )}
@@ -965,7 +969,7 @@ function WorkCard(props: {
       )}
       {row.progress !== null && <SessionProgress target={row.progress} onRead={props.onReadSessionDigest} />}
       {row.sessionTags.length > 0 && <SessionTags groups={row.sessionTags} />}
-      {(row.pr !== null || inline !== null || row.answer !== null || reply !== null) && (
+      {(row.pr !== null || inline !== null || row.answer !== null) && (
         <div className="work-actions">
           {row.pr !== null && (
             <a
@@ -990,11 +994,6 @@ function WorkCard(props: {
               onClick={() => run[inline](row.id)}
             >
               {INLINE_LABEL[inline]}
-            </button>
-          )}
-          {reply !== null && onReply !== undefined && (
-            <button type="button" className="quiet" onClick={() => onReply(reply)}>
-              Reply
             </button>
           )}
           {row.answer !== null && (
@@ -1067,7 +1066,7 @@ function SessionCard(props: {
       if (newState !== "open") onMenuClosed(row.id);
     },
   };
-  const opens = rename !== null || row.session !== null;
+  const opens = rename !== null || reply !== null || row.session !== null;
   const hasMenu = opens || row.close !== null;
   // As WorkCard: an unmount fires no `toggle`, so the arm would outlive the card.
   useEffect(() => {
@@ -1120,6 +1119,7 @@ function SessionCard(props: {
               {rename !== null && (
                 <MenuItem label="Rename…" icon={<LabelIcon />} onClick={() => props.onRename(rename)} />
               )}
+              {reply !== null && <MenuItem label="Reply…" icon={<ReplyIcon />} onClick={() => props.onReply(reply)} />}
               {row.session !== null && (
                 <MenuItem label={openLabel(row.sessionAccount)} icon={<ExternalIcon />} href={row.session} external />
               )}
@@ -1136,13 +1136,6 @@ function SessionCard(props: {
       </p>
       {row.progress !== null && <SessionProgress target={row.progress} onRead={props.onReadSessionDigest} />}
       {row.tags.length > 0 && <SessionTags groups={row.tags} />}
-      {reply !== null && (
-        <div className="work-actions">
-          <button type="button" className="quiet" onClick={() => props.onReply(reply)}>
-            Reply
-          </button>
-        </div>
-      )}
     </section>
   );
 }
@@ -1422,6 +1415,15 @@ function ContinueIcon(): JSX.Element {
   return (
     <MenuGlyph>
       <path d="M7 5l12 7-12 7z" />
+    </MenuGlyph>
+  );
+}
+
+/** A speech bubble: the owner's reply into the session. */
+function ReplyIcon(): JSX.Element {
+  return (
+    <MenuGlyph>
+      <path d="M4 5h16v11H9l-5 4z" />
     </MenuGlyph>
   );
 }
