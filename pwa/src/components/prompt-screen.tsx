@@ -646,16 +646,33 @@ function ActiveSheet(props: {
     // A row's sheet replaces this one (the store opens it over the same layer), so closing it returns to the form.
     return (
       <Sheet title={SHEET_TITLES.more} closing={closing} onExited={onExited} onClose={close}>
-        {view.moreRows.map((row) => (
-          <SheetItem
-            key={row.sheet}
-            label={row.name}
-            sub={row.value}
-            subMono={row.mono}
-            dot={row.dot}
-            onClick={() => actions.openSheet(row.sheet)}
-          />
-        ))}
+        {view.moreRows.map((row) =>
+          row.sheet === "autonomy" ? (
+            // Three short levels pick in place, as the theme does in Settings: no second sheet for one tap.
+            <div key={row.sheet} className="sheet-item-seg">
+              <div className="sheet-item sheet-item-seg-body">
+                <span className="sheet-item-label">{row.name}</span>
+                <Seg
+                  label={row.name}
+                  options={AUTONOMY_LEVELS}
+                  value={selectedAutonomy}
+                  render={(level) => AUTONOMY_LABELS[level]}
+                  onChange={(level) => actions.setAutonomy(level)}
+                />
+                <span className="sheet-item-sub">{AUTONOMY_HINTS[selectedAutonomy]}</span>
+              </div>
+            </div>
+          ) : (
+            <SheetItem
+              key={row.sheet}
+              label={row.name}
+              sub={row.value}
+              subMono={row.mono}
+              dot={row.dot}
+              onClick={() => actions.openSheet(row.sheet)}
+            />
+          ),
+        )}
       </Sheet>
     );
   }
