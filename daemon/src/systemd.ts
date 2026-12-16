@@ -299,6 +299,16 @@ export function unitContent(opts: UnitOptions): string {
     "# session's process would stop and restart the daemon for nothing. An OOM-killed",
     "# daemon still dies and Restart= applies.",
     "OOMPolicy=continue",
+    // User scope only: the system manager's default is already 0, and a line there would only show as drift.
+    ...(system
+      ? []
+      : [
+          "# 0, not the user manager's default 100, which outranks any process under about a",
+          "# tenth of memory: out of memory, the kernel should kill the session that grew, not",
+          "# the daemon. It holds only once user@<uid>.service itself runs at 0 (doctor warns",
+          "# until then); below that, systemd keeps the inherited value and starts the unit anyway.",
+          "OOMScoreAdjust=0",
+        ]),
     `Environment="PATH=${unitEscape(opts.pathEnv)}"`,
     ...(opts.stateDirEnv === undefined ? [] : [`Environment="SEANCE_STATE_DIR=${unitEscape(opts.stateDirEnv)}"`]),
     `StandardOutput=append:${unitEscape(opts.logFile)}`,

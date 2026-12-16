@@ -34,6 +34,15 @@ sudo systemctl daemon-reload
 echo 0 | sudo tee /proc/$(systemctl show -p MainPID --value user@<uid>.service)/oom_score_adj
 ```
 
+The daemon's user unit then needs nothing more: it carries `OOMScoreAdjust=0` itself
+(2026-12-16), where the manager would start it at 100 and make it the kernel's pick over
+every session process under a tenth of memory. Until the manager is at 0, systemd keeps
+the 100 it cannot lower and starts the unit anyway. A unit written earlier gains the line
+like any unit change: at the restart of the update after the one that ships it, or at once
+with `seance install` then `seance restart` (install's `enable --now` leaves a running daemon
+on its old definition). `cat /proc/$(systemctl --user show -p MainPID --value seanced)/oom_score_adj`
+shows the running value.
+
 ### Out-of-memory kills
 
 When a task session dies of SIGKILL (status 137), the daemon checks the kernel's `oom_kill`
