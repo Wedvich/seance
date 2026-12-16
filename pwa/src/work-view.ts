@@ -631,7 +631,7 @@ function sessionOf(task: Task, read: ReadSession | undefined): string | null {
   return remoteLink(read === undefined ? undefined : liveRemote(read.entry), task.remoteSession);
 }
 
-/** A session link's label: "Open in Claude · Claude One", naming the account it reaches the session under. */
+/** A session link's label: "Open in Claude · Personal", naming the account it reaches the session under. */
 export function openLabel(account: string | null): string {
   return account === null ? "Open in Claude" : `Open in Claude · ${account}`;
 }

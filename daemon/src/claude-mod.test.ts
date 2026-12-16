@@ -4,7 +4,7 @@ import { modChecksFrom, parseMarketplace, readMarketplace, realCheckoutRoot } fr
 
 const MARKET = { name: "seance", plugins: [{ name: "tmux-rename", source: "./claude-mods/tmux-rename" }] };
 const ROOT = "/repos/seance";
-const LABEL = "pengefix2";
+const LABEL = "work";
 const listed = (extra: Record<string, unknown> = {}): unknown => [
   { id: "tmux-rename@seance", enabled: true, readFromFolder: join(ROOT, "claude-mods/tmux-rename"), ...extra },
 ];
@@ -12,7 +12,7 @@ const listed = (extra: Record<string, unknown> = {}): unknown => [
 describe("modChecksFrom", () => {
   test("ok when installed, enabled and read from this checkout — naming the exclave it checked", () => {
     expect(modChecksFrom(MARKET, ROOT, listed(), LABEL)).toEqual([
-      { level: "ok", message: "Claude mod tmux-rename installed in pengefix2" },
+      { level: "ok", message: "Claude mod tmux-rename installed in work" },
     ]);
   });
 
@@ -20,7 +20,7 @@ describe("modChecksFrom", () => {
     for (const output of [[], [{ id: "tmux-rename@elsewhere" }], { not: "a list" }]) {
       const [check] = modChecksFrom(MARKET, ROOT, output, LABEL);
       expect(check?.level).toBe("warn");
-      expect(check?.message).toContain("not installed in pengefix2");
+      expect(check?.message).toContain("not installed in work");
       expect(check?.message).toContain("seance mod install");
     }
   });
@@ -53,7 +53,7 @@ describe("modChecksFrom", () => {
   test("warns when disabled in Claude Code", () => {
     const [check] = modChecksFrom(MARKET, ROOT, listed({ enabled: false }), LABEL);
     expect(check?.level).toBe("warn");
-    expect(check?.message).toContain("pengefix2");
+    expect(check?.message).toContain("work");
     expect(check?.message).toContain("disabled");
   });
 });

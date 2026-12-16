@@ -289,8 +289,8 @@ describe("checkSubmit", () => {
 
 describe("sortedByName", () => {
   test("orders alphabetically, since the relay pushes deviceId order", () => {
-    const pushed = [machine({ deviceId: "a", name: "WSL 26.04" }), desktop, machine({ name: "MacBook M4 Pro" })];
-    expect(sortedByName(pushed).map((entry) => entry.name)).toEqual(["desktop", "MacBook M4 Pro", "WSL 26.04"]);
+    const pushed = [machine({ deviceId: "a", name: "WSL 26.04" }), desktop, machine({ name: "Laptop" })];
+    expect(sortedByName(pushed).map((entry) => entry.name)).toEqual(["desktop", "Laptop", "WSL 26.04"]);
   });
 
   test("sorts case-insensitively, as a reader expects rather than by code point", () => {

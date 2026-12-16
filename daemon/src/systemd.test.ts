@@ -422,7 +422,7 @@ describe("archivistUserRefusal", () => {
   });
 
   test("another user, or no archivist unit, passes", () => {
-    expect(archivistUserRefusal("martin", unit)).toBeNull();
+    expect(archivistUserRefusal("owner", unit)).toBeNull();
     expect(archivistUserRefusal("archivist", null)).toBeNull();
   });
 });

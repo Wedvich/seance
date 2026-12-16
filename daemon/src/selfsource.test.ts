@@ -63,11 +63,11 @@ const SHA = "ca651d97c793b0d1f2e3a4b5c6d7e8f901234567";
 describe("describeCheckout", () => {
   test("names the clone it runs from, home-relative, so two clones on one machine tell apart", () => {
     const source = { sha: SHA, commitTs: 0, branch: "main" };
-    expect(describeCheckout(source, "/Users/martin/repos/seance/", "/Users/martin")).toBe(
+    expect(describeCheckout(source, "/Users/owner/repos/seance/", "/Users/owner")).toBe(
       "ca651d97c793 on main (~/repos/seance)",
     );
-    expect(describeCheckout(source, "/Users/martin/pengefix2/seance", "/Users/martin")).toBe(
-      "ca651d97c793 on main (~/pengefix2/seance)",
+    expect(describeCheckout(source, "/Users/owner/work/seance", "/Users/owner")).toBe(
+      "ca651d97c793 on main (~/work/seance)",
     );
   });
 
@@ -96,12 +96,12 @@ describe("servingRoot", () => {
   const runtime = { pid: 1, startedAt: 0, connected: true, connectedSince: 0, sha: SHA };
 
   test("a live daemon's recorded root wins, trailing slash dropped", () => {
-    expect(servingRoot({ ...runtime, root: "/Users/martin/repos/seance/" }, true)).toBe("/Users/martin/repos/seance");
+    expect(servingRoot({ ...runtime, root: "/Users/owner/repos/seance/" }, true)).toBe("/Users/owner/repos/seance");
   });
 
   test("nothing to say for a dead daemon, an older one with no root, or a root that isn't an absolute path", () => {
     expect(servingRoot(null, true)).toBeNull();
-    expect(servingRoot({ ...runtime, root: "/Users/martin/repos/seance" }, false)).toBeNull();
+    expect(servingRoot({ ...runtime, root: "/Users/owner/repos/seance" }, false)).toBeNull();
     expect(servingRoot(runtime, true)).toBeNull();
     expect(servingRoot({ ...runtime, root: "repos/seance" }, true)).toBeNull();
     // runtime.json is parsed, not validated field by field.

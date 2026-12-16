@@ -218,7 +218,7 @@ describe("deriveWork", () => {
 
   test("tasks on an asleep machine leave Needs you and Running for Asleep, in their own order", () => {
     const awake = machine();
-    const asleep = machine({ deviceId: "dev-b", name: "MacBook", connected: false, lastSeen: NOW - 600_000 });
+    const asleep = machine({ deviceId: "dev-b", name: "Laptop", connected: false, lastSeen: NOW - 600_000 });
     const onB = { ...placedAt, deviceId: "dev-b" };
     const onGone = { ...placedAt, deviceId: "dev-gone" };
     const view = deriveWork(
@@ -261,7 +261,7 @@ describe("deriveWork", () => {
     const settles = "Settles when its machine wakes; cancel or mark done to give up on it";
     expect(rows[4]).toMatchObject({
       headline: [
-        "Asleep on MacBook · ",
+        "Asleep on Laptop · ",
         { text: "default", agent: { kind: "claude", name: "Claude" } },
         " — its machine went to sleep ",
         { text: "10m ago", at: NOW - 600_000 },
@@ -274,7 +274,7 @@ describe("deriveWork", () => {
     const running = view.sections.find((s) => s.title === "Running")?.rows ?? [];
     expect(running.map((r) => lineText(r.headline))).toEqual(["Mac · default", "dev-gone · default"]);
     expect(lineText(rows[2]?.headline ?? [])).toBe(
-      "It's running on MacBook · default — its machine went to sleep 10m ago",
+      "It's running on Laptop · default — its machine went to sleep 10m ago",
     );
     // Dots are the leader's verdict, unchanged by the derived sleep.
     expect(rows[0]?.dot).toBe("err");
@@ -574,8 +574,8 @@ describe("deriveWork", () => {
         (part) => typeof part !== "string" && "agent" in part,
       );
     };
-    const named = { [claude]: "Claude One", [codex]: "Work Codex" };
-    expect(accountOf({}, named)).toEqual({ text: "Claude One", agent: { kind: "claude", name: "Claude" } });
+    const named = { [claude]: "Personal", [codex]: "Work Codex" };
+    expect(accountOf({}, named)).toEqual({ text: "Personal", agent: { kind: "claude", name: "Claude" } });
     // The exclave only supplies the clone: the Codex login is what it bills, never the exclave's Claude account.
     expect(accountOf({ agent: "codex", autonomy: "auto" }, named)).toEqual({
       text: "Work Codex",
@@ -2087,14 +2087,14 @@ describe("sessions on the Work screen", () => {
       deriveWork(
         state(
           ok([task("t", fields)]),
-          { accounts: { ...state(null).accounts, aliases: { "org:one": "Claude One" } } },
+          { accounts: { ...state(null).accounts, aliases: { "org:one": "Personal" } } },
           {
             machines: [m],
           },
         ),
         NOW,
       ).sections[0]?.rows[0];
-    expect(rowOf({ state: "running", assignment: at, remoteSession: REMOTE })?.sessionAccount).toBe("Claude One");
+    expect(rowOf({ state: "running", assignment: at, remoteSession: REMOTE })?.sessionAccount).toBe("Personal");
     expect(rowOf({ state: "running", assignment: at })?.sessionAccount).toBeNull();
     // A claude.ai link reaches no Codex account.
     const codexSpec = { repo: ORIGIN, mode: "worktree" as const, agent: "codex" as const };
@@ -2295,7 +2295,7 @@ describe("sessions on the Work screen", () => {
           ok(tasks),
           {
             sessions: read(entries),
-            accounts: { ...state(null).accounts, aliases: { "org:one": "Claude One" } },
+            accounts: { ...state(null).accounts, aliases: { "org:one": "Personal" } },
           },
           { machines: [m], ...relay },
         ),
@@ -2315,7 +2315,7 @@ describe("sessions on the Work screen", () => {
         key: "task:t",
         name: tasks[0]?.name ?? "",
         machine: "Mac",
-        account: { text: "Claude One", agent: { kind: "claude", name: "Claude" } },
+        account: { text: "Personal", agent: { kind: "claude", name: "Claude" } },
         waiting: null,
         sendable: true,
       });

@@ -78,8 +78,8 @@ describe("loadConfig", () => {
     expect((await loadConfig(bare)).machineTag).toBeUndefined();
 
     const tagged = join(dir, "tagged.json");
-    await writeFile(tagged, JSON.stringify({ ...VALID, machineTag: "thad" }));
-    expect((await loadConfig(tagged)).machineTag).toBe("thad");
+    await writeFile(tagged, JSON.stringify({ ...VALID, machineTag: "desktop" }));
+    expect((await loadConfig(tagged)).machineTag).toBe("desktop");
   });
 
   test("missing repoRoots rejected", async () => {

@@ -76,7 +76,7 @@ function respond(op: RequestOp): unknown {
 
 const local: LocalMachine = {
   deviceId: "device-1",
-  name: "MacBook Pro",
+  name: "Laptop",
   platform: "darwin",
   repos: () => Promise.resolve([]),
   request: <T>(): Promise<T> => Promise.resolve({} as T),

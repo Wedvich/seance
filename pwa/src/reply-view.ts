@@ -46,7 +46,7 @@ const WAITING_NOUNS: Readonly<Record<OwnerReplyWaiting, string>> = {
 };
 
 /**
- * "Waiting on a question in the Claude app (account Claude One). A reply will be read after it is answered." A reply
+ * "Waiting on a question in the Claude app (account Personal). A reply will be read after it is answered." A reply
  * never answers a dialog (`$.prompt.submit` waits it out), so this says so before the press and again after it.
  */
 export function waitingSentence(target: Pick<ReplyTarget, "account" | "machine">, waiting: OwnerReplyWaiting): string {

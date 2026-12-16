@@ -192,10 +192,10 @@ async function sealedRecordLength(op: "quota" | "settings", payload: unknown): P
 
 describe("parseRepoEntry", () => {
   test("passes exclave and origin through, and leaves them absent when absent", () => {
-    expect(parseRepoEntry({ ...repo, exclave: "default", origin: "github.com/wedvich/seance" })).toEqual({
+    expect(parseRepoEntry({ ...repo, exclave: "default", origin: "github.com/acme/seance" })).toEqual({
       ...repo,
       exclave: "default",
-      origin: "github.com/wedvich/seance",
+      origin: "github.com/acme/seance",
     });
     expect(parseRepoEntry(repo)).toEqual(repo);
   });
@@ -1991,7 +1991,7 @@ describe("store", () => {
   // Every candidate penalised: the worst case the eight-candidate bounds below are measured at.
   const candidate: Candidate = {
     deviceId: device,
-    machine: "macbook-pro",
+    machine: "laptop",
     exclave: "default",
     clone: "seance",
     rejected: [],
@@ -2641,7 +2641,7 @@ describe("M4 shapes", () => {
   test("a branch name is held to check-ref-format, and to what git would read as anything else", () => {
     for (const good of [
       "main",
-      "martin/pen-1-stack",
+      "owner/pen-1-stack",
       "v1.2",
       "a@b",
       "ø".repeat(BRANCH_MAX_LENGTH / 2),

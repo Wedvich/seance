@@ -446,7 +446,7 @@ describe("autoFleet", () => {
 });
 
 describe("spawnAuto's placement flags", () => {
-  const EMAIL = "me@pengefix.no";
+  const EMAIL = "owner@example.com";
   const exclaveOf = (accountId: string): ExclaveInfo => ({
     id: "default",
     accountId,
@@ -461,7 +461,7 @@ describe("spawnAuto's placement flags", () => {
     const fake = fakeRelay([
       machine({
         deviceId: "device-self",
-        name: "Thad",
+        name: "Desktop",
         exclaves: [exclaveOf("org-a:me")],
         repos: [clone],
         capabilities,
@@ -523,7 +523,7 @@ describe("spawnAuto's placement flags", () => {
       const fake = fakeRelay([
         machine({
           deviceId: "device-self",
-          name: "Thad",
+          name: "Desktop",
           exclaves: [{ ...exclaveOf("org-a:me"), traits: ["atlas"] }],
           repos: [clone],
           capabilities: leaderCaps,
@@ -1152,8 +1152,8 @@ describe("seance close / open", () => {
       expect(fake.requests).toEqual([{ deviceId: "device-1", op: "availability", payload: { open: false } }]);
       // This machine is the verified leader (`LEADING`), and keeps leading while closed.
       expect(outcome.text.split("\n")).toEqual([
-        "MacBook Pro is closed to new work; running work finishes where it is",
-        "MacBook Pro runs the queue: while it is down, the queue stops unless another machine can take over.",
+        "Laptop is closed to new work; running work finishes where it is",
+        "Laptop runs the queue: while it is down, the queue stops unless another machine can take over.",
       ]);
     } finally {
       lazy.stop();
@@ -1439,8 +1439,8 @@ describe("seance close --wait", () => {
     });
     const outcome = await wait(fake);
     expect(outcome.code).toBe(0);
-    expect(outcome.text).toBe("MacBook Pro is empty");
-    expect(outcome.printed).toEqual(["MacBook Pro: moving 1"]);
+    expect(outcome.text).toBe("Laptop is empty");
+    expect(outcome.printed).toEqual(["Laptop: moving 1"]);
   });
 
   test("exits 2 listing what cannot move, one line each, a session that is not a task by its window, never its label", async () => {
@@ -1453,7 +1453,7 @@ describe("seance close --wait", () => {
     expect(outcome.code).toBe(2);
     expect(outcome.text).toBe(
       [
-        "MacBook Pro still runs:",
+        "Laptop still runs:",
         "t1 Can't move: runs in the clone",
         'window "w" Not a task: close it yourself',
         'window "w" Not a task: close it yourself',
@@ -1504,7 +1504,7 @@ describe("seance close --wait", () => {
     });
     const outcome = await wait(fake);
     expect(polls).toBe(4);
-    expect(outcome).toMatchObject({ code: 1, text: "MacBook Pro was reopened; the drain stopped" });
+    expect(outcome).toMatchObject({ code: 1, text: "Laptop was reopened; the drain stopped" });
   });
 
   test("a disconnect shorter than the offline grace is a blip, not an exit", async () => {
@@ -1521,7 +1521,7 @@ describe("seance close --wait", () => {
       sessions: () => ({ sessions: [pane("t1")], at: 1 }),
       queue: () => ({ tasks: [task("t1")], at: 1 }),
     });
-    expect(await wait(fake)).toMatchObject({ code: 1, text: "MacBook Pro was reopened; the drain stopped" });
+    expect(await wait(fake)).toMatchObject({ code: 1, text: "Laptop was reopened; the drain stopped" });
   });
 
   test("a pane's task the capped reply left out is asked for by id", async () => {
@@ -1552,8 +1552,8 @@ describe("seance close --wait", () => {
     const outcome = await wait(fake, 1, 30, false);
     expect(outcome.code).toBe(0);
     expect(outcome.printed).toEqual([
-      "MacBook Pro: waiting for its tasks to finish on their own; nothing is moved until you drain it (seance close --drain), and a task idle at its prompt never finishes",
-      "MacBook Pro: running 1 · 1 idle at its prompt",
+      "Laptop: waiting for its tasks to finish on their own; nothing is moved until you drain it (seance close --drain), and a task idle at its prompt never finishes",
+      "Laptop: running 1 · 1 idle at its prompt",
     ]);
   });
 
@@ -1572,7 +1572,7 @@ describe("seance close --wait", () => {
     expect(outcome.printed).toHaveLength(3);
     expect(outcome.printed[1]).toContain("nothing left is running");
     expect(outcome.printed[1]).toContain("seance close --drain");
-    expect(outcome.printed[2]).toBe("MacBook Pro: 1 idle at its prompt");
+    expect(outcome.printed[2]).toBe("Laptop: 1 idle at its prompt");
   });
 
   test("a reopen after the owner started the drain says the drain stopped", async () => {
@@ -1588,7 +1588,7 @@ describe("seance close --wait", () => {
     });
     expect(await wait(fake, 1, 30, false)).toMatchObject({
       code: 1,
-      text: "MacBook Pro was reopened; the drain stopped",
+      text: "Laptop was reopened; the drain stopped",
     });
   });
 
@@ -1609,7 +1609,7 @@ describe("seance close --wait", () => {
     });
     const outcome = await wait(fake, 1, 30, false);
     expect(outcome.code).toBe(0);
-    expect(outcome.printed.slice(1)).toEqual(["MacBook Pro: running 1", "MacBook Pro: moving 1"]);
+    expect(outcome.printed.slice(1)).toEqual(["Laptop: running 1", "Laptop: moving 1"]);
   });
 
   test("an older close's cl is not a reopen", async () => {
@@ -1632,7 +1632,7 @@ describe("seance close --wait", () => {
       sessions: () => ({ sessions: [], at: 1 }),
       queue: () => ({ tasks: [], at: 1 }),
     });
-    expect(await wait(fake)).toMatchObject({ code: 1, text: "MacBook Pro went offline while draining" });
+    expect(await wait(fake)).toMatchObject({ code: 1, text: "Laptop went offline while draining" });
   });
 
   test("a pane's task the capped queue left out is asked for by id, so it still counts as moving", async () => {

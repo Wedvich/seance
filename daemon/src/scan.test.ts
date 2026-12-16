@@ -47,11 +47,11 @@ describe("scanRepos", () => {
 
   test("a root that is itself a repo registers as one, and isn't descended into", async () => {
     const parent = await makeRoot();
-    const root = await makeRepo(parent, "dotfiles", "main");
-    await makeRepo(parent, "dotfiles/submodule", "main"); // depth 1 under the root — not descended into
+    const root = await makeRepo(parent, "notes", "main");
+    await makeRepo(parent, "notes/submodule", "main"); // depth 1 under the root — not descended into
 
     const repos = await scanRepos([root]);
-    expect(repos).toEqual([{ name: "dotfiles", path: root, defaultBranch: "main", origin: "dotfiles" }]);
+    expect(repos).toEqual([{ name: "notes", path: root, defaultBranch: "main", origin: "notes" }]);
   });
 
   test("skips hidden directories", async () => {
@@ -137,18 +137,18 @@ describe("scanRepos", () => {
     expect(await scanRepos([root])).toEqual([]);
   });
 
-  // A same-basename worktree used to join the collision group (as `wt/utils`);
+  // A same-basename worktree used to join the collision group (as `wt/tool`);
   // with it gone the two clones must still be told apart by their parents.
   test("colliding basenames stay disambiguated with worktrees out of the set", async () => {
     const root = await makeRoot();
-    const a = await makeClone(root, "appfarm/utils");
-    const b = await makeClone(root, "pengefix/utils");
-    await addWorktree(b, join(root, "wt", "utils"));
-    await addWorktree(b, join(root, "pengefix", "utils-pr1"));
+    const a = await makeClone(root, "appfarm/tool");
+    const b = await makeClone(root, "acme/tool");
+    await addWorktree(b, join(root, "wt", "tool"));
+    await addWorktree(b, join(root, "acme", "tool-pr1"));
     const repos = await scanRepos([root]);
     expect(repos.map((r) => [r.name, r.path])).toEqual([
-      ["appfarm/utils", a],
-      ["pengefix/utils", b],
+      ["acme/tool", b],
+      ["appfarm/tool", a],
     ]);
   });
 
@@ -297,12 +297,10 @@ describe("repoSetsEqual", () => {
 
 describe("origin", () => {
   test("normalizes https, ssh and scp-like URLs to one lowercase host/path key", () => {
-    expect(normalizeOrigin("https://github.com/Wedvich/seance.git")).toBe("github.com/wedvich/seance");
-    expect(normalizeOrigin("git@github.com:Wedvich/seance.git")).toBe("github.com/wedvich/seance");
-    expect(normalizeOrigin("ssh://git@github.com/Wedvich/seance")).toBe("github.com/wedvich/seance");
-    expect(normalizeOrigin("https://pengefix@dev.azure.com/pengefix/pengefix/_git/web/")).toBe(
-      "dev.azure.com/pengefix/pengefix/_git/web",
-    );
+    expect(normalizeOrigin("https://github.com/Acme/seance.git")).toBe("github.com/acme/seance");
+    expect(normalizeOrigin("git@github.com:Acme/seance.git")).toBe("github.com/acme/seance");
+    expect(normalizeOrigin("ssh://git@github.com/Acme/seance")).toBe("github.com/acme/seance");
+    expect(normalizeOrigin("https://acme@dev.azure.com/acme/acme/_git/web/")).toBe("dev.azure.com/acme/acme/_git/web");
     expect(normalizeOrigin("host:~user/repo.git")).toBe("host/~user/repo");
   });
 
@@ -319,10 +317,10 @@ describe("origin", () => {
   });
 
   test("a typed origin keys like a scanned one, bare host/path included", () => {
-    expect(originQuery("github.com/Wedvich/seance")).toEqual(["github.com/wedvich/seance"]);
-    expect(originQuery(" github.com/Wedvich/seance.git/ ")).toEqual(["github.com/wedvich/seance"]);
-    expect(originQuery("https://github.com/Wedvich/seance.git")).toContain("github.com/wedvich/seance");
-    expect(originQuery("git@github.com:Wedvich/seance.git")).toContain("github.com/wedvich/seance");
+    expect(originQuery("github.com/Acme/seance")).toEqual(["github.com/acme/seance"]);
+    expect(originQuery(" github.com/Acme/seance.git/ ")).toEqual(["github.com/acme/seance"]);
+    expect(originQuery("https://github.com/Acme/seance.git")).toContain("github.com/acme/seance");
+    expect(originQuery("git@github.com:Acme/seance.git")).toContain("github.com/acme/seance");
     // A listed key with a port reads as itself, not as scp `host:path`.
     expect(normalizeOrigin("ssh://git@git.example:2222/team/repo.git")).toBe("git.example:2222/team/repo");
     expect(originQuery("git.example:2222/Team/repo")[0]).toBe("git.example:2222/team/repo");
@@ -341,14 +339,14 @@ describe("origin", () => {
         '[remote "upstream"]',
         "\turl = https://example.com/other/repo.git",
         '[Remote "origin"] ; trailing',
-        '\tURL = "https://github.com/Wedvich/seance.git" # quoted',
-        "\turl = git@github.com:Wedvich/push-only.git",
+        '\tURL = "https://github.com/Acme/seance.git" # quoted',
+        "\turl = git@github.com:Acme/push-only.git",
         "\tfetch = +refs/heads/*:refs/remotes/origin/*",
         "",
       ].join("\n"),
     );
-    expect(await readOriginUrl(join(repo, ".git"))).toBe("https://github.com/Wedvich/seance.git");
-    expect((await scanRepos([root]))[0]?.origin).toBe("github.com/wedvich/seance");
+    expect(await readOriginUrl(join(repo, ".git"))).toBe("https://github.com/Acme/seance.git");
+    expect((await scanRepos([root]))[0]?.origin).toBe("github.com/acme/seance");
   });
 
   test("a bare value ends at a comment marker; a remote-less repo keys by basename", async () => {

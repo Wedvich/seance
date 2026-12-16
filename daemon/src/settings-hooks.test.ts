@@ -90,7 +90,7 @@ describe("settings files", () => {
   });
 
   test("a symlinked file is written through to its target, the link kept", async () => {
-    const real = join(dir, "dotfiles-settings.json");
+    const real = join(dir, "linked-settings.json");
     await writeFile(real, JSON.stringify({ model: "sonnet" }));
     await symlink(real, path());
     await installSettingsHooks(target, "/src/seance");

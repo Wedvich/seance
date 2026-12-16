@@ -268,7 +268,7 @@ export function branchChange(task: Task, state: BranchState, from: string): Task
  *
  * No `trusted`/`hasWork`/branch gate, unlike `progressed`: the forge answers
  * for the exact PR the session reported, so a `here` task settles too, and
- * /ship opens PRs from branches it creates by hand, so the recorded `branch`
+ * a skill may open PRs from branches it creates by hand, so the recorded `branch`
  * cannot be required to match the PR's head. The cost is that `absorb` keeps
  * `prUrl` across a branch switch (DESIGN.md, "PR status").
  *
