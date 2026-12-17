@@ -4351,7 +4351,12 @@
 
 /* ---- Work toggle and the phone's drawer (work-toggle.tsx) ---- */
 
-/* Track and face are the settings pill's (.relay-group, .relay-cog): 44px, beside both lines of the title. */
+/* The settings pill's face (.relay-cog) without its track, which is there to hold the relay dot. The pill's padding
+   stays as tap target (44px), pulled out so the face, not the padding, sits on the header's edge. */
+.work-toggle {
+  margin: 0 -4px;
+  background: none;
+}
 
 /* Work is showing: the toggle reads as on. */
 .work-toggle[aria-expanded="true"] .relay-cog {
@@ -4363,7 +4368,7 @@
   position: absolute;
   top: 1px;
   right: 1px;
-  box-shadow: 0 0 0 2px var(--sur2);
+  box-shadow: 0 0 0 2px var(--sur);
 }
 
 /* The dialog only places the two; the scrim dims the page and takes the tap that closes. */

@@ -7185,8 +7185,8 @@ form holding it reads as the default.
 - **The Work toggle: Work is a sidebar, a desk's column or the phone's drawer.** The owner's brief:
   free the room Work takes, as other agent tools do with their session list. One control, `WorkToggle`
   (`work-toggle.tsx`), leads the header of whichever screen is leftmost, before its title block: the settings pill's
-  44px track and 36px face, centred on both lines of the title, so the header's two ends match (the owner; a 28px
-  icon in the title's own line, tried first, read as too small). The cost is width: a phone's longer meta lines wrap
+  36px face, centred on both lines of the title, so the header's two ends match (the owner; a 28px icon in the title's
+  own line, tried first, read as too small, and the pill's track around the face, with no dot to hold, as odd). The cost is width: a phone's longer meta lines wrap
   sooner, and the header is top-aligned there so neither end moves when one does.
   It carries the attention dot the menu's face had, while
   Work is out of sight. **On a desk** it shows or hides the Work column (`AppState.workColumn`, kept per browser by
