@@ -4,7 +4,7 @@ import { StrokeIcon } from "./icons.tsx";
 
 /**
  * Shows and hides the Work screen: a desk's column, the phone's drawer. It leads the header of whatever is
- * leftmost, so it holds one spot whether Work shows or not, and is the settings pill's track and face, so the
+ * leftmost, so it holds one spot whether Work shows or not, and is the settings pill's face, so the
  * header's two ends match. The dot is the header menu's old one: a task
  * needs you, on a screen that is not showing.
  */
