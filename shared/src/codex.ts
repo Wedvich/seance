@@ -1,5 +1,5 @@
 import { autonomyOf } from "./autonomy.ts";
-import type { TaskSpec } from "./types.ts";
+import { CODEX_MODEL_EFFORTS, DEFAULT_CODEX_MODEL, type TaskSpec } from "./types.ts";
 
 /**
  * What every reader of a Codex task or login holds it to (DESIGN.md, Scheduler, "Codex tasks"; Daemon, "Codex login"):
@@ -31,22 +31,51 @@ export function versionAtLeast(version: string, floor: string = CODEX_MIN_VERSIO
 }
 
 /**
- * What V1 refuses beside `agent: "codex"` (docs/codex.md, "The task"), named for a client's refusal: effort `max` and
- * autonomy `steer` (plan mode, which the app-server's `turn/start` does not reach). `checkpoint` runs since build order
- * item 9 lifted D6; a client still writes it only to a leader advertising `CAPABILITIES.codexCheckpoint`
- * (`codexNeedsCheckpointLeader`). `continues` passes (item 10), its gate `CAPABILITIES.codexContinue`; `succeeds`
- * passes (item 11), its gate `CAPABILITIES.codexPass`; `attachments` pass (item 13), their gate
- * `CAPABILITIES.codexAttachments`; each the leader's and the target's, never this one. Null for a Claude task or a
- * Codex one V1 runs. `specError` refuses on it before a write; routing rejects every candidate of a record that
- * carries one anyway (`agent_unsupported`), so it stays readable and is placed nowhere until a build that supports it.
+ * The first version whose `model/list` names `max` (docs/codex.md, "Effort max"): 0.170.0 had none. A Codex task at `max`
+ * is placed only on a login at or above it (`login_outdated` otherwise).
  */
-export function codexSpecRefusal(spec: Pick<TaskSpec, "agent" | "effort" | "plan" | "autonomy">): string | null {
+export const CODEX_MAX_VERSION = "0.171.0";
+
+/** The models of `CODEX_MODEL_EFFORTS` whose `model/list` names `max`. */
+export const CODEX_MAX_MODELS: readonly string[] = Object.entries(CODEX_MODEL_EFFORTS).flatMap(([model, efforts]) =>
+  efforts.some((effort) => effort === "max") ? [model] : [],
+);
+
+/** Whether the Codex model a task runs (`DEFAULT_CODEX_MODEL` when it names none) takes effort `max`. */
+function codexModelTakesMax(model: string | undefined): boolean {
+  return CODEX_MAX_MODELS.includes(model ?? DEFAULT_CODEX_MODEL);
+}
+
+/**
+ * What V1 refuses beside `agent: "codex"` (docs/codex.md, "The task"), named for a client's refusal: effort `max` on a
+ * model whose `model/list` does not name it (`CODEX_MODEL_EFFORTS`; one not in it counts as not naming it, since the
+ * server takes any effort without a word, and `max` is never mapped to `xhigh`), and autonomy `steer` (plan mode: the
+ * app-server's is a prompt only, docs/codex.md "Plan mode"). `max` on a model that names it runs since its gate,
+ * `CAPABILITIES.codexMax` (`codexNeedsMaxLeader`). `checkpoint` runs since build order item 9 lifted D6; a client
+ * still writes it only to a leader advertising `CAPABILITIES.codexCheckpoint` (`codexNeedsCheckpointLeader`).
+ * `continues` passes (item 10), its gate `CAPABILITIES.codexContinue`; `succeeds` passes (item 11), its gate
+ * `CAPABILITIES.codexPass`; `attachments` pass (item 13), their gate `CAPABILITIES.codexAttachments`; each the
+ * leader's and the target's, never this one. Null for a Claude task or a Codex one V1 runs. `specError` refuses on it
+ * before a write; routing rejects every candidate of a record that carries one anyway (`agent_unsupported`), so it
+ * stays readable and is placed nowhere until a build that supports it.
+ */
+export function codexSpecRefusal(
+  spec: Pick<TaskSpec, "agent" | "model" | "effort" | "plan" | "autonomy">,
+): string | null {
   if (spec.agent === undefined) return null;
-  if (spec.effort === "max") return "effort max";
+  if (spec.effort === "max" && !codexModelTakesMax(spec.model)) return "effort max";
   // `plan: true` alone reads `steer`; an absent level reads `checkpoint`, which runs.
   const level = autonomyOf(spec);
   if (level === "steer") return `autonomy ${level}`;
   return null;
+}
+
+/**
+ * Whether a Codex spec is placed only by a leader advertising `CAPABILITIES.codexMax`: one before it refuses `max`
+ * beside `agent` and places the record nowhere.
+ */
+export function codexNeedsMaxLeader(spec: Pick<TaskSpec, "agent" | "effort">): boolean {
+  return spec.agent !== undefined && spec.effort === "max";
 }
 
 /**
@@ -57,21 +86,29 @@ export function codexNeedsCheckpointLeader(spec: Pick<TaskSpec, "agent" | "plan"
   return spec.agent !== undefined && autonomyOf(spec) === "checkpoint";
 }
 
-/** `codexSpecRefusal`'s clause as the line a client refuses with: the autonomy case says what to send instead. */
+/** `codexSpecRefusal`'s clause as the line a client refuses with: each says what to send instead. */
 export function codexRefusalText(refusal: string): string {
-  return refusal.startsWith("autonomy ")
-    ? `a Codex task runs only at autonomy auto or checkpoint for now, not ${refusal.slice("autonomy ".length)}`
-    : `a Codex task can't run with ${refusal} yet`;
+  if (refusal.startsWith("autonomy ")) {
+    return `a Codex task runs only at autonomy auto or checkpoint for now, not ${refusal.slice("autonomy ".length)}`;
+  }
+  if (refusal === "effort max") {
+    return `a Codex task runs at effort max only on ${CODEX_MAX_MODELS.join(", ")}; pick one of those, or effort xhigh`;
+  }
+  return `a Codex task can't run with ${refusal} yet`;
 }
 
 /**
  * `codexSpecRefusal`'s clause an amendment of `spec` would bring in, or null. Of the fields an amend changes only
- * `effort` meets a refusal, so a Codex task amended to `max` is refused before a write: by `sendAmend` on the spec it
- * reads, and by the leader's `amendSpec` on the one it holds, as a create would be, instead of being placed nowhere.
+ * `effort` and `model` meet a refusal (`max` on a model that does not name it), so such an amend is refused before a
+ * write: by `sendAmend` on the spec it reads, and by the leader's `amendSpec` on the one it holds, as a create would
+ * be, instead of being placed nowhere.
  */
 export function codexAmendRefusal(
-  spec: Pick<TaskSpec, "agent" | "effort" | "plan" | "autonomy">,
-  amend: { readonly effort?: string | null },
+  spec: Pick<TaskSpec, "agent" | "model" | "effort">,
+  amend: { readonly effort?: string | null; readonly model?: string | null },
 ): string | null {
-  return amend.effort === "max" ? codexSpecRefusal({ ...spec, effort: amend.effort }) : null;
+  if (amend.effort === undefined && amend.model === undefined) return null;
+  const effort = amend.effort === undefined ? spec.effort : (amend.effort ?? undefined);
+  const model = amend.model === undefined ? spec.model : (amend.model ?? undefined);
+  return spec.agent === undefined || effort !== "max" || codexModelTakesMax(model) ? null : "effort max";
 }

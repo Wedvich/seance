@@ -7,6 +7,7 @@ import {
   type AmendDraft,
   CAPABILITIES,
   codexNeedsCheckpointLeader,
+  codexNeedsMaxLeader,
   codexRefusalText,
   codexSpecRefusal,
   withAutonomy,
@@ -692,20 +693,25 @@ export function repeatGateError(lease: SchedulerLease, label: string, field: str
  * The submit-time half of the `codex` gate (the record's `AGENT_DEP_SENTINEL` is the other): an older leader holds a
  * Codex record unreadable, so `agent` is written only to a verified leader advertising `CAPABILITIES.codex` — never to
  * none, which cannot say. A Codex task at `checkpoint` (`codexNeedsCheckpointLeader`, the default level) also needs
- * `CAPABILITIES.codexCheckpoint`: an item 8 leader would hold it and place it nowhere. `field` names it as the surface
- * does.
+ * `CAPABILITIES.codexCheckpoint`: an item 8 leader would hold it and place it nowhere; and one at effort `max`
+ * (`codexNeedsMaxLeader`) `CAPABILITIES.codexMax`, for the same reason. `field` names it as the surface does.
  */
 export function codexGateError(
   lease: SchedulerLease,
   label: string,
   field: string,
-  spec: Pick<AutoSpec, "agent" | "plan" | "autonomy">,
+  spec: Pick<AutoSpec, "agent" | "plan" | "autonomy" | "effort">,
 ): string | null {
   const ready = lease.scheduler.availability().kind === "ready";
   if (!leaderAdvertises(lease, CAPABILITIES.codex)) {
     return ready
       ? `${label} refused: the scheduler's leader does not run Codex tasks yet — its daemon needs \`seance update\`; retry without ${field}`
       : `${label} refused: no verified scheduler is leading, so it cannot be confirmed to run Codex tasks — try again once one leads, or retry without ${field}`;
+  }
+  if (codexNeedsMaxLeader(spec) && !leaderAdvertises(lease, CAPABILITIES.codexMax)) {
+    return ready
+      ? `${label} refused: the scheduler's leader runs no Codex task at effort max yet — its daemon needs \`seance update\`; retry with effort xhigh`
+      : `${label} refused: no verified scheduler is leading, so it cannot be confirmed to run Codex tasks at effort max — try again once one leads, or retry with effort xhigh`;
   }
   if (!codexNeedsCheckpointLeader(spec) || leaderAdvertises(lease, CAPABILITIES.codexCheckpoint)) return null;
   return ready

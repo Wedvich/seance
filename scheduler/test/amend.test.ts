@@ -247,9 +247,13 @@ describe("amend refuses", () => {
     });
   });
 
-  test("effort max on a Codex task is agent_unsupported and writes nothing; another effort lands", async () => {
+  test("effort max on a Codex model that does not take it is agent_unsupported and writes nothing; another effort lands", async () => {
     const { store, scheduler } = setup(new MemoryQueueStore(), offline());
-    const task = await enqueue(store, scheduler, spec({ agent: "codex", autonomy: "auto", effort: "high" }));
+    const task = await enqueue(
+      store,
+      scheduler,
+      spec({ agent: "codex", autonomy: "auto", effort: "high", model: "gpt-5-codex" }),
+    );
     const before = await stored(store, task.id);
     expect(await scheduler.amend({ taskId: task.id, effort: "max" })).toEqual({ ok: false, code: "agent_unsupported" });
     expect(await scheduler.amend(await against(task, { mode: "append", text: "more" }, { effort: "max" }))).toEqual({

@@ -3,6 +3,7 @@ import { join } from "node:path";
 import {
   autonomyOf,
   CODEX_STANDING_INSTRUCTION,
+  codexSpecRefusal,
   DEFAULT_CODEX_MODEL,
   isAgentSessionId,
   isRecord,
@@ -67,11 +68,14 @@ export const closeCodex: AgentDriver["close"] = async (pane, opts) => {
 
 /**
  * What this driver cannot run, from the request alone: thrown by the spawn path before it makes a worktree
- * (`driverFor`), and again here at launch. V1 refuses these before a write (`codexSpecRefusal`), so a spawn that
- * carries one anyway never reaches a worktree or a pane.
+ * (`driverFor`), and again here at launch. V1 refuses these before a write (`codexSpecRefusal`: effort `max` on a model
+ * that does not take it), so a spawn that carries one anyway never reaches a worktree or a pane.
  */
 export function codexRequestRefusal(request: SpawnRequest): SpawnFailure | null {
-  if (request.effort === "max") return new SpawnFailure("launch_error", "a Codex session can't run at effort max");
+  // The leader places `max` only where the model takes it; never mapped to `xhigh` here either.
+  if (codexSpecRefusal({ ...request, agent: "codex" }) === "effort max") {
+    return new SpawnFailure("launch_error", "this Codex model can't run at effort max");
+  }
   // The TUI can join a thread only once it has had a turn (S2), and the seed is that turn. A continuation's thread has
   // had its turns, and its seed is never empty: the preamble says why it was resumed. Files alone make a seed too: it
   // lists their paths.
