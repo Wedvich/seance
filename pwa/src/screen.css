@@ -1567,10 +1567,19 @@
   inset: 0;
   border: 0;
   padding: 0;
-  background: var(--scrim);
   display: flex;
   align-items: flex-end;
   z-index: 10;
+}
+
+/* The dim on a layer of its own, under the sheet: an opacity fade runs on the compositor, where a background-color
+   fade repaints the whole screen every frame, and on the scrim itself it would fade the sheet too. */
+.scrim::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: var(--scrim);
   animation: scrim-in 0.2s ease-out;
 }
 
@@ -1596,7 +1605,7 @@
 
 @keyframes scrim-in {
   from {
-    background-color: transparent;
+    opacity: 0;
   }
 }
 
@@ -1606,20 +1615,23 @@
   display: contents;
 }
 
-.sheet-swap-in .scrim:not(.scrim-closing),
+.sheet-swap-in .scrim:not(.scrim-closing)::before,
 .sheet-swap-in .scrim:not(.scrim-closing) .sheet {
   animation: none;
 }
 
 /* Mirrored exit: state has already dropped the sheet; the DOM lingers only for this. */
 .scrim-closing {
-  animation: scrim-out 0.2s ease-in both;
   pointer-events: none;
+}
+
+.scrim-closing::before {
+  animation: scrim-out 0.2s ease-in both;
 }
 
 @keyframes scrim-out {
   to {
-    background-color: transparent;
+    opacity: 0;
   }
 }
 
@@ -4817,11 +4829,12 @@
 
 /* A list sheet is a dropdown here (sheet.tsx pins it to its opener): no dimmed page, the scrim only takes the outside
    click. No wider than its opener unless that is narrower than the lists need (a half-width tile, a chip). */
-.scrim-pop,
-.scrim-pop.scrim-closing {
+.scrim-pop {
   display: block;
-  background: transparent;
-  animation: none;
+}
+
+.scrim-pop::before {
+  content: none;
 }
 
 .sheet-pop {
