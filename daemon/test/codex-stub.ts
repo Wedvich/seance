@@ -316,6 +316,9 @@ async function listen(url: string): Promise<void> {
               ? { result: { turnId: "turn-1" } }
               : { error: { code: -32600, message: "no active turn to steer" } },
           );
+        } else if (message.method === "thread/inject_items") {
+          // As the real one (spike 2026-12-01): appended to the thread's history, no turn started.
+          reply({ result: {} });
         } else if (message.method === "thread/resume") {
           if (scenario.resumeError !== undefined) {
             reply({ error: { code: scenario.resumeError, message: "stub refused" } });

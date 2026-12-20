@@ -640,14 +640,15 @@ Codex (docs/codex.md, "Threat model changes", points to each bullet below):
   while `initialize` answers the home's own realpath. Any same-uid process can dial it too, as it can drive tmux: the
   boundary is unchanged. `run.sh` is constant text written 0600 with `wx`, every path through `shq()`.
 - **What the daemon sends a Codex server, and keeps.** Constant method names (`initialize`, `thread/start` or
-  `thread/resume`, `turn/start`, `turn/steer`, `turn/interrupt`, `thread/turns/list`, `account/rateLimits/read`, and
+  `thread/resume`, `turn/start`, `turn/steer`, `thread/inject_items`, `turn/interrupt`, `thread/turns/list`,
+  `account/rateLimits/read`, and
   "Codex remote control"'s on a connection of their own), whose params are only the thread id this daemon's own
   `thread/start` answered, a turn id its server named and constants; `cwd` the worktree path the spawn path made, `approvalPolicy`,
   `sandbox` and `approvalsReviewer` from the machine's own `config.json` only (never a frame, autonomy level or
   session), `model` and `effort` from the parsed spec, and the seed as the first turn's text input (a task's files by
   their daemon paths in it, as Claude's seed does: no `localImage` item, no other input type, no new param), never argv, a file or `developerInstructions`, which carries only the constant
   `CODEX_STANDING_INSTRUCTION`. A continuation sends `thread/resume` for its ledger's thread; the drain's `turn/start`
-  carries only `DRAIN_PROMPT`; a message's `turn/steer`/`turn/start` is the next items'. Nothing reaches the pane's argv
+  carries only `DRAIN_PROMPT`; a message's `turn/steer`/`turn/start`/`thread/inject_items` is the next items'. Nothing reaches the pane's argv
   but daemon paths and the thread id, after `isAgentSessionId`, as a shell variable's value after `--`. The daemon keeps
   only answers to its own requests (a result, or an error's code, never its message), each frame bounded at 16 MiB; it
   reads notifications only through `codexSignals` and no server request, so it never answers an approval. Nothing the
@@ -680,8 +681,10 @@ Codex (docs/codex.md, "Threat model changes", points to each bullet below):
   message reaches a Codex session only through messaging's local delivery, under every rule of the `message` frame (peer-pid binding,
   rate buckets, ledger-held tasks, handles bound to the server's `<pid>:<start>`), and the pane's inbox is registered only by the daemon, for the connection its launch or reconnect holds; an `inbox` frame
   from a process in a Codex pane is refused `unbound`. The server gets `turn/steer` or `turn/start` carrying the wrapped,
-  fenced line as a `text` input, never argv, a file, a log line or `developerInstructions`. A message's wrapper gives it
-  only its kind's authority, as for Claude. Watch notes and the custodian's `nudge` reach a Codex pane this way.
+  fenced line as a `text` input, or (a new method, for a note into an idle thread or a message whose turn was refused)
+  `thread/inject_items` carrying it as the `input_text` part of a `user` message, which gives it no authority a turn's
+  input lacks; never argv, a file, a log line or `developerInstructions`. A message's wrapper gives it only its kind's
+  authority, as for Claude. Watch notes and the custodian's `nudge` reach a Codex pane this way.
 - **Codex remote control** (Daemon, "Codex remote control"). Pairing is the owner's shell act: `seance codex pair |
   unpair`, in the one `COMMANDS` table, never a frame, op, broker action or MCP, each auditing one
   `audit codex origin=cli op=pair|unpair` line from `CODEX_OWNER_OUTCOMES`, never a code or id. The verb prints only the
@@ -8486,19 +8489,35 @@ Where it differs:
   its listener.
 - **Submit and append become `turn/steer` and `turn/start`** (`createCodexDelivery`). A question, a request and a `wake`
   note are the mod's submit: steered into the running turn, else a `turn/start` that wakes an idle session. Any other
-  note is the mod's append: steered into a running turn, else held and carried into the next turn, so a note never
-  wakes an idle session (D4). Held notes keep the inbox's caps and are memory only. One delivery runs at a time per session, in the order taken.
+  note is the mod's append: steered into a running turn, else `thread/inject_items` into the idle thread's history as a
+  user message, which the next turn reads, so a note never wakes an idle session (D4) and, once injected, is the
+  server's to keep: a daemon restart cannot lose it. Nothing is injected while a turn runs (not spiked); that turn takes
+  it by steer. A steer refused because the turn just ended is tried as from idle once, and a start refused because a
+  turn just began is steered into it once. One delivery runs at a time per session, in the order taken.
+- **Nothing the server refuses is dropped.** A waking message whose turn is refused is injected: its text kept, its wake
+  lost, logged by method and code. What no request carried (the connection gone, or an inject refused) is held, in
+  order, and goes with the next request the server takes (an idle note's inject, the next turn's steer, the next waking
+  `turn/start`) or as soon as a lost connection is held again. A waking message held because its request reached no
+  server was never refused, so it keeps its wake: whatever carries it is a `turn/start`. Held messages keep the inbox's
+  caps (the oldest dropped, the next delivery prefixed by `droppedNotice`) and are memory only: lost only if the daemon
+  goes while its server cannot be reached. A request that timed out may have been taken, so its fallback can show the
+  text twice; a duplicate is taken over a loss.
 - **The full body, never a stub**: Codex has no `read_messages`. A request over `MESSAGE_PUSH_MAX` was already refused
   at the sender.
 - **`delivered` means handed to the live connection**, as a line written to a mod's child is; a turn the server then
-  refuses loses the message, logged with the method and code only, never the text.
+  refuses costs the message its wake, not its text (above), logged with the method and code only, never the text.
 - **The standing instruction is `developerInstructions`**: `CODEX_STANDING_INSTRUCTION` on a tasked launch's
   `thread/start` only, which the thread keeps across a reconnect's `thread/resume`.
 
 _Decided: reuse messaging's listener whole and swap only its last step, because_ every invariant above is then the same
-code for both agents, and a Codex-only path would have had to restate each. _Decided: an idle session's note is held
-rather than sent by `thread/inject_items`, because_ that adds a method for one case whose effect on the next turn's
-context was not spiked; steering it into the next turn is what the mod's append amounts to.
+code for both agents, and a Codex-only path would have had to restate each. _Decided (owner): an idle session's note
+is sent by `thread/inject_items` rather than held for the next turn, because_ held notes were memory only and died with
+the daemon, while an injected one is in the server's thread. The spike (codex-cli 0.171.0, Linux): a user message
+injected into an idle thread (`{type: "message", role: "user", content: [{type: "input_text", text}]}`, stable API)
+answered `{}`, survived the server's restart and `thread/resume`, and the next turn's model quoted it. _Accepted:_ an
+injected note is not a turn, so `thread/resume`'s turns, the TUI and the phone never show it arrived; the model still
+reads it. _Rejected:_ persisting held notes to the state dir, which keeps them visible but puts message text at rest on
+disk and needs a cleanup per session.
 
 #### The owner's reply (`Messages.deliverAsOwner`)
 

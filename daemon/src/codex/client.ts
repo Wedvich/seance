@@ -29,6 +29,7 @@ export type CodexMethod =
   | "thread/start"
   | "turn/start"
   | "turn/steer"
+  | "thread/inject_items"
   | "thread/resume"
   | "turn/interrupt"
   | "account/rateLimits/read"

@@ -16,12 +16,16 @@ interface Call {
   readonly params: Readonly<Record<string, unknown>>;
 }
 
-/** A server whose turn the test sets; a steer is taken only into its running turn, a start only while idle. */
+/**
+ * A server whose turn the test sets; a steer is taken only into its running turn, a start only while idle, an inject
+ * whenever `injects` (as the server takes one into an idle thread, spike 2026-12-01).
+ */
 function server(): {
   readonly connection: CodexConnection;
   readonly calls: Call[];
   turn: string | null;
   open: boolean;
+  injects: boolean;
   /** Called before a request is answered: a turn that starts or ends under it. */
   before: ((call: Call) => void) | null;
 } {
@@ -29,6 +33,7 @@ function server(): {
   const state = {
     turn: null as string | null,
     open: true,
+    injects: true,
     before: null as ((call: Call) => void) | null,
     calls,
     connection: {
@@ -41,6 +46,9 @@ function server(): {
           return state.turn !== null && params["expectedTurnId"] === state.turn
             ? { kind: "result", value: { turnId: state.turn } }
             : { kind: "error", code: -32600 };
+        }
+        if (method === "thread/inject_items") {
+          return state.injects ? { kind: "result", value: {} } : { kind: "error", code: -32603 };
         }
         if (method === "turn/start") {
           if (state.turn !== null) return { kind: "error", code: -32600 };
@@ -76,11 +84,17 @@ const line = (messageKind: MessageKind, push: string, extra: Partial<InboxLine> 
   ...extra,
 });
 
-/** The texts each call carried, by method. */
+/** The texts each call carried, by method: a turn's input items, or an inject's user messages. */
 const sent = (calls: readonly Call[]): (readonly [string, readonly string[]])[] =>
   calls.map((c) => {
     const input = c.params["input"];
-    const texts = Array.isArray(input) ? input.map((item: { text: string }) => item.text) : [];
+    if (Array.isArray(input)) return [c.method, input.map((item: { text: string }) => item.text)] as const;
+    const items = c.params["items"];
+    const texts = Array.isArray(items)
+      ? items.map((item: { role: string; content: { type: string; text: string }[] }) =>
+          item.role === "user" && item.content[0]?.type === "input_text" ? item.content[0].text : "",
+        )
+      : [];
     return [c.method, texts] as const;
   });
 
@@ -109,13 +123,13 @@ describe("a message into a Codex session", () => {
     const { d } = delivery(s);
     d.take(line("note", "fyi"));
     await settle();
-    expect(s.calls).toEqual([]);
-    expect(d.held()).toBe(1);
+    // Into the thread's history, which the next turn reads: the server keeps it, so a daemon restart cannot lose it.
+    expect(sent(s.calls)).toEqual([["thread/inject_items", ["fyi"]]]);
+    expect(s.calls[0]?.params["threadId"]).toBe(THREAD);
+    expect(d.held()).toBe(0);
     d.take(line("request", "do it"));
     await settle();
-    // The held note rides ahead of the waking message, as an appended row is read before the next turn's prompt.
-    expect(sent(s.calls)).toEqual([["turn/start", ["fyi", "do it"]]]);
-    expect(d.held()).toBe(0);
+    expect(sent(s.calls).slice(1)).toEqual([["turn/start", ["do it"]]]);
 
     const t = server();
     const woken = delivery(t);
@@ -124,19 +138,64 @@ describe("a message into a Codex session", () => {
     expect(sent(t.calls)).toEqual([["turn/start", ["answer"]]]);
   });
 
-  test("held notes are steered into the next turn when it starts, whoever started it", async () => {
+  test("notes the server would not inject are held, in order, and steered into the next turn, whoever started it", async () => {
     const s = server();
+    s.injects = false;
     const known = { turn: null as string | null };
     const { d } = delivery(s, known);
     d.take(line("note", "one"));
     d.take(line("note", "two"));
     await settle();
+    expect(d.held()).toBe(2);
+    // The second inject carried the first ahead of it: order holds across a refusal.
+    expect(sent(s.calls)).toEqual([
+      ["thread/inject_items", ["one"]],
+      ["thread/inject_items", ["one", "two"]],
+    ]);
+    s.calls.length = 0;
     s.turn = "turn-owner";
     known.turn = "turn-owner";
     d.turnStarted("turn-owner");
     await settle();
     expect(sent(s.calls)).toEqual([["turn/steer", ["one", "two"]]]);
     expect(s.calls[0]?.params["expectedTurnId"]).toBe("turn-owner");
+    expect(d.held()).toBe(0);
+  });
+
+  test("held notes a stale turn's steer missed wait for the turn now running, never injected under it", async () => {
+    const s = server();
+    s.injects = false;
+    const known = { turn: null as string | null };
+    const { d } = delivery(s, known);
+    d.take(line("note", "one"));
+    await settle();
+    expect(d.held()).toBe(1);
+    s.calls.length = 0;
+    s.injects = true;
+    // Turn A ended and B began before A's steer ran.
+    s.turn = "turn-b";
+    known.turn = "turn-b";
+    d.turnStarted("turn-a");
+    d.turnStarted("turn-b");
+    await settle();
+    expect(sent(s.calls)).toEqual([
+      ["turn/steer", ["one"]],
+      ["turn/steer", ["one"]],
+    ]);
+    expect(s.calls.map((c) => c.params["expectedTurnId"])).toEqual(["turn-a", "turn-b"]);
+    expect(d.held()).toBe(0);
+  });
+
+  test("a held note rides ahead of the next waking message", async () => {
+    const s = server();
+    s.injects = false;
+    const { d } = delivery(s);
+    d.take(line("note", "fyi"));
+    await settle();
+    s.calls.length = 0;
+    d.take(line("request", "do it"));
+    await settle();
+    expect(sent(s.calls)).toEqual([["turn/start", ["fyi", "do it"]]]);
     expect(d.held()).toBe(0);
   });
 
@@ -154,7 +213,8 @@ describe("a message into a Codex session", () => {
     await settle();
     expect(sent(s.calls)).toEqual([
       ["turn/steer", ["late note"]],
-      ["turn/start", ["late note", "late request"]],
+      ["thread/inject_items", ["late note"]],
+      ["turn/start", ["late request"]],
     ]);
   });
 
@@ -208,26 +268,110 @@ describe("a message into a Codex session", () => {
     expect(s.calls).toEqual([]);
   });
 
-  test("a waking message nothing takes is reported by method, and held notes are kept for the next turn", async () => {
+  test("a waking message whose turn is refused is reported by method, and its text goes into the history", async () => {
     const s = server();
     const { d, refusals } = delivery(s);
-    d.take(line("note", "kept"));
-    s.before = () => {
-      s.open = false;
+    s.before = (call) => {
+      if (call.method === "turn/start") s.turn = "turn-other";
     };
-    d.take(line("request", "lost"));
+    // The server refuses the start (a turn of another thread's is running) and the steer (not this thread's turn).
+    d.take(line("request", "kept"));
     await settle();
     await settle();
     expect(refusals).toEqual(["turn/start"]);
+    expect(sent(s.calls)).toEqual([
+      ["turn/start", ["kept"]],
+      ["thread/inject_items", ["kept"]],
+    ]);
+    expect(d.held()).toBe(0);
+  });
+
+  test("a message whose connection goes under it is held for the next request, never dropped", async () => {
+    const s = server();
+    const { d } = delivery(s);
+    s.before = () => {
+      s.open = false;
+    };
+    d.take(line("request", "kept"));
+    await settle();
+    await settle();
     expect(d.held()).toBe(1);
+    s.open = true;
+    s.before = null;
+    s.calls.length = 0;
+    d.take(line("question", "next"));
+    await settle();
+    expect(sent(s.calls)).toEqual([["turn/start", ["kept", "next"]]]);
+  });
+
+  test("a request held for want of a connection keeps its wake: a plain note after it starts a turn, not an inject", async () => {
+    const s = server();
+    const { d, refusals } = delivery(s);
+    s.before = () => {
+      s.open = false;
+    };
+    d.take(line("request", "kept"));
+    await settle();
+    expect(d.held()).toBe(1);
+    // A connection that closed is no refusal: nothing is reported, and the wake is not lost.
+    expect(refusals).toEqual([]);
+    s.open = true;
+    s.before = null;
+    s.calls.length = 0;
+    d.take(line("note", "fyi"));
+    await settle();
+    expect(sent(s.calls)).toEqual([["turn/start", ["kept", "fyi"]]]);
+    expect(d.held()).toBe(0);
+  });
+
+  test("what is held goes when the connection is held again, without waiting for the next message", async () => {
+    const s = server();
+    const known = { turn: null as string | null };
+    const { d } = delivery(s, known);
+    // Taken while the connection was there, then lost under the request.
+    s.before = () => {
+      s.open = false;
+    };
+    d.take(line("request", "kept"));
+    d.take(line("note", "fyi"));
+    await settle();
+    expect(d.held()).toBe(2);
+    s.open = true;
+    s.before = null;
+    s.calls.length = 0;
+    d.resumed();
+    await settle();
+    expect(sent(s.calls)).toEqual([["turn/start", ["kept", "fyi"]]]);
+    expect(d.held()).toBe(0);
+
+    // Rejoined under a running turn: steered into it instead.
+    const t = server();
+    const busy = { turn: null as string | null };
+    const again = delivery(t, busy);
+    t.before = () => {
+      t.open = false;
+    };
+    again.d.take(line("request", "kept"));
+    await settle();
+    t.open = true;
+    t.before = null;
+    t.turn = "turn-owner";
+    busy.turn = "turn-owner";
+    t.calls.length = 0;
+    again.d.resumed();
+    await settle();
+    expect(sent(t.calls)).toEqual([["turn/steer", ["kept"]]]);
+    expect(again.d.held()).toBe(0);
   });
 
   test("held notes past the inbox's cap drop the oldest, and the next delivery says how many", async () => {
     const s = server();
+    s.injects = false;
     const { d } = delivery(s);
     for (let i = 0; i <= INBOX_MAX_MESSAGES; i += 1) d.take(line("note", `n${i}`));
     await settle();
     expect(d.held()).toBe(INBOX_MAX_MESSAGES);
+    s.calls.length = 0;
     d.take(line("request", "go"));
     await settle();
     const [, texts] = sent(s.calls)[0] ?? ["", []];
