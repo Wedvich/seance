@@ -1785,7 +1785,7 @@ describe("a Codex task", () => {
   test("agent_unsupported: a machine not advertising codex, and a spec V1 refuses, on every candidate", () => {
     const older = codexMachine({ capabilities: [CAPABILITIES.metrics, CAPABILITIES.taskId] });
     expect(codes(only(decide([older], { task: codexTask() })))).toEqual(["agent_unsupported"]);
-    // `plan` alone reads `steer`, which a Codex task never runs.
+    // `steer` (and `plan`, which reads it) on a machine not advertising `codexSteer`, which would run it without plan mode.
     const refused: Partial<TaskSpec>[] = [
       { autonomy: "auto", effort: "max", model: "gpt-5-codex" },
       { autonomy: "steer" },
@@ -1847,6 +1847,22 @@ describe("a Codex task", () => {
     expect(decide([old], { task: codexTask({ effort: "xhigh" }) }).chosen).toEqual(target);
     // Without `max` the capability is not asked for.
     expect(decide([codexMachine()], { task: codexTask({ effort: "xhigh" }) }).chosen).toEqual(target);
+  });
+
+  test("steer goes only to a machine advertising codexSteer whose login is at the version plan mode was spiked on", () => {
+    const steer = codexTask({ autonomy: "steer" });
+    const older = decide([codexMachine()], { task: steer });
+    expect(older.chosen).toBeNull();
+    expect(codes(only(older))).toEqual(["agent_unsupported"]);
+
+    const caps = [...CODEX_CAPS, CAPABILITIES.codexSteer];
+    const current = codexMachine({ capabilities: caps, logins: [login({ version: "0.172.0" })] });
+    expect(decide([current], { task: steer }).chosen).toEqual(target);
+    expect(decide([current], { task: codexTask({ plan: true }) }).chosen).toEqual(target);
+    // Below it plan mode is unspiked; any other level keeps 0.170.0's floor.
+    const old = codexMachine({ capabilities: caps, logins: [login({ version: "0.171.0" })] });
+    expect(codes(only(decide([old], { task: steer })))).toEqual(["login_outdated"]);
+    expect(decide([old], { task: codexTask({ autonomy: "checkpoint" }) }).chosen).toEqual(target);
   });
 
   test("a Codex continuation goes only to a target advertising codexContinue: an older one would refuse it", () => {

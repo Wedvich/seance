@@ -1447,6 +1447,14 @@ export interface MachineInfo {
  * `agent` (`agent_unsupported` on every candidate), so it holds such a record readable and places it nowhere, and an
  * older daemon refuses the spawn `launch_error`. A client writes a Codex task at `max`, by create or amend, only to a
  * verified leader advertising it. One build does both halves.
+ * `codexSteer`: a Codex task runs at autonomy `steer` (docs/codex.md, "Plan mode"). As a daemon, opens a `steer`
+ * launch's first turn in Codex's plan mode, over a connection that opts into the app-server's experimental API; as a
+ * leader, places a Codex task at `steer` only on a machine advertising it whose login runs `CODEX_STEER_VERSION` or
+ * later (`login_outdated` otherwise). Advertised by every daemon, as `codexMax`. An older leader of the Codex build
+ * refuses `steer` beside `agent` (`agent_unsupported` on every candidate), so it holds such a record readable and places
+ * it nowhere. An older daemon would run the spawn without plan mode (it never refused `steer`), so the machine's flag
+ * is the only guard on that half. A client writes a Codex task at `steer` only to a verified leader advertising it. One
+ * build does both halves.
  * `usage`: the `usage` op (DESIGN.md, Daemon, "Token usage"); a daemon without it drops the op, so the archivist
  * pulls only from a machine advertising it.
  * `repeat`: as a leader, parses, keeps and re-seals `TaskSpec.repeat`, `series` and `failures` behind
@@ -1517,6 +1525,7 @@ export const CAPABILITIES = {
   codexCheckpoint: "codexCheckpoint",
   codexAttachments: "codexAttachments",
   codexMax: "codexMax",
+  codexSteer: "codexSteer",
   usage: "usage",
   repeat: "repeat",
   sessionDigest: "sessionDigest",

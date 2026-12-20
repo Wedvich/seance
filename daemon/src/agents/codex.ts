@@ -13,6 +13,7 @@ import {
 import { SpawnFailure } from "../backend.ts";
 import {
   connectCodex,
+  experimentalCall,
   initializeCodex,
   ownDirectory,
   socketState,
@@ -272,8 +273,9 @@ async function awaitSocket(runDir: string, window: string): Promise<void> {
 /**
  * The conversation (threat model, "What the daemon sends a pane's server"): constant methods; `cwd` the daemon's own
  * path; approval, sandbox and reviewer from `config.json` alone; model and effort from the parsed spec; the seed as one
- * text input; for a continuation, the thread id its launch ledger noted (`spec.resume`), never a frame's. What it
- * keeps: the answer's home and the thread id, each checked, nothing else.
+ * text input; for a continuation, the thread id its launch ledger noted (`spec.resume`), never a frame's; for `steer`,
+ * the first turn in plan mode (`planTurn`). What it keeps: the answer's home and the thread id, each checked, nothing
+ * else.
  */
 async function converse(connection: CodexConnection, args: StartArgs): Promise<string> {
   const { request, resume } = args.spec;
@@ -298,12 +300,15 @@ async function converse(connection: CodexConnection, args: StartArgs): Promise<s
     resume === undefined
       ? await newThread(connection, settings, instructions)
       : await resumedThread(connection, resume, settings);
-  const turn = await connection.request("turn/start", {
-    threadId: thread,
-    input: [{ type: "text", text: args.seed, text_elements: [] }],
-    // Absent, the model's own default: Séance's default effort is Claude's.
-    ...(request.effort === undefined ? {} : { effort: request.effort }),
-  });
+  const first = { threadId: thread, input: [{ type: "text", text: args.seed, text_elements: [] }] };
+  const turn =
+    autonomyOf(request) === "steer"
+      ? await planTurn(args, first, settings.model)
+      : await connection.request("turn/start", {
+          ...first,
+          // Absent, the model's own default: Séance's default effort is Claude's.
+          ...(request.effort === undefined ? {} : { effort: request.effort }),
+        });
   resultOf(turn, "turn/start");
   return thread;
 }
@@ -342,6 +347,29 @@ export async function resolveCodexModel(connection: Pick<CodexConnection, "reque
   if (latestVersion === undefined)
     throw new SpawnFailure("launch_error", `Codex advertises no ${pick} model for this login`);
   return `gpt-${latestVersion}-${pick}`;
+}
+
+/**
+ * `steer`'s first turn, in Codex's plan mode (docs/codex.md, "Plan mode"): `collaborationMode` is experimental, so it
+ * goes over a one-shot connection that opts in (`experimentalCall`), never the session's own, which hears the turn as
+ * the thread's subscriber. The mode is constant; its settings, which take precedence over the turn's model and effort,
+ * are the task's, and `developer_instructions: null` is the mode's built-in text (the thread's own instruction stays).
+ * The mode then holds until the TUI or the phone leaves it: approval, sandbox and reviewer stay `config.json`'s (D5).
+ */
+async function planTurn(
+  args: StartArgs,
+  first: Readonly<Record<string, unknown>>,
+  model: string,
+): Promise<CodexAnswer> {
+  const answer = await experimentalCall(args.runDir, args.home, "turn/start", {
+    ...first,
+    collaborationMode: {
+      mode: "plan",
+      settings: { model, reasoning_effort: args.spec.request.effort ?? null, developer_instructions: null },
+    },
+  });
+  if (answer === null) throw new SpawnFailure("launch_error", "could not open the session's first turn in plan mode");
+  return answer;
 }
 
 interface ThreadSettings {

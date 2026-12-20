@@ -84,7 +84,7 @@ function servers(opts: { readonly refuse?: readonly string[] } = {}) {
 const member = (paneId: string, level: SlotMember["level"]): SlotMember => ({ paneId, runDir: `run-${paneId}`, level });
 
 describe("the remote-control slot", () => {
-  test("goes to the first session, passes on when it ends, and a checkpoint session takes it from an auto one", async () => {
+  test("goes to the first session, passes on when it ends, and an attended session takes it from an auto one", async () => {
     const fleet = servers();
     const slot = createRemoteSlot({ paired: () => true, control: fleet.control });
     slot.join(member("a", "auto"));
@@ -98,8 +98,10 @@ describe("the remote-control slot", () => {
     expect(slot.holder()).toBe("c");
     expect([...fleet.enabled]).toEqual(["run-c"]);
 
-    // Another checkpoint session never takes it from one.
+    // Another attended session never takes it from one: a steer session (its plan answered from the phone) ranks with
+    // checkpoint.
     slot.join(member("d", "checkpoint"));
+    slot.join(member("e", "steer"));
     await slot.settled();
     expect(slot.holder()).toBe("c");
 
@@ -109,6 +111,10 @@ describe("the remote-control slot", () => {
     expect([...fleet.enabled]).toEqual(["run-d"]);
 
     slot.leave("d");
+    await slot.settled();
+    expect(slot.holder()).toBe("e");
+
+    slot.leave("e");
     await slot.settled();
     expect(slot.holder()).toBe("a");
     slot.leave("a");

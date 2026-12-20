@@ -193,7 +193,8 @@ the `codex app-server` of a pane it launched (or, on a restart, of a pane of our
   is never granted by the daemon. The drain's and the custodian's acts reach a Codex pane only this way, never keys
   (drain.md, custodian.md). The remote-control slot adds only `remoteControl/enable` and `disable`
   (`{ephemeral: true}`) and `status/read`, over a one-shot connection of its own with `experimentalApi` (a session's
-  connection never opts in), moved only by `remote.json` and the sessions' own launch levels (DESIGN.md, "Codex remote
+  connection never opts in; the only other one-shot that does is a `steer` launch's first `turn/start`, carrying the
+  constant plan `collaborationMode` and the spec's model and effort), moved only by `remote.json` and the sessions' own launch levels (DESIGN.md, "Codex remote
   control").
 - The turn-end classifier (`codex/asks.ts`; DESIGN.md, threat model, "A Codex turn that ends asking") is the one
   model turn the daemon starts of its own: an ephemeral `thread/start` with constant params (a `read-only` sandbox,

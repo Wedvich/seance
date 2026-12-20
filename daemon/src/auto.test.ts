@@ -28,12 +28,11 @@ describe("specError", () => {
     expect(specError({ ...codex, effort: "max", model: "gpt-6-luna" })).toBeNull();
     expect(specError({ ...codex, effort: "max", model: "gpt-5-codex" })).toBe(codexRefusalText("effort max"));
     expect(codexRefusalText("effort max")).toContain("gpt-6.2-sol");
-    // `checkpoint`, the default, runs since item 9; `steer` does not.
+    // Every level runs: `checkpoint`, the default, since item 9; `steer` (and `plan`, which reads it) since `codexSteer`.
     expect(specError({ ...BASE, agent: "codex" })).toBeNull();
     expect(specError({ ...BASE, agent: "codex", autonomy: "checkpoint" })).toBeNull();
-    expect(specError({ ...BASE, agent: "codex", plan: true })).toBe(
-      "a Codex task runs only at autonomy auto or checkpoint for now, not steer",
-    );
+    expect(specError({ ...BASE, agent: "codex", autonomy: "steer" })).toBeNull();
+    expect(specError({ ...BASE, agent: "codex", plan: true })).toBeNull();
     // A continuation passes (item 10): its gate is the leader's and the target's `codexContinue`, not V1's.
     expect(
       specError({

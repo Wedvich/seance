@@ -9,6 +9,7 @@ import type {
   TaskSpec,
 } from "@seance/shared";
 import {
+  DEFAULT_AUTONOMY,
   offeredSpec,
   continueOffer,
   failureReasonText,
@@ -23,6 +24,7 @@ import {
   storeErrorText,
   TASK_PHASES,
   taskRequest,
+  withAutonomy,
   type RelayClient,
 } from "@seance/shared";
 import { nextReveal } from "./input-debounce.ts";
@@ -715,8 +717,16 @@ export class SchedulerStore {
       // An older leader's parser drops `requires`, so its preview would ignore traits: not sent to one.
       const { requires } = this.#state.form;
       const requiring = requires.length > 0 && deriveTraitsAvailability(relay) ? { requires } : {};
+      // A Codex pick routes by its level (`codexSteer` and its login floor), so the level goes too; a Claude pick's
+      // routing reads none, and its request stays as it was.
+      const { autonomy } = this.#state;
+      const level =
+        form.agent === "claude" || autonomy === DEFAULT_AUTONOMY
+          ? {}
+          : (withAutonomy<Pick<TaskSpec, "autonomy" | "plan">>({ autonomy }) ?? {});
       const reply = await this.#client.routePreview({
         ...taskRequest({ ...form, worktree: worktreeFor(form, repo.origin) }, repo.origin, false),
+        ...level,
         ...attaching,
         ...requiring,
       });

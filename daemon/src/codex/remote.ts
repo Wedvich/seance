@@ -4,7 +4,7 @@ import { isRecord, type AutonomyLevel } from "@seance/shared";
 import { writeDurable } from "../durable-write.ts";
 import { log } from "../log.ts";
 import { stateDir } from "../paths.ts";
-import { connectCodex, initializeCodex, type CodexAnswer, type CodexMethod } from "./client.ts";
+import { experimentalCall, type CodexAnswer, type CodexMethod } from "./client.ts";
 import { codexDir } from "./home.ts";
 
 /**
@@ -17,7 +17,7 @@ import { codexDir } from "./home.ts";
  * - One-shot calls on a session's server (`remoteCall`) over a connection of their own, opened with the experimental
  *   API that remote control needs; a session's own connection never opts in.
  * - The slot (`createRemoteSlot`): one server per home may hold remote control (a second reads `errored`, the item 9
- *   spike), so the daemon enables it on one live session's server, a `checkpoint` session's before an `auto` one's,
+ *   spike), so the daemon enables it on one live session's server, a `checkpoint` or `steer` one's before an `auto` one's,
  *   and passes it on when that session ends. Always `ephemeral`, so nothing about it persists in the home and a
  *   server the daemon did not enable starts disabled. Pairing never decides whether a task starts (O3): the slot only
  *   ever follows sessions that already run.
@@ -97,6 +97,11 @@ export function parseRemoteStatus(value: unknown): RemoteStatus | null {
 }
 
 /** A server whose remote control is on, whether or not it holds the backend's one connection yet. */
+/** A session where a person answers: `checkpoint`'s questions, `steer`'s plan. An unknown level ranks with `auto`. */
+function attended(member: SlotMember): boolean {
+  return member.level === "checkpoint" || member.level === "steer";
+}
+
 export function remoteEnabled(status: RemoteStatus): boolean {
   return status.status !== "disabled";
 }
@@ -114,14 +119,7 @@ export async function remoteCall(
   method: RemoteMethod,
   params: Readonly<Record<string, unknown>>,
 ): Promise<CodexAnswer | null> {
-  const connection = await connectCodex(runDir);
-  if (connection === null) return null;
-  try {
-    if (!(await initializeCodex(connection, home, { experimental: true })).ok) return null;
-    return await connection.request(method, params, REMOTE_CALL_TIMEOUT_MS);
-  } finally {
-    connection.close();
-  }
+  return experimentalCall(runDir, home, method, params, REMOTE_CALL_TIMEOUT_MS);
 }
 
 /** `remoteCall` for the three status-answering methods, the answer parsed. */
@@ -171,9 +169,10 @@ export interface RemoteSlot {
 
 /**
  * The machine's one remote-control slot. Every step runs on one chain, so the slot is never enabled on two servers by
- * this daemon at once. A `checkpoint` session takes the slot from a holder at any other level, because that is where
- * a person answers; never from another `checkpoint` one, and the oldest member goes first among equals. A server
- * whose `enable` fails is not asked again while it lives.
+ * this daemon at once. An attended session (`checkpoint` or `steer`) takes the slot from an unattended holder, because
+ * that is where a person answers (and where the owner leaves `steer`'s plan mode, docs/codex.md "Plan mode"); never from
+ * another attended one, and the oldest member goes first among equals. A server whose `enable` fails is not asked again
+ * while it lives.
  */
 export function createRemoteSlot(deps: RemoteSlotDeps): RemoteSlot {
   const members = new Map<string, SlotMember>();
@@ -190,7 +189,7 @@ export function createRemoteSlot(deps: RemoteSlotDeps): RemoteSlot {
 
   const pick = (): SlotMember | undefined => {
     const open = [...members.values()].filter((m) => !refused.has(m.paneId));
-    return open.find((m) => m.level === "checkpoint") ?? open[0];
+    return open.find(attended) ?? open[0];
   };
 
   const disable = async (member: SlotMember): Promise<void> => {
@@ -209,7 +208,7 @@ export function createRemoteSlot(deps: RemoteSlotDeps): RemoteSlot {
       const want = pick();
       const held = holder === null ? undefined : members.get(holder);
       if (held !== undefined) {
-        if (held.level === "checkpoint" || want?.level !== "checkpoint") return;
+        if (attended(held) || want === undefined || !attended(want)) return;
         holder = null;
         // oxlint-disable-next-line no-await-in-loop -- one server at a time, by design
         await disable(held);

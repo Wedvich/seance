@@ -213,7 +213,7 @@ export const COMMAND_SPECS: Readonly<Record<CommandName, CommandSpec>> = {
         flag: "--agent",
         value: "agent",
         choices: ["claude", "codex"],
-        help: "what runs it (default claude); codex runs on a machine's ChatGPT sign-in, at its default model, at --autonomy checkpoint or auto (never steer), to a scheduler leader that runs Codex tasks",
+        help: "what runs it (default claude); codex runs on a machine's ChatGPT sign-in, at its default model, at any --autonomy (steer opens Codex's plan mode, left from Codex itself), to a scheduler leader that runs Codex tasks",
       },
       {
         flag: "--every",

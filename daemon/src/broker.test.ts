@@ -674,6 +674,25 @@ describe("the broker's scheduler actions", () => {
       broker.stop();
     });
 
+    test("at steer, only to a leader advertising codexSteer", async () => {
+      const steer = { ...spec, autonomy: "steer" };
+      const older = rig(undefined, { scheduler: LEADING, capabilities: [CAPABILITIES.codex] });
+      expect(failed(await older.broker.handle(enqueue(steer)))).toMatchObject({
+        code: "invalid_request",
+        message: expect.stringContaining("runs no Codex task at autonomy steer"),
+      });
+      expect(older.fakes[0]?.creates ?? []).toEqual([]);
+      older.broker.stop();
+
+      const { broker, fakes } = rig(undefined, {
+        scheduler: LEADING,
+        capabilities: [CAPABILITIES.codex, CAPABILITIES.codexSteer],
+      });
+      expect(await broker.handle(enqueue(steer))).toMatchObject({ ok: true, data: { ok: true } });
+      expect(fakes[0]?.creates[0]?.spec).toMatchObject({ agent: "codex", autonomy: "steer", plan: true });
+      broker.stop();
+    });
+
     test("with files, only to a leader advertising codexAttachments", async () => {
       const attachments = [
         {

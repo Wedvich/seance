@@ -6790,15 +6790,44 @@ describe("a Codex pick", () => {
     expect(deriveView(new Store(claude, form).getState(), 0).modelEffortTile.tag).toBeNull();
   });
 
-  test("is refused before anything is written at steer, at checkpoint to an item 8 leader, or to one without Codex", async () => {
+  test("previews with its level, asking again when the level moves; a Claude pick's preview carries none", async () => {
+    const client = fleet([CAPABILITIES.codex, CAPABILITIES.codexCheckpoint, CAPABILITIES.codexSteer]);
+    const store = new Store(client, form);
+    store.setModel(codex);
+    await until(() => client.previews.length === 1, "the Codex pick's preview");
+    store.setAutonomy("steer");
+    await until(() => client.previews.length === 2, "the preview at steer");
+    expect(client.previews.at(-1)).toMatchObject({ agent: "codex", autonomy: "steer", plan: true });
+
+    const claude = fleet([CAPABILITIES.codex, CAPABILITIES.codexSteer]);
+    const claudeStore = new Store(claude, form);
+    claudeStore.setAutonomy("steer");
+    await claudeStore.refreshPreview();
+    expect(claude.previews.at(-1)).not.toHaveProperty("autonomy");
+    expect(claude.previews.at(-1)).not.toHaveProperty("plan");
+  });
+
+  test("is refused before anything is written at steer or checkpoint to a leader that can't run it, or to one without Codex", async () => {
     const client = fleet([CAPABILITIES.codex, CAPABILITIES.codexCheckpoint]);
     const store = new Store(client, form);
     store.setModel(codex);
     store.setAutonomy("steer");
     const view = deriveView(store.getState(), 0);
-    expect(view.formStatus).toBe("Codex can't run at Plan autonomy yet. Pick Checkpoint or Auto, or a Claude model");
+    expect(view.formStatus).toBe(
+      "The scheduler's leader doesn't run Codex at Plan autonomy yet. Pick Checkpoint, or update seanced on its machine",
+    );
+    expect(view.button.label).toBe("Codex can't Plan");
     await store.spawn();
     expect(client.creates).toEqual([]);
+
+    // Plan goes to a leader advertising codexSteer.
+    const steering = fleet([CAPABILITIES.codex, CAPABILITIES.codexCheckpoint, CAPABILITIES.codexSteer]);
+    const steeringStore = new Store(steering, form);
+    steeringStore.setModel(codex);
+    steeringStore.setAutonomy("steer");
+    expect(deriveView(steeringStore.getState(), 0).formStatus ?? "").not.toContain("Codex");
+    await steeringStore.spawn();
+    expect(firstCreate(steering).spec).toMatchObject({ agent: "codex", autonomy: "steer" });
 
     // Checkpoint, the default, goes to a leader advertising codexCheckpoint…
     store.setAutonomy("checkpoint");

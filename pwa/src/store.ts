@@ -49,6 +49,7 @@ import {
   parseSessionViewResponse,
   CAPABILITIES,
   codexNeedsCheckpointLeader,
+  codexNeedsSteerLeader,
   codexRefusalText,
   codexSpecRefusal,
   isCodexFamily,
@@ -145,6 +146,7 @@ import {
   deriveCodexAttachmentsAvailability,
   deriveCodexAvailability,
   deriveCodexCheckpointAvailability,
+  deriveCodexSteerAvailability,
   deriveCodexProblem,
   deriveCodexFamiliesAvailability,
   CODEX_FAMILIES_UNAVAILABLE,
@@ -161,6 +163,7 @@ import {
   TASK_TAGS_UNAVAILABLE,
   CODEX_ATTACHMENTS_UNAVAILABLE,
   CODEX_CHECKPOINT_UNAVAILABLE,
+  CODEX_STEER_UNAVAILABLE,
   CODEX_UNAVAILABLE,
   TRAITS_UNAVAILABLE,
 } from "./view.ts";
@@ -1059,8 +1062,11 @@ export class Store {
    * whatever other layer is open (on a desk, the Fleet column's back stop).
    */
   setAutonomy(autonomy: AutonomyLevel): void {
+    const before = this.#state.autonomy;
     this.#patch({ autonomy });
     if (this.#state.sheet === "autonomy") this.dismissLayer();
+    // A Codex pick's preview carries its level (`refreshPreview`); a Claude pick's routing reads none.
+    if (autonomy !== before && this.#state.form.agent !== "claude") void this.refreshPreview();
   }
 
   /** Remembered for the repo the form resolves to, so picking that repo again brings it back. */
@@ -2281,6 +2287,10 @@ export class Store {
     }
     if (codexNeedsCheckpointLeader(task.spec) && !deriveCodexCheckpointAvailability(this.#state.relay)) {
       this.#heldFailed(task, `${CODEX_CHECKPOINT_UNAVAILABLE}. Try again once it does, or discard it.`);
+      return;
+    }
+    if (codexNeedsSteerLeader(task.spec) && !deriveCodexSteerAvailability(this.#state.relay)) {
+      this.#heldFailed(task, `${CODEX_STEER_UNAVAILABLE}. Try again once it does, or discard it.`);
       return;
     }
     // The same checks the form made, against the registry as it stands when the task is sent.
