@@ -98,6 +98,8 @@ export function createCodexDelivery(target: CodexDeliveryTarget): CodexDelivery 
 
   const textsOf = (items: readonly Item[]): string[] => items.map((item) => item.text);
 
+  const asNote = (item: Item): Item => ({ text: item.text, wakes: false });
+
   /** No request reached a server: no connection, or it closed under the request. Not a refusal, so a wake is kept. */
   const unsent = (answer: CodexAnswer | null): boolean => answer === null || answer.kind === "closed";
 
@@ -120,26 +122,32 @@ export function createCodexDelivery(target: CodexDeliveryTarget): CodexDelivery 
   /**
    * Into the idle thread's history behind what is already held, else held for the next request the server takes. Never
    * under a running turn: that turn takes them by steer (its `turnStarted`), and an inject under one was not spiked. A
-   * held message that still wakes makes it a `turn/start` instead, carrying the rest.
+   * held message that still wakes makes it a `turn/start` instead, carrying the rest; a start the server refuses spends
+   * their wakes, so they are injected as notes rather than retried, which would hold every later note behind them.
    */
   const injectOrHold = async (items: readonly Item[]): Promise<void> => {
-    const carried = takeNotes();
-    const all = [...carried, ...items];
-    if (all.length === 0) return;
-    if (target.turn() === null && started === null) {
-      if (all.some((item) => item.wakes)) {
-        const answer = await start(textsOf(all));
-        if (answer?.kind === "result") {
-          started = turnIdOf(field(answer.value, "turn"));
-          return;
-        }
-      } else {
-        const answer = await inject(textsOf(all));
-        if (answer?.kind === "result") return;
+    let carried = takeNotes();
+    let fresh = items;
+    if (carried.length + fresh.length === 0) return;
+    const idle = (): boolean => target.turn() === null && started === null;
+    if (idle() && [...carried, ...fresh].some((item) => item.wakes)) {
+      const answer = await start(textsOf([...carried, ...fresh]));
+      if (answer?.kind === "result") {
+        started = turnIdOf(field(answer.value, "turn"));
+        return;
+      }
+      if (!unsent(answer)) {
+        refused("turn/start", answer);
+        carried = carried.map(asNote);
+        fresh = fresh.map(asNote);
       }
     }
+    if (idle() && ![...carried, ...fresh].some((item) => item.wakes)) {
+      const answer = await inject(textsOf([...carried, ...fresh]));
+      if (answer?.kind === "result") return;
+    }
     restoreNotes(carried);
-    for (const item of items) holdNote(item);
+    for (const item of fresh) holdNote(item);
   };
 
   /** What is held, into the running turn if there is one, else as `injectOrHold` sends it. */
