@@ -9,6 +9,7 @@ import {
   pathOwners,
   type NotedTask,
   LEDGER_MAX_AGE_MS,
+  LEDGER_SEEN_WRITE_MS,
   type TaskNote,
 } from "./launch-ledger.ts";
 import { OOM_REFRESH_MS } from "./oom-kill.ts";
@@ -89,6 +90,88 @@ describe("LaunchLedger", () => {
     clock.now += LEDGER_MAX_AGE_MS;
     expect(ledger.ids()).toEqual([]);
     expect(ledger.since()).toBe(21);
+  });
+
+  test("a launch a live pane still carries outlives the week, across a reopen, then ages from its last listing", async () => {
+    const clock = { now: 0 };
+    const ledger = await LaunchLedger.open(path, () => clock.now);
+    clock.now = 10;
+    await ledger.record("live");
+    clock.now = 20;
+    await ledger.record("gone");
+    clock.now = LEDGER_MAX_AGE_MS;
+    // An id the ledger never held is ignored, not added.
+    await ledger.keepLive(["live", "stranger"]);
+    clock.now = 20 + LEDGER_MAX_AGE_MS + 1;
+    expect(ledger.ids()).toEqual(["live"]);
+    // `since` moves past the dropped launch, beyond the kept one's: the kept entry only adds to the proof.
+    expect(ledger.since()).toBe(21);
+    expect(ledger.recordedAt("live")).toBe(10);
+
+    const reopened = await LaunchLedger.open(path, () => clock.now);
+    expect(reopened.ids()).toEqual(["live"]);
+    expect(reopened.since()).toBe(21);
+    clock.now = 2 * LEDGER_MAX_AGE_MS + 1;
+    expect(reopened.ids()).toEqual([]);
+    expect(reopened.since()).toBe(21);
+  });
+
+  test("past the count, the stalest by its last listing goes, not the oldest launch", async () => {
+    const clock = { now: 0 };
+    const ledger = await LaunchLedger.open(path, () => clock.now);
+    for (let i = 0; i < LEDGER_MAX; i++) {
+      clock.now = 100 + i;
+      await ledger.record(`t${i}`);
+    }
+    await ledger.keepLive(["t0"]);
+    clock.now = 1_000;
+    await ledger.record("next");
+    expect(ledger.ids()).toHaveLength(LEDGER_MAX);
+    expect(ledger.ids()).toContain("t0");
+    expect(ledger.ids()).not.toContain("t1");
+    expect(ledger.since()).toBe(102);
+  });
+
+  test("keepLive writes for an id new to it or once its stamps are an hour stale, never per listing", async () => {
+    const stamps = async (): Promise<unknown> => (JSON.parse(await readFile(path, "utf8")) as { seen?: unknown }).seen;
+    const clock = { now: 0 };
+    const ledger = await LaunchLedger.open(path, () => clock.now);
+    await ledger.record("a");
+    await ledger.record("b");
+    expect(await stamps()).toBeUndefined();
+    clock.now = 5;
+    await ledger.keepLive(["a"]);
+    expect(await stamps()).toEqual([["a", 5]]);
+    clock.now = 6;
+    await ledger.keepLive(["a"]);
+    expect(await stamps()).toEqual([["a", 5]]);
+    clock.now = 7;
+    await ledger.keepLive(["a", "b"]);
+    expect(await stamps()).toEqual([
+      ["a", 7],
+      ["b", 7],
+    ]);
+    clock.now = 7 + LEDGER_SEEN_WRITE_MS;
+    await ledger.keepLive(["b"]);
+    expect(await stamps()).toEqual([
+      ["a", 7],
+      ["b", 7 + LEDGER_SEEN_WRITE_MS],
+    ]);
+  });
+
+  test("a malformed or unknown seen stamp is skipped, never the ledger", async () => {
+    await writeFile(
+      path,
+      JSON.stringify({
+        v: 1,
+        since: 1,
+        tasks: [["t1", 10]],
+        seen: [["t1", "soon"], ["nope", 5], ["bad id;", 5], ["t1"], 3],
+      }),
+    );
+    const ledger = await LaunchLedger.open(path, () => 10 + LEDGER_MAX_AGE_MS + 1);
+    expect(ledger.ids()).toEqual([]);
+    expect(ledger.since()).toBe(11);
   });
 
   test("a retracted launch leaves without moving since; re-recording an id is not fresh", async () => {

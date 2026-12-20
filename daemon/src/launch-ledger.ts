@@ -53,9 +53,22 @@ import { stateDir } from "./paths.ts";
  * reply that lists every entry no live pane carries stays a few KiB. Age: a
  * week covers a laptop shut for one; a reservation older than that settles as
  * unprovable rather than holding entries forever.
+ *
+ * Age counts from the later of the launch and the last pane listing that showed
+ * a live pane carrying the task (`keepLive`, the optional top-level `seen`), and
+ * count evicts the stalest by that same time: a session still running past a
+ * week keeps its launch here, so its messages, `done`, hand-off and pass still
+ * bind to it. Eviction is then no longer oldest-launch-first, but `since` still
+ * moves past every launch it drops, so an entry may predate `since`: never a
+ * false proof, since the claim is only that nothing launched after it is missing.
  */
 export const LEDGER_MAX = 128;
 export const LEDGER_MAX_AGE_MS = LAUNCH_LEDGER_MAX_AGE_MS;
+/**
+ * How stale `seen` may be on disk: memory is stamped at every listing, the file only when an id is new to it or this
+ * long passed, so a sweep every two minutes costs a write an hour. A restart loses at most this much of an entry's age.
+ */
+export const LEDGER_SEEN_WRITE_MS = 3_600_000;
 
 const LEDGER_VERSION = 1;
 const LEDGER_MODE = 0o600;
@@ -216,6 +229,8 @@ interface LedgerFile {
   readonly pending?: readonly string[];
   /** Ids a past process died launching: see the header. */
   readonly interrupted?: readonly string[];
+  /** `[taskId, at]`: when a listing last showed a live pane carrying it. Extends its age; see the header. */
+  readonly seen?: readonly (readonly [string, number])[];
 }
 
 const PATH_MAX_LENGTH = 4096;
@@ -330,7 +345,20 @@ function parseLedger(raw: unknown): LedgerFile | null {
     progress,
     pending: knownIds(raw["pending"], ids),
     interrupted: knownIds(raw["interrupted"], ids),
+    seen: knownStamps(raw["seen"], ids),
   };
+}
+
+/** Lenient like `knownIds`: a malformed stamp is skipped, so the entry ages from its launch. */
+function knownStamps(value: unknown, ids: ReadonlySet<string>): readonly (readonly [string, number])[] {
+  if (!Array.isArray(value)) return [];
+  const out: (readonly [string, number])[] = [];
+  for (const entry of value) {
+    if (!Array.isArray(entry) || entry.length !== 2) continue;
+    const [id, at]: unknown[] = entry;
+    if (isTaskId(id) && ids.has(id) && typeof at === "number" && Number.isFinite(at)) out.push([id, at]);
+  }
+  return out;
 }
 
 /** Lenient: a non-array is none, an entry that is no recorded task id is skipped. Never a reason to call the file corrupt. */
@@ -466,6 +494,10 @@ export class LaunchLedger {
   readonly #pending = new Set<string>();
   /** Ids a previous process died launching; always a subset of `#tasks`. */
   readonly #interrupted: Set<string>;
+  /** When a listing last showed each id carried by a live pane; a subset of `#tasks`. */
+  readonly #seen: Map<string, number>;
+  /** When `#seen` was last handed to a write: `keepLive` writes again only past `LEDGER_SEEN_WRITE_MS`. */
+  #seenWritten = Number.NEGATIVE_INFINITY;
   #since: number;
   #writing: Promise<unknown> = Promise.resolve();
 
@@ -476,6 +508,7 @@ export class LaunchLedger {
     this.#tasks = new Map(file?.tasks ?? []);
     this.#notes = new Map((file?.progress ?? []).map((note) => [note.taskId, note]));
     this.#interrupted = new Set([...(file?.interrupted ?? []), ...(file?.pending ?? [])]);
+    this.#seen = new Map(file?.seen ?? []);
   }
 
   /**
@@ -547,6 +580,7 @@ export class LaunchLedger {
   async record(taskId: string): Promise<boolean> {
     const fresh = !this.#tasks.has(taskId);
     this.#tasks.delete(taskId);
+    this.#seen.delete(taskId);
     this.#tasks.set(taskId, this.#now());
     this.#evict();
     this.#recording.set(taskId, (this.#recording.get(taskId) ?? 0) + 1);
@@ -581,6 +615,7 @@ export class LaunchLedger {
     this.#notes.delete(taskId);
     this.#pending.delete(taskId);
     this.#interrupted.delete(taskId);
+    this.#seen.delete(taskId);
     await this.#persist().catch((err: unknown) => {
       log.warn(`launch ledger: could not retract a launch that never ran (${String(err)})`);
     });
@@ -620,6 +655,28 @@ export class LaunchLedger {
   interrupted(): readonly string[] {
     this.#evict();
     return [...this.#interrupted].filter((id) => this.#tasks.has(id));
+  }
+
+  /**
+   * A pane listing showed live panes carrying these ids: each one the ledger holds ages from now
+   * (header). Called before the listing's reply reads the ledger, so an entry it carries is never
+   * evicted under it. Memory changes before the first await; the write is best-effort, never rejects,
+   * and happens only when an id is new to `seen` or `LEDGER_SEEN_WRITE_MS` passed since the last.
+   */
+  async keepLive(ids: Iterable<string>): Promise<void> {
+    const t = this.#now();
+    let fresh = false;
+    for (const id of ids) {
+      if (!this.#tasks.has(id)) continue;
+      if (!this.#seen.has(id)) fresh = true;
+      this.#seen.set(id, t);
+    }
+    if (!fresh && t - this.#seenWritten < LEDGER_SEEN_WRITE_MS) return;
+    if (this.#seen.size === 0) return;
+    this.#seenWritten = t;
+    await this.#persist().catch((err: unknown) => {
+      log.warn(`launch ledger: could not record live sessions (${String(err)})`);
+    });
   }
 
   /**
@@ -840,16 +897,33 @@ export class LaunchLedger {
     return true;
   }
 
+  /** Past the age by its last sign of life, then the stalest past the count; launch order breaks a tie. */
   #evict(): void {
     const cutoff = this.#now() - LEDGER_MAX_AGE_MS;
-    for (const [id, at] of this.#tasks) {
-      if (at >= cutoff && this.#tasks.size <= LEDGER_MAX) break;
-      this.#tasks.delete(id);
-      this.#notes.delete(id);
-      this.#pending.delete(id);
-      this.#interrupted.delete(id);
-      this.#since = Math.max(this.#since, at + 1);
+    for (const id of [...this.#tasks.keys()]) if (this.#lastSign(id) < cutoff) this.#drop(id);
+    while (this.#tasks.size > LEDGER_MAX) {
+      let stalest: string | undefined;
+      for (const id of this.#tasks.keys()) {
+        if (stalest === undefined || this.#lastSign(id) < this.#lastSign(stalest)) stalest = id;
+      }
+      if (stalest === undefined) return;
+      this.#drop(stalest);
     }
+  }
+
+  #lastSign(id: string): number {
+    return Math.max(this.#tasks.get(id) ?? Number.NEGATIVE_INFINITY, this.#seen.get(id) ?? Number.NEGATIVE_INFINITY);
+  }
+
+  #drop(id: string): void {
+    const at = this.#tasks.get(id);
+    if (at === undefined) return;
+    this.#tasks.delete(id);
+    this.#notes.delete(id);
+    this.#pending.delete(id);
+    this.#interrupted.delete(id);
+    this.#seen.delete(id);
+    this.#since = Math.max(this.#since, at + 1);
   }
 
   /** Serialized, each write the whole ledger as it stands then, durably (`writeDurable`). */
@@ -863,6 +937,7 @@ export class LaunchLedger {
         const progress = [...this.#notes.values()];
         const pending = [...this.#pending];
         const interrupted = [...this.#interrupted];
+        const seen = [...this.#seen];
         const file: LedgerFile = {
           v: LEDGER_VERSION,
           since: this.#since,
@@ -870,6 +945,7 @@ export class LaunchLedger {
           ...(progress.length === 0 ? {} : { progress }),
           ...(pending.length === 0 ? {} : { pending }),
           ...(interrupted.length === 0 ? {} : { interrupted }),
+          ...(seen.length === 0 ? {} : { seen }),
         };
         // Write-ahead means on disk before the launch, the rename included: synced without its
         // directory, a power cut can bring back the file before it, and `since` then "proves"

@@ -258,6 +258,8 @@ export interface TaskLaunches {
    * Never throws. Absent, a dead pane stays until reap.
    */
   readonly harvestExits?: () => Promise<void>;
+  /** A listing showed live panes carrying these ids: the ledger keeps their launches while they run. */
+  readonly keepLive?: (carried: ReadonlySet<string>) => void;
   readonly report: (carried: ReadonlySet<string>) => {
     readonly ended: readonly string[];
     readonly ledgerSince: number;
@@ -1245,13 +1247,16 @@ async function auditRequest(ctx: HandlerContext, origin: SpawnOrigin, op: string
 async function listSessions(ctx: HandlerContext, scheduler: boolean): Promise<SessionsResponse> {
   if (scheduler) await ctx.tasks?.settled();
   const sessions = await ctx.backend.sessions(ctx.getRepos());
+  const carried = new Set(sessions.flatMap((s) => s.taskId ?? []));
+  // Every caller's listing, not only the scheduler's sweep: a session outliving its task's record still gets listed.
+  ctx.tasks?.keepLive?.(carried);
   await ctx.tasks?.harvestExits?.();
   const at = Date.now();
   // Tags and `live` never on a scheduler-sealed reply: the leader has no use for them, and they would reach no one
   // else through it.
   if (!scheduler) return { sessions: await withTags(ctx.conversations, sessions, ctx.accountOf), at };
   if (ctx.tasks === undefined) return { sessions, at };
-  const { ended, ledgerSince, interrupted } = ctx.tasks.report(new Set(sessions.flatMap((s) => s.taskId ?? [])));
+  const { ended, ledgerSince, interrupted } = ctx.tasks.report(carried);
   const base: SessionsResponse = {
     sessions,
     at,

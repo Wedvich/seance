@@ -887,7 +887,10 @@ export class EndedTasks {
   worktree(taskId: string): { readonly repo: string; readonly path: string } | { readonly refused: string } {
     if (this.#launches.has(taskId)) return { refused: "a launch of it is still in flight here" };
     if (!this.#ledger.ids().includes(taskId)) {
-      return { refused: "this machine holds no launch of it (its launch ledger keeps a week, at most 128 launches)" };
+      return {
+        refused:
+          "this machine holds no launch of it (its launch ledger keeps a week past the session's last listing, at most 128 launches)",
+      };
     }
     const notes = this.#ledger.notes();
     const note = notes.find((n) => n.taskId === taskId);
@@ -963,6 +966,14 @@ export class EndedTasks {
   async settled(): Promise<void> {
     // oxlint-disable-next-line no-await-in-loop -- a launch begun while waiting is waited for too
     while (this.#inFlight.size > 0) await Promise.all(this.#inFlight);
+  }
+
+  /**
+   * A listing showed live panes carrying these task ids: the ledger keeps their launches past its week
+   * (`LaunchLedger.keepLive`). Never rejects.
+   */
+  keepLive(carried: ReadonlySet<string>): void {
+    void this.#ledger.keepLive(carried);
   }
 
   /**

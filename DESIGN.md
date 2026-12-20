@@ -3351,8 +3351,8 @@ the leader a `branch-state` when a branch's name, pushed state or merged state c
   Only a daemon observes a branch: one sealed `from: "app"` is dropped and logged like a malformed one, since a PSK
   holder's app could otherwise settle a task `done`.
 - **Decided tails.**
-  - A PR closed without merging keeps its repo fetched every five minutes until the ledger evicts the task (7 days or
-    128 launches): nothing the daemon sees tells a closed PR from one awaiting review. Merge expiry (7 days:
+  - A PR closed without merging keeps its repo fetched every five minutes until the ledger evicts the task (7 days
+    past its session's last listing, or 128 launches): nothing the daemon sees tells a closed PR from one awaiting review. Merge expiry (7 days:
     `mergeExpiryMs` is derived from `LAUNCH_LEDGER_MAX_AGE_MS`, because past it no merge can be reported) fails such a
     task `merge_expired`, its `after: "merged"` dependents with it, so a `here` task, or a PR merged after eviction,
     needs mark-done before then. Owner's decision, made knowing this.
@@ -5171,7 +5171,7 @@ the scheduler, its own ledger's path and session id, the path owner, the re-add'
   route-preview refuses the mode.
 - **Refusals.** One spawn error code, `not_continuable`, with the reason in the message; each is audited `failed` and
   leaves no ledger entry for the new id. _Before the write-ahead `launch`_: a spawn not sealed by the scheduler, one
-  naming no task id or itself; a ledger with no record of the old id (it keeps a week or 128 launches), or the old
+  naming no task id or itself; a ledger with no record of the old id (it keeps a week past the session's last listing, or 128 launches), or the old
   launch still in flight; a later launch noting the same worktree ("Two notes on one path", below; the message names
   its task); a note with no path, or with no session id ("resume it by hand": no `--continue` fallback, since that is
   what missed the conversation); a noted repo that is not the clone `repo` resolved to; a noted path that is not
@@ -8323,9 +8323,10 @@ whole ancestor chain every 2 s was rejected for a failure that needs both a `kil
 **Resolution, same machine.** `to` is a task id. The daemon delivers only to a live pane whose `@seance-task` is that
 task and whose task this machine's launch ledger holds a launch of; anything else answers `unknown` (or, from a client
 that asked to route, `remote`: "Cross-machine"). A launched task with no pane yet is `held` (nothing kept: the sender
-may retry) within the listener grace, `ended` after it. The ledger evicts by count and age, so a task whose session
-still runs can fall out of it: sends to it answer `unknown` ("no launch record"), and its own sends are an untasked
-session's, the same rule as the `done` report and the hand-off, accepted. The window name is the title in the wrapper
+may retry) within the listener grace, `ended` after it. The ledger keeps a launch while a listing still shows its
+session ("Session events": `keepLive`), so a long-lived task stays reachable; one whose launch aged out before that
+(a ledger from an older daemon) answers `unknown`, which the receipt words as either end's refusal, since the leader
+answers the same code for a task it does not hold. The window name is the title in the wrapper
 (`displayTitle`), display-only: nothing routes on it.
 
 **The inbox in the daemon** is memory only, per pane, with its caps (`.claude/rules/messages.md`): past either the
@@ -9848,7 +9849,15 @@ reply codes are `SESSION_EVENT_REPLY_CODES` (`daemon/src/session-event-frame.ts`
   to the scheduler waits for any launch in flight, counted per id, so a failed duplicate never retracts the one that
   ran. And the ledger is bounded with `since` moving past each entry it drops: at most 128 entries (eviction comes
   only from this machine's own launches, while the task awaiting proof is one whose machine was away) and a week of
-  age. Only the scheduler's reply waits, and only it gets the two fields: a spawn can run for a minute, and other
+  age. Age counts from the later of the launch and the last `sessions` listing, by any caller, that showed a live pane
+  carrying the task (`LaunchLedger.keepLive`, kept as `seen` in the file and rewritten at most hourly), and past the
+  count the stalest by that time goes: a session still running after a week keeps its launch, so its messages, owner
+  replies, `done`, hand-off and pass still bind to it, where before they all answered `unknown` or `unrecorded` once
+  its launch aged out (an orchestrator's results, sent as notes, were lost that way on 2026-12-20). An entry may then
+  predate `since`, which only ever adds to the proof. What it widens: a pane that set `@seance-task` to an id the
+  ledger still holds could already act for that task; it can now keep doing so while it stays listed instead of for at
+  most a week. The borrowing itself is unchanged (only an id the ledger holds), and a pane is the owner's uid anyway.
+  Only the scheduler's reply waits, and only it gets the two fields: a spawn can run for a minute, and other
   callers queued behind one timed out for fields they never read. So they go only to a request whose AAD-bound sealer
   is `scheduler` or to the leader's in-process `createLocalOps`; any PSK holder can seal `from: "scheduler"`, and all
   it buys is the wait and task ids it could already read. A fresh or corrupt ledger starts `since` at its creation,
