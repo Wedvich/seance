@@ -419,6 +419,22 @@ describe("the poller's read", () => {
     expect(argv.filter((arg) => /^n\d=/u.test(arg))).toEqual(["n0=4", "n1=3", "n2=9"]);
   });
 
+  test("a PR read merged while another is open is not asked again; the primary always is", async () => {
+    await gh.setReply(reply({ state: "OPEN" }, { state: "MERGED" }), 0);
+    const flagged = pr(4, { id: "flagged", prs: [{ url: prUrl(3), merged: true }, { url: prUrl(4) }] });
+    const primary = pr(7, {
+      id: "primary",
+      prs: [
+        { url: prUrl(6), closed: true },
+        { url: prUrl(7), merged: true },
+      ],
+    });
+    const { seen } = start([flagged, primary]);
+    await pollUntil(() => seen.length >= 2, "two readings");
+    const argv = await gh.argv();
+    expect(argv.filter((arg) => /^n\d=/u.test(arg))).toEqual(["n0=4", "n1=7", "n2=6"]);
+  });
+
   test("a finished task's PRs are all read in its one read this term", async () => {
     await gh.setReply(reply({ state: "CLOSED" }, { state: "OPEN" }), 0);
     const { seen } = start([pr(2, { id: "done", state: "done", prs: [{ url: prUrl(1) }, { url: prUrl(2) }] })]);

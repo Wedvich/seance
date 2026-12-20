@@ -928,9 +928,9 @@ function settled(read: Read, checks: PrChecks | undefined, landed: boolean): Rea
  * forge would not answer. Its chip is not worth a read a minute, and an abandoned open PR would
  * otherwise be read for as long as the store keeps the task.
  *
- * Every PR of a task is read, newest first: a newer one read closed moves the task to an older
- * (`prChange`), whose reading then lands in the same poll — the writes keep this order, and a
- * finished task gets no second poll this term. Two tasks sharing a PR can put an older one first;
+ * Every PR of a task is read, newest first, but one already read merged that is not its primary: a newer one read
+ * closed or merged moves the task to an older (`prChange`), whose reading then lands in the same poll — the writes keep
+ * this order, and a finished task gets no second poll this term. Two tasks sharing a PR can put an older one first;
  * the next poll catches it up.
  */
 function targets(tasks: readonly Task[], unreadable: ReadonlySet<string>, read: ReadonlySet<string>): Target[] {
@@ -940,8 +940,10 @@ function targets(tasks: readonly Task[], unreadable: ReadonlySet<string>, read: 
     // Not `!isPrReadable`: a successor waiting for its predecessor is neither, and is read every poll.
     const finished = TASK_PHASES[task.state] === "finished";
     if (finished && read.has(task.id)) continue;
-    for (const { url } of taskPrs(task).toReversed()) {
+    for (const { url, merged } of taskPrs(task).toReversed()) {
       if (finished && unreadable.has(url)) continue;
+      // A merge is for good: only the primary's reading is still wanted, for the chip once the task is finished.
+      if (merged === true && url !== task.prUrl) continue;
       const pr = parseGithubPr(url);
       if (pr === null) continue;
       // GitHub names are case-insensitive: two spellings are one PR.
