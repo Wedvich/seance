@@ -1831,9 +1831,10 @@ describe("a Codex task", () => {
     expect(codes(only(older))).toEqual(["agent_unsupported"]);
 
     const caps = [...CODEX_CAPS, CAPABILITIES.codexMax];
-    expect(decide([codexMachine({ capabilities: caps })], { task: max }).chosen).toEqual(target);
-    // 0.170.0's `model/list` names no `max`; the floor for any other effort stays 0.170.0.
-    const old = codexMachine({ capabilities: caps, logins: [login({ version: "0.170.0" })] });
+    const current = codexMachine({ capabilities: caps, logins: [login({ version: "0.172.0" })] });
+    expect(decide([current], { task: max }).chosen).toEqual(target);
+    // Below the version `CODEX_MODEL_EFFORTS` was read from a model may lack `max`; any other effort keeps 0.170.0's floor.
+    const old = codexMachine({ capabilities: caps, logins: [login({ version: "0.171.0" })] });
     expect(codes(only(decide([old], { task: max })))).toEqual(["login_outdated"]);
     expect(decide([old], { task: codexTask({ effort: "xhigh" }) }).chosen).toEqual(target);
     // Without `max` the capability is not asked for.

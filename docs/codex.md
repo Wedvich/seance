@@ -711,7 +711,8 @@ home) names `max` in `supportedReasoningEfforts` on every model it lists (`ultra
   model it does not know would get whatever the server makes of `max`.
 - **Gated** by `CAPABILITIES.codexMax`, both halves in one build, advertised by every daemon, as `codexAttachments`:
   the leader places a Codex `max` task only on a machine advertising it (an older Codex daemon refuses the spawn
-  `launch_error`) whose login is at `CODEX_MAX_VERSION` (0.171.0) or later (`login_outdated`); MCP, the CLI and the
+  `launch_error`) whose login is at `CODEX_MAX_VERSION` (0.172.0, the version the table was read from: 0.171.0 named `max` on
+  "most models", which ones unrecorded) or later (`login_outdated`); MCP, the CLI and the
   broker write one only to a verified leader advertising it, since an older leader places it nowhere. An amend needs
   no gate: an older leader's `amendSpec` refuses it before the write.
 - **Not in the picker.** The PWA offers `max` to no agent (`OFFERED_EFFORTS`), so a Codex task gets it only from MCP,

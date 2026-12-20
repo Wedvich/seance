@@ -31,10 +31,11 @@ export function versionAtLeast(version: string, floor: string = CODEX_MIN_VERSIO
 }
 
 /**
- * The first version whose `model/list` names `max` (docs/codex.md, "Effort max"): 0.170.0 had none. A Codex task at `max`
+ * The version `CODEX_MODEL_EFFORTS` was read from (docs/codex.md, "Effort max"): 0.170.0 named no `max`, 0.171.0 named it on
+ * "most models", unrecorded which, and the server takes an effort its model lacks without a word. A Codex task at `max`
  * is placed only on a login at or above it (`login_outdated` otherwise).
  */
-export const CODEX_MAX_VERSION = "0.171.0";
+export const CODEX_MAX_VERSION = "0.172.0";
 
 /** The models of `CODEX_MODEL_EFFORTS` whose `model/list` names `max`. */
 export const CODEX_MAX_MODELS: readonly string[] = Object.entries(CODEX_MODEL_EFFORTS).flatMap(([model, efforts]) =>

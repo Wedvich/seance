@@ -381,7 +381,7 @@ function agentFilter(task: Task, machine: Machine, now: number, attached: boolea
   const found = loginOf(machine, agent);
   if (found === undefined) return [{ code: "login_absent" }];
   const reasons: Reason[] = [];
-  // 0.170.0's `model/list` names no `max`, and its server would take one without a word.
+  // Below the version `CODEX_MODEL_EFFORTS` was read from, a model may lack `max`, and the server would take it silently.
   const floor = max ? CODEX_MAX_VERSION : CODEX_MIN_VERSION;
   if (found.login.version === undefined || !versionAtLeast(found.login.version, floor))
     reasons.push({ code: "login_outdated" });

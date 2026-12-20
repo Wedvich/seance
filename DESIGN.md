@@ -2508,7 +2508,7 @@ record's shape and sealing: `.claude/rules/task-records.md`.
     `attachments`, `checkpoint`, `continues`, `succeeds` and `max` on a model that names it run, each gated on its own
     capability (`codexAttachments`, `codexCheckpoint` on the leader, `codexContinue`, `codexPass`, `codexMax`;
     `agent_unsupported` or `continue_unsupported` otherwise). `max` is also placed only on a login at
-    `CODEX_MAX_VERSION` (0.171.0, the first whose `model/list` names it) or later (`login_outdated`), and offered on
+    `CODEX_MAX_VERSION` (0.172.0, the version `CODEX_MODEL_EFFORTS` was read from) or later (`login_outdated`), and offered on
     the wire only (MCP, the CLI, a stored task), as Claude's is: the PWA's picker offers it to no agent. `specError` refuses before a write for MCP, the broker and the CLI; a record
     carrying a refused field anyway stays readable and is placed nowhere, so a later build can run it. An amend to
     effort `max` on a model that does not name it, or a model change leaving a stored `max` on one, is refused by the
