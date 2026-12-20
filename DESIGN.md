@@ -4796,7 +4796,8 @@ plain bookmark ignore the manifest member, and nothing replaces it there.
   - **Before any pane** the driver refuses what V1 cannot run (effort `max`; no prompt and no files on a fresh launch,
     since the TUI can join a thread only after a turn; a home that is not a real 0700 directory of the daemon's uid).
     Attachments are listed by path in the seed; `--add-dir` has no counterpart, since Codex's `workspace-write`
-    sandbox reads outside its cwd (S8; macOS's seatbelt unverified).
+    sandbox reads outside its cwd (S8: Linux's bwrap and, checked 2026-12-20, macOS's seatbelt on the state dir's
+    staged attachments).
   - **The worktree** is the spawn path's own (`addStackedWorktree` at `origin/<default>`'s fetched tip), at claude's
     layout, so reap, the custodian, continue and `pushTaskBranch` find it.
   - **The run dir and script.** `/tmp/seance-cx-<mkdtemp>` (the literal `/tmp`, so the start command and its mark are
