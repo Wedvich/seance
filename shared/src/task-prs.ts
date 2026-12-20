@@ -27,6 +27,23 @@ export function prRepoKey(url: string): string | null {
 }
 
 /**
+ * Whether a pass of `task` would carry a branch in another repo (DESIGN.md, "Carried branches"): an open PR its record
+ * holds there, or a successor's own carried branch. What needs `CAPABILITIES.successorCarried` of a pass's leader and
+ * machine.
+ */
+export function carriesBranches(task: Pick<Task, "prUrl" | "prs" | "spec">): boolean {
+  const prs = taskPrs(task);
+  // As the leader reads them (`splitPrs`, `carriedRepos`): a PR-less carried branch is carried on, and a carried PR
+  // the record does not hold is read there; one it holds is the record's, below, and carries nothing once read closed.
+  if ((task.spec.carried ?? []).some((c) => c.pr === undefined || !prs.some((pr) => pr.url === c.pr))) return true;
+  return prs.some((pr) => {
+    if (pr.closed === true) return false;
+    const key = prRepoKey(pr.url);
+    return key !== null && !prInRepo(key, task.spec.repo);
+  });
+}
+
+/**
  * Whether a PR's repo key (`prRepoKey`) names the repo of a clone's origin key: the same key, or the same
  * `<owner>/<repo>` under another host, since an SSH host alias (`git@github-work:o/r`) keys a GitHub clone as
  * `github-work/o/r`. A PR read as another repo's when it is the task's own would refuse every pass.

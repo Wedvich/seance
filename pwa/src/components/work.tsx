@@ -671,7 +671,7 @@ export function WorkScreen(props: {
 }
 
 /** What a pass does, under its item: the push and the end of the session are the parts a person should know first. */
-const PASS_CONFIRM = "Pushes its branch and closes this session; a new task picks it up.";
+const PASS_CONFIRM = "Pushes its branches and closes this session; a new task picks it up.";
 
 /**
  * Older (DESIGN.md, Archivist, A36g–A36j): the Asleep section's toggle, closed by

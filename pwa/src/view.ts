@@ -598,6 +598,14 @@ export function derivePassAvailability(relay: RelayState): boolean {
   return verifiedLeaderAdvertises(relay, CAPABILITIES.successor);
 }
 
+/**
+ * Whether the verified leader carries branches in other repos on a pass (`successorCarried`): an older one reads a PR
+ * elsewhere as the task's own and refuses `branch_mismatch`.
+ */
+export function deriveCarriedPassAvailability(relay: RelayState): boolean {
+  return verifiedLeaderAdvertises(relay, CAPABILITIES.successorCarried);
+}
+
 /** Whether the verified leader passes a Codex task (`codexPass`): an older one refuses it `successor_unsupported`. */
 export function deriveCodexPassAvailability(relay: RelayState): boolean {
   return verifiedLeaderAdvertises(relay, CAPABILITIES.codexPass);

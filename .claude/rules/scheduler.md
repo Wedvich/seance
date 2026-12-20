@@ -83,7 +83,8 @@ the branch push are github.md; the drain's own ask is drain.md.
   `agent` and is placed only on a machine advertising `codexPass` (`agentFilter`), never on another agent.
 - A pass is offered, by the PWA, `seance pass` and MCP `pass_task`, only through `passOffer`
   (`shared/src/successor.ts`) to a verified leader and a task machine that advertise
-  `CAPABILITIES.successor`, and is sent once and never retried.
+  `CAPABILITIES.successor` (and, for a task with work in another repo, `carriesBranches`, `successorCarried`),
+  and is sent once and never retried.
 - A session's own pass (`pass_to_successor`) is offered only to a verified leader advertising
   `CAPABILITIES.successorSelf` (a 2a leader would drop its `session-pass` after the push) and checks the
   record's length before any push.
