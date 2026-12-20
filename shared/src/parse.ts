@@ -18,6 +18,12 @@ import {
   AGENT_DEP_SENTINEL,
   AGENT_LOGIN_KINDS,
   REPEAT_DEP_SENTINEL,
+  CARRIED_DEP_SENTINEL,
+  CARRIED_BRANCHES_MAX,
+  CARRIED_REPO_MAX,
+  type CarriedAsk,
+  type CarriedBranch,
+  type CarriedPush,
   REPEAT_ENDS,
   REPEAT_LIMITS,
   AGENT_LOGIN_TEXT_MAX,
@@ -1254,7 +1260,11 @@ export function parseSessionPass(value: unknown): SessionPass | null {
   const { session, taskId, exclave, remoteBranch, tip, record, drain, at } = value;
   if (typeof session !== "string" || session === "" || session.length > ROUTING_ID_MAX_LENGTH) return null;
   if (!isTaskId(taskId) || typeof exclave !== "string" || exclave.length > ROUTING_ID_MAX_LENGTH) return null;
-  if (!isBranchName(remoteBranch) || typeof tip !== "string" || !COMMIT_OID.test(tip)) return null;
+  const carried = value["carried"] === undefined ? undefined : parseCarriedPushes(value["carried"]);
+  if (carried === null) return null;
+  // The task's own branch goes unpushed only beside a carried one: a pass carries something.
+  const own = remoteBranch !== undefined || tip !== undefined || carried === undefined;
+  if (own && (!isBranchName(remoteBranch) || typeof tip !== "string" || !COMMIT_OID.test(tip))) return null;
   if (!isFiniteNumber(at)) return null;
   if (record !== undefined && (typeof record !== "string" || record === "" || record.length > SUCCESSOR_RECORD_MAX)) {
     return null;
@@ -1263,8 +1273,8 @@ export function parseSessionPass(value: unknown): SessionPass | null {
     session,
     taskId,
     exclave,
-    remoteBranch,
-    tip,
+    ...(own && typeof remoteBranch === "string" && typeof tip === "string" ? { remoteBranch, tip } : {}),
+    ...(carried === undefined ? {} : { carried }),
     at,
     ...(record === undefined ? {} : { record }),
     ...(drain === true ? { drain: true as const } : {}),
@@ -1493,6 +1503,7 @@ export function parseTaskSpec(value: unknown): TaskSpec | null {
   const files = value["attachments"] === undefined ? undefined : parseAttachmentManifest(value["attachments"]);
   const needs = value["requires"] === undefined ? undefined : parseRequires(value["requires"]);
   const tags = parseTaskTags(value["tags"]);
+  const carries = value["carried"] === undefined ? undefined : parseCarriedBranches(value["carried"]);
   // A continuation resumes one session in one worktree: it never repeats (docs/triggers.md, "Successors").
   const repeating =
     request.mode === "continue" && value["repeat"] !== undefined
@@ -1509,13 +1520,16 @@ export function parseTaskSpec(value: unknown): TaskSpec | null {
           tagged: value["tags"] !== undefined,
           agented: request.agent !== undefined,
           repeated: REPEAT_SPEC_KEYS.some((key) => value[key] !== undefined),
+          carrying: carries !== undefined,
         });
   const issue = linear === undefined ? undefined : parseLinear(linear);
   const notBefore = value["notBefore"];
   if (notBefore !== undefined && !isNotBefore(notBefore)) return null;
   if (pinned === null || avoids === null || lineal === null || builds === null || member === null) return null;
   if (issue === null || resumes === null || files === null || needs === null || follows === null) return null;
-  if (tags === null || repeating === null) return null;
+  if (tags === null || repeating === null || carries === null) return null;
+  // Only a successor carries branches, and never its own repo's: that is the task's own branch.
+  if (carries !== undefined && (follows === undefined || carries.some((c) => c.repo === request.repo))) return null;
   // A successor is a plain worktree spawn that resets its own branch: a resumed session or files would contradict that.
   if (follows !== undefined && (request.mode !== "worktree" || resumes !== undefined || files !== undefined)) {
     return null;
@@ -1544,6 +1558,7 @@ export function parseTaskSpec(value: unknown): TaskSpec | null {
     ...(needs === undefined ? {} : { requires: needs }),
     ...(tags === undefined ? {} : { tags }),
     ...(follows === undefined ? {} : { succeeds: follows }),
+    ...(carries === undefined ? {} : { carried: carries }),
     ...(notBefore === undefined ? {} : { notBefore }),
     ...repeating,
   };
@@ -1607,6 +1622,7 @@ type DepGuards = {
   readonly tagged: boolean;
   readonly agented: boolean;
   readonly repeated: boolean;
+  readonly carrying: boolean;
 };
 
 function parseDeps(value: unknown, guards: DepGuards): readonly TaskDep[] | null | undefined {
@@ -1618,7 +1634,8 @@ function parseDeps(value: unknown, guards: DepGuards): readonly TaskDep[] | null
       !(guards.succeeding && isSuccessorSentinel(dep)) &&
       !(guards.tagged && isTagsSentinel(dep)) &&
       !(guards.agented && isAgentSentinel(dep)) &&
-      !(guards.repeated && isRepeatSentinel(dep)),
+      !(guards.repeated && isRepeatSentinel(dep)) &&
+      !(guards.carrying && isCarriedSentinel(dep)),
   );
   if (real.length === 0 && value.length > 0) return undefined;
   const edges = parseList(real, parseDep);
@@ -1627,6 +1644,55 @@ function parseDeps(value: unknown, guards: DepGuards): readonly TaskDep[] | null
 
 function utf8Bytes(text: string): number {
   return new TextEncoder().encode(text).length;
+}
+
+function isCarriedSentinel(value: unknown): boolean {
+  return (
+    isRecord(value) && value["task"] === CARRIED_DEP_SENTINEL.task && value["after"] === CARRIED_DEP_SENTINEL.after
+  );
+}
+
+/**
+ * A repo's origin key as the scan writes it (`host/path`, lowercased): what `TaskSpec.repo` holds for a scheduled task,
+ * and what a carried branch names its repo by.
+ */
+export function isOriginKey(value: unknown): value is string {
+  return isName(value, CARRIED_REPO_MAX) && value.includes("/") && value === value.toLowerCase();
+}
+
+/** A list of at most `CARRIED_BRANCHES_MAX`, each repo once: null for anything else, an empty list included. */
+function parseCarriedList<T extends { readonly repo: string }>(
+  value: unknown,
+  parse: (candidate: unknown) => T | null,
+): readonly T[] | null {
+  const list = parseList(value, parse);
+  if (list === null || list.length === 0 || list.length > CARRIED_BRANCHES_MAX) return null;
+  return new Set(list.map((entry) => entry.repo)).size === list.length ? list : null;
+}
+
+/** `TaskSpec.carried`: each a repo's origin key, a branch name git takes, a commit id and an `https:` PR. */
+export function parseCarriedBranches(value: unknown): readonly CarriedBranch[] | null {
+  return parseCarriedList(value, (entry) => {
+    if (!isRecord(entry)) return null;
+    const { repo, remoteBranch, tip, pr } = entry;
+    if (!isOriginKey(repo) || !isBranchName(remoteBranch) || typeof tip !== "string" || !COMMIT_OID.test(tip)) {
+      return null;
+    }
+    if (pr === undefined) return { repo, remoteBranch, tip };
+    const url = httpsUrl(pr);
+    return url === null || url !== pr ? null : { repo, remoteBranch, tip, pr: url };
+  });
+}
+
+function parseCarriedPushes(value: unknown): readonly CarriedPush[] | null {
+  return parseCarriedList(value, (entry) => {
+    if (!isRecord(entry)) return null;
+    const { repo, remoteBranch, tip, pushed } = entry;
+    if (!isOriginKey(repo) || !isBranchName(remoteBranch) || typeof tip !== "string" || !COMMIT_OID.test(tip)) {
+      return null;
+    }
+    return typeof pushed === "boolean" ? { repo, remoteBranch, tip, pushed } : null;
+  });
 }
 
 function isRepeatSentinel(value: unknown): boolean {
@@ -1750,6 +1816,7 @@ function parseReason(value: unknown): Reason | null {
     case "exclaves_unknown":
     case "pressure_unknown":
     case "repo_absent":
+    case "carried_absent":
     case "continue_elsewhere":
     case "continue_clone_gone":
     case "predecessor_account":
@@ -2868,8 +2935,21 @@ function parseOwnerTags(value: unknown): Readonly<Record<string, string>> | null
 export function parsePushBranchRequest(value: unknown): PushBranchRequest | null {
   if (!isRecord(value) || !isTaskId(value["taskId"])) return null;
   const { expect } = value;
-  if (expect === undefined) return { taskId: value["taskId"] };
-  return isBranchName(expect) ? { taskId: value["taskId"], expect } : null;
+  if (expect !== undefined && !isBranchName(expect)) return null;
+  const carried =
+    value["carried"] === undefined
+      ? undefined
+      : parseCarriedList(value["carried"], (entry): CarriedAsk | null =>
+          isRecord(entry) && isOriginKey(entry["repo"]) && isBranchName(entry["expect"])
+            ? { repo: entry["repo"], expect: entry["expect"] }
+            : null,
+        );
+  if (carried === null) return null;
+  return {
+    taskId: value["taskId"],
+    ...(expect === undefined ? {} : { expect }),
+    ...(carried === undefined ? {} : { carried }),
+  };
 }
 
 /** A `push-branch` answer at the leader: `remoteBranch` is validated before it is compared or named in a prompt. */
@@ -2877,15 +2957,19 @@ export function parsePushBranchResponse(value: unknown): PushBranchResponse | nu
   if (!isRecord(value)) return null;
   if (value["ok"] === false) {
     const code = PUSH_BRANCH_ERROR_CODES.find((c) => c === value["code"]);
-    return code === undefined || typeof value["message"] !== "string"
-      ? null
-      : { ok: false, code, message: value["message"] };
+    const repo = value["repo"];
+    if (code === undefined || typeof value["message"] !== "string") return null;
+    if (repo !== undefined && !isOriginKey(repo)) return null;
+    return { ok: false, code, message: value["message"], ...(repo === undefined ? {} : { repo }) };
   }
   const { remoteBranch, tip, pushed } = value;
-  if (value["ok"] !== true || !isBranchName(remoteBranch) || typeof tip !== "string" || !COMMIT_OID.test(tip)) {
-    return null;
-  }
-  return typeof pushed === "boolean" ? { ok: true, remoteBranch, tip, pushed } : null;
+  const carried = value["carried"] === undefined ? undefined : parseCarriedPushes(value["carried"]);
+  if (value["ok"] !== true || carried === null || typeof pushed !== "boolean") return null;
+  // The task's own branch goes unpushed only beside a carried one.
+  const own = remoteBranch !== undefined || tip !== undefined || carried === undefined;
+  if (!own) return { ok: true, pushed, ...(carried === undefined ? {} : { carried }) };
+  if (!isBranchName(remoteBranch) || typeof tip !== "string" || !COMMIT_OID.test(tip)) return null;
+  return { ok: true, remoteBranch, tip, pushed, ...(carried === undefined ? {} : { carried }) };
 }
 
 /** `availability`, at the daemon: `now` and `soft` are kept only as `true`; a non-boolean, or `soft` beside `now`, refuses the request. */

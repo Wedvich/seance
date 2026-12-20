@@ -888,6 +888,7 @@ describe("daemon ↔ relay integration", () => {
         "traits",
         "successor",
         "successorSelf",
+        "successorCarried",
         "successorAuto",
         "amend",
         "amendDeps",

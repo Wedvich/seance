@@ -45,6 +45,7 @@ import {
   schedulerRefusal,
   schedulerRole,
   SUCCESSOR_RECORD_MAX,
+  CARRIED_BRANCHES_MAX,
   taskFailureText,
   TASK_FAILURE_LIMITS,
   TASK_REQUEST_LIMITS,
@@ -133,6 +134,7 @@ import {
 import { recordedBunCheck, resolvedMain } from "./link.ts";
 import { localRequest, localSocketReachable, LocalUnavailable } from "./local-client.ts";
 import { handOff, passToSuccessor, reportDone } from "./report-done.ts";
+import type { PassAck } from "./session-event-frame.ts";
 import { sendMessage, type RouteGate } from "./send-message.ts";
 import { WATCH_TTL_MS } from "./watch-frame.ts";
 import { keepSessionOpen } from "./keep-session-open.ts";
@@ -2050,13 +2052,35 @@ export function buildMcpServer(
     PASS_SELF_TOOL,
     {
       title: "Pass this session's task to a successor session",
-      description: `Pass this scheduler task to a successor session when this one is running out of usage, or the owner asks. Commit everything first: the daemon pushes this worktree's branch to its upstream and refuses a dirty tree (nothing is pushed then). \`record\` is the whole of what the successor knows besides the branch and the PR it reads itself: what is done, what is left, decisions taken and why, how to verify; at most ${SUCCESSOR_RECORD_MAX} characters. Call it last and end the turn with one line: this session is closed when the turn ends, and nothing done after the push is carried. To pass your own task use this; \`pass_task\` is for other tasks and closes the target session at once. Not \`hand_off_task\`, which leaves a finished PR to the scheduler. Needs a scheduler leader that takes session passes; the call is refused before anything is pushed when there is none. If the task has a PR whose branch this worktree does not track, it is refused and tells you what to push first. A task the scheduler already counts finished (its PR merged under until "merged", even while this session kept working) takes no successor: refused, nothing pushed, and it says what to do instead. The answer says whether the scheduler recorded the successor or refused the pass, and why; only a recorded pass closes this session.`,
+      description: `Pass this scheduler task to a successor session when this one is running out of usage, or the owner asks. Commit everything first: the daemon pushes this worktree's branch to its upstream and refuses a dirty tree (nothing is pushed then). \`record\` is the whole of what the successor knows besides the branch and the PR it reads itself: what is done, what is left, decisions taken and why, how to verify; at most ${SUCCESSOR_RECORD_MAX} characters. Call it last and end the turn with one line: this session is closed when the turn ends, and nothing done after the push is carried. To pass your own task use this; \`pass_task\` is for other tasks and closes the target session at once. Not \`hand_off_task\`, which leaves a finished PR to the scheduler. Needs a scheduler leader that takes session passes; the call is refused before anything is pushed when there is none. If the task has a PR whose branch this worktree does not track, it is refused and tells you what to push first. A task the scheduler already counts finished (its PR merged under until "merged", even while this session kept working) takes no successor: refused, nothing pushed, and it says what to do instead. The answer says whether the scheduler recorded the successor or refused the pass, and why; only a recorded pass closes this session. Worked in other repos too (a sibling clone, through ..)? List each such branch in \`branches\`, committed, at most ${CARRIED_BRANCHES_MAX}: the daemon pushes each to its own repo's origin with this one, refuses a dirty checkout before anything is pushed, and the successor is told to take them up. A task with an open pull request in another repo is refused unless that repo's branch is listed. When this worktree holds nothing of its own beside them, it is not pushed.`,
       inputSchema: z.strictObject({
         record: z.string().min(1).describe("What the successor needs: done, left, decisions, how to verify"),
+        branches: z
+          .array(
+            z.strictObject({
+              repo: z
+                .string()
+                .min(1)
+                .describe("the other repo: its clone's folder name on this machine, or its origin"),
+              branch: z.string().min(1).describe("the local branch there holding your committed work"),
+            }),
+          )
+          .optional()
+          .describe("your branches in other repos, to push and carry to the successor"),
       }),
       annotations: { readOnlyHint: false, destructiveHint: false },
     },
-    async ({ record }, ctx) => {
+    async ({ record, branches = [] }, ctx) => {
+      if (branches.length > CARRIED_BRANCHES_MAX) {
+        return errorResult(
+          `${PASS_SELF_TOOL} refused: \`branches\` lists ${branches.length} repos, and a pass carries at most ${CARRIED_BRANCHES_MAX}. Nothing was pushed.`,
+        );
+      }
+      if (new Set(branches.map((b) => b.repo)).size !== branches.length) {
+        return errorResult(
+          `${PASS_SELF_TOOL} refused: \`branches\` lists a repo twice; one branch per repo. Nothing was pushed.`,
+        );
+      }
       // UTF-16 units, as the daemon and the leader count: a schema `maxLength` counts code points, which lets an over-long record through.
       if (record.length > SUCCESSOR_RECORD_MAX) {
         return errorResult(
@@ -2077,6 +2101,15 @@ export function buildMcpServer(
                 ? "the scheduler's leader cannot take a session's pass yet — its daemon needs `seance update`"
                 : "no verified scheduler is leading, so it cannot be confirmed to take a pass — try again once one leads"
             }. Nothing was pushed.`,
+          );
+        }
+        // Before the push: an older leader would read the pass without its carried branches and pass on half the work.
+        if (
+          branches.length > 0 &&
+          !advertises(lease.machines, lease.scheduler.availability(), CAPABILITIES.successorCarried)
+        ) {
+          return errorResult(
+            `${PASS_SELF_TOOL} refused: the scheduler's leader cannot carry branches of other repos yet — its daemon needs \`seance update\`. Nothing was pushed.`,
           );
         }
         const own = local === null ? null : await ownTasks(lease.scheduler, local.deviceId, ownPane());
@@ -2112,7 +2145,7 @@ export function buildMcpServer(
         // The daemon stamps its `session-pass` with its own clock, this machine's: a refusal stamped earlier answers an earlier pass.
         const sentSince = Date.now();
         // The cancellation closes the daemon's connection, which is what keeps an interrupted call from passing later.
-        const result = await passOwnTask(record, { signal: ctx.mcpReq.signal });
+        const result = await passOwnTask(record, { signal: ctx.mcpReq.signal }, branches);
         // No answer is not a refusal: the daemon may have pushed and sent the pass, and closes this session at its turn's end.
         if (result.unanswered === true) {
           return textResult(
@@ -2122,7 +2155,8 @@ export function buildMcpServer(
         if (!result.ok) return errorResult(`${PASS_SELF_TOOL} refused: ${result.text}`);
         const ack = result.pass;
         if (ack === undefined) return textResult(`${result.text}. ${END_THE_TURN}`);
-        const { taskId, remoteBranch } = ack;
+        const { taskId } = ack;
+        const remoteBranch = pushedText(ack);
         const verdict = await passVerdict(lease.scheduler, taskId, sentSince, passPoll);
         switch (verdict.kind) {
           case "passed":
@@ -2252,6 +2286,13 @@ export function buildMcpServer(
  * could not be read, or the leader answered with an error. Never throws: the push has happened, and the
  * session is told what it knows.
  */
+/** What a pass pushed, for its answer: each branch on its origin, the task's own first. */
+function pushedText(ack: PassAck): string {
+  const own = ack.remoteBranch === undefined ? [] : [ack.remoteBranch];
+  const carried = (ack.carried ?? []).map((c) => `${c.repo}: ${c.remoteBranch}`);
+  return [...own, ...carried].join(", ");
+}
+
 /** What `pass_to_successor` read of its pass from the leader's queue. */
 type PassVerdict =
   | { readonly kind: "passed"; readonly successor: string }

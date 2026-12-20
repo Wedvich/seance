@@ -330,6 +330,26 @@ describe("filter", () => {
     expect(candidate.clone).toBeUndefined();
   });
 
+  test("carried_absent: an exclave without a clone of every repo a successor carries a branch of", () => {
+    const SPOKE = "github.com/acme/spoke";
+    const carrying = task({
+      spec: spec({ carried: [{ repo: SPOKE, remoteBranch: "spoke/work", tip: "c".repeat(40) }] }),
+    });
+    const hubOnly = only(decide([machine("a")], { task: carrying }));
+    expect(codes(hubOnly)).toEqual(["carried_absent"]);
+    // A clone of the spoke in another exclave of the same machine is not this exclave's.
+    const elsewhere = machine("a", {
+      repos: [clone("app", "main"), clone("spoke", "other", SPOKE)],
+      exclaves: [exclave("main", "org:a")],
+    });
+    expect(codes(only(decide([elsewhere], { task: carrying })))).toEqual(["carried_absent"]);
+    const both = machine("a", { repos: [clone("app", "main"), clone("spoke", "main", SPOKE)] });
+    const decision = decide([both], { task: carrying });
+    expect(codes(only(decision))).toEqual([]);
+    // The successor runs in its own repo's clone, never the spoke's.
+    expect(decision.chosen?.clone).toBe("app");
+  });
+
   test("auth_missing: signed out, or a config dir without a signed-in account", () => {
     expect(codes(only(decide([machine("a", { exclaves: [exclave("main", null)] })])))).toEqual(["auth_missing"]);
     const revoked = machine("a", { exclaves: [exclave("main", "org:a", { authOk: false })] });

@@ -21,6 +21,7 @@ import {
   type Task,
   type TaskCreateResult,
 } from "../src/index.ts";
+import { carriedRepos } from "../src/carried.ts";
 import { clone, exclave, FakeFleet, machine, NOW, obs, readerChecked, spec, status, unreachable } from "./fixtures.ts";
 
 /**
@@ -50,7 +51,8 @@ interface Setup {
   readonly errors: unknown[];
   /** Another scheduler over the same store, fleet and clock: a new leader's term, once loaded. */
   another: () => Scheduler;
-  prHead: PrHeadReading;
+  /** One reading for every PR, or one per URL. */
+  prHead: PrHeadReading | ((url: string) => PrHeadReading);
   create: (task: Task) => Promise<TaskCreateResult> | TaskCreateResult;
 }
 
@@ -75,7 +77,7 @@ function setup(machines = [machine("a", { capabilities: CAPABLE })]): Setup {
       onError: (err) => errors.push(err),
       prHead: async (url) => {
         heads.push(url);
-        return state.prHead;
+        return typeof state.prHead === "function" ? state.prHead(url) : state.prHead;
       },
       create: async (task) => {
         creates.push(task);
@@ -2719,5 +2721,160 @@ describe("a successor's tags", () => {
     const result = ok(await s.scheduler.pass(old.id));
     await tick(s.scheduler);
     expect(s.scheduler.task(result.successorId)?.spec.tags).toEqual({ "creator.ref": "linear:ENG-1" });
+  });
+});
+
+describe("carried branches", () => {
+  const SPOKE = "github.com/acme/spoke";
+  const SPOKE_PR = "https://github.com/acme/spoke/pull/3";
+  const CARRIES = [...SELF, CAPABILITIES.successorCarried];
+  const SPOKE_TIP = "c".repeat(40);
+  const heads = (url: string): PrHeadReading =>
+    url === SPOKE_PR ? { kind: "read", head: "spoke/work", crossRepository: false, state: "open" } : OPEN;
+  /** A machine whose exclave holds a clone of the task's repo and of the spoke. */
+  const both = (capabilities = CARRIES) =>
+    machine("a", { capabilities, repos: [clone("app", "main"), clone("spoke", "main", SPOKE)] });
+
+  /** A running task that reported a PR in its own repo (`own`) and one in the spoke. */
+  async function spanning(s: Setup, own = true): Promise<Task> {
+    const task = await running(s, own);
+    await s.scheduler.onSession(task.id, "busy", { deviceId: "a", pane: "%1" }, SPOKE_PR);
+    s.prHead = heads;
+    const held = s.scheduler.task(task.id);
+    if (held === undefined) throw new Error("the task vanished");
+    return held;
+  }
+
+  const carried = (remoteBranch = "spoke/work") => [{ repo: SPOKE, remoteBranch, tip: SPOKE_TIP, pushed: true }];
+
+  test("a session's pass covering the PR elsewhere makes a successor that carries it, placed where both clones are", async () => {
+    const s = setup([both()]);
+    const old = await spanning(s);
+    const result = ok(
+      await s.scheduler.pass(old.id, "session", { from: "a", pushed: { ...PUSHED, carried: carried() } }),
+    );
+    expect(s.heads.toSorted()).toEqual([PR, SPOKE_PR].toSorted());
+    const successor = s.scheduler.task(result.successorId);
+    expect(successor?.spec.carried).toEqual([
+      { repo: SPOKE, remoteBranch: "spoke/work", tip: SPOKE_TIP, pr: SPOKE_PR },
+    ]);
+    expect(successor?.spec.prompt).toContain(`- ${SPOKE}: branch spoke/work at ${SPOKE_TIP}, pull request ${SPOKE_PR}`);
+    expect(successor?.spec.prompt).toContain("origin/feature/x");
+    expect(s.lines.join("\n")).not.toContain("spoke/work");
+  });
+
+  test("with nothing of its own pushed, the prompt starts it from the default branch", async () => {
+    const s = setup([both()]);
+    const old = await spanning(s, false);
+    const result = ok(await s.scheduler.pass(old.id, "session", { from: "a", pushed: { carried: carried() } }));
+    const prompt = s.scheduler.task(result.successorId)?.spec.prompt ?? "";
+    expect(prompt).toContain("pushed nothing of its own in this repo");
+    expect(prompt).not.toContain("git reset --hard");
+  });
+
+  test("an open PR elsewhere that the pass did not carry is branch_missing; a carried branch off its head is branch_mismatch", async () => {
+    const s = setup([both()]);
+    const old = await spanning(s);
+    expect(await s.scheduler.pass(old.id, "session", { from: "a", pushed: PUSHED })).toEqual({
+      ok: false,
+      code: "branch_missing",
+    });
+    expect(
+      await s.scheduler.pass(old.id, "session", { from: "a", pushed: { ...PUSHED, carried: carried("spoke/other") } }),
+    ).toEqual({ ok: false, code: "branch_mismatch" });
+    expect(s.creates).toEqual([]);
+  });
+
+  test("a merged or closed PR elsewhere is that part done: nothing to carry", async () => {
+    const s = setup([both()]);
+    const old = await spanning(s);
+    s.prHead = (url) =>
+      url === SPOKE_PR ? { kind: "read", head: "spoke/work", crossRepository: false, state: "merged" } : OPEN;
+    const result = ok(await s.scheduler.pass(old.id, "session", { from: "a", pushed: PUSHED }));
+    expect(s.scheduler.task(result.successorId)?.spec.carried).toBeUndefined();
+  });
+
+  test("a PR elsewhere the leader cannot read, or from a fork, refuses as the task's own would", async () => {
+    const s = setup([both()]);
+    const old = await spanning(s);
+    const pushed = { ...PUSHED, carried: carried() };
+    s.prHead = (url) => (url === SPOKE_PR ? { kind: "unreadable" } : OPEN);
+    expect(await s.scheduler.pass(old.id, "session", { from: "a", pushed })).toEqual({
+      ok: false,
+      code: "pr_unreadable",
+    });
+    s.prHead = (url) =>
+      url === SPOKE_PR ? { kind: "read", head: "spoke/work", crossRepository: true, state: "open" } : OPEN;
+    expect(await s.scheduler.pass(old.id, "session", { from: "a", pushed })).toEqual({
+      ok: false,
+      code: "branch_mismatch",
+    });
+  });
+
+  test("the outside path asks the machine for each carried head, only of one that advertises successorCarried", async () => {
+    const s = setup([both()]);
+    const old = await spanning(s);
+    s.fleet.pushReply = () => ({
+      ok: true,
+      remoteBranch: "feature/x",
+      tip: TIP,
+      pushed: true,
+      carried: carried(),
+    });
+    const result = ok(await s.scheduler.pass(old.id));
+    expect(s.fleet.pushes.map((p) => p.request)).toEqual([
+      { taskId: "old", expect: "feature/x", carried: [{ repo: SPOKE, expect: "spoke/work" }] },
+    ]);
+    expect(s.scheduler.task(result.successorId)?.spec.carried).toMatchObject([{ repo: SPOKE, pr: SPOKE_PR }]);
+
+    const older = setup([both(SELF)]);
+    const t = await spanning(older);
+    expect(await older.scheduler.pass(t.id)).toEqual({ ok: false, code: "successor_unsupported" });
+    expect(older.fleet.pushes).toEqual([]);
+  });
+
+  test("a leader-driven pass of a successor carries its PR-less branches on, and needs their clones", async () => {
+    const s = setup([both()]);
+    const old = await running(s);
+    const first = ok(
+      await s.scheduler.pass(old.id, "session", { from: "a", pushed: { ...PUSHED, carried: carried("spoke/plain") } }),
+    );
+    await s.scheduler.onSession(old.id, "ended", { deviceId: "a", pane: "%1" });
+    await tick(s.scheduler);
+    await tick(s.scheduler);
+    const successor = s.scheduler.task(first.successorId);
+    if (successor?.state !== "running") throw new Error(`the successor did not start: ${successor?.state}`);
+    expect(successor.spec.carried).toEqual([{ repo: SPOKE, remoteBranch: "spoke/plain", tip: SPOKE_TIP }]);
+    expect(carriedRepos(successor)).toEqual([SPOKE]);
+    s.fleet.pushReply = () => ({
+      ok: true,
+      remoteBranch: "feature/x",
+      tip: TIP,
+      pushed: true,
+      carried: carried("spoke/plain"),
+    });
+    const second = ok(await s.scheduler.pass(successor.id));
+    expect(s.fleet.pushes.map((p) => p.request)).toEqual([
+      { taskId: successor.id, expect: "feature/x", carried: [{ repo: SPOKE, expect: "spoke/plain" }] },
+    ]);
+    expect(s.scheduler.task(second.successorId)?.spec.carried).toEqual([
+      { repo: SPOKE, remoteBranch: "spoke/plain", tip: SPOKE_TIP },
+    ]);
+  });
+
+  test("the outside path refuses a reply that left the task's own PR branch unpushed", async () => {
+    const s = setup([both()]);
+    const old = await spanning(s);
+    s.fleet.pushReply = () => ({ ok: true, pushed: true, carried: carried() });
+    expect(await s.scheduler.pass(old.id)).toEqual({ ok: false, code: "branch_mismatch" });
+    expect(s.creates).toEqual([]);
+  });
+
+  test("an answer that leaves a carried head out is push_failed", async () => {
+    const s = setup([both()]);
+    const old = await spanning(s);
+    s.fleet.pushReply = () => ({ ok: true, remoteBranch: "feature/x", tip: TIP, pushed: true });
+    expect(await s.scheduler.pass(old.id)).toEqual({ ok: false, code: "push_failed" });
+    expect(s.creates).toEqual([]);
   });
 });

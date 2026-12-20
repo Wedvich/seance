@@ -1327,6 +1327,11 @@ export interface MachineInfo {
  * every attempt. `successorSelf`: as a daemon, ingests the `pass` frame of its local socket
  * and answers `pass-close`; as a leader, ingests `session-pass`. What `pass_to_successor`
  * checks of the verified leader.
+ * `successorCarried`: carried branches (DESIGN.md, "Carried branches"). As a daemon, takes `pass_to_successor`'s
+ * `branches` and `push-branch`'s `carried`, and may leave the task's own branch unpushed; as a leader, takes
+ * `SessionPass.carried` (and one without its own `remoteBranch`), sends `push-branch`'s `carried`, keeps
+ * `TaskSpec.carried` behind `CARRIED_DEP_SENTINEL` and routes on it (`carried_absent`). A daemon sends either only
+ * to a leader advertising it, and a leader sends `carried` only to a machine advertising it.
  * `successorAuto`: as a leader, runs the automatic quota trigger and writes `trigger: "quota"`
  * with `since`. Nothing gates on it yet; it marks the leader's version in `status`.
  * `amend`: as a leader, answers `amend` (a waiting task's prompt, title, model or effort
@@ -1466,6 +1471,7 @@ export const CAPABILITIES = {
   traits: "traits",
   successor: "successor",
   successorSelf: "successorSelf",
+  successorCarried: "successorCarried",
   successorAuto: "successorAuto",
   amend: "amend",
   amendDeps: "amendDeps",
@@ -2695,7 +2701,47 @@ export type DespawnResponse =
 export interface PushBranchRequest {
   readonly taskId: string;
   readonly expect?: string;
+  /**
+   * Carried branches (DESIGN.md, "Carried branches"): for each open PR of the task in another repo, that repo's
+   * origin key and the PR head the leader read. The daemon resolves the repo in its own scan set and the checkout
+   * from the head, never a path. Sent only to a machine advertising `CAPABILITIES.successorCarried`.
+   */
+  readonly carried?: readonly CarriedAsk[];
 }
+
+/** One carried branch the leader asks a push of: the repo's origin key and the PR head it read. */
+export interface CarriedAsk {
+  readonly repo: string;
+  readonly expect: string;
+}
+
+/** One carried branch as a daemon pushed it: its repo's origin key, the branch on that `origin`, and the commit. */
+export interface CarriedPush {
+  readonly repo: string;
+  readonly remoteBranch: string;
+  readonly tip: string;
+  readonly pushed: boolean;
+}
+
+/**
+ * A carried branch as the successor's record holds it (`TaskSpec.carried`): a branch in another of the task's
+ * repos, the repo its origin key, and its PR when it has one, which the leader read open.
+ */
+export interface CarriedBranch {
+  readonly repo: string;
+  readonly remoteBranch: string;
+  readonly tip: string;
+  readonly pr?: string;
+}
+
+/** At most this many carried branches on one pass (`too_many_branches`), so the successor's preamble stays bounded. */
+export const CARRIED_BRANCHES_MAX = 4;
+
+/**
+ * A carried branch's repo (an origin key), UTF-16 units: tighter than `TASK_REQUEST_LIMITS.repo` because the successor's
+ * preamble names each of `CARRIED_BRANCHES_MAX` and is never cut. A clone whose origin is longer is not carried.
+ */
+export const CARRIED_REPO_MAX = 200;
 
 /**
  * `no_upstream` is the session's own path's alone (the daemon knows the task has a PR and the
@@ -2712,6 +2758,11 @@ export const PUSH_BRANCH_ERROR_CODES = [
   "push_rejected",
   "push_failed",
   "invalid_request",
+  /** A carried branch's repo is not in this machine's scan set on the task's exclave, or its branch is not there. */
+  "repo_unknown",
+  /** Two checkouts of a carried branch's clone match the PR head. */
+  "branch_ambiguous",
+  "too_many_branches",
   ...TRANSPORT_ERROR_CODES,
 ] as const;
 
@@ -2719,11 +2770,19 @@ export type PushBranchErrorCode = (typeof PUSH_BRANCH_ERROR_CODES)[number];
 
 /**
  * `remoteBranch` is the branch on `origin` now holding `tip`; `pushed` false when it already did and nothing was sent,
- * or when origin's branch had moved on past the local tip, in which case `tip` is origin's.
+ * or when origin's branch had moved on past the local tip, in which case `tip` is origin's. Both are absent only
+ * beside `carried` (a daemon advertising `successorCarried`): the task's own branch held nothing of its own and
+ * was not pushed. A refusal of a carried branch names its repo (`repo`, the origin key).
  */
 export type PushBranchResponse =
-  | { readonly ok: true; readonly remoteBranch: string; readonly tip: string; readonly pushed: boolean }
-  | { readonly ok: false; readonly code: PushBranchErrorCode; readonly message: string };
+  | {
+      readonly ok: true;
+      readonly remoteBranch?: string;
+      readonly tip?: string;
+      readonly pushed: boolean;
+      readonly carried?: readonly CarriedPush[];
+    }
+  | { readonly ok: false; readonly code: PushBranchErrorCode; readonly message: string; readonly repo?: string };
 
 /**
  * `op: "pass-close"`, scheduler → the daemon holding a task, sealed `from: SCHEDULER_ID` (or the leader in
@@ -3280,10 +3339,15 @@ export interface SessionPass {
   readonly session: string;
   readonly taskId: string;
   readonly exclave: string;
-  /** The branch on `origin` the daemon pushed to; the leader compares it with the task's PR head. */
-  readonly remoteBranch: string;
+  /**
+   * The branch on `origin` the daemon pushed to; the leader compares it with the task's PR head. Absent with its
+   * `tip` only beside `carried`, to a leader advertising `CAPABILITIES.successorCarried`.
+   */
+  readonly remoteBranch?: string;
   /** The commit it holds. */
-  readonly tip: string;
+  readonly tip?: string;
+  /** The branches in the task's other repos the daemon pushed (DESIGN.md, "Carried branches"). */
+  readonly carried?: readonly CarriedPush[];
   readonly record?: string;
   /**
    * Sent while this machine is closed: the leader writes `trigger: "drain"` when the machine's status
@@ -3635,6 +3699,14 @@ export const AGENT_DEP_SENTINEL = { task: "", after: "agent" } as const;
  */
 export const REPEAT_DEP_SENTINEL = { task: "", after: "repeat" } as const;
 
+/**
+ * Sealed into `spec.deps` whenever a spec carries `carried` (`taskRecordAtRest`), as `REPEAT_DEP_SENTINEL` is: an
+ * older leader's dep parser refuses the empty `task` (and `after: "carried"`, outside `DEP_AFTER`), so it holds the
+ * record unreadable rather than place the successor where a carried repo has no clone, or seal it back without the
+ * branches. This build's parser drops it only beside `carried`, and refuses it without.
+ */
+export const CARRIED_DEP_SENTINEL = { task: "", after: "carried" } as const;
+
 /** A repeat rule's frequency (docs/triggers.md, "The field"): RFC 5545's, cut to these four. */
 export const REPEAT_FREQUENCIES = ["hourly", "daily", "weekly", "monthly"] as const;
 
@@ -3883,6 +3955,14 @@ export interface TaskSpec extends TaskRequest {
     readonly since?: number;
   };
   /**
+   * The branches in the predecessor's other repos the pass pushed (DESIGN.md, "Carried branches"), at most
+   * `CARRIED_BRANCHES_MAX`, each repo once and never `repo` itself. Only beside `succeeds`. Routing places the task only
+   * on an exclave with a clone of every one (`carried_absent`); the preamble lists them. An older leader holds the
+   * record unreadable (`CARRIED_DEP_SENTINEL`); the leader writes it, only when it advertises
+   * `CAPABILITIES.successorCarried`.
+   */
+  readonly carried?: readonly CarriedBranch[];
+  /**
    * Which app-role client enqueued it, as `SpawnRequest.client` — audit trail
    * only (the leader's admit line), at most `TASK_SPEC_LIMITS.client`. Absent
    * from older clients.
@@ -3960,6 +4040,8 @@ export type Reason =
   /** The machine is in the task's `avoid` list. */
   | { readonly code: "avoided" }
   | { readonly code: "repo_absent" }
+  /** The task carries branches (`TaskSpec.carried`) of a repo this exclave has no clone of. */
+  | { readonly code: "carried_absent" }
   /** A continue task's target is exactly one (machine, exclave, clone); this is another. */
   | { readonly code: "continue_elsewhere" }
   /**
@@ -4958,6 +5040,14 @@ export const SCHEDULER_ERROR_CODES = [
   "not_launched",
   /** `pass`: the successor's create was refused, or went unanswered and was not seen on a read-back. */
   "pass_failed",
+  /** `pass`: an open PR of the task in another repo has no carried branch of that repo (a session's own pass). */
+  "branch_missing",
+  /** `pass`: two checkouts of a carried branch's clone on the task's machine match its PR's head. */
+  "branch_ambiguous",
+  /** `pass`: the task has more open PRs in other repos (or the session listed more branches) than `CARRIED_BRANCHES_MAX`. */
+  "too_many_branches",
+  /** `pass`: a carried branch's repo has no clone on the task's machine and exclave. */
+  "repo_unknown",
   /** `amend`: the task was placed (`running`, `needs-input`, `lost`, `awaiting-merge`): its session has its prompt. */
   "placed",
   /** `amend`: the prompt is no longer the one the amendment was made against (`AmendRequest.basis`); re-read it. */

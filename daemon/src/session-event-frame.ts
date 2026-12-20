@@ -2,6 +2,8 @@
 // times a turn in every session, loads only these and not the daemon's side
 // (tmux, the launch ledger, the FFI parent walk).
 
+import type { CarriedPush } from "@seance/shared";
+
 export const SESSION_EVENT_VERSION = 1;
 
 export const SESSION_EVENT_KIND = "session-event";
@@ -48,6 +50,14 @@ export const SESSION_EVENT_REPLY_CODES = [
   "no_upstream",
   "push_rejected",
   "push_failed",
+  /** A branch `branches` lists names a repo this machine has no clone of on the session's exclave, or a branch it lacks. */
+  "repo_unknown",
+  /** More than one clone of a listed repo could be meant. */
+  "branch_ambiguous",
+  /** More branches listed than a pass carries (`CARRIED_BRANCHES_MAX`). */
+  "too_many_branches",
+  /** Two listed repos resolve to the same clone's origin (a name and an origin of one repo). */
+  "repo_repeated",
   /** Pushed, but this daemon could not hand the pass to the scheduler (no relay connection and no leader here). */
   "unsent",
   /** A pass whose push finished as this daemon began to stop: the branch is on origin, nothing was sent. */
@@ -58,12 +68,25 @@ export const SESSION_EVENT_REPLY_CODES = [
   "passed",
 ] as const;
 
-/** What a pass reports back: the branch and commit now on `origin`, and whether the push changed anything. */
+/**
+ * What a pass reports back: the branch and commit now on `origin`, and whether the push changed anything. No own
+ * branch when it held nothing of its own beside a carried one; `carried`, the branches of other repos it pushed.
+ */
 export interface PassAck {
   readonly taskId: string;
-  readonly remoteBranch: string;
-  readonly tip: string;
+  readonly remoteBranch?: string;
+  readonly tip?: string;
   readonly pushed: boolean;
+  readonly carried?: readonly CarriedPush[];
+}
+
+/**
+ * A branch `pass_to_successor` lists (DESIGN.md, "Carried branches"): a repo by its scan-set name or origin, and a
+ * local branch there. Never a path: the daemon resolves the repo in its own scan set.
+ */
+export interface PassBranch {
+  readonly repo: string;
+  readonly branch: string;
 }
 
 export type SessionEventReply =

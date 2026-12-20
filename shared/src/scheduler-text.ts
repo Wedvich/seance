@@ -66,6 +66,12 @@ const SCHEDULER_ERROR_TEXT: Record<SchedulerErrorCode, string> = {
   not_launched: "the task's machine holds no worktree launch of it, so it has no branch to push",
   pass_failed:
     "the successor could not be created, or its create went unanswered; one created anyway ends on its own with this task (done if the task merges, failed otherwise), and passing again is safe",
+  branch_missing:
+    "the task has an open pull request in another repo whose branch was not carried; list it in pass_to_successor's branches, nothing was passed",
+  branch_ambiguous:
+    "more than one checkout on the task's machine holds the branch of the task's pull request in another repo; nothing was pushed",
+  too_many_branches: "the task has open pull requests in more repos than a pass carries; nothing was pushed",
+  repo_unknown: "the task's machine has no clone of a repo the task has a pull request in; nothing was pushed",
   placed: "the task has already been placed on a machine, so its session has its prompt; nothing changed",
   prompt_changed: "the task's prompt changed since you read it; read it again and amend that",
   prompt_too_long: "the amended prompt would be too long for the task; nothing changed",
@@ -155,6 +161,8 @@ export function reasonText(reason: Reason): string {
       return "the task avoids this machine";
     case "repo_absent":
       return "no clone of this repo there";
+    case "carried_absent":
+      return "no clone there of a repo whose branch the task carries";
     case "continue_elsewhere":
       return "the session it continues ran elsewhere";
     case "continue_clone_gone":
