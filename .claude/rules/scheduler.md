@@ -90,6 +90,11 @@ the branch push are github.md; the drain's own ask is drain.md.
 - The leader acts on a `session-pass` only when it is sealed `from` the machine the task is placed on,
   never logging its `record` (the successor's prompt) or the branch, and sends `pass-close` only after the
   successor's commit write.
+- A pass's carried branches (`SessionPass.carried`, `push-branch`'s `carried`) are sent only to a peer advertising
+  `CAPABILITIES.successorCarried`; every open PR of the task in another repo is covered by one (else
+  `branch_missing`) and its head compared as the task's own PR's is. `TaskSpec.carried` is written only through
+  the one task sealer with `CARRIED_DEP_SENTINEL`, and routing places its holder only on an exclave with a clone of
+  every carried repo.
 - A daemon sends no pass for a caller whose connection has closed (an interrupted call: checked before and
   after the push) and marks a pane for one close only (a pass outranks a hand-off).
 
