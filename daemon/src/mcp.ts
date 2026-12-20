@@ -884,9 +884,10 @@ const AMEND_EDGE = z.strictObject({
   when: AFTER_WHEN,
 });
 
-const REF_DESCRIPTION =
-  'What this task is for, as source:id — e.g. "linear:ENG-123" or "github:owner/repo#12" (a lowercase source of letters, digits and hyphens, then a colon, then an id of at most 64 letters, digits and ._#/-). Informational: the scheduler stores and shows it (get_queue lists it as tags["creator.ref"]), and reads nothing from the tracker. It replaces the retired `linear: { issue, url }` field: pass "linear:ENG-123" here and the URL as the ref URL';
-const REF_URL_DESCRIPTION = "The ref's https: URL, shown beside it in the app; only with the ref";
+const REF_EXAMPLES = '"github:owner/repo#12" for a pull request or issue, "linear:ENG-123" for a Linear issue';
+const REF_DESCRIPTION = `What this task is for, as source:id: ${REF_EXAMPLES} (a lowercase source of letters, digits and hyphens, a colon, then an id of at most 64 letters, digits and ._#/-, no spaces). Informational: the scheduler stores and shows it (get_queue lists it as tags["creator.ref"]), and reads nothing from the tracker`;
+const REF_URL_DESCRIPTION =
+  "Optional https: URL of what the ref names, shown beside it in the app. Never alone: a URL with no ref is refused";
 
 const AUTONOMY_FIELD = z
   .enum(AUTONOMY_LEVELS)
@@ -999,15 +1000,19 @@ function refInput(
   names: { readonly ref: string; readonly url: string },
 ): Pick<AutoSpec, "tags"> | { readonly error: string } {
   const bare = url === undefined || url.trim() === "" ? undefined : url;
+  // Each refusal says what to send instead: an agent retries from the error text, not the schema.
   if (ref === undefined || ref.trim() === "") {
-    return bare === undefined ? {} : { error: `${names.url} needs ${names.ref}` };
+    return bare === undefined
+      ? {}
+      : { error: `${names.url} needs ${names.ref} beside it, as source:id: ${REF_EXAMPLES}` };
   }
-  const written = creatorTaskTags(refTags(ref.trim(), bare));
-  if (!written.ok) {
+  if (!creatorTaskTags(refTags(ref.trim())).ok) {
     return {
-      error: `${names.ref} must be source:id (a lowercase source, a colon, then an id of at most 64 letters, digits and ._#/-) and ${names.url} an https: URL`,
+      error: `${names.ref} must be source:id, such as ${REF_EXAMPLES} (a lowercase source, a colon, then an id of at most 64 letters, digits and ._#/-, no spaces)`,
     };
   }
+  const written = creatorTaskTags(refTags(ref.trim(), bare));
+  if (!written.ok) return { error: `${names.url} must be an https: URL` };
   return { tags: written.tags };
 }
 
