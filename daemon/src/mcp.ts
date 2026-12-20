@@ -928,9 +928,9 @@ const AGENT_FIELD = z
     [
       `The agent that runs the task.`,
       `Omitted: Claude Code.`,
-      `"codex": OpenAI's Codex, on a machine's ChatGPT sign-in — only when the user asks for Codex; give it a Codex model (${CODEX_MODELS.join(", ")}; omitted, ${DEFAULT_CODEX_MODEL}).`,
+      `"codex": OpenAI's Codex, on a machine's ChatGPT sign-in — only when the user asks for Codex; select a family (${CODEX_MODELS.join(", ")}) for its latest advertised model or give an exact model ID (omitted, ${DEFAULT_CODEX_MODEL}).`,
       `A model name never chooses the agent.`,
-      `A Codex task takes effort max only on a model that runs it (${CODEX_MAX_MODELS.join(", ")}); at steer it opens in Codex's plan mode, which the user leaves from Codex's own terminal or phone.`,
+      `A Codex task takes effort max only on an exact model ID that runs it (${CODEX_MAX_MODELS.join(", ")}), never on a family; at steer it opens in Codex's plan mode, which the user leaves from Codex's own terminal or phone.`,
       `It is refused unless the scheduler's leader runs Codex tasks (at checkpoint, unless it runs them there: then retry with autonomy auto)`,
     ].join(" "),
   );

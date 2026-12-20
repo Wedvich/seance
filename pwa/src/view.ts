@@ -1,6 +1,7 @@
 import {
   accountNameIn,
   CAPABILITIES,
+  isCodexFamily,
   closedAt,
   creatorTaskTags,
   DEFAULT_AUTONOMY,
@@ -727,6 +728,9 @@ export function deriveCodexProblem(
   if (state.autonomy === "checkpoint" && !deriveCodexCheckpointAvailability(state.relay)) {
     return { text: CODEX_CHECKPOINT_UNAVAILABLE, label: `${name} needs ${AUTONOMY_LABELS.auto}` };
   }
+  if (isCodexFamily(state.form.model) && !deriveCodexFamiliesAvailability(state.relay)) {
+    return { text: CODEX_FAMILIES_UNAVAILABLE, label: "Update leader" };
+  }
   if (state.autonomy === "steer" && !deriveCodexSteerAvailability(state.relay)) {
     return { text: CODEX_STEER_UNAVAILABLE, label: `${name} can't ${AUTONOMY_LABELS.steer}` };
   }
@@ -739,6 +743,12 @@ export function deriveCodexProblem(
     return { text: CODEX_ATTACHMENTS_UNAVAILABLE, label: "Can't attach files" };
   }
   return null;
+}
+
+export const CODEX_FAMILIES_UNAVAILABLE = "Update seanced on the scheduler's leader to select a Codex model by family";
+
+export function deriveCodexFamiliesAvailability(relay: RelayState): boolean {
+  return verifiedLeaderAdvertises(relay, CAPABILITIES.codexFamilies);
 }
 
 /** A Codex task carrying files goes only to a verified leader advertising `codexAttachments`: an older one places it nowhere. */

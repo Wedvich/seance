@@ -346,11 +346,12 @@ the machine's Codex login instead of the exclave's Claude login (`accountOf(mach
   `agent: "codex"` and is placed on only while its `logins` holds a signed-in Codex login at or above the floor. Clients
   write `agent` only to a verified leader advertising it. One build does both halves.
 - **Model and effort.** `model` stays a free bounded string; a Codex task's default is `DEFAULT_CODEX_MODEL` and the
-  clients' list is a constant `CODEX_MODELS` in `shared/` beside the PWA's `MODELS`. _Decided: a constant, not each
-  login's `model/list` in the blob, because_ one picker does not justify growing every register. Effort keeps Séance's
-  `EFFORTS`; `max` beside `agent: "codex"` runs only on a model whose `model/list` names it ("Effort max"), never
-  mapped silently to `xhigh`, which would run something nobody asked for. The record always says `agent` explicitly; no reader infers it from a model name.
-- **Refused beside `agent: "codex"` in V1:** effort `max` on a model that does not name it (lifted for one that does,
+  clients' list of families is a constant `CODEX_MODELS` in `shared/` beside the PWA's `MODELS`. _Decided: a constant, not each
+  login's `model/list` in the blob, because_ one picker does not justify growing every register. The selected login's server lists visible models at launch;
+  the daemon resolves the requested family to its highest advertised numeric version before starting or resuming the thread. Effort keeps Séance's
+  `EFFORTS`; `max` beside `agent: "codex"` runs only on an exact model ID whose `model/list` names it ("Effort max"), never on a family,
+  whose version is chosen only at launch, and never mapped silently to `xhigh`, which would run something nobody asked for. The record always says `agent` explicitly; no reader infers it from a model name.
+- **Refused beside `agent: "codex"` in V1:** effort `max` on a family or a model that does not name it (lifted for one that does,
   2026-12-20), `steer`/`plan` (no plan mode reaches the app-server's `turn/start` in 0.170; lifted 2026-12-20, "Plan
   mode"), any level but `auto` in phase 2 (D6, lifted for `checkpoint` at item 9) (`continues` until item 10; `succeeds` until item 11, gated on `CAPABILITIES.codexPass`;
   `attachments` until item 13, gated on `CAPABILITIES.codexAttachments`). Clients refuse them before a write (`specError` in `daemon/src/auto.ts` for MCP,
@@ -406,7 +407,7 @@ sequenceDiagram
    the home's login. The window carries `SEANCE_AUTONOMY` and the machine tag like any session.
 5. **The daemon dials the socket** with a WebSocket client (Bun's own cannot dial a unix socket; the `ws` package can, as
    `ws+unix:`; S3), checks the server's `initialize` answer, and calls `thread/start` with `cwd` its own worktree path,
-   `model` from the parsed spec, and approval, sandbox and reviewer from `config.json` (D5). The returned thread id is
+   `model` from the parsed spec (a family resolved against this server’s `model/list`), and approval, sandbox and reviewer from `config.json` (D5). The returned thread id is
    what the driver's `started` answers, and the launch ledger notes it as `session` from the spawn's outcome, as it
    notes Claude's: the continue invariant then reads "the thread id this daemon's own `thread/start` returned", never a
    claimed one. (This said "before any turn"; the seam keeps the code's order, where a Claude session id is noted only
@@ -746,8 +747,9 @@ built: with no way for a task to ask for either agent, A has nothing to route.
 home) names `max` in `supportedReasoningEfforts` on every model it lists (`ultra` too, on all but the Luna models;
 `ultra` is not one of Séance's `EFFORTS`), and 0.170.0 named none.
 
-- **Per model.** `CODEX_MODEL_EFFORTS` (`shared/src/types.ts`) carries each of `CODEX_MODELS`' efforts from that
-  list, and `codexSpecRefusal` refuses `max` on a model it does not name it for, a model not in it included. That
+- **Per model.** `CODEX_MODEL_EFFORTS` (`shared/src/types.ts`) carries each exact model ID's efforts from that
+  list, and `codexSpecRefusal` refuses `max` on a model it does not name it for, a model not in it included, and so
+  on every family of `CODEX_MODELS`: a family resolves at launch to a version the table may not hold. That
   table is the only check: the server took `ultra` on `gpt-6-luna`, which does not list it, without an error, so a
   model it does not know would get whatever the server makes of `max`.
 - **Gated** by `CAPABILITIES.codexMax`, both halves in one build, advertised by every daemon, as `codexAttachments`:
@@ -758,8 +760,8 @@ home) names `max` in `supportedReasoningEfforts` on every model it lists (`ultra
   no gate: an older leader's `amendSpec` refuses it before the write.
 - **Not in the picker.** The PWA offers `max` to no agent (`OFFERED_EFFORTS`), so a Codex task gets it only from MCP,
   the CLI or a stored task, as a Claude one does.
-- **Keep the table current.** `CODEX_MODELS` predates 0.172.0, whose `model/list` adds `gpt-6.3-astra` as its
-  default; a refresh of the list refreshes the efforts beside it.
+- **Keep the table current.** It predates 0.172.0's `gpt-6.3-astra`, which that `model/list` marks as its default and
+  which the `astra` family resolves to there; pin an ID the table holds to run `max`.
 
 ## Plan mode
 
@@ -972,7 +974,7 @@ Still to run, each before the phase named; each checks a fact the design already
   never trimmed and bounded with `lq` by `STATUS_MAX_LOGINS` (4).
 - ~~`DEFAULT_CODEX_MODEL` and `CODEX_MODELS`, from `model/list` on the shipping version~~: built from `model/list` on
   `codex app-server` 0.171.0 (2026-11-24), the models it lists with no `upgrade`, only the newest version in each
-  family, in its order, the default its `isDefault` one (DESIGN.md, Scheduler, "Codex tasks").
+  family, the default its `isDefault` one (DESIGN.md, Scheduler, "Codex tasks"). The picker now stores families and resolves them at launch, including when an older saved form is reopened.
 - ~~The daemon's WebSocket client over a unix socket~~: built on `ws` as a daemon dependency (DESIGN.md, Daemon,
   "Codex sessions"), already in the lockfile through raycast, and verified dialling `ws+unix:` under Bun.
 - ~~Recognising a Codex pane~~: built, `CODEX_PANES.startMark` a glob for `/tmp/seance-cx-` in the start command,

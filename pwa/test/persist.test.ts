@@ -167,6 +167,14 @@ describe("form persistence", () => {
     expect(form.effort).toBe(DEFAULT_FORM.effort);
   });
 
+  test.each(["gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna"])(
+    "remembers the family behind an older picker selection %s",
+    (model) => {
+      store.set("seance:form", JSON.stringify({ agent: "codex", model }));
+      expect(readForm()).toMatchObject({ agent: "codex", model: model.split("-").at(-1) });
+    },
+  );
+
   test("round-trips a Codex pick: the agent is kept beside its model", () => {
     const form = { ...DEFAULT_FORM, agent: "codex", model: CODEX_MODELS[0] } as const;
     writeForm(form);

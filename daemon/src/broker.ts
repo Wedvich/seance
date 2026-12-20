@@ -2,6 +2,7 @@ import {
   APP_ID,
   CAPABILITIES,
   codexNeedsCheckpointLeader,
+  isCodexFamily,
   codexNeedsMaxLeader,
   codexNeedsSteerLeader,
   codexRefusalText,
@@ -26,7 +27,7 @@ import {
 } from "@seance/shared";
 import { appRelayClient, importAppKeys, LazyRelay, type AppKeys, type AppRelay } from "./app-relay.ts";
 import { accountCaches } from "./account-cache.ts";
-import { AMEND_DEPS_UNSUPPORTED, advertises, continueGateError } from "./auto.ts";
+import { AMEND_DEPS_UNSUPPORTED, CODEX_FAMILIES_UNSUPPORTED, advertises, continueGateError } from "./auto.ts";
 import { brokerAudit, enqueueAudit, type AuditSink, type EnqueueOutcome } from "./audit.ts";
 import {
   BROKER_VERSION,
@@ -381,6 +382,9 @@ export function createBroker(opts: BrokerOpts): Broker {
               "the scheduler's leader does not run Codex tasks yet, or no verified scheduler is leading",
             );
           }
+          if (isCodexFamily(request.spec.model) && !advertises(machines, scheduler, CAPABILITIES.codexFamilies)) {
+            return await fail(id, "invalid_request", CODEX_FAMILIES_UNSUPPORTED);
+          }
           // An older leader refuses `continues` beside `agent` and would hold the record forever.
           if (request.spec.continues !== undefined && !advertises(machines, scheduler, CAPABILITIES.codexContinue)) {
             return await fail(
@@ -488,6 +492,14 @@ export function createBroker(opts: BrokerOpts): Broker {
           !advertises(machines, scheduler, CAPABILITIES.amendDeps)
         ) {
           return await fail(id, "invalid_request", AMEND_DEPS_UNSUPPORTED);
+        }
+        // An older leader seals a family with no `CODEX_FAMILY_DEP_SENTINEL` and launches it as a literal model id.
+        if (
+          request.schedulerOp === "amend" &&
+          isCodexFamily(request.amend.model) &&
+          !advertises(machines, scheduler, CAPABILITIES.codexFamilies)
+        ) {
+          return await fail(id, "invalid_request", CODEX_FAMILIES_UNSUPPORTED);
         }
       }
       const data =

@@ -147,6 +147,9 @@ describe("amendSpec", () => {
       spec({ agent: "codex", autonomy: "auto", model: "gpt-5-codex" }),
     );
     expect(amendSpec(spec(), { taskId: "t", effort: "max" })).toEqual(spec({ effort: "max" }));
+    // A family resolves at launch to a version the table may not hold, so it takes no `max`.
+    expect(amendSpec(atMax, { taskId: "t", model: "astra" })).toBe("agent_unsupported");
+    expect(amendSpec({ ...listed, model: "astra" }, { taskId: "t", effort: "max" })).toBe("agent_unsupported");
   });
 
   test("an amended prompt past its bound is prompt_too_long, the joining blank line counted", () => {

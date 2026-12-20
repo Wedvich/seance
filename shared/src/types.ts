@@ -99,28 +99,27 @@ export function isEffort(value: unknown): value is Effort {
   return EFFORTS.some((effort) => effort === value);
 }
 
-/**
- * The Codex models the clients offer (DESIGN.md, Scheduler, "Codex tasks"): from `model/list` on `codex app-server`
- * 0.171.0 on 2026-11-24, the entries it lists with no `upgrade` (one it names an upgrade for is superseded), and of
- * those only the newest version in each family (`gpt-6.2-astra`, not `gpt-6-astra`). Ordered Astra, Sol, Terra, Luna
- * as the picker shows them, not as `model/list` does. A constant, not each login's own list: one picker does not
- * justify growing every register. The wire keeps `model` a free bounded string, so an older model named by MCP still
- * runs, and a model added later needs no wire change.
- */
-export const CODEX_MODELS = ["gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna"] as const;
+/** The Codex picker stores a family. Only the selected login can resolve it to an advertised model. */
+export const CODEX_MODELS = ["astra", "sol", "terra", "luna"] as const;
+
+export function isCodexFamily(value: unknown): value is (typeof CODEX_MODELS)[number] {
+  return CODEX_MODELS.some((family) => family === value);
+}
 
 /**
- * The efforts each of `CODEX_MODELS` takes, from `model/list`'s `supportedReasoningEfforts` on `codex app-server`
+ * The efforts each exact Codex model ID takes, from `model/list`'s `supportedReasoningEfforts` on `codex app-server`
  * 0.172.0 (2026-12-20), kept to Séance's `EFFORTS` (Codex's `ultra` is none of them). What a Codex task at effort
  * `max` is checked against (`codexSpecRefusal`): the server takes an effort its model does not list without a word
  * (`ultra` on `gpt-6-luna` ran, 2026-12-20), so this table is the only check, and a model not in it runs no `max`.
+ * Keyed by ID, never by one of `CODEX_MODELS`' families: a family resolves at launch to a version this table may not
+ * hold, so a family takes no `max`.
  */
 export const CODEX_MODEL_EFFORTS = {
   "gpt-6.2-astra": EFFORTS,
   "gpt-6.2-sol": EFFORTS,
   "gpt-6.1-terra": EFFORTS,
   "gpt-6-luna": EFFORTS,
-} as const satisfies Record<(typeof CODEX_MODELS)[number], readonly Effort[]>;
+} as const satisfies Record<string, readonly Effort[]>;
 
 /** The entry 0.171.0's `model/list` marks `isDefault`: what a Codex task with no `model` runs. */
 export const DEFAULT_CODEX_MODEL = "gpt-6.2-sol";
@@ -1428,6 +1427,8 @@ export interface MachineInfo {
  * never keys. Advertised beside `drainAsk` (a despawn is wired). An older leader of the Codex build refuses
  * `succeeds` beside `agent` (`codexSpecRefusal`), so it places such a successor nowhere and passes no Codex task. A
  * client offers a Codex task's pass only to a verified leader and a task machine advertising it.
+ * `codexFamilies`: the leader routes family selections only to machines advertising this capability; each resolves
+ * the family through the selected login’s app-server before starting or resuming the thread.
  * `codexCheckpoint`: as a leader, places a Codex task at autonomy `checkpoint` (docs/codex.md, D6 lifted at build order
  * item 9; DESIGN.md, Scheduler, "Codex tasks"). An older leader holds such a record readable and places it nowhere
  * (`agent_unsupported`), so a client writes a Codex task at `checkpoint` only to a verified leader advertising it.
@@ -1520,6 +1521,7 @@ export const CAPABILITIES = {
   codexContinue: "codexContinue",
   sessionLive: "sessionLive",
   codexPass: "codexPass",
+  codexFamilies: "codexFamilies",
   codexCheckpoint: "codexCheckpoint",
   codexAttachments: "codexAttachments",
   codexMax: "codexMax",
@@ -3720,6 +3722,9 @@ export const TAGS_DEP_SENTINEL = { task: "", after: "tags" } as const;
  * only beside `agent`, and refuses it without.
  */
 export const AGENT_DEP_SENTINEL = { task: "", after: "agent" } as const;
+
+/** A leader that cannot resolve model families must leave the record for one that can. */
+export const CODEX_FAMILY_DEP_SENTINEL = { task: "", after: "codex-family" } as const;
 
 /**
  * Sealed into `spec.deps` whenever a spec carries `repeat`, `series` or `failures` (`taskRecordAtRest`), as
