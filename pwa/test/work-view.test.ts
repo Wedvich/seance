@@ -2316,7 +2316,6 @@ describe("sessions on the Work screen", () => {
         name: tasks[0]?.name ?? "",
         machine: "Mac",
         account: { text: "Personal", agent: { kind: "claude", name: "Claude" } },
-        waiting: null,
         sendable: true,
       });
     });
@@ -2362,21 +2361,6 @@ describe("sessions on the Work screen", () => {
       expect(rows([], listed).sessions[0]?.reply?.sendable).toBe(true);
       expect(rows([], listed, replying, { status: "connecting" }).sessions[0]?.reply?.sendable).toBe(false);
       expect(rows([], listed, { ...replying, connected: false }).sessions[0]?.reply?.sendable).toBe(false);
-    });
-
-    test("a dialog the session reports open is said before the press; a turn that ended asking in prose is not", () => {
-      const waitingOn = (fields: Partial<Task>, e: Partial<SessionEntry>) =>
-        rows([task("t", { assignment: at, ...fields })], [entry("%1", { taskId: "t", ...e })]).tasks[0]?.reply?.waiting;
-      expect(waitingOn({ state: "running" }, { live: live("needs-input", 1000, { reason: "permission" }) })).toBe(
-        "permission",
-      );
-      expect(waitingOn({ state: "running" }, { live: live("needs-input", 1000) })).toBe("input");
-      // No live read: the leader's needs-input, with its reason.
-      expect(waitingOn({ state: "needs-input", needsInputSince: NOW - 60_000, inputReason: "question" }, {})).toBe(
-        "question",
-      );
-      expect(waitingOn({ state: "running" }, { live: live("idle", 1000, { asks: true }) })).toBeNull();
-      expect(waitingOn({ state: "running" }, { live: live("busy", 1000) })).toBeNull();
     });
   });
 

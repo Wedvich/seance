@@ -7660,9 +7660,10 @@ form holding it reads as the default.
   whose session a machine advertising `CAPABILITIES.ownerReply` lists carries **Reply…** in its ⋯ menu, opening
   `ReplySheet` (target: `replyOf`, `work-view.ts`): a running or `needs-input` task's row only on its assignment's
   machine (the daemon delivers by its own ledger), addressed `{ task }`; an untasked row only while its
-  `agent.session` tag is verified, addressed `{ pane, session }`; an Older card never. A session waiting on a dialog
-  shows the dialog sentence before the press (the reply is queued, never answers it); the hint says the reply is read
-  with the owner's full authority. The store sends the sealed op straight to the target's machine, refusing unsent
+  `agent.session` tag is verified, addressed `{ pane, session }`; an Older card never. The sheet is titled with the
+  session's name; the composer, there and in the live view, says nothing more before the press (no machine or account
+  line, no dialog sentence, no authority hint: the owner's call, 2026-12-20), and the dialog sentence comes after it as
+  the outcome. The store sends the sealed op straight to the target's machine, refusing unsent
   unless the relay is open and the machine connected and advertising the flag, with a fresh UUID per press except a
   resend of the same text inside `REPLAY_RETAIN_MS` after "May have landed", which reuses it so the daemon
   de-duplicates. Every answer is a fixed sentence (`replyOutcome`), never the daemon's text. A task's `starting` is

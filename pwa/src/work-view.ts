@@ -34,7 +34,6 @@ import {
   type IdleTaskRef,
   type NeedsInputReason,
   type OwnerReplyTarget,
-  type OwnerReplyWaiting,
   type SessionEntry,
   type SessionLive,
   CLAUDE_CODE_URL,
@@ -708,13 +707,7 @@ function liveViewOf(read: ReadSession, relayOpen: boolean): SessionDigestTarget 
  * carries one, else by its pane and verified conversation. Offered while the relay or the machine is away too, so a
  * draft can be written; `sendable` says whether Send is.
  */
-function replyOf(
-  read: ReadSession,
-  name: string,
-  account: AccountPart | null,
-  waiting: OwnerReplyWaiting | null,
-  relayOpen: boolean,
-): ReplyTarget | null {
+function replyOf(read: ReadSession, name: string, account: AccountPart | null, relayOpen: boolean): ReplyTarget | null {
   const { machine, entry } = read;
   if (machine.capabilities?.includes(CAPABILITIES.ownerReply) !== true || entry.id === undefined) return null;
   const conversation = parseTags(entry.tags, { scope: "session" })?.["agent.session"];
@@ -732,16 +725,8 @@ function replyOf(
     name,
     machine: machine.name,
     account,
-    waiting,
     sendable: relayOpen && machine.connected,
   };
-}
-
-/** The dialog its session reports open, from `live` where read, else the leader's `needs-input`; never a prose ask. */
-function waitingOf(live: SessionLive | null | undefined, task?: Task): OwnerReplyWaiting | null {
-  if (live?.state === "needs-input") return live.reason ?? "input";
-  if (live === null || live === undefined) return task?.state === "needs-input" ? (task.inputReason ?? "input") : null;
-  return null;
 }
 
 /** The card's `n/m`, from a machine advertising `sessionDigest` only: an older daemon's field is not this one. */
@@ -1021,13 +1006,12 @@ function rowOf(
             read,
             tags.label ?? taskTitle(task),
             taskAccountPart(task, state.relay.machines, known, state.accounts.aliases),
-            waitingOf(read.live, task),
             state.relay.status === "open",
           ),
   };
 }
 
-/** The task's agent and the account it bills, for the Reply sheet's head; null while unplaced or unknown. */
+/** The task's agent and the account it bills, for a reply's outcome; null while unplaced or unknown. */
 function taskAccountPart(
   task: Task,
   machines: readonly Machine[],
@@ -1196,9 +1180,7 @@ function sessionRowOf(
     liveView: liveViewOf(read, relayOpen),
     // None on a second pane of a listed task: `{ task }` reaches the pane its machine's ledger launched, not this one,
     // and would share the task row's key, so the open sheet could resolve to either.
-    reply: listed
-      ? null
-      : replyOf(read, row?.name ?? entry.window, account?.part ?? null, waitingOf(read.live), relayOpen),
+    reply: listed ? null : replyOf(read, row?.name ?? entry.window, account?.part ?? null, relayOpen),
   };
 }
 

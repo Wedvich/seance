@@ -9,7 +9,7 @@ import {
 import type { AccountPart } from "./timed.ts";
 
 /**
- * The owner's reply on the Work screen (docs/pwa-reply.md, build plan step 3): who a Reply sheet writes to, the fixed
+ * The owner's reply on the Work screen (docs/pwa-reply.md, build plan step 3): who the live view's composer writes to, the fixed
  * sentence for each outcome, and the task now carrying an ended one's work. Pure, so each is testable without a DOM.
  */
 
@@ -20,15 +20,13 @@ import type { AccountPart } from "./timed.ts";
 export interface ReplyTarget {
   readonly deviceId: string;
   readonly target: OwnerReplyTarget;
-  /** Names the draft (`seance:reply-draft:<key>`) and the open sheet across re-renders. */
+  /** Names the draft (`seance:reply-draft:<key>`) and the composer across re-renders. */
   readonly key: string;
-  /** The card's name, which the sheet heads with. */
+  /** The card's name. */
   readonly name: string;
   readonly machine: string;
   /** Its agent's logo and account; null where neither is known. */
   readonly account: AccountPart | null;
-  /** A dialog the session reports open: the sheet says a reply waits behind it, before the press. */
-  readonly waiting: OwnerReplyWaiting | null;
   /** The relay is open and the machine connected: Send is enabled only then, and the draft is kept either way. */
   readonly sendable: boolean;
 }
