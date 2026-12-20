@@ -2,12 +2,13 @@ import { join, sep } from "node:path";
 import type { RepoEntry } from "@seance/shared";
 import type { KeptWhy } from "./custodian-frame.ts";
 import { platformFsmonitor } from "./fsmonitor.ts";
-import { canonical, resolveCommonDir } from "./gitdir.ts";
+import { canonical } from "./gitdir.ts";
 import { hardenedGit } from "./git-hardened.ts";
 import { inside } from "./reap.ts";
 import {
   gitDirOf,
-  githubRepoOf,
+  githubOfClone,
+  type GithubRepo,
   lastTouched,
   nothingLost,
   parseWorktreeList,
@@ -18,7 +19,6 @@ import {
   type NothingLostInput,
   type WorktreeRecord,
 } from "./reap-git.ts";
-import { normalizeOrigin, readOriginUrl } from "./scan.ts";
 import type { EndedTasks } from "./session-events.ts";
 import type { PaneInfo } from "./sessions.ts";
 
@@ -50,18 +50,12 @@ export interface WorktreeIo {
   readonly gitDirOf: (worktree: string) => Promise<string | null>;
   readonly lastTouched: (worktree: string, gitDir: string, aliases: readonly string[]) => Promise<number>;
   /** The GitHub repo `origin` names in the clone at `repoPath`, null for any other host or none. */
-  readonly githubOf: (repoPath: string) => Promise<ReturnType<typeof githubRepoOf>>;
+  readonly githubOf: (repoPath: string) => Promise<GithubRepo | null>;
   readonly nothingLost: (input: NothingLostInput) => Promise<NothingLost>;
   /** Stops the worktree's fsmonitor daemon, whose socket the removal would take; never throws. */
   readonly stopMonitor: (worktree: string) => Promise<void>;
   /** Never `--force`; true when git removed it. */
   readonly remove: (repoPath: string, worktree: string) => Promise<boolean>;
-}
-
-/** The GitHub repo `origin` names in the clone at `repoPath`, null for any other host or none: reap's own resolution. */
-export async function githubOfClone(repoPath: string): Promise<ReturnType<typeof githubRepoOf>> {
-  const commonDir = await resolveCommonDir(repoPath);
-  return githubRepoOf(normalizeOrigin((commonDir === null ? null : await readOriginUrl(commonDir)) ?? ""));
 }
 
 const REAL_IO: WorktreeIo = {

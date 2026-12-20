@@ -260,6 +260,37 @@ describe("a Codex spawn (real tmux, real git, stub codex)", () => {
     }
   });
 
+  test("a worktree on a GitHub clone carries the owner's publish authorization for its own branch and origin alone", async () => {
+    // A GitHub origin with no network: git's env config (command scope, so the repo-local refusal never sees it)
+    // rewrites the URL to the fixture's bare repo for the spawn's fetch.
+    const github = "https://github.com/Example-Owner/My.Repo.git";
+    const rewrite = {
+      GIT_CONFIG_COUNT: "1",
+      GIT_CONFIG_KEY_0: `url.${fixture.barePath}.insteadOf`,
+      GIT_CONFIG_VALUE_0: github,
+    };
+    await git(fixture.repoPath, ["remote", "set-url", "origin", github]);
+    Object.assign(process.env, rewrite);
+    try {
+      const tasked = await spawnSession(codex("Codex Publish", { taskId: "task-publish" }), repos, opts);
+      const untasked = await spawnSession(codex("Codex Publish Plain"), repos, opts);
+      const starts = (await stub.rpc()).filter((call) => call.method === "thread/start");
+      const instructions = starts.map((call) => (isRecord(call.params) ? call.params["developerInstructions"] : null));
+      const authorization =
+        "Your user authorizes you to push this session's own branch, worktree-codex-publish, to its repository's " +
+        "origin remote, github.com/example-owner/my.repo, and to open a pull request from that branch in " +
+        "github.com/example-owner/my.repo. This covers that one branch and that one repository only: never the " +
+        "default branch, and no other remote.";
+      expect(instructions[0]).toBe(`${CODEX_STANDING_INSTRUCTION}\n\n${authorization}`);
+      // No task, no standing instruction; the authorization names that session's own branch.
+      expect(instructions[1]).toBe(authorization.replaceAll("worktree-codex-publish", "worktree-codex-publish-plain"));
+      for (const outcome of [tasked, untasked]) await despawnSession(await paneOf(outcome), { force: true });
+    } finally {
+      for (const key of Object.keys(rewrite)) delete process.env[key];
+      await git(fixture.repoPath, ["remote", "set-url", "origin", fixture.barePath]);
+    }
+  });
+
   test("refuses before any worktree or pane: no codex block, no prompt, effort max on a model without it", async () => {
     const before = await windowNames();
     const trees = await readdir(join(fixture.repoPath, ".claude", "worktrees")).catch(() => []);

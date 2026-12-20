@@ -1,7 +1,9 @@
 # Codex as a first-class account — design
 
-**Status: phase 1 (items 1, 2, 3), phase 2 (items 4 to 8) and items 9 to 13 built, and a turn that ends asking
-(2026-12-20, "Questions read as idle"), the rest design.** A turn that ends asking is in DESIGN.md: Session events, "A
+**Status: phase 1 (items 1, 2, 3), phase 2 (items 4 to 8) and items 9 to 13 built, a turn that ends asking
+(2026-12-20, "Questions read as idle") and the publish authorization (2026-12-20, "Publishing") built, the rest
+design.** The publish authorization is in DESIGN.md: Daemon, "Codex sessions"; and the threat model's "What the daemon
+sends a Codex server, and keeps". A turn that ends asking is in DESIGN.md: Session events, "A
 turn that ends asking" ("In the daemon, for Codex"); "Codex session events"; and the threat model's "A Codex turn that
 ends asking". Effort `max` on a model whose `model/list` names it (2026-12-20, the gate `CAPABILITIES.codexMax`) is in
 DESIGN.md: Scheduler, "Codex tasks"; Wire protocol's compatibility list; "Effort max" below. `steer` (2026-12-20, the
@@ -473,6 +475,39 @@ sequenceDiagram
   clone's git dir as a writable root) would save the reviewer's calls; whether to is measured in phase 2, not decided
   here.
 
+### Publishing
+
+**Built 2026-12-20.** A new thread on a worktree the spawn path made, in a clone whose `origin` is on GitHub, carries
+the owner's authorization to publish its own branch in its `developerInstructions`, after a task's standing
+instruction (`publishAuthorization`, `daemon/src/agents/codex.ts`): push `worktree-<name>` to `github.com/<owner>/<repo>`
+and open a pull request from it there; that branch and that repository only, never the default branch, no other
+remote. A `here` spawn (no worktree, so no branch of its own) and a non-GitHub origin get none; a resumed thread keeps
+what its start set.
+
+- **Why** (2026-12-20, codex-cli 0.172.0). The reviewer's prompt counts only user and developer messages, `AGENTS.md`
+  and answers to `request_user_input` as trusted, and its default policy trusts "private, verified organization or
+  user-owned repositories" alone. It runs with no network, so it cannot verify any remote. A drawer task's
+  `git push` to `origin` was denied (`risk_level: high`, `user_authorization: medium`: "the transcript does not
+  establish that this destination is a trusted user/org-owned repository or specifically authorize sensitive code
+  egress to it"), though the owner had asked for a PR, and was allowed once the owner named the branch and
+  `github.com/Wedvich/seance`. Probes on Séance's home (an ephemeral thread, a seance clone, a one-commit branch, an
+  `origin` naming a repository that does not exist, so nothing could land) approved all four pushes they reviewed, two
+  with an earlier wording and two without, so the denial depends on the trajectory and was not reproduced; with the
+  sentence as built, both pushes reviewed were approved with `user_authorization: high` and no injection flag. The sentence removes the reason that
+  denial gave. It does not make the reviewer approve every push.
+- **What Séance trusts.** The owner and name are `githubRepoOf`'s (`[a-z0-9-]`, `[a-z0-9._-]`), read from the clone's
+  `origin` as reap reads it; the branch is the spawn path's `worktree-<name>`, a name of `slugify`'s shape or no
+  sentence. No frame, session or config text beyond those character sets reaches a message Codex trusts. A process
+  that rewrites the clone's `origin` before a spawn can point the authorization at another repository, and the same
+  process could push there itself; a Codex session cannot, since `.git` is read-only in its sandbox (S8) and the write
+  is an escalation the reviewer judges.
+- **Rejected:** `auto_review.policy` in the generated `config.toml` or a thread's `config` (it replaces the default
+  policy whole, so Séance would keep a copy of OpenAI's that drifts with each release); `guardian_extra_policy`
+  (additive, but read only from the managed `requirements.toml`, `/etc/codex/`, which needs root and binds the owner's
+  own Codex too); widening the sandbox's network (every command gets the network, to save a review); a flag per task
+  or per machine (the owner asked for no extra steps, and Claude sessions already push and open PRs from their
+  worktrees).
+
 ### Tools
 
 `seance mcp` is registered in the home's `config.toml`, so it runs as a child of the pane's server and binds by peer
@@ -545,7 +580,8 @@ numbers are the ones this doc's header cites.
 6. **What the daemon keeps from a server**: the same two bullets.
 7. **A model approves escalations** (D5): under `auto_review`, Codex's reviewing agent, not a person, lets a command out
    of the sandbox. Only the machine's `config.json` sets the reviewer, the policy and the sandbox; no frame, autonomy
-   level or session does, and `danger-full-access` is refused.
+   level or session does, and `danger-full-access` is refused. The one thing Séance tells the reviewer is "Publishing"'s authorization:
+   a constant sentence naming the session's own branch and its clone's GitHub `origin`, never a frame's text.
 8. **The sandbox's `/tmp` is shared**: on Linux `workspace-write` leaves `/tmp` writable, and a file written there lands
    on the host's `/tmp` (S8). A session's `/tmp` is no more private than a Claude session's.
 9. **The task field** `agent`: "The task field `agent`".

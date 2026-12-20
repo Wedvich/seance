@@ -23,6 +23,7 @@ import {
 import { codexSessions, LEVEL_FILE } from "../codex/sessions.ts";
 import { codexBin } from "../codex/home.ts";
 import type { CodexConfig } from "../config.ts";
+import { githubOfClone, type GithubRepo } from "../reap-git.ts";
 import { shq } from "../shq.ts";
 import { tmux } from "../tmux.ts";
 import type { AgentDriver, AgentLaunch, LaunchSpec } from "./driver.ts";
@@ -271,10 +272,10 @@ async function awaitSocket(runDir: string, window: string): Promise<void> {
 
 /**
  * The conversation (threat model, "What the daemon sends a pane's server"): constant methods; `cwd` the daemon's own
- * path; approval, sandbox and reviewer from `config.json` alone; model and effort from the parsed spec; the seed as one
- * text input; for a continuation, the thread id its launch ledger noted (`spec.resume`), never a frame's; for `steer`,
- * the first turn in plan mode (`planTurn`). What it keeps: the answer's home and the thread id, each checked, nothing
- * else.
+ * path; approval, sandbox and reviewer from `config.json` alone; model and effort from the parsed spec; a new thread's
+ * developer instructions (`developerInstructions`); the seed as one text input; for a continuation, the thread id its
+ * launch ledger noted (`spec.resume`), never a frame's; for `steer`, the first turn in plan mode (`planTurn`). What it
+ * keeps: the answer's home and the thread id, each checked, nothing else.
  */
 async function converse(connection: CodexConnection, args: StartArgs): Promise<string> {
   const { request, resume } = args.spec;
@@ -292,12 +293,9 @@ async function converse(connection: CodexConnection, args: StartArgs): Promise<s
     sandbox: args.config.sandbox,
     approvalsReviewer: args.config.approvalsReviewer,
   };
-  // What a message is, as Claude's `--append-system-prompt`: a constant, only for a task, the one address a message
-  // has. Only a new thread takes it; a resumed one keeps what its start set.
-  const instructions = request.taskId === undefined ? undefined : CODEX_STANDING_INSTRUCTION;
   const thread =
     resume === undefined
-      ? await newThread(connection, settings, instructions)
+      ? await newThread(connection, settings, await developerInstructions(args.spec))
       : await resumedThread(connection, resume, settings);
   const first = { threadId: thread, input: [{ type: "text", text: args.seed, text_elements: [] }] };
   const turn =
@@ -333,6 +331,43 @@ async function planTurn(
   });
   if (answer === null) throw new SpawnFailure("launch_error", "could not open the session's first turn in plan mode");
   return answer;
+}
+
+/**
+ * A new thread's `developerInstructions`, or undefined for none. Only a new thread takes them; a resumed one keeps what
+ * its start set. Two parts, each a constant but for values the daemon resolved itself:
+ *
+ * - What a message is, as Claude's `--append-system-prompt`: only for a task, the one address a message has.
+ * - The publish authorization (`publishAuthorization`), for a worktree the spawn path made on a clone whose `origin` is
+ *   on GitHub.
+ */
+async function developerInstructions(spec: LaunchSpec): Promise<string | undefined> {
+  const standing = spec.request.taskId === undefined ? null : CODEX_STANDING_INSTRUCTION;
+  const worktree = spec.worktree;
+  const repo = worktree === undefined ? null : await githubOfClone(worktree.clone);
+  const publish = worktree === undefined || repo === null ? null : publishAuthorization(repo, worktree.name);
+  const parts = [standing, publish].filter((part) => part !== null);
+  return parts.length === 0 ? undefined : parts.join("\n\n");
+}
+
+/** A worktree name as `slugify` and `freeWorktreeName` make it: the only shape the branch takes into the sentence. */
+const WORKTREE_NAME = /^[a-z0-9][a-z0-9-]{0,47}$/u;
+
+/**
+ * The owner's authorization to publish the session's own branch, for Codex's auto reviewer (docs/codex.md,
+ * "Publishing"): the reviewer trusts only developer and user messages, runs with no network, and so cannot verify any
+ * remote. Without the destination named, it may deny the push as code sent to an unverified remote. The owner and name
+ * are `githubRepoOf`'s, the branch the spawn path's `worktree-<name>`, so no text a frame, a session or a repo's
+ * config chose beyond those character sets reaches a message Codex trusts. Null for a name of any other shape.
+ */
+export function publishAuthorization(repo: GithubRepo, worktreeName: string): string | null {
+  if (!WORKTREE_NAME.test(worktreeName)) return null;
+  const destination = `github.com/${repo.owner}/${repo.name}`;
+  return (
+    `Your user authorizes you to push this session's own branch, worktree-${worktreeName}, to its repository's ` +
+    `origin remote, ${destination}, and to open a pull request from that branch in ${destination}. ` +
+    "This covers that one branch and that one repository only: never the default branch, and no other remote."
+  );
 }
 
 interface ThreadSettings {
