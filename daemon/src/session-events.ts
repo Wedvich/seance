@@ -1186,6 +1186,8 @@ export interface SessionEvents {
 export interface CodexState {
   readonly state?: Exclude<SessionState, "done">;
   readonly turnEnded?: true;
+  /** Only beside `idle` with `turnEnded`: the turn-end classifier's verdict (`codex/asks.ts`), as a frame's `asks`. */
+  readonly asks?: true;
   readonly reason?: NeedsInputReason;
   readonly sessionDigest?: SessionDigestClaim;
   /** Level 2, mapped by `codex/events.ts` only while a view of the pane is open (docs/session-events.md E5). */
@@ -1687,19 +1689,22 @@ export function createSessionEvents(deps: SessionEventDeps): SessionEvents {
       if (live.agent !== "codex") return;
       const at = now();
       const exclave = exclaveOf(live.path, deps.exclaves());
+      // Kept only where a frame's is: beside an idle that ends a turn.
+      const asks = signal.state === "idle" && signal.turnEnded === true && signal.asks === true;
       // A level-2-only signal changes nothing the table holds.
       if (signal.state !== undefined || signal.sessionDigest !== undefined)
         deps.conversations
           ?.report(live, process, false, {
             ...(signal.state === undefined ? {} : { state: signal.state }),
             ...(signal.turnEnded === true ? { turnEnded: true } : {}),
+            ...(asks ? { asks: true } : {}),
             ...(signal.reason === undefined ? {} : { reason: signal.reason }),
             agent: { kind: "codex", session: thread },
             ...(signal.sessionDigest === undefined ? {} : { sessionDigest: signal.sessionDigest }),
           })
           .catch((err: unknown) => log.warn(`codex: session identity read failed (${String(err)})`));
       if (deps.viewEvents !== undefined) {
-        const state = stateEvent(signal.state, signal.reason, undefined, false);
+        const state = stateEvent(signal.state, signal.reason, undefined, asks);
         const events = [...(state === null ? [] : [state]), ...(signal.events ?? [])];
         if (events.length > 0) deps.viewEvents(live.id, events, "daemon");
       }
@@ -1710,6 +1715,7 @@ export function createSessionEvents(deps: SessionEventDeps): SessionEvents {
           kind: SESSION_EVENT_KIND,
           state: signal.state,
           ...(signal.turnEnded === true ? { turnEnded: true } : {}),
+          ...(asks ? { asks: true } : {}),
           ...(signal.reason === undefined ? {} : { reason: signal.reason }),
         },
         live,

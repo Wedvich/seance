@@ -34,6 +34,8 @@ export type CodexMethod =
   | "turn/interrupt"
   | "account/rateLimits/read"
   | "thread/turns/list"
+  // The turn-end classifier's thread only (`asks.ts`): never the session's own.
+  | "thread/unsubscribe"
   // Remote control (DESIGN.md, Daemon, "Codex remote control"): experimental, answered only over a connection
   // `initializeCodex` opened with `experimental`, never a session's own.
   | "remoteControl/enable"

@@ -26,7 +26,8 @@ import type { CodexNotification } from "./client.ts";
  * Bound by construction: `thread` is the id this daemon's own `thread/start` returned, and a notification naming any
  * other is dropped (S3 saw Codex's own ephemeral thread report on the same connection mid-turn). What is kept is a
  * state, a turn id, a rate-limit nudge and the session digest's level 1 (a plan, a tool reading: docs/session-events.md
- * SE2), each after a parse that requires it; never a message's text, a reasoning, a command, or a tool's input or output.
+ * SE2), each after a parse that requires it, and an agent message's last `ASKS_TAIL` characters for the turn-end
+ * classifier alone (`codex/asks.ts`); never a reasoning, a command, or a tool's input or output.
  */
 
 /** What one notification means for the session. */
@@ -35,9 +36,16 @@ export type CodexSignal =
       readonly kind: "state";
       readonly state: Exclude<SessionState, "done">;
       readonly turnEnded?: true;
+      /** Beside `turnEnded`: the turn completed, never interrupted or failed, so its last answer may ask (`asks.ts`). */
+      readonly completed?: true;
       readonly reason?: NeedsInputReason;
     }
   | { readonly kind: "turn"; readonly turn: string | null }
+  /**
+   * A completed agent message's tail, held by the registry until its turn ends, for the classifier alone: never logged,
+   * reported or kept past that turn.
+   */
+  | { readonly kind: "answer"; readonly tail: string }
   /** `account/rateLimits/updated`: the login's reading moved; the registry reads it whole (`account/rateLimits/read`). */
   | { readonly kind: "rateLimits" }
   /** `turn/plan/updated`: the session's whole plan, held to the digest's caps (`parsePlan`). */
@@ -47,6 +55,12 @@ export type CodexSignal =
    * running now; `reading` is held to the digest's caps (`parseToolReading`).
    */
   | { readonly kind: "tool"; readonly id: string; readonly reading: ToolReading };
+
+/**
+ * The answer's tail the classifier reads, as the mod's `ASKS_TAIL` (claude-mods/session-events/hooks/register.ts): a
+ * question to the person comes last, and a long report costs nothing more.
+ */
+export const ASKS_TAIL = 2_000;
 
 /** A turn id as the registry holds it for `turn/interrupt`: bounded, printable, never logged. */
 const TURN_ID_MAX = 128;
@@ -124,11 +138,14 @@ export function codexSignals(notification: CodexNotification, thread: string, cw
     }
     case "turn/started":
       return [{ kind: "turn", turn: turnIdOf(params["turn"]) }];
-    case "turn/completed":
+    case "turn/completed": {
+      const turn = params["turn"];
+      const completed = isRecord(turn) && turn["status"] === "completed";
       return [
         { kind: "turn", turn: null },
-        { kind: "state", state: "idle", turnEnded: true },
+        { kind: "state", state: "idle", turnEnded: true, ...(completed ? { completed } : {}) },
       ];
+    }
     case "thread/closed":
       return [{ kind: "state", state: "ended" }];
     case "turn/plan/updated": {
@@ -137,12 +154,23 @@ export function codexSignals(notification: CodexNotification, thread: string, cw
     }
     case "item/started":
     case "item/completed": {
-      const tool = toolOf(params["item"], method === "item/completed", cwd);
-      return tool === null ? [] : [tool];
+      const item = params["item"];
+      const tool = toolOf(item, method === "item/completed", cwd);
+      if (tool !== null) return [tool];
+      const tail = method === "item/completed" ? answerTail(item) : null;
+      return tail === null ? [] : [{ kind: "answer", tail }];
     }
     default:
       return [];
   }
+}
+
+/** A completed agent message's last `ASKS_TAIL` characters, else null: any other item, or one with no text. */
+export function answerTail(item: unknown): string | null {
+  if (!isRecord(item) || item["type"] !== "agentMessage") return null;
+  const text = item["text"];
+  if (typeof text !== "string" || text.trim() === "") return null;
+  return text.slice(-ASKS_TAIL);
 }
 
 /**

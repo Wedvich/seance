@@ -16,6 +16,9 @@
  * sending the server request no daemon may answer; `hold` stays busy. `turn/steer` is taken only into the running
  * turn it names. `turn/interrupt` ends a running turn
  * `interrupted`. Each turn also announces a decoy: another thread's approval wait, which no reader may take as its own.
+ * With `answer`, a `complete` turn ends on that agent message. An ephemeral `thread/start` (the turn-end classifier's)
+ * starts a thread of its own, never the session's, whose turn answers `{"label": <label>}` and completes, as the real
+ * 0.171.0 did in S10; `thread/unsubscribe` is taken.
  * `thread/resume` subscribes its connection and answers the thread's status; on a server that has started no thread it
  * loads the one named, as the real server loads a thread from the home's store for a continuation (`resumeError`
  * answers an error instead, a store that lost it). `thread/turns/list` answers the turn. A reply to a server request
@@ -39,6 +42,8 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
+
+type Label = "ASKS" | "DONE" | "hang";
 
 interface Scenario {
   readonly version?: string;
@@ -66,6 +71,13 @@ interface Scenario {
   readonly listenExit?: number;
   /** How the first turn runs on the listening server; absent, it announces nothing. */
   readonly turn?: "complete" | "hold" | "approval";
+  /** A `complete` turn's final agent message, before its end: what the turn-end classifier reads. */
+  readonly answer?: string;
+  /**
+   * The classifier's label on an ephemeral thread's turn (`codex/asks.ts`), or one per call in order (the last
+   * repeating); `hang` never ends that turn.
+   */
+  readonly label?: Label | readonly Label[];
   readonly remote?: {
     /** `enable` answers an error. */
     readonly refuse?: boolean;
@@ -162,6 +174,23 @@ async function listen(url: string): Promise<void> {
     for (const peer of peers) peer.send(JSON.stringify({ method, params }));
   };
   let thread = "";
+  let classifier = "";
+  let classified = 0;
+  /** The classifier's turn, as the real one: its status, its message, then its completion, all naming its own thread. */
+  const classify = (): void => {
+    const labels = Array.isArray(scenario.label) ? scenario.label : [scenario.label ?? "DONE"];
+    const label: Label = labels[Math.min(classified, labels.length - 1)] ?? "DONE";
+    classified += 1;
+    if (label === "hang") return;
+    const turn = { threadId: classifier, turnId: "turn-c" };
+    announce("thread/status/changed", { threadId: classifier, status: { type: "active", activeFlags: [] } });
+    announce("item/completed", {
+      ...turn,
+      item: { type: "agentMessage", id: "mc", text: JSON.stringify({ label }) },
+    });
+    announce("thread/status/changed", { threadId: classifier, status: { type: "idle" } });
+    announce("turn/completed", { threadId: classifier, turn: { id: "turn-c", status: "completed" } });
+  };
   let status: { type: string; activeFlags?: string[] } = { type: "idle" };
   let turnStatus = "completed";
   const setStatus = (next: typeof status): void => {
@@ -215,6 +244,13 @@ async function listen(url: string): Promise<void> {
         item: command("c2", "git status", "completed"),
       });
       announce("item/agentMessage/delta", { threadId: thread, turnId: "turn-1", itemId: "m1", delta: "never kept" });
+      if (scenario.answer !== undefined) {
+        announce("item/completed", {
+          threadId: thread,
+          turnId: "turn-1",
+          item: { type: "agentMessage", id: "m1", text: scenario.answer, phase: "final_answer" },
+        });
+      }
       setTimeout(() => endTurn("completed"), 50);
     }
     if (scenario.turn === "approval") {
@@ -299,6 +335,14 @@ async function listen(url: string): Promise<void> {
         } else if (message.method === "remoteControl/client/revoke") {
           setClients(clients().filter((id) => id !== message.params?.clientId));
           reply({ result: {} });
+        } else if (message.method === "thread/start" && message.params?.ephemeral === true) {
+          classifier = Bun.randomUUIDv7();
+          reply({ result: { thread: { id: classifier, ephemeral: true } } });
+        } else if (message.method === "turn/start" && classifier !== "" && message.params?.threadId === classifier) {
+          reply({ result: { turn: { id: "turn-c", status: "inProgress" } } });
+          setTimeout(classify, 10);
+        } else if (message.method === "thread/unsubscribe") {
+          reply({ result: { status: "unsubscribed" } });
         } else if (message.method === "thread/start") {
           thread = scenario.threadId ?? Bun.randomUUIDv7();
           reply(
@@ -329,6 +373,12 @@ async function listen(url: string): Promise<void> {
           reply({ result: { thread: { id: message.params?.threadId, status } } });
         } else if (message.method === "thread/turns/list") {
           reply({ result: { data: [{ id: "turn-1", status: turnStatus }], nextCursor: null } });
+        } else if (
+          message.method === "turn/interrupt" &&
+          classifier !== "" &&
+          message.params?.threadId === classifier
+        ) {
+          reply({ result: {} });
         } else if (message.method === "turn/interrupt") {
           reply({ result: {} });
           if (turnStatus === "inProgress") endTurn("interrupted");

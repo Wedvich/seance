@@ -25,8 +25,10 @@ import {
   type CodexConnection,
   type CodexNotification,
 } from "./client.ts";
+import { askCodex, type AsksCall } from "./asks.ts";
 import { createCodexDelivery, type CodexDelivery } from "./delivery.ts";
 import {
+  answerTail,
   codexSignals,
   codexViewEvents,
   mayCarryDigest,
@@ -87,6 +89,8 @@ export interface CodexSessionsConfig {
    * otherwise (docs/session-events.md SE3). Absent, nothing is mapped.
    */
   readonly viewers?: (paneId: string) => number;
+  /** The turn-end classifier's deadline (`AsksOptions.after`); absent, `ASKS_TIMEOUT_MS` of real time. Tests hold it. */
+  readonly asksDeadline?: (ms: number, fn: () => void) => () => void;
 }
 
 export interface CodexSessionsOptions {
@@ -153,7 +157,8 @@ const RATE_LIMITS_EVERY_MS = 60_000;
 const RECONNECT_DELAYS_MS = [1_000, 5_000, 30_000] as const;
 /**
  * Notifications held before the thread is known, each kind to this many: the first turn's state changes and, counted
- * apart, its plan and tool items (`mayCarryDigest`); never a delta or a message.
+ * apart, its plan and tool items (`mayCarryDigest`); never a delta, and of the messages only the newest agent
+ * message's tail (`earlyAnswerOf`), for the first turn's end's classifier.
  */
 const EARLY_MAX = 32;
 const EARLY_METHODS: ReadonlySet<string> = new Set([
@@ -195,6 +200,12 @@ interface Session {
   readonly delivery: CodexDelivery;
   /** The inbox registered for the connection now held; aborted when it goes. */
   inbox: AbortController | null;
+  /** This turn's last agent message's tail (`ASKS_TAIL`), for its end's classifier alone: dropped at every turn's edge. */
+  answer: string | null;
+  /** The turn-end classifier in flight (`asks.ts`), whose verdict the turn's idle report waits on. */
+  asking: AsksCall | null;
+  /** Bumped by every turn start, thread close and drop: a held turn-end idle goes only if none came since. */
+  epoch: number;
 }
 
 export function createCodexSessions(opts: CodexSessionsOptions): CodexSessions {
@@ -288,16 +299,69 @@ export function createCodexSessions(opts: CodexSessionsOptions): CodexSessions {
     session.digestTimer.unref?.();
   };
 
+  /** A classifier in flight is dropped: its verdict settles false and its held report, if any, never goes. */
+  const dropAsking = (session: Session): void => {
+    session.epoch += 1;
+    const call = session.asking;
+    session.asking = null;
+    call?.cancel();
+  };
+
+  const reportState = (session: Session, s: Extract<CodexSignal, { kind: "state" }>, asks: boolean): void => {
+    // A state report carries the snapshot, so a change still pending goes with it; `ended` carries none.
+    const carries = s.state !== "ended";
+    if (carries) session.digestDirty = false;
+    report(session, {
+      state: s.state,
+      ...(s.turnEnded === undefined ? {} : { turnEnded: s.turnEnded }),
+      ...(asks ? { asks } : {}),
+      ...(s.reason === undefined ? {} : { reason: s.reason }),
+      ...(carries ? { sessionDigest: digestOf(session) } : {}),
+    });
+  };
+
+  /**
+   * A completed turn's end that left an answer waits on the classifier (at most `ASKS_TIMEOUT_MS`), as the mod's idle
+   * does: one turn-end idle, carrying `asks` when the answer asks the person something. A newer turn (its start or its
+   * busy or needs-input status), the thread's close or the session's end first drops the held report, as the mod's newer turn drops its idle; any other state
+   * goes meanwhile and the turn's end still follows, so a hand-off or pass waiting on it never misses it. A failed
+   * call is plain idle.
+   */
+  const turnEnded = (session: Session, s: Extract<CodexSignal, { kind: "state" }>): void => {
+    const tail = session.answer;
+    session.answer = null;
+    const connection = session.connection;
+    if (s.completed !== true || tail === null || connection === null) {
+      reportState(session, s, false);
+      return;
+    }
+    dropAsking(session);
+    const after = config?.asksDeadline;
+    const call = askCodex(connection, tail, { cwd: session.runDir, ...(after === undefined ? {} : { after }) });
+    session.asking = call;
+    const epoch = session.epoch;
+    void call.verdict.then((asks) => {
+      if (session.asking === call) session.asking = null;
+      if (stopped || sessions.get(session.pane.id) !== session || session.epoch !== epoch) return;
+      reportState(session, s, asks);
+    });
+  };
+
   const signal = (session: Session, s: CodexSignal): void => {
     switch (s.kind) {
       case "rateLimits":
         onRateLimits(session);
+        return;
+      case "answer":
+        session.answer = s.tail;
         return;
       case "turn":
         if (s.turn === null) {
           endTurn(session);
           return;
         }
+        dropAsking(session);
+        session.answer = null;
         session.turn = s.turn;
         session.delivery.turnStarted(s.turn);
         return;
@@ -312,22 +376,21 @@ export function createCodexSessions(opts: CodexSessionsOptions): CodexSessions {
         onDigest(session);
         return;
       }
-      case "state": {
-        // A state report carries the snapshot, so a change still pending goes with it; `ended` carries none.
-        const carries = s.state !== "ended";
-        if (carries) session.digestDirty = false;
-        report(session, {
-          state: s.state,
-          ...(s.turnEnded === undefined ? {} : { turnEnded: s.turnEnded }),
-          ...(s.reason === undefined ? {} : { reason: s.reason }),
-          ...(carries ? { sessionDigest: digestOf(session) } : {}),
-        });
-      }
+      case "state":
+        if (s.turnEnded === true) turnEnded(session, s);
+        else {
+          // Never an idle after the thread's `ended`, nor after a newer turn's own state: its status goes `active`
+          // before its `turn/started` names it.
+          if (s.state !== "idle") dropAsking(session);
+          reportState(session, s, false);
+        }
     }
   };
 
   const hear = (session: Session, notification: CodexNotification): void => {
     if (stopped || sessions.get(session.pane.id) !== session) return;
+    // The classifier's own thread, which `codexSignals` drops as any other thread's.
+    session.asking?.hear(notification);
     for (const s of codexSignals(notification, session.thread, session.pane.path)) signal(session, s);
     if ((config?.viewers?.(session.pane.id) ?? 0) === 0) return;
     const events = codexViewEvents(notification, session.thread, session.pane.path);
@@ -345,6 +408,8 @@ export function createCodexSessions(opts: CodexSessionsOptions): CodexSessions {
     session.connection = null;
     // The inbox drops with it: messaging holds what arrives for the reconnect's grace, as for a mod's child.
     closeInbox(session);
+    // Its thread went with the connection: the turn's end goes now, plain, not at the classifier's deadline.
+    session.asking?.cancel();
     // Nothing more will say the turn ended on this connection: a close waiting on it stops waiting.
     endTurn(session);
     for (const delay of delays) {
@@ -475,6 +540,9 @@ export function createCodexSessions(opts: CodexSessionsOptions): CodexSessions {
           ),
       }),
       inbox: null,
+      answer: null,
+      asking: null,
+      epoch: 0,
     };
     return session;
   };
@@ -489,6 +557,8 @@ export function createCodexSessions(opts: CodexSessionsOptions): CodexSessions {
     if (session.readTimer !== null) clearTimeout(session.readTimer);
     if (session.digestTimer !== null) clearTimeout(session.digestTimer);
     closeInbox(session);
+    dropAsking(session);
+    session.answer = null;
     session.connection?.close();
     endTurn(session);
   };
@@ -512,6 +582,13 @@ export function createCodexSessions(opts: CodexSessionsOptions): CodexSessions {
           } else if (mayCarryDigest(notification) && earlyDigest < EARLY_MAX) {
             earlyDigest += 1;
             early.push(notification);
+          } else {
+            // A first turn quicker than the attach still has its answer classified: only the newest, only its tail.
+            const answer = earlyAnswerOf(notification);
+            if (answer === null) return;
+            const held = early.findIndex((n) => n.method === EARLY_ANSWER);
+            if (held !== -1) early.splice(held, 1);
+            early.push(answer);
           }
         },
         attach: async (thread, connection, window): Promise<void> => {
@@ -654,6 +731,17 @@ export function runDirOf(command: string | undefined): string | null {
   if (match === null) return null;
   const dir = match[0].slice(0, -"/run.sh".length);
   return dir.startsWith(CODEX_RUN_PREFIX) ? dir : null;
+}
+
+const EARLY_ANSWER = "item/completed";
+
+/** An agent message's completion reduced to its thread and tail (`answerTail`), else null: what the early buffer holds. */
+function earlyAnswerOf(notification: CodexNotification): CodexNotification | null {
+  if (notification.method !== EARLY_ANSWER || !isRecord(notification.params)) return null;
+  const tail = answerTail(notification.params["item"]);
+  if (tail === null) return null;
+  const { threadId } = notification.params;
+  return { method: EARLY_ANSWER, params: { threadId, item: { type: "agentMessage", text: tail } } };
 }
 
 function resultOf(answer: CodexAnswer): unknown {

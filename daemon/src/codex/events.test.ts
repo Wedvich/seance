@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { runDirOf } from "./sessions.ts";
-import { codexSignals, codexViewEvents, mayCarryDigest, nextTool, stateOfStatus } from "./events.ts";
+import { ASKS_TAIL, codexSignals, codexViewEvents, mayCarryDigest, nextTool, stateOfStatus } from "./events.ts";
 
 const THREAD = "019a7f3e-5b2c-7d4e-8f6a-1b2c3d4e5f60";
 const on = (method: string, params: unknown) => codexSignals({ method, params }, THREAD);
@@ -30,8 +30,13 @@ describe("codexSignals: the notifications table (docs/codex.md, State)", () => {
     expect(on("turn/started", { threadId: THREAD, turn: { id: "turn-1", status: "inProgress" } })).toEqual([
       { kind: "turn", turn: "turn-1" },
     ]);
-    for (const status of ["completed", "interrupted", "failed"]) {
-      expect(on("turn/completed", { threadId: THREAD, turn: { id: "turn-1", status } })).toEqual([
+    // Only a completed turn's end may ask (`asks.ts`): an interrupted or failed one, or one naming no status, is plain.
+    expect(on("turn/completed", { threadId: THREAD, turn: { id: "turn-1", status: "completed" } })).toEqual([
+      { kind: "turn", turn: null },
+      { kind: "state", state: "idle", turnEnded: true, completed: true },
+    ]);
+    for (const turn of [{ id: "turn-1", status: "interrupted" }, { id: "turn-1", status: "failed" }, null]) {
+      expect(on("turn/completed", { threadId: THREAD, turn })).toEqual([
         { kind: "turn", turn: null },
         { kind: "state", state: "idle", turnEnded: true },
       ]);
@@ -41,6 +46,24 @@ describe("codexSignals: the notifications table (docs/codex.md, State)", () => {
     expect(on("turn/started", { threadId: THREAD, turn: { id: "x".repeat(129) } })).toEqual([
       { kind: "turn", turn: null },
     ]);
+  });
+
+  test("an agent message's completion is its tail, for the turn-end classifier; no other message, and no delta", () => {
+    const message = (text: unknown, type = "agentMessage") => ({
+      threadId: THREAD,
+      turnId: "t",
+      item: { type, id: "m", text },
+    });
+    expect(on("item/completed", message("Want me to open a PR?"))).toEqual([
+      { kind: "answer", tail: "Want me to open a PR?" },
+    ]);
+    const long = `${"a".repeat(ASKS_TAIL)}Shall I go on?`;
+    expect(on("item/completed", message(long))).toEqual([{ kind: "answer", tail: long.slice(-ASKS_TAIL) }]);
+    expect(on("item/started", message("Want me to open a PR?"))).toEqual([]);
+    expect(on("item/completed", message("Want me to?", "userMessage"))).toEqual([]);
+    expect(on("item/completed", message("  "))).toEqual([]);
+    expect(on("item/completed", message(42))).toEqual([]);
+    expect(on("item/completed", { ...message("Mine?"), threadId: "019a7f3e-5b2c-7d4e-8f6a-000000000000" })).toEqual([]);
   });
 
   test("bound by construction: another thread's notification, or one naming none, is dropped", () => {
@@ -168,7 +191,8 @@ describe("codexSignals: the session digest's level 1 (docs/session-events.md SE2
   });
 
   test("any other item, a malformed one, or another thread's, is no tool", () => {
-    expect(item(false, { type: "agentMessage", id: "m", text: "hello" })).toEqual([]);
+    // No tool, but the turn-end classifier's answer (below).
+    expect(item(false, { type: "agentMessage", id: "m", text: "hello" })).toEqual([{ kind: "answer", tail: "hello" }]);
     expect(item(false, { type: "reasoning", id: "r", summary: ["thinking"] })).toEqual([]);
     expect(item(false, { type: "userMessage", id: "u", content: [] })).toEqual([]);
     expect(item(true, { type: "commandExecution", id: "a b", command: "ls" })).toEqual([]);

@@ -2662,6 +2662,23 @@ describe("a Codex pane (its server's notifications, docs/codex.md item 7)", () =
     }
   });
 
+  test("its turn-end classifier's asks is forwarded only beside an idle that ends a turn, as a frame's", async () => {
+    const { forwarded, events } = await setup();
+    try {
+      await events.codex(codexPane, THREAD, null, { state: "idle", turnEnded: true, asks: true });
+      // Off anything else it is dropped, never the state.
+      await events.codex(codexPane, THREAD, null, { state: "busy", asks: true });
+      await events.codex(codexPane, THREAD, null, { state: "idle", asks: true });
+      expect(forwarded.map((e) => [e.state, e.asks === true])).toEqual([
+        ["idle", true],
+        ["busy", false],
+        ["idle", false],
+      ]);
+    } finally {
+      events.stop();
+    }
+  });
+
   test("its own pass is taken as a Claude pane's, and closes at the turn end its server reports (item 11)", async () => {
     const { passes, closed, events, send } = await setup();
     try {

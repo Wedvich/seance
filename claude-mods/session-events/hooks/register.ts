@@ -212,6 +212,7 @@ const ASKS_TIMEOUT_MS = 5_000;
 /** The answer's tail the model reads: a question to the person comes last, and a long report costs nothing more. */
 const ASKS_TAIL = 2_000;
 
+/** Copied, with "never use a tool" added, as the daemon's Codex classifier's (`daemon/src/codex/asks.ts`): change both. */
 const ASKS_SYSTEM =
   "You label the final message an AI coding agent wrote to its user before it stopped and waited. Reply with one " +
   "word. ASKS: the message asks the user a question, or for a decision, an answer or a go-ahead before the agent " +
