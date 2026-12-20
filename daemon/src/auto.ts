@@ -709,7 +709,7 @@ export function codexGateError(
       : `${label} refused: no verified scheduler is leading, so it cannot be confirmed to run Codex tasks — try again once one leads, or retry without ${field}`;
   }
   if (isCodexFamily(spec.model) && !leaderAdvertises(lease, CAPABILITIES.codexFamilies))
-    return `${label} refused: update the scheduler's leader to select a Codex model by family`;
+    return `${label} refused: ${CODEX_FAMILIES_UNSUPPORTED}`;
   if (!codexNeedsCheckpointLeader(spec) || leaderAdvertises(lease, CAPABILITIES.codexCheckpoint)) return null;
   return ready
     ? `${label} refused: the scheduler's leader runs Codex tasks only at autonomy auto — its daemon needs \`seance update\`; retry with autonomy auto`
@@ -928,6 +928,7 @@ const AMEND_CHECK: Readonly<Record<EnqueueSurface, string>> = {
  * A deps change offered to a verified leader that does not advertise `CAPABILITIES.amendDeps`: refused unsent, since
  * an older leader refuses the key (`parseAmendRequest` is strict). The broker words its own refusal the same.
  */
+export const CODEX_FAMILIES_UNSUPPORTED = "update the scheduler's leader to select a Codex model by family";
 export const AMEND_DEPS_UNSUPPORTED = `the scheduler's leader cannot change what a task waits on yet (it does not advertise ${CAPABILITIES.amendDeps}) — its daemon needs \`seance update\`; nothing was sent`;
 
 /** Why `draft` would be refused as malformed, in a caller's words, or null. The leader's parser is the authority. */
@@ -1004,6 +1005,10 @@ export async function amendAuto(
   }
   if (draft.deps !== undefined && !leaderAdvertises(lease, CAPABILITIES.amendDeps)) {
     return failed(`${label} refused: ${AMEND_DEPS_UNSUPPORTED}`);
+  }
+  // An older leader seals a family with no `CODEX_FAMILY_DEP_SENTINEL` and launches it as a literal model id.
+  if (isCodexFamily(draft.model) && !leaderAdvertises(lease, CAPABILITIES.codexFamilies)) {
+    return failed(`${label} refused: ${CODEX_FAMILIES_UNSUPPORTED}`);
   }
   const repeatGate = draft.repeat === undefined ? null : repeatGateError(lease, label, "the repeat change");
   if (repeatGate !== null) return failed(repeatGate);
