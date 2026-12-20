@@ -101,10 +101,10 @@ describe("describeExclave", () => {
     const skills = join(configDir, "skills");
     await skill(configDir, "kept");
     await skill(configDir, ".hidden");
-    // A dotfiles checkout elsewhere, linked in — counted through the link.
-    const target = await skill(join(home, "dotfiles"), "linked");
+    // A checkout elsewhere, linked in — counted through the link.
+    const target = await skill(join(home, "config-repo"), "linked");
     await symlink(target, join(skills, "linked"));
-    await symlink(join(home, "dotfiles", "skills", "gone"), join(skills, "dangling"));
+    await symlink(join(home, "config-repo", "skills", "gone"), join(skills, "dangling"));
     await mkdir(join(skills, "synced"));
     await writeFile(join(skills, "synced", "notes.md"), "");
     await mkdir(join(skills, "odd", "SKILL.md"), { recursive: true });

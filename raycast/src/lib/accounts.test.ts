@@ -5,7 +5,7 @@ import { accountLine, readAliases, reportsAccounts, shouldListAccounts, type Acc
 /** One person in two orgs: one email, two accounts — the case a tag tells apart. */
 const PERSONAL = "org-a1234567:me";
 const EMPLOYER = "org-b7654321:me";
-const EMAIL = "me@pengefix.no";
+const EMAIL = "owner@example.com";
 
 function exclave(id: string, accountId: string | null, email?: string): ExclaveInfo {
   return {
@@ -83,13 +83,13 @@ describe("accountLine", () => {
 
   test("names each account by its alias, else its email (org-tagged against its twin), else a short id", () => {
     const aliases = new Map([[PERSONAL, "personal"]]);
-    expect(accountLine(machines, "mac", aliases)).toBe("personal, me@pengefix.no (org org-b765)");
+    expect(accountLine(machines, "mac", aliases)).toBe("personal, owner@example.com (org org-b765)");
     expect(accountLine(machines, "linux", aliases)).toBe("acct 01234567");
   });
 
   test("without aliases both twins read by email, each tagged", () => {
     expect(accountLine(machines, "mac", new Map())).toBe(
-      "me@pengefix.no (org org-a123), me@pengefix.no (org org-b765)",
+      "owner@example.com (org org-a123), owner@example.com (org org-b765)",
     );
   });
 

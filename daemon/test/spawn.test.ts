@@ -456,18 +456,18 @@ describe("spawnSession (real tmux, real git, stub claude)", () => {
     await rm(stub.argvFile, { force: true });
     const outcome = await spawnSession({ repo: "myrepo", mode: "here", title: "Tagged Run" }, repos, {
       ...WAIT,
-      machineTag: "thad",
+      machineTag: "desktop",
     });
     try {
       const argv = await stub.argv();
-      expect(argv[argv.indexOf("-n") + 1]).toBe("tagged-run (thad)");
+      expect(argv[argv.indexOf("-n") + 1]).toBe("tagged-run (desktop)");
       // What the tmux-rename mod strips off a /rename: the suffix exactly as named.
-      expect(await stub.machineTag()).toBe("thad");
+      expect(await stub.machineTag()).toBe("desktop");
       // The window is local; the machine is never in question there.
       expect(outcome.window).toBe("Tagged Run");
       const windows = await tmuxOk(["list-windows", "-t", "main", "-F", "#{window_name}"]);
       expect(windows).toContain("Tagged Run");
-      expect(windows).not.toContain("(thad)");
+      expect(windows).not.toContain("(desktop)");
     } finally {
       await killWindow(outcome.window);
     }
@@ -1080,7 +1080,7 @@ describe("spawnSession (real tmux, real git, stub claude)", () => {
     }
   });
 
-  // The `~/pengefix/<repo>-<name>` layout: a hand-made worktree beside the clone,
+  // The `~/work/<repo>-<name>` layout: a hand-made worktree beside the clone,
   // which the scan no longer registers, so no path prefix can attribute it.
   test("a claude in a sibling worktree is listed under the main clone's repo", async () => {
     const sibling = join(fixture.root, "myrepo-pr633");

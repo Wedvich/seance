@@ -71,7 +71,7 @@ function fakeLocal(
   const requests: { op: RequestOp; payload: unknown }[] = [];
   return {
     deviceId: "device-1",
-    name: "MacBook Pro",
+    name: "Laptop",
     platform: "darwin",
     repos: () => Promise.resolve([{ name: "seance", path: "/repos/seance", defaultBranch: "main" }]),
     requests,
@@ -195,10 +195,10 @@ describe("mcpScriptCheck", () => {
 
   test("an entry running another clone warns, naming the exclave, both paths and the remedy", async () => {
     const { main } = await checkout();
-    const other = "/Users/someone/pengefix2/seance/daemon/src/main.ts";
-    const check = await mcpScriptCheck(other, "pengefix2", main);
+    const other = "/Users/someone/work/seance/daemon/src/main.ts";
+    const check = await mcpScriptCheck(other, "work", main);
     expect(check?.level).toBe("warn");
-    expect(check?.message).toContain("(pengefix2)");
+    expect(check?.message).toContain("(work)");
     expect(check?.message).toContain(other);
     expect(check?.message).toContain(main);
     expect(check?.message).toContain("`seance mcp install` repoints it");
@@ -218,7 +218,7 @@ describe("resolveMachine", () => {
   ];
 
   test("resolves a name case-insensitively", () => {
-    const result = resolveMachine(machines, "macbook pro");
+    const result = resolveMachine(machines, "laptop");
     expect("machine" in result && result.machine.deviceId).toBe("device-1");
   });
 
@@ -247,7 +247,7 @@ describe("mcp tools", () => {
     const listed: Record<string, unknown>[] = JSON.parse(toolText(result));
     expect(listed).toEqual([
       {
-        name: "MacBook Pro",
+        name: "Laptop",
         closed: null,
         deviceId: "device-1",
         platform: "darwin",
@@ -274,7 +274,7 @@ describe("mcp tools", () => {
   test("list_machines lists each machine's exclaves with the account signed in there, and none for a machine that reports none", async () => {
     const signedOut: ExclaveInfo = { ...exclave("spare"), accountId: null };
     const machines = [
-      machine({ exclaves: [exclave("default"), { ...exclave("work"), email: "me@pengefix.no" }, signedOut] }),
+      machine({ exclaves: [exclave("default"), { ...exclave("work"), email: "owner@example.com" }, signedOut] }),
       machine({ deviceId: "device-2", name: "Old Box" }),
     ];
     const lazy = new LazyRelay({ create: () => fakeRelay(machines) });
@@ -284,7 +284,7 @@ describe("mcp tools", () => {
     );
     expect(updated?.exclaves).toEqual([
       { id: "default", accountId: "org:default", account: "acct default", auth: "unknown" },
-      { id: "work", accountId: "org:work", email: "me@pengefix.no", account: "me@pengefix.no", auth: "unknown" },
+      { id: "work", accountId: "org:work", email: "owner@example.com", account: "owner@example.com", auth: "unknown" },
       { id: "spare" },
     ]);
     expect(old).not.toHaveProperty("exclaves");
@@ -480,7 +480,7 @@ describe("mcp tools", () => {
     const fake = fakeRelay([machine()], (op) => (op === "sessions" ? { sessions, at: 3_000 } : {}));
     const lazy = new LazyRelay({ create: () => fake });
     const client = await connectedClient(lazy);
-    const result = await client.callTool({ name: "get_sessions", arguments: { machine: "MacBook Pro" } });
+    const result = await client.callTool({ name: "get_sessions", arguments: { machine: "Laptop" } });
     expect(JSON.parse(toolText(result))).toEqual(sessions);
     expect(fake.requests[0]?.deviceId).toBe("device-1");
     lazy.stop();
@@ -502,7 +502,7 @@ describe("mcp tools", () => {
     const fake = fakeRelay([machine()], (op) => (op === "sessions" ? { sessions, at: 3_000 } : {}));
     const lazy = new LazyRelay({ create: () => fake });
     const client = await connectedClient(lazy);
-    const result = await client.callTool({ name: "get_sessions", arguments: { machine: "MacBook Pro" } });
+    const result = await client.callTool({ name: "get_sessions", arguments: { machine: "Laptop" } });
     expect(JSON.parse(toolText(result))).toEqual([
       { ...entry, tags: { "agent.kind": { value: "claude", at: 1, scope: "conversation" } } },
     ]);
@@ -514,8 +514,8 @@ describe("isLocalRef", () => {
   const local = fakeLocal();
 
   test("matches this machine by name, case-insensitively, and by deviceId exactly", () => {
-    expect(isLocalRef(local, "MacBook Pro")).toBe(true);
-    expect(isLocalRef(local, "macbook pro")).toBe(true);
+    expect(isLocalRef(local, "Laptop")).toBe(true);
+    expect(isLocalRef(local, "laptop")).toBe(true);
     expect(isLocalRef(local, "device-1")).toBe(true);
   });
 
@@ -554,14 +554,14 @@ describe("the local short circuit", () => {
   });
 
   test("a remote machine sharing this one's name loses to local; its deviceId still reaches it", async () => {
-    const twin = machine({ deviceId: "device-2", name: "MacBook Pro" });
+    const twin = machine({ deviceId: "device-2", name: "Laptop" });
     const fake = fakeRelay([machine(), twin], () => ({ sessions: [], at: 1 }));
     const local = fakeLocal(() => ({ sessions: [], at: 1 }));
     const lazy = new LazyRelay({ create: () => fake });
     const client = await connectedClient(lazy, local);
 
     // By name: local wins, where `resolveMachine` would have refused as ambiguous.
-    await client.callTool({ name: "get_sessions", arguments: { machine: "MacBook Pro" } });
+    await client.callTool({ name: "get_sessions", arguments: { machine: "Laptop" } });
     expect(local.requests).toHaveLength(1);
     expect(fake.requests).toHaveLength(0);
 
@@ -580,7 +580,7 @@ describe("the local short circuit", () => {
     const lazy = new LazyRelay({ create: () => fake });
     const client = await connectedClient(lazy, local);
 
-    const result = await client.callTool({ name: "get_sessions", arguments: { machine: "MacBook Pro" } });
+    const result = await client.callTool({ name: "get_sessions", arguments: { machine: "Laptop" } });
     expect(result.isError).toBe(true);
     // The remediation is attached here, not baked into the thrown message, so it
     // reads the same for a socket that closed mid-request as for one never there.
@@ -603,7 +603,7 @@ describe("the local short circuit", () => {
         const local = via === "local" ? fakeLocal(() => failure) : null;
         const lazy = new LazyRelay({ create: () => fakeRelay([machine()], () => failure) });
         const client = await connectedClient(lazy, local);
-        const result = await client.callTool({ name: "get_sessions", arguments: { machine: "MacBook Pro" } });
+        const result = await client.callTool({ name: "get_sessions", arguments: { machine: "Laptop" } });
         expect(result.isError).toBe(true);
         expect(toolText(result)).toBe(`get_sessions failed (${failure.code}): ${failure.message}`);
         lazy.stop();
@@ -620,7 +620,7 @@ describe("the local short circuit", () => {
       local: boolean;
     }[];
     expect(listed.map((entry) => [entry.name, entry.local])).toEqual([
-      ["MacBook Pro", true],
+      ["Laptop", true],
       ["Linux Box", false],
     ]);
     lazy.stop();
@@ -676,7 +676,7 @@ describe("the local short circuit", () => {
     });
     const client = await connectedClient(fleet, local);
 
-    const localResult = await client.callTool({ name: "get_sessions", arguments: { machine: "MacBook Pro" } });
+    const localResult = await client.callTool({ name: "get_sessions", arguments: { machine: "Laptop" } });
     expect(localResult.isError).toBe(true);
     expect(toolText(localResult)).toContain("is seanced running?");
     // Local work never even asks for a key.
@@ -685,7 +685,7 @@ describe("the local short circuit", () => {
     // A spawn always queues, so even for this machine it needs the fleet — and says why it has none.
     const localSpawn = await client.callTool({
       name: "spawn_session",
-      arguments: { machine: "MacBook Pro", repo: "seance" },
+      arguments: { machine: "Laptop", repo: "seance" },
     });
     expect(localSpawn.isError).toBe(true);
     expect(toolText(localSpawn)).toContain("no PSK");
@@ -746,7 +746,7 @@ describe("the local short circuit", () => {
     const fake = fakeRelay([machine()], () => ({ sessions: [], at: 1 }));
     const lazy = new LazyRelay({ create: () => fake });
     const client = await connectedClient(lazy, null);
-    await client.callTool({ name: "get_sessions", arguments: { machine: "MacBook Pro" } });
+    await client.callTool({ name: "get_sessions", arguments: { machine: "Laptop" } });
     expect(fake.requests[0]?.deviceId).toBe("device-1");
     lazy.stop();
   });
@@ -757,9 +757,9 @@ describe("despawn_session", () => {
     const fake = fakeRelay([machine()], () => ({ ok: true, window: "task", outcome: "exited", sessions: [] }));
     const lazy = new LazyRelay({ create: () => fake });
     const client = await connectedClient(lazy);
-    const result = await client.callTool({ name: "despawn_session", arguments: { machine: "MacBook Pro", id: "%12" } });
+    const result = await client.callTool({ name: "despawn_session", arguments: { machine: "Laptop", id: "%12" } });
     expect(result.isError).toBeFalsy();
-    expect(toolText(result)).toBe("exited task on MacBook Pro");
+    expect(toolText(result)).toBe("exited task on Laptop");
     expect(fake.requests[0]?.op).toBe("despawn");
     // Nobody asked for force, so it must not ride along.
     expect(fake.requests[0]?.payload).toEqual({ id: "%12", client: "mcp" });
@@ -771,9 +771,9 @@ describe("despawn_session", () => {
     const fake = fakeRelay([slept]);
     const lazy = new LazyRelay({ create: () => fake });
     const client = await connectedClient(lazy);
-    const result = await client.callTool({ name: "despawn_session", arguments: { machine: "MacBook Pro", id: "%12" } });
+    const result = await client.callTool({ name: "despawn_session", arguments: { machine: "Laptop", id: "%12" } });
     expect(result.isError).toBe(true);
-    expect(toolText(result)).toBe(`MacBook Pro is not connected — last seen ${new Date(90_000_000).toISOString()}`);
+    expect(toolText(result)).toBe(`Laptop is not connected — last seen ${new Date(90_000_000).toISOString()}`);
     expect(fake.requests).toHaveLength(0);
     lazy.stop();
   });
@@ -785,9 +785,9 @@ describe("despawn_session", () => {
     const client = await connectedClient(lazy, local);
     const result = await client.callTool({
       name: "despawn_session",
-      arguments: { machine: "MacBook Pro", id: "%12", force: true },
+      arguments: { machine: "Laptop", id: "%12", force: true },
     });
-    expect(toolText(result)).toBe("killed task on MacBook Pro");
+    expect(toolText(result)).toBe("killed task on Laptop");
     expect(local.requests).toEqual([{ op: "despawn", payload: { id: "%12", client: "mcp", force: true } }]);
     expect(fake.requests).toHaveLength(0);
     lazy.stop();
@@ -797,7 +797,7 @@ describe("despawn_session", () => {
     const local = fakeLocal(() => ({ ok: false, code: "session_not_found", message: "no session in pane %12" }));
     const lazy = new LazyRelay({ create: () => fakeRelay([machine()]) });
     const client = await connectedClient(lazy, local);
-    const result = await client.callTool({ name: "despawn_session", arguments: { machine: "MacBook Pro", id: "%12" } });
+    const result = await client.callTool({ name: "despawn_session", arguments: { machine: "Laptop", id: "%12" } });
     expect(result.isError).toBe(true);
     expect(toolText(result)).toContain("despawn failed (session_not_found)");
     lazy.stop();
@@ -1097,7 +1097,7 @@ describe("set_machine_open", () => {
     const client = await connectedClient(lazy, local);
     const result = await client.callTool({
       name: "set_machine_open",
-      arguments: { machine: "MacBook Pro", open: false },
+      arguments: { machine: "Laptop", open: false },
     });
     expect(result.isError).toBeFalsy();
     expect(fake.requests).toEqual([{ deviceId: "device-1", op: "availability", payload: { open: false } }]);
@@ -1159,7 +1159,7 @@ function autoMachines(): Machine[] {
   return [
     machine({
       deviceId: "device-1",
-      name: "MacBook Pro",
+      name: "Laptop",
       repos: [{ name: "seance", path: "/repos/seance", defaultBranch: "main", origin: ORIGIN }],
     }),
     machine({
@@ -1186,7 +1186,7 @@ const decision: Decision = {
         total: 0.3,
       },
     },
-    { deviceId: "device-1", machine: "MacBook Pro", exclave: "default", rejected: [{ code: "auth_missing" }] },
+    { deviceId: "device-1", machine: "Laptop", exclave: "default", rejected: [{ code: "auth_missing" }] },
   ],
 };
 
@@ -1200,7 +1200,7 @@ describe("decisionText", () => {
       "chose Linux Box/work (lowest score, 0.30); 3 more candidates not shown",
     );
     expect(decisionText({ ...decision, trimmed: 1 })).toBe(
-      "chose Linux Box/work (lowest score, 0.30); MacBook Pro/default: not signed in; 1 more candidate not shown",
+      "chose Linux Box/work (lowest score, 0.30); Laptop/default: not signed in; 1 more candidate not shown",
     );
     expect(decisionText({ at: 5_000, chosen: null, candidates: [], trimmed: 4 })).toBe(
       "no candidate can take it now; 4 more candidates not shown",
@@ -1281,7 +1281,7 @@ describe("resolveOrigin", () => {
     const machines = [
       machine({
         deviceId: "device-1",
-        name: "MacBook Pro",
+        name: "Laptop",
         repos: [{ name: "repo", path: "/repos/repo", defaultBranch: "main", origin: ported }],
       }),
     ];
@@ -1300,7 +1300,7 @@ describe("resolveOrigin", () => {
     const resolved = resolveOrigin(machines, "seance");
     if (!("error" in resolved)) throw new Error("expected an error");
     expect(resolved.error).toContain('"seance" names clones of more than one repo');
-    expect(resolved.error).toContain(`${ORIGIN} (on MacBook Pro, Linux Box)`);
+    expect(resolved.error).toContain(`${ORIGIN} (on Laptop, Linux Box)`);
     expect(resolved.error).toContain("github.com/fork/seance (on Work)");
   });
 
@@ -1669,7 +1669,7 @@ describe("spawn_session on auto, authoring fields", () => {
       after: [{ task: PRED }, { task: PRED, when: "done" }],
       until: "reported",
       ref: "linear:ENG-123",
-      ref_url: "https://linear.app/pengefix/issue/ENG-123",
+      ref_url: "https://linear.app/acme/issue/ENG-123",
     });
     expect(error).toBe(false);
     expect(fake.creates[0]?.spec).toEqual({
@@ -1682,7 +1682,7 @@ describe("spawn_session on auto, authoring fields", () => {
         { task: PRED, after: "done" },
       ],
       until: "reported",
-      tags: { "creator.ref": "linear:ENG-123", "creator.ref-url": "https://linear.app/pengefix/issue/ENG-123" },
+      tags: { "creator.ref": "linear:ENG-123", "creator.ref-url": "https://linear.app/acme/issue/ENG-123" },
     } satisfies TaskSpec);
   });
 
@@ -1824,8 +1824,8 @@ describe("spawn_session on auto, authoring fields", () => {
   });
 });
 
-const HQ = "github.com/pengefix/pengefix-hq";
-const HQ2 = "github.com/pengefix2/pengefix-hq";
+const HQ = "github.com/acme/tool";
+const HQ2 = "github.com/acme-work/tool";
 
 function exclave(id: string): ExclaveInfo {
   return { id, accountId: `org:${id}`, extraUsageEnabled: false, authOk: true, skills: [] };
@@ -1834,7 +1834,7 @@ function exclave(id: string): ExclaveInfo {
 /** One person in two orgs: the same email, two accounts — the case an email cannot pick between. */
 const PERSONAL = "org-a:me";
 const EMPLOYER = "org-b:me";
-const EMAIL = "me@pengefix.no";
+const EMAIL = "owner@example.com";
 
 function signedIn(id: string, accountId: string): ExclaveInfo {
   return { ...exclave(id), accountId, email: EMAIL };
@@ -1848,34 +1848,34 @@ const ALIASES: readonly AccountRecord[] = [
 ];
 
 /**
- * Thad holds both orgs' clones, one per exclave and account; WSL and Mac each
- * call theirs plain `pengefix-hq` — for different repos, so the bare name is
- * ambiguous across the fleet though each machine's own list is not. Thad leads
+ * Desktop holds both orgs' clones, one per exclave and account; WSL and Mac each
+ * call theirs plain `tool` — for different repos, so the bare name is
+ * ambiguous across the fleet though each machine's own list is not. Desktop leads
  * where a test needs a leader that routes on accounts (`pinRelay`).
  */
 function pinMachines(): Machine[] {
   return [
     machine({
-      deviceId: "device-thad",
-      name: "Thad",
+      deviceId: "device-desktop",
+      name: "Desktop",
       exclaves: [signedIn("default", PERSONAL), signedIn("work", EMPLOYER)],
       capabilities: [CAPABILITIES.pinAccount],
       repos: [
-        { name: "pengefix/pengefix-hq", path: "/t/a", defaultBranch: "main", exclave: "default", origin: HQ },
-        { name: "pengefix2/pengefix-hq", path: "/t/b", defaultBranch: "main", exclave: "work", origin: HQ2 },
+        { name: "acme/tool", path: "/t/a", defaultBranch: "main", exclave: "default", origin: HQ },
+        { name: "acme-work/tool", path: "/t/b", defaultBranch: "main", exclave: "work", origin: HQ2 },
       ],
     }),
     machine({
       deviceId: "device-wsl",
       name: "WSL",
       exclaves: [signedIn("default", PERSONAL)],
-      repos: [{ name: "pengefix-hq", path: "/w", defaultBranch: "main", exclave: "default", origin: HQ }],
+      repos: [{ name: "tool", path: "/w", defaultBranch: "main", exclave: "default", origin: HQ }],
     }),
     machine({
       deviceId: "device-mac",
       name: "Mac",
       exclaves: [signedIn("default", EMPLOYER)],
-      repos: [{ name: "pengefix-hq", path: "/m", defaultBranch: "main", exclave: "default", origin: HQ2 }],
+      repos: [{ name: "tool", path: "/m", defaultBranch: "main", exclave: "default", origin: HQ2 }],
     }),
   ];
 }
@@ -1883,7 +1883,7 @@ function pinMachines(): Machine[] {
 /** A leader that routes on accounts, with the aliases listed. */
 function pinRelay(): FakeRelay {
   const fake = leaderRelay([], pinMachines());
-  fake.setState({ scheduler: { kind: "ready", deviceId: "device-thad", term: 3 } });
+  fake.setState({ scheduler: { kind: "ready", deviceId: "device-desktop", term: 3 } });
   fake.accounts = ALIASES;
   return fake;
 }
@@ -1891,12 +1891,12 @@ function pinRelay(): FakeRelay {
 /** The leader advertises done reports and routes on accounts, as a daemon of this build does. */
 function reportingPinRelay(machines: readonly Machine[] = pinMachines()): FakeRelay {
   const withCaps = machines.map((m) =>
-    m.deviceId === "device-thad"
+    m.deviceId === "device-desktop"
       ? machine({ ...m, capabilities: [CAPABILITIES.pinAccount, CAPABILITIES.reportedDone, CAPABILITIES.taskTags] })
       : m,
   );
   const fake = leaderRelay([], withCaps);
-  fake.setState({ scheduler: { kind: "ready", deviceId: "device-thad", term: 3 } });
+  fake.setState({ scheduler: { kind: "ready", deviceId: "device-desktop", term: 3 } });
   fake.accounts = ALIASES;
   return fake;
 }
@@ -1904,7 +1904,7 @@ function reportingPinRelay(machines: readonly Machine[] = pinMachines()): FakeRe
 describe("spawn_session with a machine", () => {
   test("pins the task to the machine's deviceId, answers queued, and sends no spawn op", async () => {
     const fake = leaderRelay([], pinMachines());
-    const { text, error } = await callAuto(fake, { machine: "wsl", repo: "pengefix-hq" });
+    const { text, error } = await callAuto(fake, { machine: "wsl", repo: "tool" });
     expect(error).toBe(false);
     expect(fake.creates[0]?.spec).toEqual({
       repo: HQ,
@@ -1922,7 +1922,7 @@ describe("spawn_session with a machine", () => {
     const fake = reportingPinRelay();
     const { error } = await callAuto(fake, {
       machine: "wsl",
-      repo: "pengefix-hq",
+      repo: "tool",
       after: [{ task: PRED }],
       until: "reported",
       ref: "linear:ENG-1",
@@ -1939,7 +1939,7 @@ describe("spawn_session with a machine", () => {
   test("a pin to an offline machine queues, and the answer says the task waits for it", async () => {
     const machines = pinMachines().map((m) => (m.deviceId === "device-wsl" ? machine({ ...m, connected: false }) : m));
     const fake = leaderRelay([], machines);
-    const { text, error } = await callAuto(fake, { machine: "wsl", repo: "pengefix-hq" });
+    const { text, error } = await callAuto(fake, { machine: "wsl", repo: "tool" });
     expect(error).toBe(false);
     expect(fake.creates).toHaveLength(1);
     expect(text).toContain("WSL is offline (last seen");
@@ -1949,7 +1949,7 @@ describe("spawn_session with a machine", () => {
   test("a local daemon named like the pinned machine is never asked to spawn", async () => {
     const local = fakeLocal(() => ({}), { deviceId: "device-wsl", name: "WSL" });
     const fake = leaderRelay([], pinMachines());
-    const { error } = await callTool(fake, "spawn_session", { machine: "wsl", repo: "pengefix-hq" }, local);
+    const { error } = await callTool(fake, "spawn_session", { machine: "wsl", repo: "tool" }, local);
     expect(error).toBe(false);
     expect(fake.creates).toHaveLength(1);
     expect(local.requests).toEqual([]);
@@ -1980,34 +1980,36 @@ describe("resolvePlacement", () => {
   };
 
   test("a machine name resolves to its deviceId in any case, and the account cuts its clones to that account's", async () => {
-    for (const ref of ["thad", "Thad", "device-thad"]) {
+    for (const ref of ["desktop", "Desktop", "device-desktop"]) {
       // oxlint-disable-next-line no-await-in-loop -- one input each
       const resolved = await placed({ machine: ref, account: "employer" });
-      expect(resolved.fields).toEqual({ pin: { deviceId: "device-thad", account: EMPLOYER } });
-      expect(resolved.machines.map((m) => m.repos.map((r) => r.name))).toEqual([["pengefix2/pengefix-hq"]]);
-      expect(resolved.scope).toBe(`a task pinned to Thad, account ${EMPLOYER}`);
+      expect(resolved.fields).toEqual({ pin: { deviceId: "device-desktop", account: EMPLOYER } });
+      expect(resolved.machines.map((m) => m.repos.map((r) => r.name))).toEqual([["acme-work/tool"]]);
+      expect(resolved.scope).toBe(`a task pinned to Desktop, account ${EMPLOYER}`);
     }
   });
 
   test("an offline pinned machine adds a waiting note, joined with the account line by a semicolon", async () => {
-    const machines = pinMachines().map((m) => (m.deviceId === "device-thad" ? machine({ ...m, connected: false }) : m));
-    const resolved = await resolvePlacement(machines, listed().accounts, { machine: "thad", account: "employer" });
+    const machines = pinMachines().map((m) =>
+      m.deviceId === "device-desktop" ? machine({ ...m, connected: false }) : m,
+    );
+    const resolved = await resolvePlacement(machines, listed().accounts, { machine: "desktop", account: "employer" });
     if ("error" in resolved) throw new Error(resolved.error);
     expect(resolved.echo).toBe(
-      `Thad is offline (last seen ${new Date(2_000).toISOString()}); the task waits for it; pinned to account ${EMPLOYER} (${EMAIL})`,
+      `Desktop is offline (last seen ${new Date(2_000).toISOString()}); the task waits for it; pinned to account ${EMPLOYER} (${EMAIL})`,
     );
     expect(resolved.echo).not.toContain("\n");
-    const online = await placed({ machine: "thad" });
+    const online = await placed({ machine: "desktop" });
     expect(online.echo).toBeNull();
   });
 
   test("an offline pinned machine's note dates it by its last status beat when that is newer than its register", async () => {
     const machines = pinMachines().map((m) =>
-      m.deviceId === "device-thad" ? machine({ ...m, connected: false, status: { at: 90_000, scan: 1_000 } }) : m,
+      m.deviceId === "device-desktop" ? machine({ ...m, connected: false, status: { at: 90_000, scan: 1_000 } }) : m,
     );
-    const resolved = await resolvePlacement(machines, listed().accounts, { machine: "thad" });
+    const resolved = await resolvePlacement(machines, listed().accounts, { machine: "desktop" });
     if ("error" in resolved) throw new Error(resolved.error);
-    expect(resolved.echo).toContain(`Thad is offline (last seen ${new Date(90_000_000).toISOString()})`);
+    expect(resolved.echo).toContain(`Desktop is offline (last seen ${new Date(90_000_000).toISOString()})`);
   });
 
   test("an account by alias, by id, or by an email only it reports; the email never reaches the spec", async () => {
@@ -2028,8 +2030,8 @@ describe("resolvePlacement", () => {
   test("an email two orgs share is refused with each full accountId and where it is signed in", async () => {
     const error = await refused({ account: EMAIL });
     expect(error).toContain(`pin.account: "${EMAIL}" is the email of more than one account — give its id`);
-    expect(error).toContain(`${PERSONAL} (alias "personal", ${EMAIL}, on Thad/default, WSL/default)`);
-    expect(error).toContain(`${EMPLOYER} (alias "employer", ${EMAIL}, on Thad/work, Mac/default)`);
+    expect(error).toContain(`${PERSONAL} (alias "personal", ${EMAIL}, on Desktop/default, WSL/default)`);
+    expect(error).toContain(`${EMPLOYER} (alias "employer", ${EMAIL}, on Desktop/work, Mac/default)`);
   });
 
   test("an unknown account lists the fleet's; one no machine reports, or not the pinned one, is refused", async () => {
@@ -2096,11 +2098,11 @@ describe("resolvePlacement", () => {
   });
 
   test("avoid covering every machine signed in to the pinned account is refused", async () => {
-    const error = await refused({ account: "employer", avoid: ["Thad", "Mac"] });
-    expect(error).toContain(`avoid covers every machine signed in to account ${EMPLOYER} (Thad, Mac)`);
-    expect((await placed({ account: "employer", avoid: ["Thad"] })).fields).toEqual({
+    const error = await refused({ account: "employer", avoid: ["Desktop", "Mac"] });
+    expect(error).toContain(`avoid covers every machine signed in to account ${EMPLOYER} (Desktop, Mac)`);
+    expect((await placed({ account: "employer", avoid: ["Desktop"] })).fields).toEqual({
       pin: { account: EMPLOYER },
-      avoid: ["device-thad"],
+      avoid: ["device-desktop"],
     });
   });
 
@@ -2109,19 +2111,19 @@ describe("resolvePlacement", () => {
     expect(resolved.fields).toEqual({ avoid: ["device-wsl", "device-mac"] });
     // avoid narrows no repo scope: the task waits rather than reading a name elsewhere.
     expect(resolved.scope).toBe("the fleet");
-    expect(await refused({ machine: "Thad", avoid: ["thad"] })).toContain(
-      "avoid names Thad (device-thad), the machine the task is pinned to",
+    expect(await refused({ machine: "Desktop", avoid: ["desktop"] })).toContain(
+      "avoid names Desktop (device-desktop), the machine the task is pinned to",
     );
     expect(await refused({ avoid: ["nope"] })).toContain('avoid: no machine named "nope"');
-    expect((await placed({ machine: "Thad", avoid: ["WSL", "Mac"] })).fields).toEqual({
-      pin: { deviceId: "device-thad" },
+    expect((await placed({ machine: "Desktop", avoid: ["WSL", "Mac"] })).fields).toEqual({
+      pin: { deviceId: "device-desktop" },
       avoid: ["device-wsl", "device-mac"],
     });
   });
 
   test("only an account pin lists accounts", async () => {
     const { calls, accounts } = listed();
-    await resolvePlacement(pinMachines(), accounts, { machine: "Thad", avoid: ["WSL"] });
+    await resolvePlacement(pinMachines(), accounts, { machine: "Desktop", avoid: ["WSL"] });
     await resolvePlacement(pinMachines(), accounts, {});
     expect(calls.n).toBe(0);
     await resolvePlacement(pinMachines(), accounts, { account: "personal" });
@@ -2135,7 +2137,7 @@ describe("resolvePlacement", () => {
         "pin.machine: Old (device-old) reports no exclaves, so the scheduler cannot place there — its daemon needs `seance update`",
     });
     expect(await refused({ machine: "nope" })).toBe(
-      'pin.machine: no machine named "nope" — known machines: Thad, WSL, Mac',
+      'pin.machine: no machine named "nope" — known machines: Desktop, WSL, Mac',
     );
     const twins = [...pinMachines(), machine({ deviceId: "device-wsl2", name: "wsl", exclaves: [exclave("default")] })];
     const shared = await resolvePlacement(twins, listed().accounts, { machine: "WSL" });
@@ -2145,14 +2147,14 @@ describe("resolvePlacement", () => {
 
 describe("spawn_session on auto, pinned", () => {
   test("a machine name is stored as its deviceId, and a repo name is read as the pinned machine lists it", async () => {
-    // Fleet-wide, `pengefix-hq` names two repos; on WSL it names one.
-    const unpinned = await callAuto(leaderRelay([], pinMachines()), { repo: "pengefix-hq" });
+    // Fleet-wide, `tool` names two repos; on WSL it names one.
+    const unpinned = await callAuto(leaderRelay([], pinMachines()), { repo: "tool" });
     expect(unpinned.error).toBe(true);
-    expect(unpinned.text).toContain('"pengefix-hq" names clones of more than one repo');
+    expect(unpinned.text).toContain('"tool" names clones of more than one repo');
 
     // A machine pin needs no capability and spends no account listing.
     const fake = leaderRelay([], pinMachines());
-    const { error } = await callAuto(fake, { repo: "pengefix-hq", pin: { machine: "wsl" } });
+    const { error } = await callAuto(fake, { repo: "tool", pin: { machine: "wsl" } });
     expect(error).toBe(false);
     expect(fake.creates[0]?.spec).toEqual({
       repo: HQ,
@@ -2162,7 +2164,7 @@ describe("spawn_session on auto, pinned", () => {
       pin: { deviceId: "device-wsl" },
     } satisfies TaskSpec);
 
-    const mac = await callAuto(fake, { repo: "pengefix-hq", pin: { machine: "device-mac" } });
+    const mac = await callAuto(fake, { repo: "tool", pin: { machine: "device-mac" } });
     expect(mac.error).toBe(false);
     expect(fake.creates[1]?.spec).toMatchObject({ repo: HQ2, pin: { deviceId: "device-mac" } });
     expect(fake.accountLists).toBe(0);
@@ -2170,21 +2172,21 @@ describe("spawn_session on auto, pinned", () => {
 
   test("an account pin stores only the accountId, narrows the names to its clones, and names the account in the answer", async () => {
     const fake = pinRelay();
-    const work = await callAuto(fake, { repo: "pengefix2/pengefix-hq", pin: { machine: "Thad", account: "employer" } });
+    const work = await callAuto(fake, { repo: "acme-work/tool", pin: { machine: "Desktop", account: "employer" } });
     expect(work.error).toBe(false);
     expect(work.text).toContain(`pinned to account ${EMPLOYER} (${EMAIL})`);
-    expect(fake.creates[0]?.spec).toMatchObject({ repo: HQ2, pin: { deviceId: "device-thad", account: EMPLOYER } });
+    expect(fake.creates[0]?.spec).toMatchObject({ repo: HQ2, pin: { deviceId: "device-desktop", account: EMPLOYER } });
     expect(JSON.stringify(fake.creates[0])).not.toContain(EMAIL);
     expect(JSON.stringify(fake.creates[0])).not.toContain("employer");
     expect(work.audited.join("\n")).not.toContain(EMAIL);
 
     const elsewhere = await callAuto(fake, {
-      repo: "pengefix2/pengefix-hq",
-      pin: { machine: "Thad", account: "personal" },
+      repo: "acme-work/tool",
+      pin: { machine: "Desktop", account: "personal" },
     });
     expect(elsewhere.error).toBe(true);
     expect(elsewhere.text).toContain(
-      `no repo "pengefix2/pengefix-hq" for a task pinned to Thad, account ${PERSONAL} — known origins: ${HQ}`,
+      `no repo "acme-work/tool" for a task pinned to Desktop, account ${PERSONAL} — known origins: ${HQ}`,
     );
 
     const origin = await callAuto(fake, { repo: `https://${HQ}.git`, pin: { account: PERSONAL } });
@@ -2277,7 +2279,7 @@ describe("spawn_session on auto, pinned", () => {
     expect(fake.creates[0]?.spec).toMatchObject({ repo: HQ, avoid: ["device-wsl", "device-mac"] });
     expect(fake.creates[0]?.spec.pin).toBeUndefined();
     expect(fake.accountLists).toBe(0);
-    const contradiction = await callAuto(fake, { repo: HQ, pin: { machine: "Thad" }, avoid: ["Thad"] });
+    const contradiction = await callAuto(fake, { repo: HQ, pin: { machine: "Desktop" }, avoid: ["Desktop"] });
     expect(contradiction.error).toBe(true);
     expect(contradiction.text).toContain("the machine the task is pinned to");
     expect(fake.creates).toHaveLength(1);
@@ -2310,38 +2312,38 @@ describe("spawn_session on auto, pinned", () => {
 
   test("a machine beside pin.machine is refused as given twice; beside avoid or an account pin it queues", async () => {
     const both = pinRelay();
-    const refused = await callAuto(both, { machine: "wsl", repo: "pengefix-hq", pin: { machine: "mac" } });
+    const refused = await callAuto(both, { machine: "wsl", repo: "tool", pin: { machine: "mac" } });
     expect(refused.error).toBe(true);
     expect(refused.text).toContain("give the machine once");
     expect(both.started).toBe(0);
     expect(both.creates).toEqual([]);
 
-    const avoided = await callAuto(pinRelay(), { machine: "wsl", repo: "pengefix-hq", avoid: ["mac"] });
+    const avoided = await callAuto(pinRelay(), { machine: "wsl", repo: "tool", avoid: ["mac"] });
     expect(avoided.error).toBe(false);
     const accounted = pinRelay();
     const withAccount = await callAuto(accounted, {
-      machine: "Thad",
-      repo: "pengefix2/pengefix-hq",
+      machine: "Desktop",
+      repo: "acme-work/tool",
       pin: { account: "employer" },
     });
     expect(withAccount.error).toBe(false);
-    expect(accounted.creates[0]?.spec.pin).toEqual({ deviceId: "device-thad", account: EMPLOYER });
+    expect(accounted.creates[0]?.spec.pin).toEqual({ deviceId: "device-desktop", account: EMPLOYER });
   });
 
   test("placement errors name machine, not pin.machine, when the top-level field was given", async () => {
-    const unknown = await callAuto(pinRelay(), { machine: "nope", repo: "pengefix-hq" });
+    const unknown = await callAuto(pinRelay(), { machine: "nope", repo: "tool" });
     expect(unknown.error).toBe(true);
     expect(unknown.text).toStartWith("spawn refused: machine: ");
     const exclaveless = await callAuto(leaderRelay(), { machine: "device-1", repo: "seance" });
-    expect(exclaveless.text).toStartWith("spawn refused: machine: MacBook Pro (device-1) reports no exclaves");
+    expect(exclaveless.text).toStartWith("spawn refused: machine: Laptop (device-1) reports no exclaves");
   });
 
   test("queue_batch places each member on its own, and one bad pin refuses the batch before the first create", async () => {
     const fake = pinRelay();
     const ok = await callTool(fake, "queue_batch", {
       tasks: [
-        { repo: "pengefix-hq", prompt: "a", pin: { machine: "WSL" } },
-        { repo: "pengefix2/pengefix-hq", prompt: "b", pin: { account: "employer" } },
+        { repo: "tool", prompt: "a", pin: { machine: "WSL" } },
+        { repo: "acme-work/tool", prompt: "b", pin: { account: "employer" } },
         { repo: HQ, prompt: "c", avoid: ["Mac"] },
         { repo: HQ, prompt: "d", pin: { account: "personal" } },
       ],
@@ -2378,12 +2380,12 @@ describe("spawn_session on auto, pinned", () => {
 });
 
 /**
- * Thad: atlas on its default exclave, az on its work one (never both on one); WSL carries both on its
- * one; Mac alone has gpu. So `atlas`+`az` places on WSL only, and pinned to Thad it could never place.
+ * Desktop: atlas on its default exclave, az on its work one (never both on one); WSL carries both on its
+ * one; Mac alone has gpu. So `atlas`+`az` places on WSL only, and pinned to Desktop it could never place.
  */
 function traitMachines(leaderCaps: readonly string[] = [CAPABILITIES.pinAccount, CAPABILITIES.traits]): Machine[] {
   const declared: Record<string, readonly (readonly string[])[]> = {
-    "device-thad": [["atlas"], ["az"]],
+    "device-desktop": [["atlas"], ["az"]],
     "device-wsl": [["atlas", "az"]],
     "device-mac": [["gpu"]],
   };
@@ -2392,14 +2394,14 @@ function traitMachines(leaderCaps: readonly string[] = [CAPABILITIES.pinAccount,
       ...m,
       // oxlint-disable-next-line no-map-spread -- a fixture, built once per test
       exclaves: (m.exclaves ?? []).map((e, i) => ({ ...e, traits: declared[m.deviceId]?.[i] ?? [] })),
-      ...(m.deviceId === "device-thad" ? { capabilities: leaderCaps } : {}),
+      ...(m.deviceId === "device-desktop" ? { capabilities: leaderCaps } : {}),
     }),
   );
 }
 
 function traitRelay(leaderCaps?: readonly string[]): FakeRelay {
   const fake = leaderRelay([], traitMachines(leaderCaps));
-  fake.setState({ scheduler: { kind: "ready", deviceId: "device-thad", term: 3 } });
+  fake.setState({ scheduler: { kind: "ready", deviceId: "device-desktop", term: 3 } });
   fake.accounts = ALIASES;
   return fake;
 }
@@ -2455,14 +2457,14 @@ describe("spawn_session requires", () => {
     const fake = traitRelay();
     const { text, error, audited } = await callAuto(fake, {
       repo: HQ,
-      pin: { machine: "Thad" },
+      pin: { machine: "Desktop" },
       requires: ["atlas", "az"],
     });
     expect(error).toBe(true);
     expect(text).toContain("no exclave this task can reach carries atlas and az together");
-    // The two exclaves each carry one: named per exclave, not as "Thad" having both.
+    // The two exclaves each carry one: named per exclave, not as "Desktop" having both.
     expect(text).toContain(
-      "atlas is on Thad/default, WSL (pinned elsewhere); az is on Thad/work, WSL (pinned elsewhere)",
+      "atlas is on Desktop/default, WSL (pinned elsewhere); az is on Desktop/work, WSL (pinned elsewhere)",
     );
     expect(fake.creates).toEqual([]);
     expect(audited).toEqual([
@@ -2486,7 +2488,7 @@ describe("spawn_session requires", () => {
   test("an offline machine's trait still counts: the task waits for it", async () => {
     const offline = traitMachines().map((m) => (m.deviceId === "device-mac" ? machine({ ...m, connected: false }) : m));
     const fake = leaderRelay([], offline);
-    fake.setState({ scheduler: { kind: "ready", deviceId: "device-thad", term: 3 } });
+    fake.setState({ scheduler: { kind: "ready", deviceId: "device-desktop", term: 3 } });
     fake.accounts = ALIASES;
     expect((await callAuto(fake, { repo: HQ, requires: ["gpu"] })).error).toBe(false);
   });
@@ -2520,7 +2522,7 @@ describe("queue_batch requires", () => {
   test("a member that could never place refuses the batch; a placeable one is stored with its traits", async () => {
     const fake = traitRelay();
     const bad = await callTool(fake, "queue_batch", {
-      tasks: [member(), member({ requires: ["atlas", "az"], pin: { machine: "Thad" } })],
+      tasks: [member(), member({ requires: ["atlas", "az"], pin: { machine: "Desktop" } })],
     });
     expect(bad.error).toBe(true);
     expect(bad.text).toContain("queue_batch refused: task 2: no exclave this task can reach carries atlas and az");
@@ -2540,7 +2542,7 @@ describe("traits in the tools' answers", () => {
       toolText(await client.callTool({ name: "list_machines", arguments: {} })),
     );
     const byName = new Map(machines.map((m) => [m.name, m.exclaves.map((e) => [e.id, e.traits])]));
-    expect(byName.get("Thad")).toEqual([
+    expect(byName.get("Desktop")).toEqual([
       ["default", ["atlas"]],
       ["work", ["az"]],
     ]);
@@ -2577,7 +2579,7 @@ describe("traits in the tools' answers", () => {
     const client = await connectedClient(lazy);
     const { tasks } = JSON.parse(toolText(await client.callTool({ name: "get_queue", arguments: {} })));
     expect(tasks[0].requires).toEqual([
-      { trait: "atlas", machines: ["Thad", "WSL"] },
+      { trait: "atlas", machines: ["Desktop", "WSL"] },
       { trait: "nosuch", machines: [] },
     ]);
     expect(tasks[1]).not.toHaveProperty("requires");
@@ -2595,7 +2597,7 @@ describe("keepFree in list_machines", () => {
     );
     // oxlint-enable no-map-spread
     const fake = leaderRelay([], machines);
-    fake.setState({ scheduler: { kind: "ready", deviceId: "device-thad", term: 3 } });
+    fake.setState({ scheduler: { kind: "ready", deviceId: "device-desktop", term: 3 } });
     const lazy = new LazyRelay({ create: () => fake });
     const client = await connectedClient(lazy);
     const listed: { name: string; exclaves: Record<string, unknown>[] }[] = JSON.parse(
@@ -2603,20 +2605,20 @@ describe("keepFree in list_machines", () => {
     );
     const byName = new Map(listed.map((m) => [m.name, m.exclaves.map((e) => e.keepFree)]));
     expect(byName.get("WSL")).toEqual([["atlas"]]);
-    expect(byName.get("Thad")).toEqual([undefined, undefined]);
+    expect(byName.get("Desktop")).toEqual([undefined, undefined]);
     lazy.stop();
   });
 });
 
 describe("trait probes", () => {
   /**
-   * Thad's atlas and az probes fail on `default`, but az is healthy on `work`, which also carries it; WSL's
+   * Desktop's atlas and az probes fail on `default`, but az is healthy on `work`, which also carries it; WSL's
    * atlas has not been read yet.
    */
   function probedMachines(): Machine[] {
     const at = Math.floor(Date.now() / 1000);
     const status: Record<string, MachineStatus> = {
-      "device-thad": {
+      "device-desktop": {
         at,
         scan: 1,
         tf: [
@@ -2629,7 +2631,7 @@ describe("trait probes", () => {
     return traitMachines().map((m) =>
       machine({
         ...m,
-        ...(m.deviceId === "device-thad"
+        ...(m.deviceId === "device-desktop"
           ? {
               // oxlint-disable-next-line no-map-spread -- a fixture, built once per test
               exclaves: (m.exclaves ?? []).map((e) => ({
@@ -2655,13 +2657,13 @@ describe("trait probes", () => {
       ],
       probedMachines(),
     );
-    fake.setState({ scheduler: { kind: "ready", deviceId: "device-thad", term: 3 } });
+    fake.setState({ scheduler: { kind: "ready", deviceId: "device-desktop", term: 3 } });
     const lazy = new LazyRelay({ create: () => fake });
     const client = await connectedClient(lazy);
     const { tasks } = JSON.parse(toolText(await client.callTool({ name: "get_queue", arguments: {} })));
     expect(tasks[0].requires).toEqual([
-      { trait: "atlas", machines: ["Thad", "WSL"], failing: ["Thad"] },
-      { trait: "az", machines: ["Thad", "WSL"] },
+      { trait: "atlas", machines: ["Desktop", "WSL"], failing: ["Desktop"] },
+      { trait: "az", machines: ["Desktop", "WSL"] },
     ]);
     const listed: { name: string; exclaves: Record<string, unknown>[] }[] = JSON.parse(
       toolText(await client.callTool({ name: "list_machines", arguments: {} })),
@@ -2669,7 +2671,7 @@ describe("trait probes", () => {
     const byName = new Map(
       listed.map((m) => [m.name, m.exclaves.map((e) => [e["id"], e["traitsFailing"], e["traitsUnchecked"]])]),
     );
-    expect(byName.get("Thad")).toEqual([
+    expect(byName.get("Desktop")).toEqual([
       ["default", ["atlas", "az"], undefined],
       ["work", undefined, undefined],
     ]);
@@ -2680,13 +2682,13 @@ describe("trait probes", () => {
   test("list_machines lists no unchecked trait for an offline machine, a stale status or a trait without a probe", async () => {
     const at = Math.floor(Date.now() / 1000);
     const machines = traitMachines().map((m) => {
-      if (m.deviceId === "device-thad") return machine({ ...m, status: { at: at - 3600, scan: 1 } });
+      if (m.deviceId === "device-desktop") return machine({ ...m, status: { at: at - 3600, scan: 1 } });
       if (m.deviceId === "device-wsl")
         return machine({ ...m, connected: false, status: { at, scan: 1, tu: [[0, 0]] } });
       return machine({ ...m, status: { at, scan: 1 } });
     });
     const fake = leaderRelay([], machines);
-    fake.setState({ scheduler: { kind: "ready", deviceId: "device-thad", term: 3 } });
+    fake.setState({ scheduler: { kind: "ready", deviceId: "device-desktop", term: 3 } });
     const lazy = new LazyRelay({ create: () => fake });
     const client = await connectedClient(lazy);
     const listed: { name: string; exclaves: Record<string, unknown>[] }[] = JSON.parse(
@@ -2698,7 +2700,7 @@ describe("trait probes", () => {
         expect(e).not.toHaveProperty("traitsFailing");
       }
     }
-    expect(listed.map((m) => m.name).toSorted()).toEqual(["Mac", "Thad", "WSL"]);
+    expect(listed.map((m) => m.name).toSorted()).toEqual(["Desktop", "Mac", "WSL"]);
     lazy.stop();
   });
 });
@@ -2963,7 +2965,7 @@ describe("get_queue", () => {
           repo: ORIGIN,
           createdAt: new Date(4_000).toISOString(),
           placement: { machine: "Linux Box", deviceId: "device-2", exclave: "work", clone: "seance", window: "fix-it" },
-          decision: "chose Linux Box/work (lowest score, 0.30); MacBook Pro/default: not signed in",
+          decision: "chose Linux Box/work (lowest score, 0.30); Laptop/default: not signed in",
         },
         { id: "t-2", state: "ready", repo: ORIGIN, prompt: "next", createdAt: new Date(4_000).toISOString() },
       ],
@@ -3012,7 +3014,7 @@ describe("get_queue", () => {
       mac ?? machine(),
       machine({
         ...linux,
-        exclaves: [{ ...exclave("work"), accountId: "org-b:acct-2", email: "me@pengefix.no" }],
+        exclaves: [{ ...exclave("work"), accountId: "org-b:acct-2", email: "owner@example.com" }],
       }),
     ];
     const fake = leaderRelay(
@@ -3048,14 +3050,14 @@ describe("get_queue", () => {
     const client = await connectedClient(lazy);
     const { tasks } = JSON.parse(toolText(await client.callTool({ name: "get_queue", arguments: {} })));
     expect(tasks.map((t: { pin?: unknown }) => t.pin)).toEqual([
-      { machine: "Linux Box", deviceId: "device-2", account: "me@pengefix.no", accountId: "org-b:acct-2" },
+      { machine: "Linux Box", deviceId: "device-2", account: "owner@example.com", accountId: "org-b:acct-2" },
       { deviceId: "device-gone" },
       // No machine reports it and no record names it: a short id.
       { account: "acct 01234567", accountId: "org-z:0123456789ab" },
       undefined,
       { machine: "Lost Box", deviceId: "device-lost" },
     ]);
-    expect(tasks[0].avoid).toEqual([{ machine: "MacBook Pro", deviceId: "device-1" }, { deviceId: "device-gone" }]);
+    expect(tasks[0].avoid).toEqual([{ machine: "Laptop", deviceId: "device-1" }, { deviceId: "device-gone" }]);
     expect(tasks[1]).not.toHaveProperty("avoid");
     // Pins name accounts, so one listing; none is aliased here.
     expect(fake.accountLists).toBe(1);
@@ -3171,8 +3173,8 @@ describe("get_queue", () => {
     const [mac, linux] = autoMachines();
     // One person on two orgs: one email, one account half, so each label carries its org.
     const machines = [
-      machine({ ...mac, exclaves: [{ ...exclave("default"), accountId: "org-c:acct-2", email: "me@pengefix.no" }] }),
-      machine({ ...linux, exclaves: [{ ...exclave("work"), accountId: "org-b:acct-2", email: "me@pengefix.no" }] }),
+      machine({ ...mac, exclaves: [{ ...exclave("default"), accountId: "org-c:acct-2", email: "owner@example.com" }] }),
+      machine({ ...linux, exclaves: [{ ...exclave("work"), accountId: "org-b:acct-2", email: "owner@example.com" }] }),
     ];
     const fake = leaderRelay(
       [
@@ -3212,7 +3214,7 @@ describe("get_queue", () => {
     expect(parsed.holds).toEqual([
       { until: "resume", since: new Date(5_000).toISOString() },
       {
-        account: "me@pengefix.no (org org-b)",
+        account: "owner@example.com (org org-b)",
         accountId: "org-b:acct-2",
         until: "reset",
         since: new Date(5_500).toISOString(),
@@ -3247,7 +3249,7 @@ describe("get_queue", () => {
     expect(manual).not.toHaveProperty("flag");
     expect(manual.doneBy).toBe("manual");
     expect(finished.doneBy).toBe("session");
-    expect(pinned.pin).toEqual({ account: "me@pengefix.no (org org-c)", accountId: "org-c:acct-2" });
+    expect(pinned.pin).toEqual({ account: "owner@example.com (org org-c)", accountId: "org-c:acct-2" });
     // One listing for every label in the call: the PWA shares that budget.
     expect(fake.accountLists).toBe(1);
     lazy.stop();
@@ -5326,7 +5328,7 @@ describe("list_machines drain and set_machine_open's wording under a drainPass l
       empty: false,
     });
     expect(JSON.stringify(listed)).not.toMatch(/owner's notes|self chosen/u);
-    expect(listed.find((m) => m.name === "MacBook Pro")).not.toHaveProperty("drain");
+    expect(listed.find((m) => m.name === "Laptop")).not.toHaveProperty("drain");
   });
 
   test("a soft-closed machine says it is not draining, and what still runs there, idle or not", async () => {

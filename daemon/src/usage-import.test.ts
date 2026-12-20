@@ -62,18 +62,13 @@ function snapshotOf(value: unknown): Snapshot {
 }
 
 const INPUTS: PlanInputs = {
-  known: new Set([
-    "github.com/pengefix/pengefix-web",
-    "dev.azure.com/pengefix/recruitment/_git/recruitment",
-    "appfarm",
-    "github.com/wedvich/seance",
-  ]),
+  known: new Set(["github.com/acme/web", "dev.azure.com/acme/hr/_git/hr", "appfarm", "github.com/acme/seance"]),
   spans: [
     { ag: "claude", x: "default", ac: "org:old", from: NOV2 - 90 * 24 * HOUR, to: NOV2 - 40 * 24 * HOUR },
     { ag: "claude", x: "default", ac: "org:one", from: NOV2 - 30 * 24 * HOUR, to: NOV2 + 30 * 24 * HOUR },
     { ag: "codex", x: "", ac: "codex:a:u", from: NOV2, to: NOV2 },
   ],
-  rules: [{ match: /^~\/pengefix\d*\/\.?(?:wt-)?web-/u, name: "pengefix/pengefix-web" }],
+  rules: [{ match: /^~\/work\d*\/\.?(?:wt-)?web-/u, name: "acme/web" }],
 };
 
 function rec(fields: Partial<UsageRecord>): UsageRecord {
@@ -84,7 +79,7 @@ function rec(fields: Partial<UsageRecord>): UsageRecord {
     ac: "org:one",
     e: "cli",
     m: "claude-opus-5-5",
-    p: "github.com/pengefix/pengefix-web",
+    p: "github.com/acme/web",
     key: null,
     session: null,
     in: 10,
@@ -99,9 +94,7 @@ function rec(fields: Partial<UsageRecord>): UsageRecord {
 describe("parseSnapshot", () => {
   test("reads collect.ts's v1 rows by their dictionaries", () => {
     const snapshot = snapshotOf(
-      snapshotJson([
-        ["2026-11-02", "Claude Code", "default", "claude-opus-5-5", "pengefix/pengefix-web", 1, 2, 3, 4, 5, 6, 7],
-      ]),
+      snapshotJson([["2026-11-02", "Claude Code", "default", "claude-opus-5-5", "acme/web", 1, 2, 3, 4, 5, 6, 7]]),
     );
     expect(snapshot).toEqual({
       machine: "WSL",
@@ -113,7 +106,7 @@ describe("parseSnapshot", () => {
           harness: "Claude Code",
           account: "default",
           model: "claude-opus-5-5",
-          project: "pengefix/pengefix-web",
+          project: "acme/web",
           in: 1,
           out: 2,
           cw5: 3,
@@ -164,19 +157,19 @@ describe("planImport", () => {
   test("names rows the store's way: harness slugs, config dirs, accounts by time, projects it knows", () => {
     const snapshot = snapshotOf(
       snapshotJson([
-        ["2026-11-02", "Claude Code", "default", "claude-opus-5-5", "pengefix/pengefix-web", 10, 0, 0, 0, 0, 1, 1],
-        ["2026-11-02", "Claude Code", "default", "claude-opus-5-5", "~/pengefix2/web-perf", 5, 0, 0, 0, 0, 1, 0],
+        ["2026-11-02", "Claude Code", "default", "claude-opus-5-5", "acme/web", 10, 0, 0, 0, 0, 1, 1],
+        ["2026-11-02", "Claude Code", "default", "claude-opus-5-5", "~/work/web-perf", 5, 0, 0, 0, 0, 1, 0],
         ["2026-11-02", "Claude Agent SDK", "default", "claude-opus-5-5", "~ (home)", 1, 0, 0, 0, 0, 1, 0],
-        ["2026-11-02", "Claude (seance)", "default", "claude-opus-5-5", "~/pengefix2", 1, 0, 0, 0, 0, 1, 0],
-        ["2026-11-02", "Claude Code", "default", "claude-opus-5-5", "recruitment/recruitment", 1, 0, 0, 0, 0, 1, 0],
+        ["2026-11-02", "Claude (seance)", "default", "claude-opus-5-5", "~/work", 1, 0, 0, 0, 0, 1, 0],
+        ["2026-11-02", "Claude Code", "default", "claude-opus-5-5", "hr/hr", 1, 0, 0, 0, 0, 1, 0],
         ["2026-11-02", "Claude Code", "default", "claude-opus-5-5", "~/appfarm/appfarm", 1, 0, 0, 0, 0, 1, 0],
         ["2026-11-02", "Claude Code", "default", "claude-opus-5-5", "~/ws/.wt-gone-thing", 7, 0, 0, 0, 0, 1, 0],
         ["2026-11-02", "Claude Code", "default", "claude-opus-5-5", "(séance internals)", 1, 0, 0, 0, 0, 1, 0],
-        ["2026-11-02", "Codex", "codex (own)", "gpt-5.1-codex", "wedvich/seance", 2, 0, 0, 0, 0, 1, 1],
-        ["2026-11-02", "Codex", "codex (séance)", "gpt-5.1-codex", "wedvich/seance", 3, 0, 0, 0, 0, 1, 1],
+        ["2026-11-02", "Codex", "codex (own)", "gpt-5.1-codex", "acme/seance", 2, 0, 0, 0, 0, 1, 1],
+        ["2026-11-02", "Codex", "codex (séance)", "gpt-5.1-codex", "acme/seance", 3, 0, 0, 0, 0, 1, 1],
         ["2026-11-02", "Copilot", "default", "m", "p", 100, 0, 0, 0, 0, 1, 0],
         ["2026-11-02", "Claude Code", "not an id", "m", "p", 100, 0, 0, 0, 0, 1, 0],
-        ["2026-12-02", "Claude Code", "default", "claude-opus-5-5", "pengefix/pengefix-web", 99, 0, 0, 0, 0, 1, 1],
+        ["2026-12-02", "Claude Code", "default", "claude-opus-5-5", "acme/web", 99, 0, 0, 0, 0, 1, 1],
       ]),
     );
     const plan = planImport(snapshot, INPUTS);
@@ -190,17 +183,17 @@ describe("planImport", () => {
     const noon = NOV2 + 12 * HOUR;
     const [claude, codex] = plan?.days ?? [];
     expect(claude?.rows.map((row) => [row.h, row.x, row.ac, row.e, row.p, row.input, row.req, row.ses])).toEqual([
-      [noon, "default", "org:one", "cli", "github.com/pengefix/pengefix-web", 15, 2, 1],
+      [noon, "default", "org:one", "cli", "github.com/acme/web", 15, 2, 1],
       [noon, "default", "org:one", "sdk-cli", USAGE_PROJECT_BUCKETS.home, 1, 1, 0],
       [noon, "default", "org:one", "seance", USAGE_PROJECT_BUCKETS.home, 1, 1, 0],
-      [noon, "default", "org:one", "cli", "dev.azure.com/pengefix/recruitment/_git/recruitment", 1, 1, 0],
+      [noon, "default", "org:one", "cli", "dev.azure.com/acme/hr/_git/hr", 1, 1, 0],
       [noon, "default", "org:one", "cli", "appfarm", 1, 1, 0],
       [noon, "default", "org:one", "cli", USAGE_PROJECT_BUCKETS.other, 7, 1, 0],
       [noon, "default", "org:one", "cli", USAGE_PROJECT_BUCKETS.seance, 1, 1, 0],
     ]);
     // Both Codex homes are one config dir to the store, filed under the account its logs named.
     expect(codex?.rows.map((row) => [row.x, row.ac, row.e, row.p, row.input, row.ses])).toEqual([
-      ["", "codex:a:u", "codex", "github.com/wedvich/seance", 5, 2],
+      ["", "codex:a:u", "codex", "github.com/acme/seance", 5, 2],
     ]);
   });
 
@@ -216,8 +209,8 @@ describe("planImport", () => {
 describe("UsageStore.replaceDays", () => {
   const snapshot = snapshotOf(
     snapshotJson([
-      ["2026-11-02", "Claude Code", "default", "claude-opus-5-5", "pengefix/pengefix-web", 100, 0, 0, 0, 0, 4, 2],
-      ["2026-11-03", "Claude Code", "default", "claude-opus-5-5", "pengefix/pengefix-web", 20, 0, 0, 0, 0, 1, 1],
+      ["2026-11-02", "Claude Code", "default", "claude-opus-5-5", "acme/web", 100, 0, 0, 0, 0, 4, 2],
+      ["2026-11-03", "Claude Code", "default", "claude-opus-5-5", "acme/web", 20, 0, 0, 0, 0, 1, 1],
     ]),
   );
 
@@ -261,18 +254,16 @@ describe("UsageStore.replaceDays", () => {
   });
 
   test("an agent's day compares across its config dirs, so a response two readers filed under different dirs counts once", () => {
-    // One session copied into two config dirs: the daemon credited its 40 tokens to default, the report to pengefix2.
+    // One session copied into two config dirs: the daemon credited its 40 tokens to default, the report to work.
     const store = UsageStore.memory();
     store.apply("/a.jsonl", "/root", MARK, [
       rec({ key: "k1", ts: NOV2 + 2 * HOUR }),
       rec({ key: "k2", ts: NOV2 + 3 * HOUR }),
-      rec({ key: "k3", ts: NOV2 + 4 * HOUR, x: "pengefix2" }),
+      rec({ key: "k3", ts: NOV2 + 4 * HOUR, x: "work" }),
     ]);
     const tied = planImport(
       snapshotOf(
-        snapshotJson([
-          ["2026-11-02", "Claude Code", "pengefix2", "claude-opus-5-5", "pengefix/pengefix-web", 60, 0, 0, 0, 0, 3, 1],
-        ]),
+        snapshotJson([["2026-11-02", "Claude Code", "work", "claude-opus-5-5", "acme/web", 60, 0, 0, 0, 0, 3, 1]]),
       ),
       INPUTS,
     );
@@ -283,8 +274,8 @@ describe("UsageStore.replaceDays", () => {
     const more = planImport(
       snapshotOf(
         snapshotJson([
-          ["2026-11-02", "Claude Code", "pengefix2", "claude-opus-5-5", "pengefix/pengefix-web", 70, 0, 0, 0, 0, 3, 1],
-          ["2026-11-02", "Claude Code", "default", "claude-opus-5-5", "pengefix/pengefix-web", 10, 0, 0, 0, 0, 1, 0],
+          ["2026-11-02", "Claude Code", "work", "claude-opus-5-5", "acme/web", 70, 0, 0, 0, 0, 3, 1],
+          ["2026-11-02", "Claude Code", "default", "claude-opus-5-5", "acme/web", 10, 0, 0, 0, 0, 1, 0],
         ]),
       ),
       INPUTS,
@@ -294,7 +285,7 @@ describe("UsageStore.replaceDays", () => {
     expect(store.replaceDays(more.days, false)).toEqual([{ held: 60, snapshot: 80, replaced: true }]);
     const byDir = new Map<string, number>();
     for (const row of store.page(0).rows) byDir.set(row.x, (byDir.get(row.x) ?? 0) + row.in + row.out);
-    expect(Object.fromEntries(byDir)).toEqual({ default: 10, pengefix2: 70 });
+    expect(Object.fromEntries(byDir)).toEqual({ default: 10, work: 70 });
   });
 
   test("a dry run decides the same and writes nothing", () => {

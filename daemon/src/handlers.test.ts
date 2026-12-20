@@ -161,12 +161,12 @@ describe("relay ops are audited", () => {
         mode: "worktree",
       })),
       // Dropped beside these, the session would start from the default branch.
-      { baseBranch: "martin/pen-1-stack", mode: "here" },
-      { baseBranch: "martin/pen-1-stack", mode: "continue", continues: "t-1", taskId: "t-2" },
+      { baseBranch: "owner/pen-1-stack", mode: "here" },
+      { baseBranch: "owner/pen-1-stack", mode: "continue", continues: "t-1", taskId: "t-2" },
       // `noBase` is only ever `true`, and never beside a base it contradicts.
       { noBase: false, mode: "worktree" },
       { noBase: "yes", mode: "worktree" },
-      { noBase: true, baseBranch: "martin/pen-1-stack", mode: "worktree" },
+      { noBase: true, baseBranch: "owner/pen-1-stack", mode: "worktree" },
     ]) {
       lines.length = 0;
       // oxlint-disable-next-line no-await-in-loop -- each case reads the lines the previous one cleared
@@ -1127,7 +1127,7 @@ describe("usage answers a page of the store's rows", () => {
 });
 
 describe("a stacked spawn's base branch", () => {
-  const BASE = "martin/pen-1-stack";
+  const BASE = "owner/pen-1-stack";
   const TIP = "a".repeat(40);
 
   const stacked = (extra: Record<string, unknown> = {}): Plain =>

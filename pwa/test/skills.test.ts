@@ -28,30 +28,30 @@ describe("skillIndex", () => {
 
   test("unions names across machines and exclaves, once each, sorted", () => {
     const index = skillIndex([
-      machine("Studio", [exclave("default", ["ship", "dataviz"])]),
-      machine("MacBook Pro", [exclave("default", ["ship"]), exclave("work", ["ship", "review"])]),
+      machine("Studio", [exclave("default", ["triage", "dataviz"])]),
+      machine("Laptop", [exclave("default", ["triage"]), exclave("work", ["triage", "review"])]),
     ]);
-    expect(index).toEqual(["dataviz", "review", "ship"]);
+    expect(index).toEqual(["dataviz", "review", "triage"]);
   });
 
   test("machines without exclaves add nothing; offline ones still count", () => {
     const index = skillIndex([
       machine("old-daemon"),
       machine("empty", []),
-      machine("asleep", [exclave("default", ["ship"])], false),
+      machine("asleep", [exclave("default", ["triage"])], false),
     ]);
-    expect(index).toEqual(["ship"]);
+    expect(index).toEqual(["triage"]);
   });
 
   test("project skills from any machine's clones join the union", () => {
     const withClones: Machine = {
-      ...machine("dev", [exclave("default", ["ship"])]),
+      ...machine("dev", [exclave("default", ["triage"])]),
       repos: [
-        { name: "app", path: "/r/app", defaultBranch: "main", skills: ["deploy", "ship"] },
+        { name: "app", path: "/r/app", defaultBranch: "main", skills: ["deploy", "triage"] },
         { name: "bare", path: "/r/bare", defaultBranch: null },
       ],
     };
-    expect(skillIndex([withClones, machine("old")])).toEqual(["deploy", "ship"]);
+    expect(skillIndex([withClones, machine("old")])).toEqual(["deploy", "triage"]);
   });
 
   test("no machine reports skills: an empty union", () => {
@@ -81,7 +81,7 @@ describe("skillToken", () => {
     expect(queryAt("fix /sh| it")).toBe("sh");
     expect(queryAt("notes\n/re|\nmore")).toBe("re");
     expect(queryAt("a\t/")).toBe("");
-    expect(queryAt("/ship /re")).toBe("re");
+    expect(queryAt("/triage /re")).toBe("re");
   });
 
   test("after an opening wrapper, the wrapper outside the token", () => {
@@ -129,7 +129,7 @@ describe("skillToken", () => {
 
 describe("matchSkills", () => {
   const skills = skillIndex([
-    machine("m", [exclave("default", ["review", "preview-deploy", "Prettier", "ship", "pr-review"])]),
+    machine("m", [exclave("default", ["review", "preview-deploy", "Prettier", "triage", "pr-review"])]),
   ]);
 
   test("an empty query lists every name", () => {
@@ -158,29 +158,29 @@ describe("completeSkill", () => {
   }
 
   test("replaces the token alone, at the start, mid-input or at the end, caret past one space", () => {
-    expect(pick("/sh", "ship")).toBe("/ship |");
-    expect(pick("fix this /sh", "ship")).toBe("fix this /ship |");
-    expect(pick("fix /sh| it", "ship")).toBe("fix /ship |it");
-    expect(pick("fix /sh|  it", "ship")).toBe("fix /ship | it");
+    expect(pick("/tr", "triage")).toBe("/triage |");
+    expect(pick("fix this /tr", "triage")).toBe("fix this /triage |");
+    expect(pick("fix /tr| it", "triage")).toBe("fix /triage |it");
+    expect(pick("fix /tr|  it", "triage")).toBe("fix /triage | it");
     expect(pick("/re|\nnotes", "review")).toBe("/review |\nnotes");
     expect(pick("a /re|\tb", "review")).toBe("a /review |\tb");
   });
 
   test("keeps an opening wrapper in place", () => {
-    expect(pick("`/sh", "ship")).toBe("`/ship |");
+    expect(pick("`/tr", "triage")).toBe("`/triage |");
     expect(pick('run "/re| now', "review")).toBe('run "/review |now');
   });
 
   test("the result has no token at its caret, so the picker closes", () => {
     const token = skillToken("do /sh", 6);
     if (token === null) throw new Error("no token");
-    const next = completeSkill("do /sh", token, "ship");
+    const next = completeSkill("do /sh", token, "triage");
     expect(skillToken(next.prompt, next.caret)).toBeNull();
   });
 });
 
 describe("promptSegments", () => {
-  const skills = ["ship", "review"];
+  const skills = ["triage", "review"];
   /** Marked runs in brackets, the anchor as `^`. */
   function painted(prompt: string, anchor: { start: number; end: number } | null = null): string {
     const segments = promptSegments(prompt, skills, anchor);
@@ -191,33 +191,33 @@ describe("promptSegments", () => {
   }
 
   test("marks every known name that starts the text or follows whitespace", () => {
-    expect(painted("/ship")).toBe("[/ship]");
-    expect(painted("/ship abc")).toBe("[/ship] abc");
+    expect(painted("/triage")).toBe("[/triage]");
+    expect(painted("/triage abc")).toBe("[/triage] abc");
     expect(painted("/review\nnotes")).toBe("[/review]\nnotes");
-    expect(painted("do /ship then /review")).toBe("do [/ship] then [/review]");
-    expect(painted("/ship /review")).toBe("[/ship] [/review]");
-    expect(painted("a\t/ship")).toBe("a\t[/ship]");
+    expect(painted("do /triage then /review")).toBe("do [/triage] then [/review]");
+    expect(painted("/triage /review")).toBe("[/triage] [/review]");
+    expect(painted("a\t/triage")).toBe("a\t[/triage]");
   });
 
   test("marks a wrapped known name, the wrapper and punctuation left plain", () => {
-    expect(painted("run `/ship` now")).toBe("run `[/ship]` now");
+    expect(painted("run `/triage` now")).toBe("run `[/triage]` now");
     expect(painted("(/review).")).toBe("([/review]).");
-    expect(painted('"/ship, then x(/review"')).toBe('"[/ship], then x([/review]"');
+    expect(painted('"/triage, then x(/review"')).toBe('"[/triage], then x([/review]"');
   });
 
   test("marks nothing for an unknown or partial name, or one inside a word or URL", () => {
-    expect(painted("/ship/x and /tmp/ship")).toBe("/ship/x and /tmp/ship");
+    expect(painted("/triage/x and /tmp/triage")).toBe("/triage/x and /tmp/triage");
     expect(painted("/shi")).toBe("/shi");
     expect(painted("/shipit now")).toBe("/shipit now");
     expect(painted("/")).toBe("/");
-    expect(painted("x/ship and https://a/ship")).toBe("x/ship and https://a/ship");
-    expect(promptSegments("/ship", [], null)).toEqual([{ start: 0, text: "/ship", skill: false, anchor: false }]);
+    expect(painted("x/triage and https://a/triage")).toBe("x/triage and https://a/triage");
+    expect(promptSegments("/triage", [], null)).toEqual([{ start: 0, text: "/triage", skill: false, anchor: false }]);
     expect(promptSegments("", skills, null)).toEqual([]);
   });
 
   test("cuts at the anchor, on a marked run or plain text", () => {
     expect(painted("do /re", { start: 3, end: 6 })).toBe("do ^/re");
-    expect(painted("do /ship x", { start: 3, end: 8 })).toBe("do ^[/ship] x");
+    expect(painted("do /triage x", { start: 3, end: 10 })).toBe("do ^[/triage] x");
     expect(painted("/re", { start: 0, end: 3 })).toBe("^/re");
   });
 

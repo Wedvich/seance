@@ -1067,7 +1067,7 @@ function describeTask(
     ...(pin === null ? {} : { pin }),
     ...(spec.avoid === undefined ? {} : { avoid: spec.avoid.map((id) => describeDevice(task, machines, id)) }),
     // Where each trait is declared, so a task held for one reads with the machines that could end the wait,
-    // and which of them have a failing probe on every exclave that carries it ("MacBook's probe is failing").
+    // and which of them have a failing probe on every exclave that carries it ("Laptop's probe is failing").
     ...(spec.requires === undefined
       ? {}
       : {

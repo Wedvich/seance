@@ -671,14 +671,14 @@ describe("deriveFleet", () => {
       name: "a",
       exclaves: [exclave("default", ACCOUNT), exclave("work", "org-2:acct-bbbbbbbb-2222")],
     });
-    const same = { [ACCOUNT]: "Martin", "org-2:acct-bbbbbbbb-2222": "Martin" };
+    const same = { [ACCOUNT]: "Owner", "org-2:acct-bbbbbbbb-2222": "Owner" };
     expect(deriveFleet([both], NOW, NO_LEADER, same).accounts.map((account) => account.title)).toEqual([
-      "Martin (default)",
-      "Martin (work)",
+      "Owner (default)",
+      "Owner (work)",
     ]);
-    const one = { [ACCOUNT]: "Martin", "org-2:acct-bbbbbbbb-2222": "Other" };
+    const one = { [ACCOUNT]: "Owner", "org-2:acct-bbbbbbbb-2222": "Other" };
     expect(deriveFleet([both], NOW, NO_LEADER, one).accounts.map((account) => account.title)).toEqual([
-      "Martin",
+      "Owner",
       "Other",
     ]);
   });
@@ -686,10 +686,10 @@ describe("deriveFleet", () => {
   test("same-named accounts on the same exclave id on different machines still read apart", () => {
     const first = machine({ deviceId: "a", name: "a", exclaves: [exclave("default", ACCOUNT)] });
     const second = machine({ deviceId: "b", name: "b", exclaves: [exclave("default", "org-2:acct-bbbbbbbb-2222")] });
-    const same = { [ACCOUNT]: "Martin", "org-2:acct-bbbbbbbb-2222": "Martin" };
+    const same = { [ACCOUNT]: "Owner", "org-2:acct-bbbbbbbb-2222": "Owner" };
     expect(deriveFleet([first, second], NOW, NO_LEADER, same).accounts.map((account) => account.title)).toEqual([
-      "Martin (default on a)",
-      "Martin (default on b)",
+      "Owner (default on a)",
+      "Owner (default on b)",
     ]);
     const clash = { [ACCOUNT]: "default" };
     const titles = deriveFleet([first, second], NOW, NO_LEADER, clash).accounts.map((account) => account.title);
@@ -934,7 +934,7 @@ describe("an agent login", () => {
     accountId: CODEX,
     email: "me@example.com",
     plan: "team",
-    workspace: "PengeFix",
+    workspace: "Acme",
     authOk: true,
     version: "0.170.0",
     ...overrides,

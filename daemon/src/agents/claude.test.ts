@@ -107,67 +107,67 @@ const CASES: Record<string, Case> = {
 /** `<SEED>` stands for the seed file's directory, `<ID>` for the session id the driver chose. */
 const EXPECTED: Record<string, { readonly command: string; readonly env: readonly string[]; readonly dir: string }> = {
   "here-untracked-bare": {
-    command: `exec ${CAFF}/stub/bin/claude -n 'the-name (thad)' --remote-control --model 'opus' --effort 'medium' --append-system-prompt ${SP("checkpoint", false)}`,
+    command: `exec ${CAFF}/stub/bin/claude -n 'the-name (desktop)' --remote-control --model 'opus' --effort 'medium' --append-system-prompt ${SP("checkpoint", false)}`,
     env: [],
     dir: "/repos/my repo",
   },
   "here-untracked-prompt": {
-    command: `exec ${CAFF}/stub/bin/claude -n 'the-name (thad)' --remote-control --model 'opus' --effort 'medium' --append-system-prompt ${SP("checkpoint", false)} -- < '<SEED>/seed.txt'`,
+    command: `exec ${CAFF}/stub/bin/claude -n 'the-name (desktop)' --remote-control --model 'opus' --effort 'medium' --append-system-prompt ${SP("checkpoint", false)} -- < '<SEED>/seed.txt'`,
     env: [],
     dir: "/repos/my repo",
   },
   "worktree-task": {
-    command: `exec ${CAFF}/stub/bin/claude -n 'the-name (thad)' --remote-control --model 'sonnet' --effort 'high' --append-system-prompt ${SP("auto", true)} --worktree 'fix-tests' --session-id '<ID>' -- < '<SEED>/seed.txt'`,
+    command: `exec ${CAFF}/stub/bin/claude -n 'the-name (desktop)' --remote-control --model 'sonnet' --effort 'high' --append-system-prompt ${SP("auto", true)} --worktree 'fix-tests' --session-id '<ID>' -- < '<SEED>/seed.txt'`,
     env: [],
     dir: "/repos/my repo",
   },
   "worktree-untracked": {
-    command: `exec ${CAFF}/stub/bin/claude -n 'the-name (thad)' --remote-control --model 'opus' --effort 'medium' --append-system-prompt ${SP("checkpoint", false)} --worktree 'fix-tests' -- < '<SEED>/seed.txt'`,
+    command: `exec ${CAFF}/stub/bin/claude -n 'the-name (desktop)' --remote-control --model 'opus' --effort 'medium' --append-system-prompt ${SP("checkpoint", false)} --worktree 'fix-tests' -- < '<SEED>/seed.txt'`,
     env: [],
     dir: "/repos/my repo",
   },
   "stacked-task": {
-    command: `exec ${CAFF}/stub/bin/claude -n 'the-name (thad)' --remote-control --model 'opus' --effort 'medium' --append-system-prompt ${SP("checkpoint", true)} --worktree 'stack-b' --session-id '<ID>' -- < '<SEED>/seed.txt'`,
+    command: `exec ${CAFF}/stub/bin/claude -n 'the-name (desktop)' --remote-control --model 'opus' --effort 'medium' --append-system-prompt ${SP("checkpoint", true)} --worktree 'stack-b' --session-id '<ID>' -- < '<SEED>/seed.txt'`,
     env: [],
     dir: "/repos/my repo",
   },
   "unstacked-task": {
-    command: `exec ${CAFF}/stub/bin/claude -n 'the-name (thad)' --remote-control --model 'opus' --effort 'medium' --append-system-prompt ${SP("checkpoint", true)} --worktree 'solo' --session-id '<ID>' -- < '<SEED>/seed.txt'`,
+    command: `exec ${CAFF}/stub/bin/claude -n 'the-name (desktop)' --remote-control --model 'opus' --effort 'medium' --append-system-prompt ${SP("checkpoint", true)} --worktree 'solo' --session-id '<ID>' -- < '<SEED>/seed.txt'`,
     env: [],
     dir: "/repos/my repo",
   },
   "continue-prompt": {
-    command: `exec ${CAFF}/stub/bin/claude -n 'the-name (thad)' --remote-control --model 'opus' --effort 'medium' --append-system-prompt ${SP("checkpoint", true)} --resume '${CONTINUED}' -- < '<SEED>/seed.txt'`,
+    command: `exec ${CAFF}/stub/bin/claude -n 'the-name (desktop)' --remote-control --model 'opus' --effort 'medium' --append-system-prompt ${SP("checkpoint", true)} --resume '${CONTINUED}' -- < '<SEED>/seed.txt'`,
     env: ["CLAUDE_CODE_RESUME_THRESHOLD_MINUTES=99999999", "CLAUDE_CODE_RESUME_TOKEN_THRESHOLD=99999999"],
     dir: "/repos/my repo/.claude/worktrees/fix",
   },
   "continue-bare-handedoff": {
-    command: `exec ${CAFF}/stub/bin/claude -n 'the-name (thad)' --remote-control --model 'opus' --effort 'medium' --append-system-prompt ${SP("checkpoint", true)} --resume '${CONTINUED}' -- < '<SEED>/seed.txt'`,
+    command: `exec ${CAFF}/stub/bin/claude -n 'the-name (desktop)' --remote-control --model 'opus' --effort 'medium' --append-system-prompt ${SP("checkpoint", true)} --resume '${CONTINUED}' -- < '<SEED>/seed.txt'`,
     env: ["CLAUDE_CODE_RESUME_THRESHOLD_MINUTES=99999999", "CLAUDE_CODE_RESUME_TOKEN_THRESHOLD=99999999"],
     dir: "/repos/my repo/.claude/worktrees/fix",
   },
   "steer-bypass": {
-    command: `exec ${CAFF}/stub/bin/claude -n 'the-name (thad)' --remote-control --model 'opus' --effort 'medium' --append-system-prompt ${SP("steer", true)} --permission-mode plan --allow-dangerously-skip-permissions --worktree 'plan-it' --session-id '<ID>' -- < '<SEED>/seed.txt'`,
+    command: `exec ${CAFF}/stub/bin/claude -n 'the-name (desktop)' --remote-control --model 'opus' --effort 'medium' --append-system-prompt ${SP("steer", true)} --permission-mode plan --allow-dangerously-skip-permissions --worktree 'plan-it' --session-id '<ID>' -- < '<SEED>/seed.txt'`,
     env: [],
     dir: "/repos/my repo",
   },
   "steer-nobypass": {
-    command: `exec ${CAFF}/stub/bin/claude -n 'the-name (thad)' --remote-control --model 'opus' --effort 'medium' --append-system-prompt ${SP("steer", true)} --permission-mode plan --worktree 'plan-it' --session-id '<ID>' -- < '<SEED>/seed.txt'`,
+    command: `exec ${CAFF}/stub/bin/claude -n 'the-name (desktop)' --remote-control --model 'opus' --effort 'medium' --append-system-prompt ${SP("steer", true)} --permission-mode plan --worktree 'plan-it' --session-id '<ID>' -- < '<SEED>/seed.txt'`,
     env: [],
     dir: "/repos/other",
   },
   "checkpoint-here-task": {
-    command: `exec ${CAFF}/stub/bin/claude -n 'the-name (thad)' --remote-control --model 'opus' --effort 'medium' --append-system-prompt ${SP("checkpoint", true)} --session-id '<ID>' -- < '<SEED>/seed.txt'`,
+    command: `exec ${CAFF}/stub/bin/claude -n 'the-name (desktop)' --remote-control --model 'opus' --effort 'medium' --append-system-prompt ${SP("checkpoint", true)} --session-id '<ID>' -- < '<SEED>/seed.txt'`,
     env: [],
     dir: "/repos/my repo",
   },
   "attachments-task": {
-    command: `exec ${CAFF}/stub/bin/claude -n 'the-name (thad)' --remote-control --add-dir '/state/attachments/t1' --add-dir '/state/attach'\\''ments/t2' --model 'opus' --effort 'medium' --append-system-prompt ${SP("checkpoint", true)} --worktree 'att' --session-id '<ID>' -- < '<SEED>/seed.txt'`,
+    command: `exec ${CAFF}/stub/bin/claude -n 'the-name (desktop)' --remote-control --add-dir '/state/attachments/t1' --add-dir '/state/attach'\\''ments/t2' --model 'opus' --effort 'medium' --append-system-prompt ${SP("checkpoint", true)} --worktree 'att' --session-id '<ID>' -- < '<SEED>/seed.txt'`,
     env: [],
     dir: "/repos/my repo",
   },
   "attachments-only": {
-    command: `exec ${CAFF}/stub/bin/claude -n 'the-name (thad)' --remote-control --add-dir '/state/attachments/t1' --add-dir '/state/attach'\\''ments/t2' --model 'opus' --effort 'medium' --append-system-prompt ${SP("checkpoint", false)} -- < '<SEED>/seed.txt'`,
+    command: `exec ${CAFF}/stub/bin/claude -n 'the-name (desktop)' --remote-control --add-dir '/state/attachments/t1' --add-dir '/state/attach'\\''ments/t2' --model 'opus' --effort 'medium' --append-system-prompt ${SP("checkpoint", false)} -- < '<SEED>/seed.txt'`,
     env: [],
     dir: "/repos/my repo",
   },
@@ -200,7 +200,7 @@ describe("the Claude driver's launch", () => {
     test(`${name}: the command line, environment and start directory are unchanged`, async () => {
       const launch = await claudeDriver.launch({
         ...spec,
-        name: "the-name (thad)",
+        name: "the-name (desktop)",
         home,
         exclave: spec.exclave ?? "default",
         readDirs: spec.readDirs ?? [],

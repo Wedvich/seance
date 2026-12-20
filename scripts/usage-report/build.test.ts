@@ -6,7 +6,7 @@ import { reassemble } from "./reassemble.ts";
 const PAGE = "<p>Not counted: SNAPSHOT_OTHERS chats. Snapshot: collected SNAPSHOT_AT.</p>";
 const CONFIG = parseConfig(
   JSON.stringify({
-    accounts: { default: "Claude One", "codex (own)": "Codex (own login)" },
+    accounts: { default: "Personal", "codex (own)": "Codex (own login)" },
     projects: [{ match: "^~/ws/\\.wt-(\\w+)-", name: "owner/$1" }],
   }),
 );
@@ -95,7 +95,7 @@ function run(snaps: readonly Snapshot[]): Parsed {
   return { usage: parseCsv(built.usage), retention: parseCsv(built.retention), page: built.page };
 }
 
-function inputByDay(p: Parsed, account = "Claude One"): Map<string, number> {
+function inputByDay(p: Parsed, account = "Personal"): Map<string, number> {
   const days = new Map<string, number>();
   for (const r of p.usage)
     if (r["account"] === account) days.set(r["day"] ?? "", (days.get(r["day"] ?? "") ?? 0) + Number(r["input"]));
@@ -103,7 +103,7 @@ function inputByDay(p: Parsed, account = "Claude One"): Map<string, number> {
 }
 
 const old = new Map(BASE_ROWS.map((r) => [r[0], r[5]]));
-const retentionOf = (p: Parsed, account = "Claude One"): Record<string, string> | undefined =>
+const retentionOf = (p: Parsed, account = "Personal"): Record<string, string> | undefined =>
   p.retention.find((r) => r["account"] === account);
 
 describe("build merges every snapshot", () => {
@@ -183,7 +183,7 @@ describe("names", () => {
     const p = run([
       snapshot({ at: "2026-12-02T10:00:00Z", rows: [...codexRows, ["2026-12-01", 0, 1, 0, 1, 1, 1, 0, 0, 0, 1, 1]] }),
     ]);
-    expect(p.retention.map((r) => r["account"])).toEqual(["Claude One", "work"]);
+    expect(p.retention.map((r) => r["account"])).toEqual(["Personal", "work"]);
     expect(p.usage.find((r) => r["account"] === "work")?.["project"]).toBe("owner/tool");
   });
 

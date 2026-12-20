@@ -28,7 +28,7 @@ describe("parsePanes", () => {
     const raw = [
       line("@1", "mac", "2.1.267", "1", "/Users/m/repos/seance"), // macOS: resolved binary's basename
       line("@2", "linux", "claude", "1", "/Users/m/repos/api"), // Linux/WSL: argv[0]
-      line("@3", "martin", "zsh", "0", "/Users/m"),
+      line("@3", "owner", "zsh", "0", "/Users/m"),
     ].join("\n");
     expect(parsePanes(raw, repos).map((s) => s.window)).toEqual(["mac", "linux"]);
   });

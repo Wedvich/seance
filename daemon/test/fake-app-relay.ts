@@ -28,7 +28,7 @@ import type { AppRelay } from "../src/app-relay.ts";
 export function machine(overrides: Partial<Machine> = {}): Machine {
   return {
     deviceId: "device-1",
-    name: "MacBook Pro",
+    name: "Laptop",
     platform: "darwin",
     repos: [{ name: "seance", path: "/repos/seance", defaultBranch: "main" }],
     scannedAt: 1_000,

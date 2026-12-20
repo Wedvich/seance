@@ -38,11 +38,11 @@ function machine(name: string, exclaves: readonly ExclaveInfo[] | undefined, con
   };
 }
 
-const macbook = machine("MacBook", [exclave("default", ["atlas", "gpu"]), exclave("work", ["gpu"])]);
-const thad = machine("Thad", [exclave("default", ["az"])], false);
+const laptop = machine("Laptop", [exclave("default", ["atlas", "gpu"]), exclave("work", ["gpu"])]);
+const desktop = machine("Desktop", [exclave("default", ["az"])], false);
 const bare = machine("Bare", [exclave("default", undefined)]);
 const old = machine("Old", undefined);
-const fleet = [thad, macbook, bare, old];
+const fleet = [desktop, laptop, bare, old];
 
 describe("isTraitName", () => {
   test("lowercase, digits and inner dashes, 1 to 32 characters", () => {
@@ -57,12 +57,12 @@ describe("fleetTraits", () => {
   test("maps each trait to the sorted, deduped machines carrying it, offline ones included", () => {
     const traits = fleetTraits(fleet);
     expect([...traits.keys()]).toEqual(["atlas", "az", "gpu"]);
-    // MacBook carries gpu on two exclaves and is named once.
-    expect(traits.get("gpu")).toEqual(["MacBook"]);
-    expect(traits.get("az")).toEqual(["Thad"]);
-    expect(fleetTraits([macbook, machine("Alpha", [exclave("default", ["gpu"])])]).get("gpu")).toEqual([
+    // Laptop carries gpu on two exclaves and is named once.
+    expect(traits.get("gpu")).toEqual(["Laptop"]);
+    expect(traits.get("az")).toEqual(["Desktop"]);
+    expect(fleetTraits([laptop, machine("Alpha", [exclave("default", ["gpu"])])]).get("gpu")).toEqual([
       "Alpha",
-      "MacBook",
+      "Laptop",
     ]);
   });
 
@@ -98,7 +98,7 @@ describe("unknownTraitsText", () => {
 describe("unreachableTraits", () => {
   test("a task without `requires` is always reachable, whatever else it says", () => {
     expect(unreachableTraits({}, [])).toEqual({ reachable: true, missing: [] });
-    expect(unreachableTraits({ avoid: [macbook.deviceId], pin: { deviceId: "dev-nowhere" } }, fleet)).toEqual({
+    expect(unreachableTraits({ avoid: [laptop.deviceId], pin: { deviceId: "dev-nowhere" } }, fleet)).toEqual({
       reachable: true,
       missing: [],
     });
@@ -113,12 +113,12 @@ describe("unreachableTraits", () => {
   });
 
   test("a device pin narrows to that machine; an account pin to its exclaves", () => {
-    expect(unreachableTraits({ requires: ["az"], pin: { deviceId: macbook.deviceId } }, fleet)).toEqual({
+    expect(unreachableTraits({ requires: ["az"], pin: { deviceId: laptop.deviceId } }, fleet)).toEqual({
       reachable: false,
       missing: ["az"],
     });
-    expect(unreachableTraits({ requires: ["az"], pin: { deviceId: thad.deviceId } }, fleet).reachable).toBe(true);
-    // atlas is on MacBook's default exclave only, whose account is org:default.
+    expect(unreachableTraits({ requires: ["az"], pin: { deviceId: desktop.deviceId } }, fleet).reachable).toBe(true);
+    // atlas is on Laptop's default exclave only, whose account is org:default.
     expect(unreachableTraits({ requires: ["atlas"], pin: { account: "org:work" } }, fleet)).toEqual({
       reachable: false,
       missing: ["atlas"],
@@ -127,12 +127,12 @@ describe("unreachableTraits", () => {
   });
 
   test("an avoided machine's exclaves are out; without the avoid the same task is reachable", () => {
-    expect(unreachableTraits({ requires: ["atlas"], avoid: [macbook.deviceId] }, fleet)).toEqual({
+    expect(unreachableTraits({ requires: ["atlas"], avoid: [laptop.deviceId] }, fleet)).toEqual({
       reachable: false,
       missing: ["atlas"],
     });
     expect(unreachableTraits({ requires: ["atlas"] }, fleet).reachable).toBe(true);
-    expect(unreachableTraits({ requires: ["atlas"], avoid: [thad.deviceId] }, fleet).reachable).toBe(true);
+    expect(unreachableTraits({ requires: ["atlas"], avoid: [desktop.deviceId] }, fleet).reachable).toBe(true);
   });
 
   test("an offline machine still counts, and a machine with no exclave list carries nothing", () => {
@@ -143,17 +143,17 @@ describe("unreachableTraits", () => {
 
 describe("unreachableTraitsText", () => {
   test("says where each trait is and what puts it out of reach", () => {
-    expect(unreachableTraitsText({ requires: ["atlas"], avoid: [macbook.deviceId] }, fleet)).toBe(
-      "no exclave this task can reach carries atlas — atlas is on MacBook (avoided)",
+    expect(unreachableTraitsText({ requires: ["atlas"], avoid: [laptop.deviceId] }, fleet)).toBe(
+      "no exclave this task can reach carries atlas — atlas is on Laptop (avoided)",
     );
     expect(unreachableTraitsText({ requires: ["atlas", "az"] }, fleet)).toBe(
-      "no exclave this task can reach carries atlas and az together — atlas is on MacBook; az is on Thad",
+      "no exclave this task can reach carries atlas and az together — atlas is on Laptop; az is on Desktop",
     );
-    expect(unreachableTraitsText({ requires: ["az"], pin: { deviceId: macbook.deviceId } }, fleet)).toContain(
-      "az is on Thad (pinned elsewhere)",
+    expect(unreachableTraitsText({ requires: ["az"], pin: { deviceId: laptop.deviceId } }, fleet)).toContain(
+      "az is on Desktop (pinned elsewhere)",
     );
     expect(unreachableTraitsText({ requires: ["atlas"], pin: { account: "org:work" } }, fleet)).toContain(
-      "atlas is on MacBook (other account)",
+      "atlas is on Laptop (other account)",
     );
     expect(unreachableTraitsText({ requires: ["nope"] }, fleet)).toContain("nope is on no machine");
   });
@@ -163,9 +163,9 @@ describe("unreachableTraitsText", () => {
     expect(unreachableTraitsText({ requires: ["a", "b"] }, [split])).toBe(
       "no exclave this task can reach carries a and b together — a is on Split/x; b is on Split/y",
     );
-    // gpu sits on two of MacBook's exclaves, atlas on one: both are named, since both carry something required.
-    expect(unreachableTraitsText({ requires: ["atlas", "gpu", "az"] }, [macbook])).toContain(
-      "gpu is on MacBook/default, MacBook/work",
+    // gpu sits on two of Laptop's exclaves, atlas on one: both are named, since both carry something required.
+    expect(unreachableTraitsText({ requires: ["atlas", "gpu", "az"] }, [laptop])).toContain(
+      "gpu is on Laptop/default, Laptop/work",
     );
   });
 });

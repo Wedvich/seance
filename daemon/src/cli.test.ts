@@ -161,7 +161,7 @@ describe("parseSpawnArgs", () => {
         "here",
         "seance",
         "--account",
-        "me@pengefix.no",
+        "owner@example.com",
         "--not",
         "wsl",
         "--not",
@@ -173,7 +173,7 @@ describe("parseSpawnArgs", () => {
       here: false,
       prompt: "go",
       machine: "here",
-      account: "me@pengefix.no",
+      account: "owner@example.com",
       not: ["wsl", "here"],
     });
   });
@@ -549,11 +549,11 @@ describe("parseAccountArg", () => {
   test("names the account after --account, null without it; the account form takes nothing else", () => {
     expect(parseAccountArg(["--account", "work"], "close")).toBe("work");
     expect(parseAccountArg(["--account", "me@work.example"], "open")).toBe("me@work.example");
-    expect(parseAccountArg(["Thad", "--now"], "close")).toBeNull();
+    expect(parseAccountArg(["Desktop", "--now"], "close")).toBeNull();
     for (const argv of [
       ["--account"],
       ["--account", "--now"],
-      ["Thad", "--account", "work"],
+      ["Desktop", "--account", "work"],
       ["--account", "work", "--wait"],
     ]) {
       expect(() => parseAccountArg(argv, "close")).toThrow("usage: seance close");
@@ -566,7 +566,7 @@ describe("parseAvailabilityArgs", () => {
   test("takes at most the one machine; none means this one", () => {
     const none = { wait: false, now: false, drain: false };
     expect(parseAvailabilityArgs([], "close")).toEqual({ machine: null, ...none });
-    expect(parseAvailabilityArgs(["Thad"], "open")).toEqual({ machine: "Thad", ...none });
+    expect(parseAvailabilityArgs(["Desktop"], "open")).toEqual({ machine: "Desktop", ...none });
     for (const argv of [["a", "b"], ["--nope"]]) {
       expect(() => parseAvailabilityArgs(argv, "close")).toThrow(
         "usage: seance close [<machine>] [--drain] [--now] [--wait]",
@@ -578,16 +578,16 @@ describe("parseAvailabilityArgs", () => {
   test("close takes --wait, in either position; open refuses it", () => {
     const waits = { wait: true, now: false, drain: false };
     expect(parseAvailabilityArgs(["--wait"], "close")).toEqual({ machine: null, ...waits });
-    expect(parseAvailabilityArgs(["Thad", "--wait"], "close")).toEqual({ machine: "Thad", ...waits });
-    expect(parseAvailabilityArgs(["--wait", "Thad"], "close")).toEqual({ machine: "Thad", ...waits });
+    expect(parseAvailabilityArgs(["Desktop", "--wait"], "close")).toEqual({ machine: "Desktop", ...waits });
+    expect(parseAvailabilityArgs(["--wait", "Desktop"], "close")).toEqual({ machine: "Desktop", ...waits });
     expect(() => parseAvailabilityArgs(["--wait"], "open")).toThrow("usage: seance open [<machine>]");
     expect(() => parseAvailabilityArgs(["--wait", "-x"], "close")).toThrow("usage: seance close");
   });
 
   test("close takes --now, which implies --drain, alone or with a machine and --wait; open refuses it", () => {
     expect(parseAvailabilityArgs(["--now"], "close")).toEqual({ machine: null, wait: false, now: true, drain: true });
-    expect(parseAvailabilityArgs(["Thad", "--now", "--wait"], "close")).toEqual({
-      machine: "Thad",
+    expect(parseAvailabilityArgs(["Desktop", "--now", "--wait"], "close")).toEqual({
+      machine: "Desktop",
       wait: true,
       now: true,
       drain: true,
@@ -596,8 +596,8 @@ describe("parseAvailabilityArgs", () => {
   });
 
   test("close takes --drain; open refuses it", () => {
-    expect(parseAvailabilityArgs(["--drain", "Thad"], "close")).toEqual({
-      machine: "Thad",
+    expect(parseAvailabilityArgs(["--drain", "Desktop"], "close")).toEqual({
+      machine: "Desktop",
       wait: false,
       now: false,
       drain: true,

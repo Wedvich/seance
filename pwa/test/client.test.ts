@@ -99,7 +99,7 @@ function machineInfo(name: string): MachineInfo {
     platform: "darwin",
     repos: [
       { name: "seance", path: "/Users/m/repos/seance", defaultBranch: "main" },
-      { name: "pengefix", path: "/Users/m/pengefix", defaultBranch: "main" },
+      { name: "tool", path: "/Users/m/tool", defaultBranch: "main" },
     ],
     scannedAt: Date.now(),
   };
@@ -310,7 +310,7 @@ describe("registry", () => {
       );
       const machine = state.machines.find((m) => m.deviceId === deviceId);
       expect(machine?.name).toBe("Mac Studio");
-      expect(machine?.repos.map((r) => r.name)).toEqual(["seance", "pengefix"]);
+      expect(machine?.repos.map((r) => r.name)).toEqual(["seance", "tool"]);
     } finally {
       daemon.close();
       client.stop();
@@ -384,10 +384,7 @@ describe("registry", () => {
         (s) => s.machines.some((m) => m.deviceId === seat && m.connected),
         "the same blob, registered without the role",
       );
-      expect(roleless.machines.find((m) => m.deviceId === seat)?.repos.map((r) => r.name)).toEqual([
-        "seance",
-        "pengefix",
-      ]);
+      expect(roleless.machines.find((m) => m.deviceId === seat)?.repos.map((r) => r.name)).toEqual(["seance", "tool"]);
       expect(roleless.registrySize).toBe(after.registrySize + 1);
       expect(roleless.ignored).toBe(before.ignored);
     } finally {
@@ -974,7 +971,7 @@ describe("requests", () => {
     const lines: string[] = [];
     const { client, waitFor } = startClient({ log: (line) => lines.push(line) });
     const seen: unknown[] = [];
-    const info = { ...machineInfo("MacBook Pro"), capabilities: ["metrics"] };
+    const info = { ...machineInfo("Laptop"), capabilities: ["metrics"] };
     const daemon = await startFakeDaemon(relay, key, deviceId, info, {
       metrics: (payload) => {
         seen.push(payload);
@@ -1007,7 +1004,7 @@ describe("requests", () => {
       // A daemon that predates the op drops it unanswered, so the client refuses
       // up front rather than let the timeout mark a live machine offline.
       daemon.close();
-      const older = await startFakeDaemon(relay, key, deviceId, machineInfo("MacBook Pro"), {
+      const older = await startFakeDaemon(relay, key, deviceId, machineInfo("Laptop"), {
         metrics: (payload) => {
           seen.push(payload);
           return { series: [] };
@@ -1047,7 +1044,7 @@ describe("requests", () => {
       at: Date.now(),
     };
     const { client, waitFor } = startClient();
-    const daemon = await startFakeDaemon(relay, key, deviceId, machineInfo("MacBook Pro"), {
+    const daemon = await startFakeDaemon(relay, key, deviceId, machineInfo("Laptop"), {
       sessions: () => sessions,
     });
     try {
@@ -1076,7 +1073,7 @@ describe("requests", () => {
     // would otherwise leave console.log patched for every later test in the file.
     try {
       const { client, waitFor } = startClient();
-      const daemon = await startFakeDaemon(relay, key, deviceId, machineInfo("MacBook Pro"), {
+      const daemon = await startFakeDaemon(relay, key, deviceId, machineInfo("Laptop"), {
         sessions: () => sessions,
       });
       try {
@@ -1157,7 +1154,7 @@ describe("requests", () => {
   test("a refused delivery marks the machine offline despite a stale connected flag", async () => {
     const deviceId = await newDeviceId();
     const { client, waitFor } = startClient();
-    const daemon = await startFakeDaemon(relay, key, deviceId, machineInfo("MacBook Air"));
+    const daemon = await startFakeDaemon(relay, key, deviceId, machineInfo("Laptop"));
     try {
       await waitFor((s) => s.machines.some((m) => m.deviceId === deviceId && m.connected), "machine online");
       daemon.close();

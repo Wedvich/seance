@@ -98,7 +98,7 @@ describe("requiresCheck", () => {
     ...(traits.length === 0 ? {} : { traits }),
   });
   const fleet = [
-    machine({ deviceId: "d-1", name: "Thad", exclaves: [exclave("default", ["atlas"]), exclave("work", ["az"])] }),
+    machine({ deviceId: "d-1", name: "Desktop", exclaves: [exclave("default", ["atlas"]), exclave("work", ["az"])] }),
     machine({ deviceId: "d-2", name: "WSL", exclaves: [exclave("default", ["atlas", "az"], "org:wsl")] }),
     machine({ deviceId: "d-3", name: "Mac", exclaves: [exclave("default", ["gpu"])] }),
   ];
