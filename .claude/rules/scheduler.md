@@ -29,6 +29,8 @@ the branch push are github.md; the drain's own ask is drain.md.
   leader would read the gap as never-landed), and a leader never re-dispatches an interrupted task.
 - A task launch the restart drain turns away is answered `internal_error` unrecorded, never held and run
   later.
+- Eviction ages an entry from the later of its launch and the last listing showing a live pane carrying it
+  (`keepLive`), never drops a launch without moving `since` past it, and stamps only ids the ledger already holds.
 - A scheduler spawn for a task id the ledger holds as launched is refused `task_launched`, audited, never
   run again.
 
