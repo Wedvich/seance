@@ -36,7 +36,8 @@ import {
   type PrView,
 } from "./custodian-frame.ts";
 import type { CustodianDelivery, CustodianTarget } from "./messages.ts";
-import { githubOfClone, type WorktreeOutcome, type WorktreeRule } from "./custodian-worktree.ts";
+import type { WorktreeOutcome, WorktreeRule } from "./custodian-worktree.ts";
+import { githubOfClone } from "./reap-git.ts";
 import { mapLimit } from "./concurrency.ts";
 import { inputBoxDraft } from "./drain-ask.ts";
 import { writeDurable } from "./durable-write.ts";
