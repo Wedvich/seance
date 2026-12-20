@@ -913,6 +913,7 @@ describe("daemon ↔ relay integration", () => {
         "codexContinue",
         "codexAttachments",
         "codexMax",
+        "codexSteer",
         "sessionLive",
         "sessionDigest",
         "sessionView",

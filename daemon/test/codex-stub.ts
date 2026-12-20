@@ -25,7 +25,7 @@
  * is logged as `(response)`.
  *
  * Remote control, as the real 0.170.0 did in the item 9 spike: `remoteControl/*` answers only a connection whose
- * `initialize` opted into `experimentalApi`; `enable` turns it on for this server, `connected` while no other server on
+ * `initialize` opted into `experimentalApi` (as `turn/start`'s `collaborationMode` does, plan mode's spike on 0.172.0); `enable` turns it on for this server, `connected` while no other server on
  * the home holds the backend's one connection (`<scenario>.slot` names the holder's pid) and `errored` while one does;
  * `disable` turns it off and frees the slot, as the server's exit does. Pairing needs it on; `pairing/status` reads
  * claimed (unless `remote.unclaimed`) and adds the phone `cli_new` to the environment's clients (`<scenario>.clients`,
@@ -289,11 +289,11 @@ async function listen(url: string): Promise<void> {
         const reply = (body: object): void => {
           ws.send(JSON.stringify({ id: message.id, ...body }));
         };
-        if (
-          typeof message.method === "string" &&
-          message.method.startsWith("remoteControl/") &&
-          !experimental.has(ws)
-        ) {
+        // As the real one: remote control, and a turn's `collaborationMode`, only for a connection that opted in.
+        const experimentalOnly =
+          (typeof message.method === "string" && message.method.startsWith("remoteControl/")) ||
+          (message.method === "turn/start" && message.params?.collaborationMode !== undefined);
+        if (experimentalOnly && !experimental.has(ws)) {
           reply({ error: { code: -32_600, message: `${message.method} requires experimentalApi capability` } });
         } else if (message.method === "initialize") {
           if (message.params?.capabilities?.experimentalApi === true) experimental.add(ws);

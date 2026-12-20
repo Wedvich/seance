@@ -22,6 +22,7 @@ import {
   taskFailureText,
   withReportInstruction,
   type AccountRecord,
+  type Capability,
   type Decision,
   type ExclaveInfo,
   type Machine,
@@ -1635,16 +1636,10 @@ function taggingMachines(): Machine[] {
   return [machine({ ...leader, capabilities: [CAPABILITIES.reportedDone, CAPABILITIES.taskTags] }), ...rest];
 }
 
-/** A leader that reports, takes task tags and runs Codex tasks; at `checkpoint` and at `max` too, as asked. */
-function codexMachines(checkpoint = false, max = false): Machine[] {
+/** A leader that reports, takes task tags and runs Codex tasks, advertising `more` too (`codexCheckpoint`, …). */
+function codexMachines(...more: readonly Capability[]): Machine[] {
   const [leader, ...rest] = autoMachines();
-  const capabilities = [
-    CAPABILITIES.reportedDone,
-    CAPABILITIES.taskTags,
-    CAPABILITIES.codex,
-    ...(checkpoint ? [CAPABILITIES.codexCheckpoint] : []),
-    ...(max ? [CAPABILITIES.codexMax] : []),
-  ];
+  const capabilities = [CAPABILITIES.reportedDone, CAPABILITIES.taskTags, CAPABILITIES.codex, ...more];
   return [machine({ ...leader, capabilities }), ...rest];
 }
 
@@ -1769,7 +1764,7 @@ describe("spawn_session on auto, authoring fields", () => {
     expect(refused.text).toContain("retry with autonomy auto");
     expect(older.creates).toEqual([]);
 
-    const fake = leaderRelay([], codexMachines(true));
+    const fake = leaderRelay([], codexMachines(CAPABILITIES.codexCheckpoint));
     expect((await callAuto(fake, { agent: "codex", autonomy: "checkpoint" })).error).toBe(false);
     expect(fake.creates[0]?.spec).toMatchObject({ agent: "codex", autonomy: "checkpoint" });
   });
@@ -1782,19 +1777,29 @@ describe("spawn_session on auto, authoring fields", () => {
     expect(refused.text).toContain("retry with effort xhigh");
     expect(older.creates).toEqual([]);
 
-    const fake = leaderRelay([], codexMachines(false, true));
+    const fake = leaderRelay([], codexMachines(CAPABILITIES.codexMax));
     expect((await callAuto(fake, { agent: "codex", autonomy: "auto", effort: "max" })).error).toBe(false);
     expect(fake.creates[0]?.spec).toMatchObject({ agent: "codex", effort: "max" });
   });
 
-  test.each([
-    [{ autonomy: "steer" }, "a Codex task runs only at autonomy auto or checkpoint for now, not steer"],
-    [{ autonomy: "auto", effort: "max", model: "gpt-5-codex" }, codexRefusalText("effort max")],
-  ])("a Codex spawn V1 refuses (%o) is refused before the relay is dialled", async (fields, text) => {
-    const fake = leaderRelay([], codexMachines());
-    const refused = await callAuto(fake, { agent: "codex", ...fields });
+  test("steer goes only to a leader advertising codexSteer", async () => {
+    const older = leaderRelay([], codexMachines(CAPABILITIES.codexCheckpoint));
+    const refused = await callAuto(older, { agent: "codex", autonomy: "steer" });
     expect(refused.error).toBe(true);
-    expect(refused.text).toContain(text);
+    expect(refused.text).toContain("runs no Codex task at autonomy steer yet");
+    expect(refused.text).toContain("retry with autonomy checkpoint");
+    expect(older.creates).toEqual([]);
+
+    const fake = leaderRelay([], codexMachines(CAPABILITIES.codexSteer));
+    expect((await callAuto(fake, { agent: "codex", autonomy: "steer" })).error).toBe(false);
+    expect(fake.creates[0]?.spec).toMatchObject({ agent: "codex", autonomy: "steer" });
+  });
+
+  test("a Codex spawn V1 refuses is refused before the relay is dialled", async () => {
+    const fake = leaderRelay([], codexMachines(CAPABILITIES.codexMax));
+    const refused = await callAuto(fake, { agent: "codex", autonomy: "auto", effort: "max", model: "gpt-5-codex" });
+    expect(refused.error).toBe(true);
+    expect(refused.text).toContain(codexRefusalText("effort max"));
     expect(fake.creates).toEqual([]);
   });
 
@@ -2766,10 +2771,10 @@ describe("queue_batch", () => {
   test("a Codex member V1 refuses names its member, before any create", async () => {
     const fake = leaderRelay([], codexMachines());
     const answer = await callTool(fake, "queue_batch", {
-      tasks: [member(), member({ agent: "codex", autonomy: "steer" })],
+      tasks: [member(), member({ agent: "codex", autonomy: "auto", effort: "max", model: "gpt-5-codex" })],
     });
     expect(answer.error).toBe(true);
-    expect(answer.text).toContain("queue_batch refused: task 2: a Codex task runs only at autonomy auto or checkpoint");
+    expect(answer.text).toContain(`queue_batch refused: task 2: ${codexRefusalText("effort max")}`);
     expect(fake.creates).toEqual([]);
   });
 

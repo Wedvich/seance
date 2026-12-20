@@ -37,6 +37,19 @@ export function versionAtLeast(version: string, floor: string = CODEX_MIN_VERSIO
  */
 export const CODEX_MAX_VERSION = "0.172.0";
 
+/**
+ * The version Codex's plan mode was spiked on (docs/codex.md, "Plan mode"): `turn/start`'s `collaborationMode`, an
+ * experimental field. A Codex task at `steer` is placed only on a login at or above it (`login_outdated` otherwise).
+ */
+export const CODEX_STEER_VERSION = "0.172.0";
+
+/** The lowest Codex version a task's login may run: the floor of each thing it asks for that an older one lacks. */
+export function codexVersionFloor(spec: Pick<TaskSpec, "agent" | "effort" | "plan" | "autonomy">): string {
+  if (codexNeedsMaxLeader(spec)) return CODEX_MAX_VERSION;
+  if (codexNeedsSteerLeader(spec)) return CODEX_STEER_VERSION;
+  return CODEX_MIN_VERSION;
+}
+
 /** The models of `CODEX_MODEL_EFFORTS` whose `model/list` names `max`. */
 export const CODEX_MAX_MODELS: readonly string[] = Object.entries(CODEX_MODEL_EFFORTS).flatMap(([model, efforts]) =>
   efforts.some((effort) => effort === "max") ? [model] : [],
@@ -50,9 +63,9 @@ function codexModelTakesMax(model: string | undefined): boolean {
 /**
  * What V1 refuses beside `agent: "codex"` (docs/codex.md, "The task"), named for a client's refusal: effort `max` on a
  * model whose `model/list` does not name it (`CODEX_MODEL_EFFORTS`; one not in it counts as not naming it, since the
- * server takes any effort without a word, and `max` is never mapped to `xhigh`), and autonomy `steer` (plan mode: the
- * app-server's is a prompt only, docs/codex.md "Plan mode"). `max` on a model that names it runs since its gate,
- * `CAPABILITIES.codexMax` (`codexNeedsMaxLeader`). `checkpoint` runs since build order item 9 lifted D6; a client
+ * server takes any effort without a word, and `max` is never mapped to `xhigh`). `max` on a model that names it runs
+ * since its gate, `CAPABILITIES.codexMax` (`codexNeedsMaxLeader`); `steer` since `CAPABILITIES.codexSteer`
+ * (`codexNeedsSteerLeader`). `checkpoint` runs since build order item 9 lifted D6; a client
  * still writes it only to a leader advertising `CAPABILITIES.codexCheckpoint` (`codexNeedsCheckpointLeader`).
  * `continues` passes (item 10), its gate `CAPABILITIES.codexContinue`; `succeeds` passes (item 11), its gate
  * `CAPABILITIES.codexPass`; `attachments` pass (item 13), their gate `CAPABILITIES.codexAttachments`; each the
@@ -60,14 +73,9 @@ function codexModelTakesMax(model: string | undefined): boolean {
  * before a write; routing rejects every candidate of a record that carries one anyway (`agent_unsupported`), so it
  * stays readable and is placed nowhere until a build that supports it.
  */
-export function codexSpecRefusal(
-  spec: Pick<TaskSpec, "agent" | "model" | "effort" | "plan" | "autonomy">,
-): string | null {
+export function codexSpecRefusal(spec: Pick<TaskSpec, "agent" | "model" | "effort">): string | null {
   if (spec.agent === undefined) return null;
   if (spec.effort === "max" && !codexModelTakesMax(spec.model)) return "effort max";
-  // `plan: true` alone reads `steer`; an absent level reads `checkpoint`, which runs.
-  const level = autonomyOf(spec);
-  if (level === "steer") return `autonomy ${level}`;
   return null;
 }
 
@@ -80,6 +88,14 @@ export function codexNeedsMaxLeader(spec: Pick<TaskSpec, "agent" | "effort">): b
 }
 
 /**
+ * Whether a Codex spec is placed only by a leader advertising `CAPABILITIES.codexSteer`: one before it refuses `steer`
+ * beside `agent` and places the record nowhere. `plan: true` alone reads `steer`.
+ */
+export function codexNeedsSteerLeader(spec: Pick<TaskSpec, "agent" | "plan" | "autonomy">): boolean {
+  return spec.agent !== undefined && autonomyOf(spec) === "steer";
+}
+
+/**
  * Whether a Codex spec is placed only by a leader advertising `CAPABILITIES.codexCheckpoint`: an item 8 leader places
  * a Codex task at any level but `auto` nowhere. Every client defaults to `checkpoint`, so an absent level counts.
  */
@@ -89,9 +105,6 @@ export function codexNeedsCheckpointLeader(spec: Pick<TaskSpec, "agent" | "plan"
 
 /** `codexSpecRefusal`'s clause as the line a client refuses with: each says what to send instead. */
 export function codexRefusalText(refusal: string): string {
-  if (refusal.startsWith("autonomy ")) {
-    return `a Codex task runs only at autonomy auto or checkpoint for now, not ${refusal.slice("autonomy ".length)}`;
-  }
   if (refusal === "effort max") {
     return `a Codex task runs at effort max only on ${CODEX_MAX_MODELS.join(", ")}; pick one of those, or effort xhigh`;
   }

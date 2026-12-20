@@ -714,7 +714,7 @@ export const CODEX_UNAVAILABLE = "The scheduler's leader doesn't run Codex tasks
 /**
  * Why the form's Codex pick can't be queued as it stands, as the status line says it (no full stop), with the
  * button's short label; null for a Claude pick or one that can. V1's refusals (`codexSpecRefusal`) in the form's own
- * words, then the leader's capabilities (`codex`, `codexCheckpoint`, `codexAttachments`). Held (no relay), the leader
+ * words, then the leader's capabilities (`codex`, `codexCheckpoint`, `codexSteer`, `codexAttachments`). Held (no relay), the leader
  * is asked when it is sent (`#sendOne`); a held task carries no files.
  */
 export function deriveCodexProblem(
@@ -722,16 +722,13 @@ export function deriveCodexProblem(
 ): { readonly text: string; readonly label: string } | null {
   if (state.form.agent === "claude") return null;
   const name = AGENT_LABELS[state.form.agent];
-  if (state.autonomy === "steer") {
-    return {
-      text: `${name} can't run at ${AUTONOMY_LABELS.steer} autonomy yet. Pick ${AUTONOMY_LABELS.checkpoint} or ${AUTONOMY_LABELS.auto}, or a Claude model`,
-      label: `${name} can't ${AUTONOMY_LABELS.steer}`,
-    };
-  }
   if (canHold(state.relay)) return null;
   if (!deriveCodexAvailability(state.relay)) return { text: CODEX_UNAVAILABLE, label: `Can't run ${name}` };
   if (state.autonomy === "checkpoint" && !deriveCodexCheckpointAvailability(state.relay)) {
     return { text: CODEX_CHECKPOINT_UNAVAILABLE, label: `${name} needs ${AUTONOMY_LABELS.auto}` };
+  }
+  if (state.autonomy === "steer" && !deriveCodexSteerAvailability(state.relay)) {
+    return { text: CODEX_STEER_UNAVAILABLE, label: `${name} can't ${AUTONOMY_LABELS.steer}` };
   }
   // Only once the leader takes files at all: until then the attachments' own check says why (verifying, not held).
   if (
@@ -758,6 +755,13 @@ export function deriveCodexCheckpointAvailability(relay: RelayState): boolean {
 }
 
 export const CODEX_CHECKPOINT_UNAVAILABLE = `The scheduler's leader runs Codex only at ${AUTONOMY_LABELS.auto} autonomy. Pick ${AUTONOMY_LABELS.auto}, or update seanced on its machine`;
+
+/** A Codex task at `steer` goes only to a verified leader advertising `codexSteer`: an older one places it nowhere. */
+export function deriveCodexSteerAvailability(relay: RelayState): boolean {
+  return verifiedLeaderAdvertises(relay, CAPABILITIES.codexSteer);
+}
+
+export const CODEX_STEER_UNAVAILABLE = `The scheduler's leader doesn't run Codex at ${AUTONOMY_LABELS.steer} autonomy yet. Pick ${AUTONOMY_LABELS.checkpoint}, or update seanced on its machine`;
 
 export const TASK_TAGS_UNAVAILABLE = "The scheduler's leader doesn't take task tags yet. Update seanced on its machine";
 
