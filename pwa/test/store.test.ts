@@ -6,7 +6,6 @@ import {
   localTimeZone,
   nextSlot,
   REPEAT_LIMITS,
-  DEFAULT_CODEX_MODEL,
   accountRecord,
   METRICS_MAX_POINTS,
   QUEUE_MAX_TASKS,
@@ -6767,9 +6766,14 @@ describe("a repeat", () => {
 describe("a Codex pick", () => {
   /** dev-a leads; `capabilities` is what it advertises. */
   const fleet = (capabilities: string[] = [CAPABILITIES.codex]): ScriptedClient =>
-    new ScriptedClient({ machines: [autoMachine("dev-a", { capabilities }), autoMachine("dev-b")] });
+    new ScriptedClient({
+      machines: [
+        autoMachine("dev-a", { capabilities: [...capabilities, CAPABILITIES.codexFamilies] }),
+        autoMachine("dev-b"),
+      ],
+    });
   const form = { ...DEFAULT_FORM, prompt: "fix it" };
-  const codex = { agent: "codex", model: DEFAULT_CODEX_MODEL } as const;
+  const codex = { agent: "codex", model: "sol" } as const;
 
   test("writes agent codex beside the model at auto, and a Claude pick writes no agent", async () => {
     const client = fleet();
@@ -6778,7 +6782,7 @@ describe("a Codex pick", () => {
     store.setAutonomy("auto");
     expect(deriveView(store.getState(), 0).modelEffortTile).toMatchObject({ value: "Sol", tag: "Codex" });
     await store.spawn();
-    expect(firstCreate(client).spec).toMatchObject({ agent: "codex", model: DEFAULT_CODEX_MODEL, autonomy: "auto" });
+    expect(firstCreate(client).spec).toMatchObject({ agent: "codex", model: "sol", autonomy: "auto" });
 
     const claude = fleet();
     await new Store(claude, form).spawn();

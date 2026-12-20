@@ -26,6 +26,7 @@ export const CODEX_REQUEST_TIMEOUT_MS = 30_000;
 /** Constant method names only (threat model, "What the daemon sends a pane's server"): never a frame's text. */
 export type CodexMethod =
   | "initialize"
+  | "model/list"
   | "thread/start"
   | "turn/start"
   | "turn/steer"

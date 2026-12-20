@@ -644,13 +644,14 @@ Codex (docs/codex.md, "Threat model changes", points to each bullet below):
   uid in a 0700 directory of its uid (anything else ends the launch), only for a pane this process launched, and only
   while `initialize` answers the home's own realpath. Any same-uid process can dial it too, as it can drive tmux: the
   boundary is unchanged. `run.sh` is constant text written 0600 with `wx`, every path through `shq()`.
-- **What the daemon sends a Codex server, and keeps.** Constant method names (`initialize`, `thread/start` or
+- **What the daemon sends a Codex server, and keeps.** Constant method names (`initialize`, `model/list`, `thread/start` or
   `thread/resume`, `turn/start`, `turn/steer`, `thread/inject_items`, `turn/interrupt`, `thread/turns/list`,
   `account/rateLimits/read`, the turn-end classifier's `thread/unsubscribe` ("A Codex turn that ends asking"), and
   "Codex remote control"'s on a connection of their own), whose params are only the thread id this daemon's own
   `thread/start` answered, a turn id its server named and constants; `cwd` the worktree path the spawn path made, `approvalPolicy`,
   `sandbox` and `approvalsReviewer` from the machine's own `config.json` only (never a frame, autonomy level or
-  session), `model` and `effort` from the parsed spec, and the seed as the first turn's text input (a task's files by
+  session), `model` and `effort` from the parsed spec (a model family resolves through the same server’s visible
+  `model/list` pages, with only its own cursor echoed back), and the seed as the first turn's text input (a task's files by
   their daemon paths in it, as Claude's seed does: no `localImage` item, no other input type, no new param), never argv, a file or `developerInstructions`, which carries only the constant
   `CODEX_STANDING_INSTRUCTION`. A continuation sends `thread/resume` for its ledger's thread; the drain's `turn/start`
   carries only `DRAIN_PROMPT`; a message's `turn/steer`/`turn/start`/`thread/inject_items` is the next items'. Nothing reaches the pane's argv
@@ -2513,9 +2514,10 @@ record's shape and sealing: `.claude/rules/task-records.md`.
   - **The agent stays explicit**: no task leaves it to the leader. The owner chose the policy for when one may (Codex
     as overflow, judged only once every Claude candidate is rejected; no credits while either account has included
     usage left) and deferred the ask (docs/codex.md, "Choosing the agent (phase 4)").
-  - **Models**: `CODEX_MODELS` and `DEFAULT_CODEX_MODEL` (`shared/src/types.ts`), from `codex app-server`'s
-    `model/list`: the newest version in each family, in its order, and its default. `model` stays a free bounded
-    string; no reader infers the agent from it.
+  - **Models**: the picker stores Astra, Sol, Terra or Luna as a family. The selected login's server resolves it
+    at launch through `model/list`, taking the highest numeric version in that family. A missing family fails the
+    launch. Explicit IDs and the omitted-model default pass through. The leader and target advertise `codexFamilies`. A family selection is sealed with
+    `CODEX_FAMILY_DEP_SENTINEL`, so a previous leader leaves it unread until a capable leader takes over.
   - **Clients** (docs/codex.md item 8). Each writes `agent` only by an explicit pick, never from a model string, only
     to a verified leader advertising `CAPABILITIES.codex`, and refuses `codexSpecRefusal`'s combinations before a
     write in one wording (`codexRefusalText`). The PWA's model sheet groups rows by agent, a row being agent and model

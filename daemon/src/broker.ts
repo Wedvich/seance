@@ -2,6 +2,7 @@ import {
   APP_ID,
   CAPABILITIES,
   codexNeedsCheckpointLeader,
+  isCodexFamily,
   codexRefusalText,
   codexSpecRefusal,
   isRecord,
@@ -378,6 +379,9 @@ export function createBroker(opts: BrokerOpts): Broker {
               "invalid_request",
               "the scheduler's leader does not run Codex tasks yet, or no verified scheduler is leading",
             );
+          }
+          if (isCodexFamily(request.spec.model) && !advertises(machines, scheduler, CAPABILITIES.codexFamilies)) {
+            return await fail(id, "invalid_request", "update the scheduler's leader to select a Codex model by family");
           }
           // An older leader refuses `continues` beside `agent` and would hold the record forever.
           if (request.spec.continues !== undefined && !advertises(machines, scheduler, CAPABILITIES.codexContinue)) {

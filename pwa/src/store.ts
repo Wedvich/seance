@@ -51,6 +51,7 @@ import {
   codexNeedsCheckpointLeader,
   codexRefusalText,
   codexSpecRefusal,
+  isCodexFamily,
   queuedTask,
   RequestFailure,
   sentence,
@@ -145,6 +146,8 @@ import {
   deriveCodexAvailability,
   deriveCodexCheckpointAvailability,
   deriveCodexProblem,
+  deriveCodexFamiliesAvailability,
+  CODEX_FAMILIES_UNAVAILABLE,
   deriveTraitsAvailability,
   heldNeedsLeader,
   deriveFormRepeat,
@@ -2266,6 +2269,14 @@ export class Store {
     // An older leader holds a Codex record unreadable; checked here as the form could not (no leader to ask when held).
     if (task.spec.agent !== undefined && !deriveCodexAvailability(this.#state.relay)) {
       this.#heldFailed(task, `${CODEX_UNAVAILABLE}. Try again once it does, or discard it.`);
+      return;
+    }
+    if (
+      task.spec.agent === "codex" &&
+      isCodexFamily(task.spec.model) &&
+      !deriveCodexFamiliesAvailability(this.#state.relay)
+    ) {
+      this.#heldFailed(task, CODEX_FAMILIES_UNAVAILABLE);
       return;
     }
     if (codexNeedsCheckpointLeader(task.spec) && !deriveCodexCheckpointAvailability(this.#state.relay)) {

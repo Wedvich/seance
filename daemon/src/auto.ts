@@ -7,6 +7,7 @@ import {
   type AmendDraft,
   CAPABILITIES,
   codexNeedsCheckpointLeader,
+  isCodexFamily,
   codexRefusalText,
   codexSpecRefusal,
   withAutonomy,
@@ -699,7 +700,7 @@ export function codexGateError(
   lease: SchedulerLease,
   label: string,
   field: string,
-  spec: Pick<AutoSpec, "agent" | "plan" | "autonomy">,
+  spec: Pick<AutoSpec, "agent" | "plan" | "autonomy" | "model">,
 ): string | null {
   const ready = lease.scheduler.availability().kind === "ready";
   if (!leaderAdvertises(lease, CAPABILITIES.codex)) {
@@ -707,6 +708,8 @@ export function codexGateError(
       ? `${label} refused: the scheduler's leader does not run Codex tasks yet — its daemon needs \`seance update\`; retry without ${field}`
       : `${label} refused: no verified scheduler is leading, so it cannot be confirmed to run Codex tasks — try again once one leads, or retry without ${field}`;
   }
+  if (isCodexFamily(spec.model) && !leaderAdvertises(lease, CAPABILITIES.codexFamilies))
+    return `${label} refused: update the scheduler's leader to select a Codex model by family`;
   if (!codexNeedsCheckpointLeader(spec) || leaderAdvertises(lease, CAPABILITIES.codexCheckpoint)) return null;
   return ready
     ? `${label} refused: the scheduler's leader runs Codex tasks only at autonomy auto — its daemon needs \`seance update\`; retry with autonomy auto`

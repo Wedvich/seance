@@ -1,6 +1,7 @@
 import {
   CAPABILITIES,
   codexSpecRefusal,
+  isCodexFamily,
   DEFAULT_CODEX_MODEL,
   DEFAULT_MODEL,
   exclaveAuth,
@@ -358,6 +359,9 @@ function agentFilter(task: Task, machine: Machine, now: number, attached: boolea
   const { agent } = task.spec;
   if (agent === undefined) return [];
   if (codexSpecRefusal(task.spec) !== null || machine.capabilities?.includes(CAPABILITIES.codex) !== true) {
+    return [{ code: "agent_unsupported" }];
+  }
+  if (isCodexFamily(task.spec.model) && !machine.capabilities?.includes(CAPABILITIES.codexFamilies)) {
     return [{ code: "agent_unsupported" }];
   }
   // Files only where the launch takes them (docs/codex.md, item 13): an older Codex daemon refuses the spawn.

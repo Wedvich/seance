@@ -999,10 +999,7 @@ describe("the pickers", () => {
       candidates: [{ deviceId: "mac", machine: "Mac", exclave: "work", rejected: [] }],
     };
     const view = deriveView(
-      state(
-        { relay: leader([codexMac]), preview: { kind: "ok", repo, decision } },
-        { agent: "codex", model: "gpt-6.2-sol" },
-      ),
+      state({ relay: leader([codexMac]), preview: { kind: "ok", repo, decision } }, { agent: "codex", model: "sol" }),
       NOW,
     );
     expect(view.machineAccountTile.sub).toBe("now on Mac · gpt@acme.dev");
@@ -1019,7 +1016,7 @@ describe("the Model · Effort pair", () => {
       dot: null,
       tag: null,
     });
-    const codex = deriveView(state({}, { agent: "codex", model: "gpt-6.2-sol", effort: "xhigh" }), NOW);
+    const codex = deriveView(state({}, { agent: "codex", model: "sol", effort: "xhigh" }), NOW);
     expect(codex.modelEffortTile).toMatchObject({ value: "Sol", sub: "Extra", tag: "Codex" });
   });
 
@@ -1047,7 +1044,7 @@ describe("the Model · Effort pair", () => {
   });
 
   test("a model pick keeps the effort where its agent offers it, else takes the default", () => {
-    expect(effortForPick({ agent: "codex", model: "gpt-6.2-sol" }, "low")).toBe("low");
+    expect(effortForPick({ agent: "codex", model: "sol" }, "low")).toBe("low");
     expect(effortForPick({ agent: "claude", model: "opus" }, "max")).toBe(DEFAULT_FORM.effort);
   });
 });

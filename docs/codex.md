@@ -338,8 +338,9 @@ the machine's Codex login instead of the exclave's Claude login (`accountOf(mach
   `agent: "codex"` and is placed on only while its `logins` holds a signed-in Codex login at or above the floor. Clients
   write `agent` only to a verified leader advertising it. One build does both halves.
 - **Model and effort.** `model` stays a free bounded string; a Codex task's default is `DEFAULT_CODEX_MODEL` and the
-  clients' list is a constant `CODEX_MODELS` in `shared/` beside the PWA's `MODELS`. _Decided: a constant, not each
-  login's `model/list` in the blob, because_ one picker does not justify growing every register. Effort keeps Séance's
+  clients' list of families is a constant `CODEX_MODELS` in `shared/` beside the PWA's `MODELS`. _Decided: a constant, not each
+  login's `model/list` in the blob, because_ one picker does not justify growing every register. The selected login's server lists visible models at launch;
+  the daemon resolves the requested family to its highest advertised numeric version before starting or resuming the thread. Effort keeps Séance's
   `EFFORTS`; `max` beside `agent: "codex"` is refused (0.170.0 had no `max`; mapping it silently to `xhigh` would run
   something nobody asked for. 0.171.0 lists `max` on most models: lifting the refusal is a later choice, per model). The record always says `agent` explicitly; no reader infers it from a model name.
 - **Refused beside `agent: "codex"` in V1:** effort `max`, `steer`/`plan` (no plan mode reaches the app-server's
@@ -398,7 +399,7 @@ sequenceDiagram
    the home's login. The window carries `SEANCE_AUTONOMY` and the machine tag like any session.
 5. **The daemon dials the socket** with a WebSocket client (Bun's own cannot dial a unix socket; the `ws` package can, as
    `ws+unix:`; S3), checks the server's `initialize` answer, and calls `thread/start` with `cwd` its own worktree path,
-   `model` from the parsed spec, and approval, sandbox and reviewer from `config.json` (D5). The returned thread id is
+   `model` from the parsed spec (a family resolved against this server’s `model/list`), and approval, sandbox and reviewer from `config.json` (D5). The returned thread id is
    what the driver's `started` answers, and the launch ledger notes it as `session` from the spawn's outcome, as it
    notes Claude's: the continue invariant then reads "the thread id this daemon's own `thread/start` returned", never a
    claimed one. (This said "before any turn"; the seam keeps the code's order, where a Claude session id is noted only
@@ -835,7 +836,7 @@ Still to run, each before the phase named; each checks a fact the design already
   never trimmed and bounded with `lq` by `STATUS_MAX_LOGINS` (4).
 - ~~`DEFAULT_CODEX_MODEL` and `CODEX_MODELS`, from `model/list` on the shipping version~~: built from `model/list` on
   `codex app-server` 0.171.0 (2026-11-24), the models it lists with no `upgrade`, only the newest version in each
-  family, in its order, the default its `isDefault` one (DESIGN.md, Scheduler, "Codex tasks").
+  family, the default its `isDefault` one (DESIGN.md, Scheduler, "Codex tasks"). The picker now stores families and resolves them at launch, including when an older saved form is reopened.
 - ~~The daemon's WebSocket client over a unix socket~~: built on `ws` as a daemon dependency (DESIGN.md, Daemon,
   "Codex sessions"), already in the lockfile through raycast, and verified dialling `ws+unix:` under Bun.
 - ~~Recognising a Codex pane~~: built, `CODEX_PANES.startMark` a glob for `/tmp/seance-cx-` in the start command,

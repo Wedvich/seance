@@ -118,6 +118,12 @@ export function readForm(): PersistedForm {
   const raw = readJson(FORM_KEY);
   if (typeof raw !== "object" || raw === null) return DEFAULT_FORM;
   const record = raw as Record<string, unknown>;
+  // Older forms stored the concrete ID behind a family tile. Queued tasks keep their original model.
+  const saved = record["model"];
+  const model =
+    record["agent"] === "codex" && typeof saved === "string"
+      ? saved.replace(/^gpt-\d+(?:\.\d+)*-(astra|sol|terra|luna)$/u, "$1")
+      : saved;
   return {
     // An older build's open `batch` is dropped: the form no longer authors batches, and a
     // silent one would keep grouping tasks with no tile left to end it.
@@ -132,7 +138,7 @@ export function readForm(): PersistedForm {
     worktree: typeof record["worktree"] === "boolean" ? record["worktree"] : DEFAULT_FORM.worktree,
     worktreeByRepo: asWorktreeByRepo(record["worktreeByRepo"]),
     // One pick or the default one: a model is never kept under an agent whose list lacks it.
-    ...(modelPickOf(record["agent"], record["model"]) ?? { agent: DEFAULT_FORM.agent, model: DEFAULT_FORM.model }),
+    ...(modelPickOf(record["agent"], model) ?? { agent: DEFAULT_FORM.agent, model: DEFAULT_FORM.model }),
     // A saved `max` from before the picker dropped it reads as the default: the sheet could not show it selected.
     effort: isOfferedEffort(record["effort"]) ? record["effort"] : DEFAULT_FORM.effort,
     after: asDeps(record["after"]),

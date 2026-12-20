@@ -1,4 +1,4 @@
-import { CODEX_MODELS, isRecord } from "@seance/shared";
+import { isRecord } from "@seance/shared";
 import type { CodexConnection, CodexNotification } from "./client.ts";
 import { CODEX_MCP_SERVER } from "./home.ts";
 
@@ -13,8 +13,8 @@ import { CODEX_MCP_SERVER } from "./home.ts";
  * Measured on 0.171.0 (docs/codex.md, "Spikes", S10): about 2–3.5 s a call, about 5.3K input tokens.
  */
 
-/** The cheapest model the picker offers: a one-word label wants nothing more. */
-const ASKS_MODEL: (typeof CODEX_MODELS)[number] = "gpt-6-luna";
+/** The classifier uses a pinned Luna model for its one-word answer. */
+const ASKS_MODEL = "gpt-6-luna";
 
 /** How long a turn's end may wait on the verdict, as the mod's `ASKS_TIMEOUT_MS`; past it, plain idle. */
 export const ASKS_TIMEOUT_MS = 5_000;
