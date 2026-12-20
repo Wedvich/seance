@@ -46,6 +46,8 @@ not auto-discovered, so a new one gets a line here.
   before any Codex work, a second agent, or making the launch path agent-neutral.
 - **docs/orchestrator.md**: tracker projects as task graphs. Before amending deps, finding tasks by ref or batch,
   `archive-find`, anything that reads a tracker, or a non-task session.
+- **docs/overlap.md**: tasks changing the same files: footprints, overlaps, conflict notes, continue on conflict.
+  Before branch-state, `pr-blocked` or restack work.
 - **docs/tags.md**: tags and session identity, with DESIGN.md's "Tags and session identity". Before a field that labels
   a session or task, session identity or adapter addressing.
 - **docs/work.md**: the Work screen. Before the session list, `sessions`' reply or the Work screen's sections.
