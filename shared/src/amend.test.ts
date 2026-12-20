@@ -128,12 +128,24 @@ describe("amendSpec", () => {
     expect(amendSpec(successor, { taskId: "t", title: "t" })).toEqual(spec({ succeeds, title: "t" }));
   });
 
-  test("effort max on a Codex task is agent_unsupported, whatever else the amendment names; a Claude one takes it", () => {
-    const codex = spec({ agent: "codex", autonomy: "auto", effort: "high" });
+  test("effort max on a Codex model that does not take it is agent_unsupported, whatever else the amendment names", () => {
+    const codex = spec({ agent: "codex", autonomy: "auto", effort: "high", model: "gpt-5-codex" });
     expect(amendSpec(codex, { taskId: "t", effort: "max" })).toBe("agent_unsupported");
     expect(amendSpec(codex, { taskId: "t", title: "t", effort: "max" })).toBe("agent_unsupported");
+    // On a model that takes it, `max` lands; moving a `max` task to one that does not is refused, and back is not.
+    const listed = spec({ agent: "codex", autonomy: "auto", effort: "high" });
+    expect(amendSpec(listed, { taskId: "t", effort: "max" })).toEqual({ ...listed, effort: "max" });
+    const atMax = spec({ agent: "codex", autonomy: "auto", effort: "max" });
+    expect(amendSpec(atMax, { taskId: "t", model: "gpt-5-codex" })).toBe("agent_unsupported");
+    expect(amendSpec(atMax, { taskId: "t", model: "gpt-5-codex", effort: "xhigh" })).toMatchObject({
+      model: "gpt-5-codex",
+      effort: "xhigh",
+    });
+    expect(amendSpec({ ...atMax, model: "gpt-5-codex" }, { taskId: "t", model: null })).toEqual(atMax);
     expect(amendSpec(codex, { taskId: "t", effort: "xhigh" })).toEqual({ ...codex, effort: "xhigh" });
-    expect(amendSpec(codex, { taskId: "t", effort: null })).toEqual(spec({ agent: "codex", autonomy: "auto" }));
+    expect(amendSpec(codex, { taskId: "t", effort: null })).toEqual(
+      spec({ agent: "codex", autonomy: "auto", model: "gpt-5-codex" }),
+    );
     expect(amendSpec(spec(), { taskId: "t", effort: "max" })).toEqual(spec({ effort: "max" }));
   });
 

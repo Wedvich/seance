@@ -487,6 +487,9 @@ export async function startDaemon(opts: RunOpts = {}): Promise<DaemonHandle> {
         // Unconditional, as `codexContinue`: this build launches a Codex spawn carrying files, and its leader places one
         // (docs/codex.md, build order item 13).
         CAPABILITIES.codexAttachments,
+        // Unconditional, as `codexAttachments`: this build launches a Codex spawn at effort `max`, and its leader places
+        // one where the model and the login take it.
+        CAPABILITIES.codexMax,
         // As `sessionTag`: `live` and `sg` read the same table, which always runs.
         CAPABILITIES.sessionLive,
         // As `sessionLive`: the digest and `SessionEntry.plan` read the same table; before it starts, `not_found`.

@@ -636,7 +636,8 @@ Codex (docs/codex.md, "Threat model changes", points to each bullet below):
   identified and at the floor (`codexRunnable`), and answers a Codex spawn with no `codex` block `launch_error`, never
   running Claude. What `codexSpecRefusal` refuses is refused before a write and placed nowhere. Attachments beside it
   go only through `CAPABILITIES.codexAttachments` on both leader and machine, and reach the session as seed paths, as
-  Claude's: no new act.
+  Claude's: no new act. Effort `max` goes only through `CAPABILITIES.codexMax` on both, on a model `CODEX_MODEL_EFFORTS`
+  names it for: the same `effort` param `turn/start` already carried, no new act.
 - **A Codex pane's server socket** (Daemon, "Codex sessions"). The pane's `codex app-server --listen` path is `s.sock`
   in a run dir the daemon made (`/tmp/seance-cx-<mkdtemp>`), held by `lstat` to a real directory of the daemon's uid at
   0700 before anything is written. Codex links it to a 0600 socket in its own 0700 `/tmp/codex-daemon-<uid>/`; the daemon
@@ -1655,13 +1656,17 @@ No relay change and no rollout order unless a line says so. Per field:
 - `TaskSpec.agent`, `SpawnRequest.agent`, `CAPABILITIES.codex`, reasons `agent_unsupported`, `login_absent`,
   `login_outdated`, `login_blocked`: sentinel `AGENT_DEP_SENTINEL` and capability `codex` (Threat model, "The task field
   `agent`"); an older archivist skips the record. Rollout: leaders first.
-- `CAPABILITIES.codexContinue`, `codexPass`, `codexCheckpoint`, `codexAttachments` (docs/codex.md items 9–13;
+- `CAPABILITIES.codexContinue`, `codexPass`, `codexCheckpoint`, `codexAttachments`, `codexMax` (docs/codex.md items 9–13
+  and "Effort max";
   Scheduler, "Codex tasks"): capabilities on leader and machine, each guarding a Codex combination an older Codex-build
   leader refuses (`codexSpecRefusal`: it holds the record readable and places it nowhere) and a pre-Codex leader holds
   unreadable (`AGENT_DEP_SENTINEL`), so none needs a sentinel of its own. A continuation and a successor keep the task's
   level, so `continueOffer` and `passOffer` also gate a Codex `checkpoint` task on `codexCheckpoint`. `codexCheckpoint`
   is the leader half only: a daemon of any Codex build runs the level, and only this build's daemon hands one the
-  phone. Rollout: leaders first.
+  phone. `codexMax` gates creates only (`codexGateError`, the broker): a continuation or successor of a `max` task
+  copies the effort, and _decided_ to need no offer gate, because such a task exists only under a leader advertising
+  it, and an older leader that took over holds the copy readable and places it nowhere (never runs it at another
+  effort). Rollout: leaders first.
 - **Passing to a successor** (Scheduler, "Passing to a successor"):
   - `TaskState` `superseded`: an unknown state, so an older reader holds the record unreadable — the intended
     fail-safe, since an unreadable predecessor makes its dependents wait where a failure code would fail them.
@@ -2497,12 +2502,17 @@ record's shape and sealing: `.claude/rules/task-records.md`.
     reading (`lq`), windows matched against `DEFAULT_CODEX_MODEL` when the task names none, the spill gated on
     `AgentLogin.credits`. Every Codex plan is estimated at `unknownTier` (capacity 1) until observed deltas say
     otherwise. A Claude task's candidates never read `logins`.
-  - **Refused beside `agent` in V1** (`codexSpecRefusal`): effort `max` and `steer` (and `plan`, which reads it).
-    `attachments`, `checkpoint`, `continues` and `succeeds` run, each gated on its own capability
-    (`codexAttachments`, `codexCheckpoint` on the leader, `codexContinue`, `codexPass`; `agent_unsupported` or
-    `continue_unsupported` otherwise). `specError` refuses before a write for MCP, the broker and the CLI; a record
+  - **Refused beside `agent` in V1** (`codexSpecRefusal`): effort `max` on a model whose `model/list` does not name it
+    (`CODEX_MODEL_EFFORTS`, a model not in it included, since the server takes any effort without a word; never mapped
+    to `xhigh`) and `steer` (and `plan`, which reads it; docs/codex.md, "Plan mode", for why it stays refused).
+    `attachments`, `checkpoint`, `continues`, `succeeds` and `max` on a model that names it run, each gated on its own
+    capability (`codexAttachments`, `codexCheckpoint` on the leader, `codexContinue`, `codexPass`, `codexMax`;
+    `agent_unsupported` or `continue_unsupported` otherwise). `max` is also placed only on a login at
+    `CODEX_MAX_VERSION` (0.172.0, the version `CODEX_MODEL_EFFORTS` was read from) or later (`login_outdated`), and offered on
+    the wire only (MCP, the CLI, a stored task), as Claude's is: the PWA's picker offers it to no agent. `specError` refuses before a write for MCP, the broker and the CLI; a record
     carrying a refused field anyway stays readable and is placed nowhere, so a later build can run it. An amend to
-    effort `max` is refused by the client and again by the leader (`codexAmendRefusal`, "Amending a waiting task").
+    effort `max` on a model that does not name it, or a model change leaving a stored `max` on one, is refused by the
+    leader (`codexAmendRefusal`, "Amending a waiting task"), and the effort's by the client first.
     `successorSpec` and `continuationSpec` copy `agent`, so a task never silently becomes Claude.
   - **Passing one** (docs/codex.md item 11). Every trigger runs as a Claude task's: the push and the record are
     agent-neutral, `successorSpec` copies `agent`, and the predecessor's close is its driver's. Gated by
@@ -4793,7 +4803,7 @@ plain bookmark ignore the manifest member, and nothing replaces it there.
   (`codexRunnable`: a block, signed in, identified, at the floor), and the session's life is "Codex session events".
   The threat model's "A Codex pane's server socket", "What the daemon sends a Codex server, and keeps" and "A Codex
   launch's thread id" hold it.
-  - **Before any pane** the driver refuses what V1 cannot run (effort `max`; no prompt and no files on a fresh launch,
+  - **Before any pane** the driver refuses what V1 cannot run (effort `max` on a model that does not name it; no prompt and no files on a fresh launch,
     since the TUI can join a thread only after a turn; a home that is not a real 0700 directory of the daemon's uid).
     Attachments are listed by path in the seed; `--add-dir` has no counterpart, since Codex's `workspace-write`
     sandbox reads outside its cwd (S8: Linux's bwrap and, checked 2026-12-20, macOS's seatbelt on the state dir's
@@ -5973,9 +5983,13 @@ wins, as for title, model and effort) and is audited as `fields=notBefore`, neve
   three times; a lost answer is never re-sent, since it may have landed. A successor takes `append` only
   (`append_only`): its prompt is the leader's preamble around the predecessor's record, and a replace would drop the
   branch reset.
-- **An effort the task's agent refuses** ("Codex tasks"). Effort `max` on a Codex task would leave a record routing
-  places nowhere, so it is refused before any write, twice: `sendAmend` answers `agent_unsupported` unsent, and the
-  leader's `amendSpec` refuses it again for a bare relay client, as `invalid_request` with that wording. Decided over a
+- **An effort the task's agent refuses** ("Codex tasks"). Effort `max` on a Codex model that does not name it would
+  leave a record routing places nowhere, so it is refused before any write, twice: `sendAmend` answers
+  `agent_unsupported` unsent, and the leader's `amendSpec` refuses it again for a bare relay client, as
+  `invalid_request` with that wording. A model change alone is sent unread and only the leader refuses one that leaves
+  a stored `max` on such a model: one store read per model amend was not worth a rare case the leader catches. An
+  older leader of the Codex build refuses every Codex `max` amend the same way, so an amend needs no `codexMax` gate
+  of its own. Decided over a
   new wire code because only a client that skipped the check meets it, and such a client predates any new code too.
 - **Bounds.** The amended prompt meets a create's bounds (`amendedPromptFits`), else `prompt_too_long` with nothing
   written; a store `too_large` reads as the same code. The transport's own `too_large` is not reused: it means "may have

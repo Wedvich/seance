@@ -235,13 +235,15 @@ describe("a Codex spawn (real tmux, real git, stub codex)", () => {
     }
   });
 
-  test("refuses before any worktree or pane: no codex block, no prompt, effort max", async () => {
+  test("refuses before any worktree or pane: no codex block, no prompt, effort max on a model without it", async () => {
     const before = await windowNames();
     const trees = await readdir(join(fixture.repoPath, ".claude", "worktrees")).catch(() => []);
     const noCodex: SpawnOptions = { tmuxSession: opts.tmuxSession, waitMs: opts.waitMs, home: opts.home };
     expect((await refusal(spawnSession(codex("No Block"), repos, noCodex))).code).toBe("launch_error");
     expect((await refusal(spawnSession(codex("No Prompt", { prompt: "" }), repos, opts))).code).toBe("launch_error");
-    expect((await refusal(spawnSession(codex("Max", { effort: "max" }), repos, opts))).code).toBe("launch_error");
+    expect((await refusal(spawnSession(codex("Max", { effort: "max", model: "gpt-5-codex" }), repos, opts))).code).toBe(
+      "launch_error",
+    );
     expect(await windowNames()).toEqual(before);
     expect(await readdir(join(fixture.repoPath, ".claude", "worktrees")).catch(() => [])).toEqual(trees);
     expect(await stub.calls()).toEqual([]);

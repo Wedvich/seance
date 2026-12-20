@@ -3,7 +3,9 @@
 **Status: phase 1 (items 1, 2, 3), phase 2 (items 4 to 8) and items 9 to 13 built, and a turn that ends asking
 (2026-12-20, "Questions read as idle"), the rest design.** A turn that ends asking is in DESIGN.md: Session events, "A
 turn that ends asking" ("In the daemon, for Codex"); "Codex session events"; and the threat model's "A Codex turn that
-ends asking". Item 13
+ends asking". Effort `max` on a model whose `model/list` names it (2026-12-20, the gate `CAPABILITIES.codexMax`) is in
+DESIGN.md: Scheduler, "Codex tasks"; Wire protocol's compatibility list; "Effort max" below. `steer` stays refused:
+"Plan mode" below records the spike of 2026-12-20 and what lifting it would take. Item 13
 (2026-11-26), attachments on a Codex task (their paths in the seed, the gate `CAPABILITIES.codexAttachments`), is in
 DESIGN.md: Scheduler, "Codex tasks"; Daemon, "Codex sessions"; Wire protocol's compatibility list; and the threat
 model's "What the daemon sends a Codex server, and keeps" (unchanged: paths only, as seed text). Item 12
@@ -341,10 +343,11 @@ the machine's Codex login instead of the exclave's Claude login (`accountOf(mach
 - **Model and effort.** `model` stays a free bounded string; a Codex task's default is `DEFAULT_CODEX_MODEL` and the
   clients' list is a constant `CODEX_MODELS` in `shared/` beside the PWA's `MODELS`. _Decided: a constant, not each
   login's `model/list` in the blob, because_ one picker does not justify growing every register. Effort keeps Séance's
-  `EFFORTS`; `max` beside `agent: "codex"` is refused (0.170.0 had no `max`; mapping it silently to `xhigh` would run
-  something nobody asked for. 0.171.0 lists `max` on most models: lifting the refusal is a later choice, per model). The record always says `agent` explicitly; no reader infers it from a model name.
-- **Refused beside `agent: "codex"` in V1:** effort `max`, `steer`/`plan` (no plan mode reaches the app-server's
-  `turn/start` in 0.170, and only a tightening may stand in), any level but `auto` in phase 2 (D6, lifted for
+  `EFFORTS`; `max` beside `agent: "codex"` runs only on a model whose `model/list` names it ("Effort max"), never
+  mapped silently to `xhigh`, which would run something nobody asked for. The record always says `agent` explicitly; no reader infers it from a model name.
+- **Refused beside `agent: "codex"` in V1:** effort `max` on a model that does not name it (lifted for one that does,
+  2026-12-20), `steer`/`plan` (no plan mode reaches the app-server's `turn/start` in 0.170; 0.171's is a prompt only,
+  "Plan mode"), any level but `auto` in phase 2 (D6, lifted for
   `checkpoint` at item 9) (`continues` until item 10; `succeeds` until item 11, gated on `CAPABILITIES.codexPass`;
   `attachments` until item 13, gated on `CAPABILITIES.codexAttachments`). Clients refuse them before a write (`specError` in `daemon/src/auto.ts` for MCP,
   the broker and the CLI; the PWA's form). A record that carries one anyway stays readable and the leader places it
@@ -697,6 +700,60 @@ and decide nothing.
 **Phase 4** (after 3 and 9 to 13): the leader's `auto` choosing the agent as well as the account, a policy the owner
 sets. The owner chose policy A and deferred the ask (2026-11-25): "Choosing the agent (phase 4)", below. Nothing is
 built: with no way for a task to ask for either agent, A has nothing to route.
+
+## Effort max
+
+**Built 2026-12-20** (owner, 2026-12-20: parity with Claude, on the wire only). `model/list` on 0.172.0 (Thad, Séance's
+home) names `max` in `supportedReasoningEfforts` on every model it lists (`ultra` too, on all but the Luna models;
+`ultra` is not one of Séance's `EFFORTS`), and 0.170.0 named none.
+
+- **Per model.** `CODEX_MODEL_EFFORTS` (`shared/src/types.ts`) carries each of `CODEX_MODELS`' efforts from that
+  list, and `codexSpecRefusal` refuses `max` on a model it does not name it for, a model not in it included. That
+  table is the only check: the server took `ultra` on `gpt-6-luna`, which does not list it, without an error, so a
+  model it does not know would get whatever the server makes of `max`.
+- **Gated** by `CAPABILITIES.codexMax`, both halves in one build, advertised by every daemon, as `codexAttachments`:
+  the leader places a Codex `max` task only on a machine advertising it (an older Codex daemon refuses the spawn
+  `launch_error`) whose login is at `CODEX_MAX_VERSION` (0.172.0, the version the table was read from: 0.171.0 named `max` on
+  "most models", which ones unrecorded) or later (`login_outdated`); MCP, the CLI and the
+  broker write one only to a verified leader advertising it, since an older leader places it nowhere. An amend needs
+  no gate: an older leader's `amendSpec` refuses it before the write.
+- **Not in the picker.** The PWA offers `max` to no agent (`OFFERED_EFFORTS`), so a Codex task gets it only from MCP,
+  the CLI or a stored task, as a Claude one does.
+- **Keep the table current.** `CODEX_MODELS` predates 0.172.0, whose `model/list` adds `gpt-6.3-astra` as its
+  default; a refresh of the list refreshes the efforts beside it.
+
+## Plan mode
+
+**Spiked 2026-12-20, not built: `steer` stays refused until the owner chooses how a Codex session leaves plan mode.**
+Run on Linux (Thad) against `codex app-server` 0.172.0 over stdio in Séance's home, a scratch repo as cwd, with D5's
+settings (`on-request`, `workspace-write`, `auto_review`).
+
+- **What reaches the app-server.** `turn/start` takes `collaborationMode: {mode: "plan" | "default", settings: {model,
+  reasoning_effort, developer_instructions}}`, marked EXPERIMENTAL: it needs `experimentalApi` at `initialize`, which
+  a session's connection does not set today (only remote control's does). `collaborationMode/list` names two presets,
+  Plan (`reasoning_effort: medium`) and Default. `developer_instructions: null` takes Codex's built-in "Plan Mode
+  (Conversational)" text, and the mode adds a `request_user_input` tool (a server request,
+  `item/tool/requestUserInput`).
+- **It is a prompt, not a permission.** Plan mode changes the instructions and the tools, not the sandbox. On
+  `gpt-6.2-sol` at medium the turn read files, ran only read-only commands and ended with a `plan` item, nothing
+  edited. On `gpt-6-luna` at low the same request was carried out in plan mode: both files written, no plan. Claude's
+  plan mode refuses edits in the harness; Codex's relies on the model obeying it.
+- **A tightening holds it.** With the plan turn also overriding `sandboxPolicy: {type: "readOnly"}` and
+  `approvalPolicy: "never"`, `gpt-6-luna` at low could not write and said so; a later turn with `collaborationMode`
+  `default` and the machine's own sandbox and policy restored carried the plan out.
+- **It is sticky.** `turn/start`'s overrides last "for this turn and subsequent turns", and the mode does too: a
+  second turn sent with no `collaborationMode` ("Looks good, go ahead.") stayed in plan mode and answered "Plan Mode is
+  still active, so no files were changed". `thread/settings/updated` reports the thread's `collaborationMode` (and
+  sandbox and policy) to every client, so the daemon can see a change another client made. Not tried: the TUI joined
+  by `resume --remote`, or the ChatGPT app over remote control, switching modes.
+- **Leaving plan mode is the choice.** Claude's `steer` leaves plan mode when the owner approves the plan in Claude's
+  own dialog. A Codex thread leaves it only on a turn (or `thread/settings/update`) naming `default`, and a turn the
+  daemon sends for a message or the owner's reply carries no mode today, so "go ahead" from the PWA would leave the
+  session planning. Building `steer` means choosing who flips it: the daemon on the owner's reply alone (a new act on
+  the owner's sealed reply), the TUI or the phone (the daemon then restoring the sandbox when
+  `thread/settings/updated` shows `default`), or both. And it means a threat-model change: the session connection
+  opting into the experimental API, and a sandbox and policy that an autonomy level now tightens, where D5 says none
+  changes them.
 
 ## Choosing the agent (phase 4)
 
