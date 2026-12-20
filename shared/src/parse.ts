@@ -16,6 +16,8 @@ import {
 import {
   ACCOUNT_ALIAS_MAX_LENGTH,
   AGENT_DEP_SENTINEL,
+  CODEX_FAMILY_DEP_SENTINEL,
+  isCodexFamily,
   AGENT_LOGIN_KINDS,
   REPEAT_DEP_SENTINEL,
   CARRIED_DEP_SENTINEL,
@@ -1519,6 +1521,7 @@ export function parseTaskSpec(value: unknown): TaskSpec | null {
           // The raw field, not `tags`: a record whose every tag this build drops still carries its sentinel.
           tagged: value["tags"] !== undefined,
           agented: request.agent !== undefined,
+          codexFamily: request.agent === "codex" && isCodexFamily(request.model),
           repeated: REPEAT_SPEC_KEYS.some((key) => value[key] !== undefined),
           carrying: carries !== undefined,
         });
@@ -1621,6 +1624,7 @@ type DepGuards = {
   readonly succeeding: boolean;
   readonly tagged: boolean;
   readonly agented: boolean;
+  readonly codexFamily: boolean;
   readonly repeated: boolean;
   readonly carrying: boolean;
 };
@@ -1634,6 +1638,7 @@ function parseDeps(value: unknown, guards: DepGuards): readonly TaskDep[] | null
       !(guards.succeeding && isSuccessorSentinel(dep)) &&
       !(guards.tagged && isTagsSentinel(dep)) &&
       !(guards.agented && isAgentSentinel(dep)) &&
+      !(guards.codexFamily && isCodexFamilySentinel(dep)) &&
       !(guards.repeated && isRepeatSentinel(dep)) &&
       !(guards.carrying && isCarriedSentinel(dep)),
   );
@@ -1644,6 +1649,14 @@ function parseDeps(value: unknown, guards: DepGuards): readonly TaskDep[] | null
 
 function utf8Bytes(text: string): number {
   return new TextEncoder().encode(text).length;
+}
+
+function isCodexFamilySentinel(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    value["task"] === CODEX_FAMILY_DEP_SENTINEL.task &&
+    value["after"] === CODEX_FAMILY_DEP_SENTINEL.after
+  );
 }
 
 function isCarriedSentinel(value: unknown): boolean {

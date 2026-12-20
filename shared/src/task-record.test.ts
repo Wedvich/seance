@@ -4,6 +4,7 @@ import { openTaskListing, openTaskRecord, queuedTask, sealTaskRecord, taskKey } 
 import { isTaskId } from "./parse.ts";
 import { joinTags, taskTagEntries } from "./tags.ts";
 import {
+  CODEX_FAMILY_DEP_SENTINEL,
   AGENT_DEP_SENTINEL,
   APP_ID,
   AT_REST_OPS,
@@ -365,6 +366,17 @@ describe("task records at rest", () => {
         AGENT_DEP_SENTINEL,
       ]);
       expect(await open(await sealed(tagged), tagged.id)).toEqual({ version: 1, task: tagged });
+    });
+
+    test("a family adds its own dep marker and reads back as the family", async () => {
+      const task = codex({ model: "astra" });
+      const record = await sealed(task);
+      expect(field(field(field(record, "task"), "spec"), "deps")).toEqual([
+        AGENT_DEP_SENTINEL,
+        CODEX_FAMILY_DEP_SENTINEL,
+      ]);
+      expect(await open(record, task.id)).toEqual({ version: 1, task });
+      expect(olderDepParses(CODEX_FAMILY_DEP_SENTINEL)).toBe(false);
     });
 
     test("a Claude record seals byte for byte as before: `claude` is dropped and no sentinel is added", async () => {

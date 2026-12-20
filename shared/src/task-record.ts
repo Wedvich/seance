@@ -1,5 +1,7 @@
 import {
   AGENT_DEP_SENTINEL,
+  CODEX_FAMILY_DEP_SENTINEL,
+  isCodexFamily,
   CARRIED_DEP_SENTINEL,
   REPEAT_DEP_SENTINEL,
   AT_REST_OPS,
@@ -111,6 +113,7 @@ export function taskRecordAtRest(record: TaskRecord): unknown {
     ...(succeeding ? [SUCCESSOR_DEP_SENTINEL] : []),
     ...(tagged ? [TAGS_DEP_SENTINEL] : []),
     ...(agented ? [AGENT_DEP_SENTINEL] : []),
+    ...(spec.agent === "codex" && isCodexFamily(spec.model) ? [CODEX_FAMILY_DEP_SENTINEL] : []),
     ...(repeating ? [REPEAT_DEP_SENTINEL] : []),
     ...(carrying ? [CARRIED_DEP_SENTINEL] : []),
   ];

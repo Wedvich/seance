@@ -6,6 +6,7 @@ import {
   codexSpecRefusal,
   DEFAULT_CODEX_MODEL,
   isAgentSessionId,
+  isCodexFamily,
   isRecord,
   type SpawnRequest,
 } from "@seance/shared";
@@ -288,7 +289,7 @@ async function converse(connection: CodexConnection, args: StartArgs): Promise<s
   // `config.json` as it stands now, never under whatever it was started with.
   const settings: ThreadSettings = {
     cwd: args.spec.cwd,
-    model: request.model ?? DEFAULT_CODEX_MODEL,
+    model: await resolveCodexModel(connection, request.model ?? DEFAULT_CODEX_MODEL),
     approvalPolicy: args.config.approvalPolicy,
     sandbox: args.config.sandbox,
     approvalsReviewer: args.config.approvalsReviewer,
@@ -308,6 +309,42 @@ async function converse(connection: CodexConnection, args: StartArgs): Promise<s
         });
   resultOf(turn, "turn/start");
   return thread;
+}
+
+/** Explicit IDs pass through. Family picks use only visible entries from this server's paginated catalog. */
+export async function resolveCodexModel(connection: Pick<CodexConnection, "request">, pick: string): Promise<string> {
+  if (!isCodexFamily(pick)) return pick;
+  const version = new RegExp(`^gpt-([0-9]+(?:\\.[0-9]+)*)-${pick}$`, "u");
+  const seen = new Set<string>();
+  let cursor: string | undefined;
+  let latestVersion: string | undefined;
+  do {
+    // oxlint-disable-next-line no-await-in-loop
+    const answer = await connection.request("model/list", { limit: 100, ...(cursor === undefined ? {} : { cursor }) });
+    const page = resultOf(answer, "model/list");
+    const entries = field(page, "data");
+    if (!Array.isArray(entries)) throw new SpawnFailure("launch_error", "Codex returned an invalid model list");
+    for (const entry of entries) {
+      const model = field(entry, "model");
+      if (field(entry, "hidden") === true || typeof model !== "string") continue;
+      const number = version.exec(model)?.[1];
+      if (
+        number !== undefined &&
+        (latestVersion === undefined || number.localeCompare(latestVersion, "en", { numeric: true }) > 0)
+      ) {
+        latestVersion = number;
+      }
+    }
+    const next = field(page, "nextCursor");
+    if (next === null) break;
+    if (typeof next !== "string" || !next || next.length > 1024 || seen.has(next) || seen.size >= 100)
+      throw new SpawnFailure("launch_error", "Codex returned an invalid model list cursor");
+    seen.add(next);
+    cursor = next;
+  } while (cursor !== undefined);
+  if (latestVersion === undefined)
+    throw new SpawnFailure("launch_error", `Codex advertises no ${pick} model for this login`);
+  return `gpt-${latestVersion}-${pick}`;
 }
 
 /**

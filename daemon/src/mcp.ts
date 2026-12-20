@@ -693,15 +693,23 @@ function isAutoRef(ref: string): boolean {
  * queue for something it is not. The queue is the relay's store, so a waiting
  * task survives a leader change (docs/scheduler.md, M3).
  */
-const AUTO_LIMITS =
-  "The scheduler's queue is held by the relay: a task waits there for capacity, survives leader changes (every relay deploy and daemon self-update), and runs once a scheduler leads. A task already placed is an ordinary session. Dependencies, batches, refs (the issue or PR a task is for), pins, avoided machines and required traits are set with spawn_session's after, until, ref, pin, avoid and requires fields and with queue_batch. A start time (not_before) holds a task until then; it is not a deadline.";
+const AUTO_LIMITS = [
+  "The scheduler's queue is held by the relay: a task waits there for capacity, survives leader changes (every relay deploy and daemon self-update), and runs once a scheduler leads.",
+  "A task already placed is an ordinary session.",
+  "Dependencies, batches, refs (the issue or PR a task is for), pins, avoided machines and required traits are set with spawn_session's after, until, ref, pin, avoid and requires fields and with queue_batch.",
+  "A start time (not_before) holds a task until then; it is not a deadline.",
+].join(" ");
 
 /** `not_before` on the tools that create a task: ISO 8601 with an offset, so the model resolves a relative request itself. */
 const NOT_BEFORE_FIELD = z
   .string()
   .optional()
   .describe(
-    "Not before this time: ISO 8601 date-time with an offset (`2026-11-18T21:30:00+01:00` or `…Z`). Resolve relative requests ('in 2 hours') yourself. The task is not started before then (to within about 30 s); start_task ignores it, and a time already past is refused",
+    [
+      "Not before this time: ISO 8601 date-time with an offset (`2026-11-18T21:30:00+01:00` or `…Z`).",
+      "Resolve relative requests ('in 2 hours') yourself.",
+      "The task is not started before then (to within about 30 s); start_task ignores it, and a time already past is refused",
+    ].join(" "),
   );
 
 /** `not_before` as the epoch ms a spec holds, or why it is refused. */
@@ -877,7 +885,12 @@ const AFTER_WHEN = z
   .enum(DEP_AFTER)
   .default("opened")
   .describe(
-    '"opened" (the default): the task has a PR and its branch is pushed. A worktree task\'s first "opened" entry is what it stacks on: its worktree starts from that task\'s pushed branch, not the default branch, so it builds on that work before it merges (from the default branch instead if that PR merged first, or if the task finished with nothing pushed). "merged": its branch merged, and the worktree starts from the default branch, which then holds the work: the choice for work that should not build on an unmerged branch. "done": the task is settled done — for a task authored with until "reported", only its session\'s own report',
+    [
+      '"opened" (the default): the task has a PR and its branch is pushed.',
+      "A worktree task's first \"opened\" entry is what it stacks on: its worktree starts from that task's pushed branch, not the default branch, so it builds on that work before it merges (from the default branch instead if that PR merged first, or if the task finished with nothing pushed).",
+      '"merged": its branch merged, and the worktree starts from the default branch, which then holds the work: the choice for work that should not build on an unmerged branch.',
+      '"done": the task is settled done — for a task authored with until "reported", only its session\'s own report',
+    ].join(" "),
   );
 
 /** One edge of `amend_task`'s `add_after` and `replace_after`: a task id (no ref: the task already exists), and when. */
@@ -887,7 +900,10 @@ const AMEND_EDGE = z.strictObject({
 });
 
 const REF_EXAMPLES = '"github:owner/repo#12" for a pull request or issue, "linear:ENG-123" for a Linear issue';
-const REF_DESCRIPTION = `What this task is for, as source:id: ${REF_EXAMPLES} (a lowercase source of letters, digits and hyphens, a colon, then an id of at most 64 letters, digits and ._#/-, no spaces). Informational: the scheduler stores and shows it (get_queue lists it as tags["creator.ref"]), and reads nothing from the tracker`;
+const REF_DESCRIPTION = [
+  `What this task is for, as source:id: ${REF_EXAMPLES} (a lowercase source of letters, digits and hyphens, a colon, then an id of at most 64 letters, digits and ._#/-, no spaces).`,
+  `Informational: the scheduler stores and shows it (get_queue lists it as tags["creator.ref"]), and reads nothing from the tracker`,
+].join(" ");
 const REF_URL_DESCRIPTION =
   "Optional https: URL of what the ref names, shown beside it in the app. Never alone: a URL with no ref is refused";
 
@@ -895,21 +911,40 @@ const AUTONOMY_FIELD = z
   .enum(AUTONOMY_LEVELS)
   .optional()
   .describe(
-    "How much the session decides on its own. steer: it starts in plan mode, plans and waits for approval before changing anything. Set it when the request is to plan, design, investigate or scope work rather than carry it out. checkpoint, the default: it never stops to ask whether to proceed, only for real choices, which it asks with a recommendation. auto: it also makes reversible choices itself and records them as Decided lines for review, stopping only for guardrails (production, money, secrets, deleting, messaging people) and choices it has no recommendation for. Set auto when the user wants the work done unattended, steer when they want to approve a plan first; omit it otherwise",
+    [
+      "How much the session decides on its own.",
+      "steer: it starts in plan mode, plans and waits for approval before changing anything.",
+      "Set it when the request is to plan, design, investigate or scope work rather than carry it out.",
+      "checkpoint, the default: it never stops to ask whether to proceed, only for real choices, which it asks with a recommendation.",
+      "auto: it also makes reversible choices itself and records them as Decided lines for review, stopping only for guardrails (production, money, secrets, deleting, messaging people) and choices it has no recommendation for.",
+      "Set auto when the user wants the work done unattended, steer when they want to approve a plan first; omit it otherwise",
+    ].join(" "),
   );
 
 const AGENT_FIELD = z
   .enum(AGENT_LOGIN_KINDS)
   .optional()
   .describe(
-    `The agent that runs the task. Omitted: Claude Code. "codex": OpenAI's Codex, on a machine's ChatGPT sign-in — only when the user asks for Codex; give it a Codex model (${CODEX_MODELS.join(", ")}; omitted, ${DEFAULT_CODEX_MODEL}). A model name never chooses the agent. A Codex task takes effort max only on a model that runs it (${CODEX_MAX_MODELS.join(", ")}); at steer it opens in Codex's plan mode, which the user leaves from Codex's own terminal or phone. It is refused unless the scheduler's leader runs Codex tasks (at checkpoint, unless it runs them there: then retry with autonomy auto)`,
+    [
+      `The agent that runs the task.`,
+      `Omitted: Claude Code.`,
+      `"codex": OpenAI's Codex, on a machine's ChatGPT sign-in — only when the user asks for Codex; select a family (${CODEX_MODELS.join(", ")}) for its latest advertised model or give an exact model ID (omitted, ${DEFAULT_CODEX_MODEL}).`,
+      `A model name never chooses the agent.`,
+      `A Codex task takes effort max only on an exact model ID that runs it (${CODEX_MAX_MODELS.join(", ")}), never on a family; at steer it opens in Codex's plan mode, which the user leaves from Codex's own terminal or phone.`,
+      `It is refused unless the scheduler's leader runs Codex tasks (at checkpoint, unless it runs them there: then retry with autonomy auto)`,
+    ].join(" "),
   );
 
 const UNTIL_FIELD = z
   .enum(TASK_UNTIL)
   .optional()
   .describe(
-    `What settles the task. "merged" (default): its PRs merging, or its session ending — the merge that leaves none of its PRs open (each merged, or closed unmerged) settles it even while its session keeps working, after which it can no longer be passed to a successor. "reported": a merge settles nothing; the session settles it by calling ${REPORT_DONE_TOOL} when it is truly finished (a deploy watched, a follow-up PR, evals run after the merge, say), which lets dependents wait for that. It needs a prompt, to which the instruction to report is appended, and the session needs the seance MCP server installed in its exclave`,
+    [
+      `What settles the task.`,
+      `"merged" (default): its PRs merging, or its session ending — the merge that leaves none of its PRs open (each merged, or closed unmerged) settles it even while its session keeps working, after which it can no longer be passed to a successor.`,
+      `"reported": a merge settles nothing; the session settles it by calling ${REPORT_DONE_TOOL} when it is truly finished (a deploy watched, a follow-up PR, evals run after the merge, say), which lets dependents wait for that.`,
+      `It needs a prompt, to which the instruction to report is appended, and the session needs the seance MCP server installed in its exclave`,
+    ].join(" "),
   );
 
 const PIN_FIELD = z
@@ -924,21 +959,32 @@ const PIN_FIELD = z
       .string()
       .optional()
       .describe(
-        "A Claude account: its alias (as the PWA names it), its email, or its accountId (organization:account) — list_machines lists each exclave's accountId, email and alias (not its `account` label, which is no value to pass). Only an account some machine reports signed in is taken; the task stores its accountId, never the alias or email",
+        [
+          "A Claude account: its alias (as the PWA names it), its email, or its accountId (organization:account) — list_machines lists each exclave's accountId, email and alias (not its `account` label, which is no value to pass).",
+          "Only an account some machine reports signed in is taken; the task stores its accountId, never the alias or email",
+        ].join(" "),
       ),
     // Retired, still listed: strict refuses it anyway, but `placementInput` says what replaced it.
     exclave: z.unknown().optional().describe("Retired: refused"),
   })
   .optional()
   .describe(
-    "Restrict where the scheduler may place the task — to one machine, one account, or both; give at least one. An unknown machine, a name two machines share, an account no machine (or not the pinned one) reports signed in, or an alias or email two accounts share is refused, naming the choices. A pinned task waits in the queue for a slot where it is pinned rather than going elsewhere. Give its repo as the pinned machine (or the account's clones) list it, or by origin",
+    [
+      "Restrict where the scheduler may place the task — to one machine, one account, or both; give at least one.",
+      "An unknown machine, a name two machines share, an account no machine (or not the pinned one) reports signed in, or an alias or email two accounts share is refused, naming the choices.",
+      "A pinned task waits in the queue for a slot where it is pinned rather than going elsewhere.",
+      "Give its repo as the pinned machine (or the account's clones) list it, or by origin",
+    ].join(" "),
   );
 
 const AVOID_FIELD = z
   .array(z.string())
   .optional()
   .describe(
-    `Machines (name or deviceId) the scheduler must not place the task on, at most ${TASK_SPEC_LIMITS.avoid}. Naming the pinned machine is refused; avoiding every other machine is not — the task waits`,
+    [
+      `Machines (name or deviceId) the scheduler must not place the task on, at most ${TASK_SPEC_LIMITS.avoid}.`,
+      `Naming the pinned machine is refused; avoiding every other machine is not — the task waits`,
+    ].join(" "),
   );
 
 const REQUIRES_FIELD = z
@@ -947,7 +993,12 @@ const REQUIRES_FIELD = z
   .max(TASK_SPEC_LIMITS.requires)
   .optional()
   .describe(
-    `Traits the machine must declare (list_machines shows each exclave's \`traits\`): the task is placed only on an exclave carrying every one, at most ${TASK_SPEC_LIMITS.requires}. A trait no machine declares is refused, naming the ones that exist; so is a combination no exclave the task may reach carries. A trait on a machine that is offline makes the task wait for it. A trait whose probe is failing on every exclave that carries it holds the task there too (list_machines shows traitsFailing; get_queue names the machines under requires[].failing)`,
+    [
+      `Traits the machine must declare (list_machines shows each exclave's \`traits\`): the task is placed only on an exclave carrying every one, at most ${TASK_SPEC_LIMITS.requires}.`,
+      `A trait no machine declares is refused, naming the ones that exist; so is a combination no exclave the task may reach carries.`,
+      `A trait on a machine that is offline makes the task wait for it.`,
+      `A trait whose probe is failing on every exclave that carries it holds the task there too (list_machines shows traitsFailing; get_queue names the machines under requires[].failing)`,
+    ].join(" "),
   );
 
 const REPORTED_GATE =
@@ -1219,12 +1270,23 @@ export function buildMcpServer(
     }
   };
 
+  // Descriptions are one sentence per line, joined with a space, so two PRs editing different sentences of one
+  // description merge without a conflict.
   server.registerTool(
     "list_machines",
     {
       title: "List machines",
-      description:
-        "List the dev machines registered with the Séance relay: name, platform, connectivity, and the repos each one can spawn a Claude Code session in. `exclaves` are its exclaves (the accounts' homes): each one's id, and the accountId and email of the Claude account signed in there, if any, plus `account`, the name every Séance client shows for it (its alias where one is set, else the email, else a short id; tagged where two accounts would read alike; no alias on a machine whose daemon brokers for it, with no readable PSK) — a display name only, never a value for pin.account — and `alias` where one is set: a spawn's pin.account takes the `accountId`, the `email` or the `alias`, not `account`; a machine with the field absent or empty reports none, so the scheduler cannot place there until its daemon updates. Each signed-in exclave's `auth` is `expired` (its login needs /login; the scheduler does not place there), `expiring` (within 3 days, with `loginExpiresAt`; still placed), `ok`, or `unknown` (not read, or the machine is asleep or its daemon older; still placed). `logins` are the machine's agent logins beside its exclaves (today one Codex sign-in to ChatGPT, which no task runs on yet): each one's `agent`, the `accountId` (`codex:<account>:<user>`) and `email` once identified, `account` and `alias` named as an exclave's are, `version` (its `codex --version`), `paired` (true when its Codex home is paired with the owner's phone, so one Codex session there at a time can be driven from the ChatGPT app), and `auth`: `ok`, `expired` (its login needs `seance codex login` on that machine), `blocked` (signed in, but its included usage is refused), `unknown` (not read yet, or the machine is asleep), `signed_out` (with `ownerHome: true` when the owner signed in a plain `codex` on that machine, in `~/.codex`, which Séance never uses: `seance codex login` still signs Séance in), or `unidentified` (signed in with no account id). Offline machines are listed with their last-seen time: `lastSeen` is when the machine was last heard from (its last register or status beat, whichever is later). `closed` is when a person closed the machine to new scheduled work (null when open). On a closed machine, under a leader that drains closed machines, `drain` says how that is going: `draining` false for a soft close, whose drain has not been started (nothing is moved: `running` tasks still working there, `idle` ones idle at their prompt, which never finish on their own and are what a drain is for (the leader counts one idle 10 minutes after its turn ended), and `waitingOnYou` ones waiting on a person), true once it has (`moving` tasks still being passed to other machines, `waitingOnYou` of them waiting on a person); then `moved` successors created, `stuck` what the drain cannot move or was refused, each with a reason (a session that is not a task also has its `window` and `pane`, the id despawn_session takes), and `empty`, whether no session is left on it (null when its sessions could not be read). `source` is the build a machine's daemon runs (sha, commit time, branch) and `lastUpdate` its last reported self-update attempt, with when it ran (a skipped_* or *_failed outcome is replaced by `current` once a later check finds the machine up to date). `scheduler: \"leader\"` marks the verified scheduler leader that every spawn goes through; `\"unverified\"` marks a nominee that has not proven it holds this fleet's key, so get_queue, cancel_task, start_task and pass_task refuse to ask it; no mark on any entry means no verified leader, or that this machine's daemon could not say (older, or restarting).",
+      description: [
+        "List the dev machines registered with the Séance relay: name, platform, connectivity, and the repos each one can spawn a Claude Code session in.",
+        "`exclaves` are its exclaves (the accounts' homes): each one's id, and the accountId and email of the Claude account signed in there, if any, plus `account`, the name every Séance client shows for it (its alias where one is set, else the email, else a short id; tagged where two accounts would read alike; no alias on a machine whose daemon brokers for it, with no readable PSK) — a display name only, never a value for pin.account — and `alias` where one is set: a spawn's pin.account takes the `accountId`, the `email` or the `alias`, not `account`; a machine with the field absent or empty reports none, so the scheduler cannot place there until its daemon updates.",
+        "Each signed-in exclave's `auth` is `expired` (its login needs /login; the scheduler does not place there), `expiring` (within 3 days, with `loginExpiresAt`; still placed), `ok`, or `unknown` (not read, or the machine is asleep or its daemon older; still placed).",
+        "`logins` are the machine's agent logins beside its exclaves (today one Codex sign-in to ChatGPT, which no task runs on yet): each one's `agent`, the `accountId` (`codex:<account>:<user>`) and `email` once identified, `account` and `alias` named as an exclave's are, `version` (its `codex --version`), `paired` (true when its Codex home is paired with the owner's phone, so one Codex session there at a time can be driven from the ChatGPT app), and `auth`: `ok`, `expired` (its login needs `seance codex login` on that machine), `blocked` (signed in, but its included usage is refused), `unknown` (not read yet, or the machine is asleep), `signed_out` (with `ownerHome: true` when the owner signed in a plain `codex` on that machine, in `~/.codex`, which Séance never uses: `seance codex login` still signs Séance in), or `unidentified` (signed in with no account id).",
+        "Offline machines are listed with their last-seen time: `lastSeen` is when the machine was last heard from (its last register or status beat, whichever is later).",
+        "`closed` is when a person closed the machine to new scheduled work (null when open).",
+        "On a closed machine, under a leader that drains closed machines, `drain` says how that is going: `draining` false for a soft close, whose drain has not been started (nothing is moved: `running` tasks still working there, `idle` ones idle at their prompt, which never finish on their own and are what a drain is for (the leader counts one idle 10 minutes after its turn ended), and `waitingOnYou` ones waiting on a person), true once it has (`moving` tasks still being passed to other machines, `waitingOnYou` of them waiting on a person); then `moved` successors created, `stuck` what the drain cannot move or was refused, each with a reason (a session that is not a task also has its `window` and `pane`, the id despawn_session takes), and `empty`, whether no session is left on it (null when its sessions could not be read).",
+        "`source` is the build a machine's daemon runs (sha, commit time, branch) and `lastUpdate` its last reported self-update attempt, with when it ran (a skipped_* or *_failed outcome is replaced by `current` once a later check finds the machine up to date).",
+        '`scheduler: "leader"` marks the verified scheduler leader that every spawn goes through; `"unverified"` marks a nominee that has not proven it holds this fleet\'s key, so get_queue, cancel_task, start_task and pass_task refuse to ask it; no mark on any entry means no verified leader, or that this machine\'s daemon could not say (older, or restarting).',
+      ].join(" "),
       inputSchema: NO_INPUT,
       annotations: { readOnlyHint: true },
     },
@@ -1293,7 +1355,12 @@ export function buildMcpServer(
     "get_queue",
     {
       title: "List the scheduler's queue",
-      description: `List the scheduler's queue — the tasks spawn_session and queue_batch queued, and other clients' (the app, the CLI), and what holds dispatch (a paused queue, or an account named as a pin names it) — with each one's state, its pin (whichever of machine and account it pins: the machine by name where known, plus its deviceId; the account by its alias where one is set (none on a machine whose daemon brokers for it), else the email a machine reports, else a short id, plus its accountId; an email or short id two accounts share, case aside, gains a tag telling them apart: the org's short id, or more of it where that still collides; pinned and held accounts no machine reports count as accounts too), the machines it avoids, its autonomy level where it is not the default checkpoint, its agent where it is not Claude Code (codex), where it was placed, and why the latest routing decision chose or rejected each machine. At most ${QUEUE_MAX_TASKS} tasks, unfinished first (a task waiting on a person leads); an unfinished task with more than one pull request still open carries \`openPrs\`, their count: it settles by merge only once each has merged or been closed, one at least merged; an awaiting-merge task whose open PR is stuck carries \`prBlocked\` — \`checks\` (a required check failed), \`conflict\`, \`behind\` (its branch is behind its base) or \`unarmed\` (its required checks passed but nothing will merge it: no auto-merge, no review requested); a task that ran stacked carries \`stackedOn\` — the task whose work its worktree started from (after any pass, the successor holding it) and \`base\`: \`branch\` (that task's pushed branch), \`merged\` (the default branch, since that task's PR had merged) or \`nothing\` (the default branch, since that task finished with nothing pushed); prompts are cut to a preview, and a finished task's is not kept (a task that ran has its transcript on its machine; one that never ran has no copy). A task marked away (its machine not connected) holds no concurrency slot once its machine has been gone about 2 minutes, and one marked idle (its session idle at its prompt 10+ minutes) holds none either; both count again when they resume, so the fleet can sit briefly over its cap. ${AUTO_LIMITS}`,
+      description: [
+        `List the scheduler's queue — the tasks spawn_session and queue_batch queued, and other clients' (the app, the CLI), and what holds dispatch (a paused queue, or an account named as a pin names it) — with each one's state, its pin (whichever of machine and account it pins: the machine by name where known, plus its deviceId; the account by its alias where one is set (none on a machine whose daemon brokers for it), else the email a machine reports, else a short id, plus its accountId; an email or short id two accounts share, case aside, gains a tag telling them apart: the org's short id, or more of it where that still collides; pinned and held accounts no machine reports count as accounts too), the machines it avoids, its autonomy level where it is not the default checkpoint, its agent where it is not Claude Code (codex), where it was placed, and why the latest routing decision chose or rejected each machine.`,
+        `At most ${QUEUE_MAX_TASKS} tasks, unfinished first (a task waiting on a person leads); an unfinished task with more than one pull request still open carries \`openPrs\`, their count: it settles by merge only once each has merged or been closed, one at least merged; an awaiting-merge task whose open PR is stuck carries \`prBlocked\` — \`checks\` (a required check failed), \`conflict\`, \`behind\` (its branch is behind its base) or \`unarmed\` (its required checks passed but nothing will merge it: no auto-merge, no review requested); a task that ran stacked carries \`stackedOn\` — the task whose work its worktree started from (after any pass, the successor holding it) and \`base\`: \`branch\` (that task's pushed branch), \`merged\` (the default branch, since that task's PR had merged) or \`nothing\` (the default branch, since that task finished with nothing pushed); prompts are cut to a preview, and a finished task's is not kept (a task that ran has its transcript on its machine; one that never ran has no copy).`,
+        `A task marked away (its machine not connected) holds no concurrency slot once its machine has been gone about 2 minutes, and one marked idle (its session idle at its prompt 10+ minutes) holds none either; both count again when they resume, so the fleet can sit briefly over its cap.`,
+        `${AUTO_LIMITS}`,
+      ].join(" "),
       inputSchema: NO_INPUT,
       annotations: { readOnlyHint: true },
     },
@@ -1355,8 +1422,14 @@ export function buildMcpServer(
     "find_session",
     {
       title: "Find the task or session a claude.ai link names",
-      description:
-        "Given a claude.ai/code link to a session (https://claude.ai/code/session_… or a share link, https://claude.ai/code/cshk_…), or the bare id, say which Séance task it belongs to (its id, state, title and machine), or which live session on a connected machine (its machine, window and pane id) when no task holds it, such as one started by hand. Use it when the user names a session by its link: then pass_task, continue_task, send_message, cancel_task or despawn_session it by what this answers. It matches only the link you give and never lists other sessions' links. A session started by hand is found only while its machine is connected (the answer names the machines that are not), and nothing on an offline machine's disk is reachable. Several answers mean several sessions claim the link: check the title and machine. A cshk_ link is read by its shape; if Claude Code changes it, the lookup can miss.",
+      description: [
+        "Given a claude.ai/code link to a session (https://claude.ai/code/session_… or a share link, https://claude.ai/code/cshk_…), or the bare id, say which Séance task it belongs to (its id, state, title and machine), or which live session on a connected machine (its machine, window and pane id) when no task holds it, such as one started by hand.",
+        "Use it when the user names a session by its link: then pass_task, continue_task, send_message, cancel_task or despawn_session it by what this answers.",
+        "It matches only the link you give and never lists other sessions' links.",
+        "A session started by hand is found only while its machine is connected (the answer names the machines that are not), and nothing on an offline machine's disk is reachable.",
+        "Several answers mean several sessions claim the link: check the title and machine.",
+        "A cshk_ link is read by its shape; if Claude Code changes it, the lookup can miss.",
+      ].join(" "),
       inputSchema: z.strictObject({
         link: z.string().describe("The claude.ai/code link, or the session_… or cshk_… id from it"),
       }),
@@ -1373,8 +1446,12 @@ export function buildMcpServer(
     "cancel_task",
     {
       title: "Cancel a scheduler task",
-      description:
-        "Cancel a scheduler task (one spawn_session or queue_batch queued, or another client's) by its id from get_queue. A task still waiting is taken out of the queue; one running is despawned on its machine first. A task whose machine stopped answering (lost) is cancelled as it stands, and its session may outlive the cancel there. A task mid-dispatch is refused; ask again in a moment.",
+      description: [
+        "Cancel a scheduler task (one spawn_session or queue_batch queued, or another client's) by its id from get_queue.",
+        "A task still waiting is taken out of the queue; one running is despawned on its machine first.",
+        "A task whose machine stopped answering (lost) is cancelled as it stands, and its session may outlive the cancel there.",
+        "A task mid-dispatch is refused; ask again in a moment.",
+      ].join(" "),
       inputSchema: z.strictObject({ taskId: z.string().describe("The task's id from get_queue") }),
       annotations: { readOnlyHint: false, destructiveHint: true },
     },
@@ -1411,8 +1488,14 @@ export function buildMcpServer(
     "start_task",
     {
       title: "Start a queued scheduler task now",
-      description:
-        "Start a task waiting in the scheduler's queue right away, past the session limit and a paused queue — the app's Start now. Only those are lifted (the queue stays paused for every other task): a paused account, the quota line, the disk floor, a pin or an avoid still hold it, and then it is refused unplaceable (get_queue's decision says why). The task must be ready — admitted, its dependencies released — so one still waiting on admission or its after is refused not_waiting; a task mid-dispatch is refused dispatching. Placed, it counts toward the limit like any task, so nothing new is placed until the count drains. Needs a scheduler leader whose daemon supports it. Answers with where it is starting.",
+      description: [
+        "Start a task waiting in the scheduler's queue right away, past the session limit and a paused queue — the app's Start now.",
+        "Only those are lifted (the queue stays paused for every other task): a paused account, the quota line, the disk floor, a pin or an avoid still hold it, and then it is refused unplaceable (get_queue's decision says why).",
+        "The task must be ready — admitted, its dependencies released — so one still waiting on admission or its after is refused not_waiting; a task mid-dispatch is refused dispatching.",
+        "Placed, it counts toward the limit like any task, so nothing new is placed until the count drains.",
+        "Needs a scheduler leader whose daemon supports it.",
+        "Answers with where it is starting.",
+      ].join(" "),
       inputSchema: z.strictObject({ taskId: z.string().describe("The waiting task's id from get_queue") }),
       annotations: { readOnlyHint: false },
     },
@@ -1428,8 +1511,17 @@ export function buildMcpServer(
     "pass_task",
     {
       title: "Pass a running scheduler task to a successor",
-      description:
-        "Pass a running task to a successor — the app's Pass to successor. The scheduler has the task's machine push its branch to origin, closes its session and queues a new task that carries the work on in a fresh session, with a prompt that names the branch and the pull request; the old task settles as superseded once the successor exists, and anything waiting on it waits on the successor instead. A task with an open pull request in another repo (or a successor carrying a branch there) has that branch pushed too, each from its own clean clone, and the successor is told to check it out; that needs the scheduler's leader and the task's machine to support it. For a task that is stuck, or whose account is out of quota, and whose work is committed: a task with uncommitted changes, one in place (mode here) or one on the repo's default branch is refused, and nothing is pushed. Only a running task: one waiting for the user (needs-input) or for a merge is refused. Needs a scheduler leader and a task machine whose daemon supports it (get_queue shows both). Sent once and never retried by the tool: if the answer is lost, pass again, which is safe: a task already passed answers with its successor and sends nothing. To pass your own task use `pass_to_successor`; `pass_task` is for other tasks and closes the target session at once. Answers with the successor's task id.",
+      description: [
+        "Pass a running task to a successor — the app's Pass to successor.",
+        "The scheduler has the task's machine push its branch to origin, closes its session and queues a new task that carries the work on in a fresh session, with a prompt that names the branch and the pull request; the old task settles as superseded once the successor exists, and anything waiting on it waits on the successor instead.",
+        "A task with an open pull request in another repo (or a successor carrying a branch there) has that branch pushed too, each from its own clean clone, and the successor is told to check it out; that needs the scheduler's leader and the task's machine to support it.",
+        "For a task that is stuck, or whose account is out of quota, and whose work is committed: a task with uncommitted changes, one in place (mode here) or one on the repo's default branch is refused, and nothing is pushed.",
+        "Only a running task: one waiting for the user (needs-input) or for a merge is refused.",
+        "Needs a scheduler leader and a task machine whose daemon supports it (get_queue shows both).",
+        "Sent once and never retried by the tool: if the answer is lost, pass again, which is safe: a task already passed answers with its successor and sends nothing.",
+        "To pass your own task use `pass_to_successor`; `pass_task` is for other tasks and closes the target session at once.",
+        "Answers with the successor's task id.",
+      ].join(" "),
       inputSchema: z.strictObject({ taskId: z.string().describe("The running task's id from get_queue") }),
       annotations: { readOnlyHint: false },
     },
@@ -1445,7 +1537,26 @@ export function buildMcpServer(
     "amend_task",
     {
       title: "Amend a task still waiting in the scheduler's queue",
-      description: `Change a task that has not started yet — queued, blocked on its dependencies, or ready — in place, so its id, and everything waiting on it, stay as they are. \`append\` adds a note after a blank line at the end of its prompt (say what changed, e.g. "New information: …"); \`replacePrompt\` replaces the whole prompt instead (\`""\` clears it), against the prompt as the queue holds it when this is sent. Give one of the two at most. \`title\`, \`model\` and \`effort\` set those fields; null restores the default. \`not_before\` (ISO 8601 with an offset) sets or moves the time before which it will not start, and null clears it; it needs no prompt basis. What it waits on: \`add_after\` adds edges (an edge to a task it already waits on replaces that edge, which is how its \`when\` changes), \`drop_after\` removes edges by task id, and the two together swap one; \`replace_after\` alone sets the whole list in order (\`[]\` clears it). The first \`opened\` edge decides which branch a stacked task starts from. A ready task given an edge not yet met goes back to blocked; a blocked one whose last unmet edge is dropped becomes ready. Refused, with nothing changed: an edge to the task itself (dep_self); to a task the scheduler does not hold (dep_unknown: a task that finished and was pruned already released its dependents; leave its edge out); to a record it cannot read (dep_unreadable); to a task that failed or was cancelled (dep_ended: leave it out, or queue that work again first); edges that would loop (dep_cycle); a successor's (deps_successor: it waits on the task it continues alone). A list changed by someone else meanwhile is re-read and the change applied again, up to three times (deps_changed after that: read get_queue and decide again). At most ${TASK_SPEC_LIMITS.deps} edges. Changing what a task waits on needs a leader advertising ${CAPABILITIES.amendDeps}. The amended prompt stays within ${TASK_REQUEST_LIMITS.prompt} characters (${ATTACHMENT_LIMITS.prompt} with attachments). Refused once the task is starting (dispatching) or placed: a running session already has its prompt, so tell it directly. A successor's prompt takes an append only. Needs a scheduler leader whose daemon supports it. Sent once and never retried: if the answer is lost, check get_queue before amending again, since an append sent twice lands twice. Answers with the task's state.`,
+      description: [
+        `Change a task that has not started yet — queued, blocked on its dependencies, or ready — in place, so its id, and everything waiting on it, stay as they are.`,
+        `\`append\` adds a note after a blank line at the end of its prompt (say what changed, e.g. "New information: …"); \`replacePrompt\` replaces the whole prompt instead (\`""\` clears it), against the prompt as the queue holds it when this is sent.`,
+        `Give one of the two at most.`,
+        `\`title\`, \`model\` and \`effort\` set those fields; null restores the default.`,
+        `\`not_before\` (ISO 8601 with an offset) sets or moves the time before which it will not start, and null clears it; it needs no prompt basis.`,
+        `What it waits on: \`add_after\` adds edges (an edge to a task it already waits on replaces that edge, which is how its \`when\` changes), \`drop_after\` removes edges by task id, and the two together swap one; \`replace_after\` alone sets the whole list in order (\`[]\` clears it).`,
+        `The first \`opened\` edge decides which branch a stacked task starts from.`,
+        `A ready task given an edge not yet met goes back to blocked; a blocked one whose last unmet edge is dropped becomes ready.`,
+        `Refused, with nothing changed: an edge to the task itself (dep_self); to a task the scheduler does not hold (dep_unknown: a task that finished and was pruned already released its dependents; leave its edge out); to a record it cannot read (dep_unreadable); to a task that failed or was cancelled (dep_ended: leave it out, or queue that work again first); edges that would loop (dep_cycle); a successor's (deps_successor: it waits on the task it continues alone).`,
+        `A list changed by someone else meanwhile is re-read and the change applied again, up to three times (deps_changed after that: read get_queue and decide again).`,
+        `At most ${TASK_SPEC_LIMITS.deps} edges.`,
+        `Changing what a task waits on needs a leader advertising ${CAPABILITIES.amendDeps}.`,
+        `The amended prompt stays within ${TASK_REQUEST_LIMITS.prompt} characters (${ATTACHMENT_LIMITS.prompt} with attachments).`,
+        `Refused once the task is starting (dispatching) or placed: a running session already has its prompt, so tell it directly.`,
+        `A successor's prompt takes an append only.`,
+        `Needs a scheduler leader whose daemon supports it.`,
+        `Sent once and never retried: if the answer is lost, check get_queue before amending again, since an append sent twice lands twice.`,
+        `Answers with the task's state.`,
+      ].join(" "),
       inputSchema: z.strictObject({
         taskId: z.string().describe("The waiting task's id from get_queue"),
         append: z.string().optional().describe("Text to add at the end of the prompt, after a blank line"),
@@ -1522,7 +1633,15 @@ export function buildMcpServer(
     "continue_task",
     {
       title: "Continue a scheduler task whose session ended, or a blocked one",
-      description: `Resume a task whose session ended without finishing its work, whatever ended it: it failed, was cancelled after it started, or ended without a done report or merge (get_queue marks one \`continuable\`); or one still listed running whose machine, read live now, lists no session for it (refused while that machine is offline, since its session can't be checked); or an awaiting-merge task whose PR is blocked (\`prBlocked\` in get_queue): the resumed session (the newest of its chain) is told the PR, the reason and the failing required checks, fixes and pushes, then hands the PR back, and the task keeps waiting for the merge. The same conversation, in the same worktree on the same machine, as a new task the scheduler dispatches there, at the task's own autonomy level (a steer task's at checkpoint, out of plan mode). Continue moves to the newest continuation that ran in a chain, and is withheld while one still waits in the queue (cancel that one to continue again); the old task stays as it was, and so do the tasks that wait on it. The new task waits in the queue like any other, and fails if the worktree is gone (reaped), a session is open in it, or a later task ran in the worktree, or the machine no longer holds the launch record (kept a week, at most 128 launches). \`prompt\` is an optional note the resumed session is told, within the ${TASK_REQUEST_LIMITS.prompt}-character prompt bound. Answers with the new task id; get_queue shows where it lands. ${AUTO_LIMITS}`,
+      description: [
+        `Resume a task whose session ended without finishing its work, whatever ended it: it failed, was cancelled after it started, or ended without a done report or merge (get_queue marks one \`continuable\`); or one still listed running whose machine, read live now, lists no session for it (refused while that machine is offline, since its session can't be checked); or an awaiting-merge task whose PR is blocked (\`prBlocked\` in get_queue): the resumed session (the newest of its chain) is told the PR, the reason and the failing required checks, fixes and pushes, then hands the PR back, and the task keeps waiting for the merge.`,
+        `The same conversation, in the same worktree on the same machine, as a new task the scheduler dispatches there, at the task's own autonomy level (a steer task's at checkpoint, out of plan mode).`,
+        `Continue moves to the newest continuation that ran in a chain, and is withheld while one still waits in the queue (cancel that one to continue again); the old task stays as it was, and so do the tasks that wait on it.`,
+        `The new task waits in the queue like any other, and fails if the worktree is gone (reaped), a session is open in it, or a later task ran in the worktree, or the machine no longer holds the launch record (kept a week, at most 128 launches).`,
+        `\`prompt\` is an optional note the resumed session is told, within the ${TASK_REQUEST_LIMITS.prompt}-character prompt bound.`,
+        `Answers with the new task id; get_queue shows where it lands.`,
+        `${AUTO_LIMITS}`,
+      ].join(" "),
       inputSchema: z.strictObject({
         taskId: z.string().describe("The task's id from get_queue"),
         prompt: z.string().optional().describe("Optional: a note for the resumed session, from the user"),
@@ -1555,18 +1674,33 @@ export function buildMcpServer(
     "spawn_session",
     {
       title: "Spawn a Claude Code or Codex session",
-      description: `Queue a remote-controlled Claude Code session (or, with agent "codex", a Codex one) in a named repo for the scheduler, which picks the machine and account — under a pin, only what it leaves open. machine (or pin.machine) pins it to one machine, pin.account to one account, avoid keeps it off machines. Every scheduler limit still applies to a pinned task (the session limit when one is set, the quota line, the disk floor): it waits for a slot where it is pinned rather than going elsewhere, and get_queue says why. Defaults to a fresh git worktree; mode "here" runs in the repo's main checkout instead. Answers with the task id once it is queued (with start, also whether it started), never with a session: get_queue shows where it lands, and get_sessions on that machine shows it running. If this session is itself a scheduler task, opened no pull request and queued this one to carry its work on, call report_task_done once nothing of its own is left, or its task holds a slot until it exits. Goes through this machine's daemon when this process cannot read the key, and caps the prompt at ${TASK_REQUEST_LIMITS.prompt} characters. ${AUTO_LIMITS}`,
+      description: [
+        `Queue a remote-controlled Claude Code session (or, with agent "codex", a Codex one) in a named repo for the scheduler, which picks the machine and account — under a pin, only what it leaves open. machine (or pin.machine) pins it to one machine, pin.account to one account, avoid keeps it off machines.`,
+        `Every scheduler limit still applies to a pinned task (the session limit when one is set, the quota line, the disk floor): it waits for a slot where it is pinned rather than going elsewhere, and get_queue says why.`,
+        `Defaults to a fresh git worktree; mode "here" runs in the repo's main checkout instead.`,
+        `Answers with the task id once it is queued (with start, also whether it started), never with a session: get_queue shows where it lands, and get_sessions on that machine shows it running.`,
+        `If this session is itself a scheduler task, opened no pull request and queued this one to carry its work on, call report_task_done once nothing of its own is left, or its task holds a slot until it exits.`,
+        `Goes through this machine's daemon when this process cannot read the key, and caps the prompt at ${TASK_REQUEST_LIMITS.prompt} characters.`,
+        `${AUTO_LIMITS}`,
+      ].join(" "),
       inputSchema: z.strictObject({
         machine: z
           .string()
           .optional()
           .describe(
-            'Optional: pin the task to one machine — a name or deviceId from list_machines (a name two machines share is refused: use a deviceId). Omitted or "auto": the scheduler picks any machine. The same as pin.machine; give one or the other',
+            [
+              "Optional: pin the task to one machine — a name or deviceId from list_machines (a name two machines share is refused: use a deviceId).",
+              'Omitted or "auto": the scheduler picks any machine.',
+              "The same as pin.machine; give one or the other",
+            ].join(" "),
           ),
         repo: z
           .string()
           .describe(
-            "A repo name from list_machines that means one repo across the fleet (a bare basename such as `backend` also matches names listed as `parent/backend`), or the repo's origin when it does not (host/path, or the remote URL as git prints it; case does not matter). Under a machine or account pin, the name is read only where the pin points: the pinned machine's repo list (cut to its clones where the pinned account is signed in), the pinned account's clones, or the origin",
+            [
+              "A repo name from list_machines that means one repo across the fleet (a bare basename such as `backend` also matches names listed as `parent/backend`), or the repo's origin when it does not (host/path, or the remote URL as git prints it; case does not matter).",
+              "Under a machine or account pin, the name is read only where the pin points: the pinned machine's repo list (cut to its clones where the pinned account is signed in), the pinned account's clones, or the origin",
+            ].join(" "),
           ),
         prompt: z.string().optional().describe("The task for the spawned session"),
         title: z
@@ -1590,7 +1724,11 @@ export function buildMcpServer(
           .max(TASK_SPEC_LIMITS.deps)
           .optional()
           .describe(
-            'Hold this task until each listed task releases it, so the scheduler runs the work in order. A task that failed or was cancelled fails its dependents. With when "opened" (the default), a worktree task is stacked: it starts from the first such task\'s pushed branch (get_queue\'s stackedOn says what it started from); use when "merged" for work that should start from the default branch',
+            [
+              "Hold this task until each listed task releases it, so the scheduler runs the work in order.",
+              "A task that failed or was cancelled fails its dependents.",
+              'With when "opened" (the default), a worktree task is stacked: it starts from the first such task\'s pushed branch (get_queue\'s stackedOn says what it started from); use when "merged" for work that should start from the default branch',
+            ].join(" "),
           ),
         until: UNTIL_FIELD,
         ref: z.string().optional().describe(REF_DESCRIPTION),
@@ -1603,7 +1741,11 @@ export function buildMcpServer(
           .boolean()
           .optional()
           .describe(
-            "Start it now, past the session limit and a paused queue, as start_task does — once the scheduler admits it (up to about 30 s; until then the call waits). Only those are lifted. Set this only when the user asks for the task to start immediately rather than wait its turn",
+            [
+              "Start it now, past the session limit and a paused queue, as start_task does — once the scheduler admits it (up to about 30 s; until then the call waits).",
+              "Only those are lifted.",
+              "Set this only when the user asks for the task to start immediately rather than wait its turn",
+            ].join(" "),
           ),
       }),
       annotations: { readOnlyHint: false },
@@ -1705,7 +1847,16 @@ export function buildMcpServer(
     "queue_batch",
     {
       title: "Queue a batch of tasks",
-      description: `Queue several tasks for the scheduler at once, as one batch: a group that shows together in get_queue and the app, numbered in the order given. A batch sets no order and no limit of its own — members run as soon as their dependencies and the session limit (none unless the owner set one) allow, side by side unless told otherwise. To run members in order, give each its after: another member by its ref (an earlier one only), or an existing task by its id. Pin a member to a machine, an account or both with its pin, and keep it off machines with its avoid, as spawn_session's: an unknown or ambiguous machine or account refuses the whole batch, and a pinned member waits for a slot where it is pinned; each account a member is pinned to is named in the answer. Answers with the batch id and each member's task id, or names the member that failed and the ones that had already queued. As spawn_session's: a scheduler task's session that opened no pull request and queued these to carry its work on calls report_task_done once nothing of its own is left. The old strategy and max fields are retired. ${AUTO_LIMITS}`,
+      description: [
+        `Queue several tasks for the scheduler at once, as one batch: a group that shows together in get_queue and the app, numbered in the order given.`,
+        `A batch sets no order and no limit of its own — members run as soon as their dependencies and the session limit (none unless the owner set one) allow, side by side unless told otherwise.`,
+        `To run members in order, give each its after: another member by its ref (an earlier one only), or an existing task by its id.`,
+        `Pin a member to a machine, an account or both with its pin, and keep it off machines with its avoid, as spawn_session's: an unknown or ambiguous machine or account refuses the whole batch, and a pinned member waits for a slot where it is pinned; each account a member is pinned to is named in the answer.`,
+        `Answers with the batch id and each member's task id, or names the member that failed and the ones that had already queued.`,
+        `As spawn_session's: a scheduler task's session that opened no pull request and queued these to carry its work on calls report_task_done once nothing of its own is left.`,
+        `The old strategy and max fields are retired.`,
+        `${AUTO_LIMITS}`,
+      ].join(" "),
       inputSchema: z.strictObject({
         // Retired, still listed: strict refuses them anyway, but the handler says what replaced them.
         strategy: z.unknown().optional().describe("Retired: refused unless absent or auto"),
@@ -1741,7 +1892,10 @@ export function buildMcpServer(
                 .max(TASK_SPEC_LIMITS.deps)
                 .optional()
                 .describe(
-                  'Each entry names exactly one of task and ref. As spawn_session\'s after: with when "opened" (the default) a worktree member stacks on the first such task\'s pushed branch; when "merged" starts it from the default branch',
+                  [
+                    "Each entry names exactly one of task and ref.",
+                    'As spawn_session\'s after: with when "opened" (the default) a worktree member stacks on the first such task\'s pushed branch; when "merged" starts it from the default branch',
+                  ].join(" "),
                 ),
               until: UNTIL_FIELD,
               external_ref: z
@@ -1765,7 +1919,10 @@ export function buildMcpServer(
     async ({ strategy, max, autonomy, tasks }) => {
       if ((strategy !== undefined && strategy !== "auto") || max !== undefined) {
         return errorResult(
-          "queue_batch refused: a batch no longer orders or limits its members, so strategy and max are retired. Give each member its after to order them; concurrency is bounded by the session limit, when the owner set one",
+          [
+            "queue_batch refused: a batch no longer orders or limits its members, so strategy and max are retired.",
+            "Give each member its after to order them; concurrency is bounded by the session limit, when the owner set one",
+          ].join(" "),
         );
       }
       const batchId = crypto.randomUUID();
@@ -1927,8 +2084,12 @@ export function buildMcpServer(
     "despawn_session",
     {
       title: "Close a Claude Code session",
-      description:
-        "Close a running Claude Code session on a machine, and its window. Asks claude to /exit — a worktree session keeps its worktree — and kills it if it hasn't exited within about five seconds; force kills straight away. Take the id from get_sessions. Naming this machine goes straight to the local daemon.",
+      description: [
+        "Close a running Claude Code session on a machine, and its window.",
+        "Asks claude to /exit — a worktree session keeps its worktree — and kills it if it hasn't exited within about five seconds; force kills straight away.",
+        "Take the id from get_sessions.",
+        "Naming this machine goes straight to the local daemon.",
+      ].join(" "),
       inputSchema: z.strictObject({
         machine: z.string().describe("Machine name (or deviceId) from list_machines"),
         id: z.string().describe('The session\'s id from get_sessions, e.g. "%12"'),
@@ -1978,8 +2139,16 @@ export function buildMcpServer(
     "set_machine_open",
     {
       title: "Close or reopen a machine",
-      description:
-        "Close a machine to new scheduled work, or reopen it. A closed machine takes no task from the scheduler (auto, pinned, run-now, continuations), and a direct spawn still runs. Where the machine and the scheduler's leader support it the close is soft: its running tasks keep going until they finish, and nothing is interrupted or moved until you drain it (`drain`, also on a machine already closed). A drain (or any close elsewhere) asks each running session, on a daemon that supports it, to commit and pass itself at its next pause, interrupting a turn still running after 5 minutes, and has the leader pass what is left to other machines after 10 minutes unless it is reopened (pushing each one's branch and closing its session; a task run in place, a session that isn't a task, or a pass refused is left, and list_machines' drain field shows them). `now` (a machine advertising drain-now; implies `drain`) interrupts its sessions at once instead of after 5 minutes, and a session waiting on the person has its question dismissed. Closing needs the scheduler's leader to support it. Closing the machine that leads the queue is allowed and the reply says so: the queue runs only while that machine is up. Goes over the relay as an app-role client, this machine included, so a machine whose key is service-delivered cannot send it: use the PWA's Fleet screen there.",
+      description: [
+        "Close a machine to new scheduled work, or reopen it.",
+        "A closed machine takes no task from the scheduler (auto, pinned, run-now, continuations), and a direct spawn still runs.",
+        "Where the machine and the scheduler's leader support it the close is soft: its running tasks keep going until they finish, and nothing is interrupted or moved until you drain it (`drain`, also on a machine already closed).",
+        "A drain (or any close elsewhere) asks each running session, on a daemon that supports it, to commit and pass itself at its next pause, interrupting a turn still running after 5 minutes, and has the leader pass what is left to other machines after 10 minutes unless it is reopened (pushing each one's branch and closing its session; a task run in place, a session that isn't a task, or a pass refused is left, and list_machines' drain field shows them).",
+        "`now` (a machine advertising drain-now; implies `drain`) interrupts its sessions at once instead of after 5 minutes, and a session waiting on the person has its question dismissed.",
+        "Closing needs the scheduler's leader to support it.",
+        "Closing the machine that leads the queue is allowed and the reply says so: the queue runs only while that machine is up.",
+        "Goes over the relay as an app-role client, this machine included, so a machine whose key is service-delivered cannot send it: use the PWA's Fleet screen there.",
+      ].join(" "),
       inputSchema: z.strictObject({
         machine: z.string().describe("Machine name (or deviceId) from list_machines"),
         open: z.boolean().describe("false closes it to new scheduled work; true reopens it"),
@@ -2016,8 +2185,14 @@ export function buildMcpServer(
     "set_account_open",
     {
       title: "Close or reopen an account",
-      description:
-        "Close a Claude account to new scheduled work, or reopen it: the PWA's account Open for work switch. A closed account takes no new task from the scheduler on any machine: auto tasks are placed on the fleet's other accounts, and a task pinned to it waits until it reopens. Nothing running is touched: its sessions keep going, and a direct spawn still runs. Reopening also lifts a hold until the account's quota resets. Goes over the relay as an app-role client, so a machine whose key is service-delivered cannot send it: use the PWA's Fleet screen there. Needs a verified scheduler leader.",
+      description: [
+        "Close a Claude account to new scheduled work, or reopen it: the PWA's account Open for work switch.",
+        "A closed account takes no new task from the scheduler on any machine: auto tasks are placed on the fleet's other accounts, and a task pinned to it waits until it reopens.",
+        "Nothing running is touched: its sessions keep going, and a direct spawn still runs.",
+        "Reopening also lifts a hold until the account's quota resets.",
+        "Goes over the relay as an app-role client, so a machine whose key is service-delivered cannot send it: use the PWA's Fleet screen there.",
+        "Needs a verified scheduler leader.",
+      ].join(" "),
       inputSchema: z.strictObject({
         account: z.string().describe("The account's alias, email or accountId, as list_machines names it"),
         open: z.boolean().describe("false closes it to new scheduled work; true reopens it"),
@@ -2035,8 +2210,15 @@ export function buildMcpServer(
     REPORT_DONE_TOOL,
     {
       title: "Report this session's scheduler task done",
-      description:
-        "Settle the scheduler task this session runs as done, releasing the tasks that wait on it. Call it when the task's prompt asks you to, or when this session's work is finished and it opened no pull request — for one, when you queued another task (spawn_session, queue_batch) to carry the work on and nothing of your own is left; otherwise its task holds a slot until the session exits. Only once the work is fully finished, a deploy you were watching included: it cannot be taken back. A task holding a pull request waits for the merge instead, and the report changes nothing there unless the prompt asked for it (use hand_off_task). The session stays open; only the task settles. Outside a scheduler task it does nothing and says so. Goes to this machine's own daemon, which binds it to this session's tmux pane.",
+      description: [
+        "Settle the scheduler task this session runs as done, releasing the tasks that wait on it.",
+        "Call it when the task's prompt asks you to, or when this session's work is finished and it opened no pull request — for one, when you queued another task (spawn_session, queue_batch) to carry the work on and nothing of your own is left; otherwise its task holds a slot until the session exits.",
+        "Only once the work is fully finished, a deploy you were watching included: it cannot be taken back.",
+        "A task holding a pull request waits for the merge instead, and the report changes nothing there unless the prompt asked for it (use hand_off_task).",
+        "The session stays open; only the task settles.",
+        "Outside a scheduler task it does nothing and says so.",
+        "Goes to this machine's own daemon, which binds it to this session's tmux pane.",
+      ].join(" "),
       inputSchema: NO_INPUT,
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
     },
@@ -2050,8 +2232,15 @@ export function buildMcpServer(
     HAND_OFF_TOOL,
     {
       title: "Hand this session's PR to the scheduler and close the session",
-      description:
-        "Close this session once the current turn ends, leaving its open pull request to the scheduler: the task then waits for the merge (awaiting merge) instead of this session watching CI. Call it only after the PR is open and whatever merges it is in place (auto-merge armed behind a required check, or a reviewer requested), as the last tool call of the run, then end the turn with your final summary. The one exception: a session that séance continued to unblock its pull request (its prompt says so and tells you to call this) calls it whatever the PR's state, armed or not, once its fix is pushed or there is nothing to push. Refused, with the reason, outside a scheduler task or when this machine's daemon saw no `gh pr create` from this session or the session it continues and holds no pull request this task inherited as a successor; keep watching the PR yourself then. Not for a task told to call `report_task_done` when finished: report it instead, since after a hand-off no session is left to report and the task waits until it expires. A continuation of a blocked task ends `done` instead: the task it continued keeps waiting for the merge. The worktree is kept, so the task can be continued later.",
+      description: [
+        "Close this session once the current turn ends, leaving its open pull request to the scheduler: the task then waits for the merge (awaiting merge) instead of this session watching CI.",
+        "Call it only after the PR is open and whatever merges it is in place (auto-merge armed behind a required check, or a reviewer requested), as the last tool call of the run, then end the turn with your final summary.",
+        "The one exception: a session that séance continued to unblock its pull request (its prompt says so and tells you to call this) calls it whatever the PR's state, armed or not, once its fix is pushed or there is nothing to push.",
+        "Refused, with the reason, outside a scheduler task or when this machine's daemon saw no `gh pr create` from this session or the session it continues and holds no pull request this task inherited as a successor; keep watching the PR yourself then.",
+        "Not for a task told to call `report_task_done` when finished: report it instead, since after a hand-off no session is left to report and the task waits until it expires.",
+        "A continuation of a blocked task ends `done` instead: the task it continued keeps waiting for the merge.",
+        "The worktree is kept, so the task can be continued later.",
+      ].join(" "),
       inputSchema: NO_INPUT,
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
     },
@@ -2065,7 +2254,22 @@ export function buildMcpServer(
     PASS_SELF_TOOL,
     {
       title: "Pass this session's task to a successor session",
-      description: `Pass this scheduler task to a successor session when this one is running out of usage, or the owner asks. Commit everything first: the daemon pushes this worktree's branch to its upstream and refuses a dirty tree (nothing is pushed then). \`record\` is the whole of what the successor knows besides the branch and the PR it reads itself: what is done, what is left, decisions taken and why, how to verify; at most ${SUCCESSOR_RECORD_MAX} characters. Call it last and end the turn with one line: this session is closed when the turn ends, and nothing done after the push is carried. To pass your own task use this; \`pass_task\` is for other tasks and closes the target session at once. Not \`hand_off_task\`, which leaves a finished PR to the scheduler. Needs a scheduler leader that takes session passes; the call is refused before anything is pushed when there is none. If the task has a PR whose branch this worktree does not track, it is refused and tells you what to push first. A task the scheduler already counts finished (its last open PR merged under until "merged", even while this session kept working) takes no successor: refused, nothing pushed, and it says what to do instead. The answer says whether the scheduler recorded the successor or refused the pass, and why; only a recorded pass closes this session. Worked in other repos too (a sibling clone, through ..)? List each such branch in \`branches\`, committed, at most ${CARRIED_BRANCHES_MAX}: the daemon pushes each to its own repo's origin with this one, refuses a dirty checkout before anything is pushed, and the successor is told to take them up. A task with an open pull request in another repo is refused unless that repo's branch is listed. When this worktree holds nothing of its own beside them, it is not pushed.`,
+      description: [
+        `Pass this scheduler task to a successor session when this one is running out of usage, or the owner asks.`,
+        `Commit everything first: the daemon pushes this worktree's branch to its upstream and refuses a dirty tree (nothing is pushed then).`,
+        `\`record\` is the whole of what the successor knows besides the branch and the PR it reads itself: what is done, what is left, decisions taken and why, how to verify; at most ${SUCCESSOR_RECORD_MAX} characters.`,
+        `Call it last and end the turn with one line: this session is closed when the turn ends, and nothing done after the push is carried.`,
+        `To pass your own task use this; \`pass_task\` is for other tasks and closes the target session at once.`,
+        `Not \`hand_off_task\`, which leaves a finished PR to the scheduler.`,
+        `Needs a scheduler leader that takes session passes; the call is refused before anything is pushed when there is none.`,
+        `If the task has a PR whose branch this worktree does not track, it is refused and tells you what to push first.`,
+        `A task the scheduler already counts finished (its last open PR merged under until "merged", even while this session kept working) takes no successor: refused, nothing pushed, and it says what to do instead.`,
+        `The answer says whether the scheduler recorded the successor or refused the pass, and why; only a recorded pass closes this session.`,
+        `Worked in other repos too (a sibling clone, through ..)?`,
+        `List each such branch in \`branches\`, committed, at most ${CARRIED_BRANCHES_MAX}: the daemon pushes each to its own repo's origin with this one, refuses a dirty checkout before anything is pushed, and the successor is told to take them up.`,
+        `A task with an open pull request in another repo is refused unless that repo's branch is listed.`,
+        `When this worktree holds nothing of its own beside them, it is not pushed.`,
+      ].join(" "),
       inputSchema: z.strictObject({
         record: z.string().min(1).describe("What the successor needs: done, left, decisions, how to verify"),
         branches: z
@@ -2097,7 +2301,10 @@ export function buildMcpServer(
       // UTF-16 units, as the daemon and the leader count: a schema `maxLength` counts code points, which lets an over-long record through.
       if (record.length > SUCCESSOR_RECORD_MAX) {
         return errorResult(
-          `${PASS_SELF_TOOL} refused: the record is ${record.length} characters, ${record.length - SUCCESSOR_RECORD_MAX} over the ${SUCCESSOR_RECORD_MAX} allowed; cut it and call again. Nothing was pushed.`,
+          [
+            `${PASS_SELF_TOOL} refused: the record is ${record.length} characters, ${record.length - SUCCESSOR_RECORD_MAX} over the ${SUCCESSOR_RECORD_MAX} allowed; cut it and call again.`,
+            `Nothing was pushed.`,
+          ].join(" "),
         );
       }
       return withFleet(async (lease) => {
@@ -2162,7 +2369,10 @@ export function buildMcpServer(
         // No answer is not a refusal: the daemon may have pushed and sent the pass, and closes this session at its turn's end.
         if (result.unanswered === true) {
           return textResult(
-            `${PASS_SELF_TOOL}: no answer from this machine's daemon (${result.text}), so the branch may be pushed and the pass may have gone through; check get_queue for a successor on your task before pushing or passing again. ${END_THE_TURN}`,
+            [
+              `${PASS_SELF_TOOL}: no answer from this machine's daemon (${result.text}), so the branch may be pushed and the pass may have gone through; check get_queue for a successor on your task before pushing or passing again.`,
+              `${END_THE_TURN}`,
+            ].join(" "),
           );
         }
         if (!result.ok) return errorResult(`${PASS_SELF_TOOL} refused: ${result.text}`);
@@ -2182,11 +2392,20 @@ export function buildMcpServer(
             );
           case "refused":
             return errorResult(
-              `${PASS_SELF_TOOL} refused: no successor exists — the scheduler refused the pass: ${sessionPassRefusalText(verdict.code)} (${verdict.code}). The branch is pushed (${remoteBranch}). ${REFUSED_INSTEAD}`,
+              [
+                `${PASS_SELF_TOOL} refused: no successor exists — the scheduler refused the pass: ${sessionPassRefusalText(verdict.code)} (${verdict.code}).`,
+                `The branch is pushed (${remoteBranch}).`,
+                `${REFUSED_INSTEAD}`,
+              ].join(" "),
             );
           case "unconfirmed":
             return textResult(
-              `${PASS_SELF_TOOL}: the branch is pushed (${remoteBranch}), but after ${Math.round(passPoll.windowMs / 1000)} s no successor is recorded for task ${taskId} and the scheduler gave no answer, so as of now no successor exists. If the leader still records one, this session closes when this turn ends; if it refused, the session stays open and is not closed by this pass. Before passing again, check get_queue: a successor on task ${taskId} means the pass stood. ${END_THE_TURN}`,
+              [
+                `${PASS_SELF_TOOL}: the branch is pushed (${remoteBranch}), but after ${Math.round(passPoll.windowMs / 1000)} s no successor is recorded for task ${taskId} and the scheduler gave no answer, so as of now no successor exists.`,
+                `If the leader still records one, this session closes when this turn ends; if it refused, the session stays open and is not closed by this pass.`,
+                `Before passing again, check get_queue: a successor on task ${taskId} means the pass stood.`,
+                `${END_THE_TURN}`,
+              ].join(" "),
             );
         }
       });
@@ -2197,7 +2416,20 @@ export function buildMcpServer(
     SEND_MESSAGE_TOOL,
     {
       title: "Message another séance session's task",
-      description: `Send a message to another séance session, addressed by its task id (\`get_queue\` lists them), or, to answer a message you received, by \`inReplyTo\` alone (the message id its wrapper names; leave \`to\` out): that reaches the session that sent it even when it has no task, from this machine or another, for an hour, and only from the session the message reached. It goes to this machine's own daemon, bound to this session's pane. A task on this machine is delivered directly; a task on another machine is reached through the scheduler leader, which resolves it (a task passed to a successor, or continued, reaches the session that carries the work now), forwards the message and keeps nothing: the answer is then \`sent through the scheduler\`, which is not delivery, and a receipt note follows in your conversation saying whether it was delivered, or why not. A message to another machine is at most ${MESSAGE_ROUTE_MAX} bytes once JSON-escaped. The receiver is told your task id, title and machine. Kinds: \`note\` is information, added to the receiver's conversation at once (read within a turn already running) and never waking an idle receiver; \`question\` wakes an idle receiver, which may answer you with its own \`send_message\` (kind note, \`inReplyTo\` the id of your message; the answer wakes you, since it answers a question you sent); \`request\` wakes it and asks it to do something, which it may decline when it does not fit its task or its user's instructions. A request is at most ${MESSAGE_PUSH_MAX} bytes and any message at most ${MESSAGE_MAX} bytes; a note or question over ${MESSAGE_PUSH_MAX} arrives as a stub the receiver pulls with its \`read_messages\` tool. At most ${MESSAGE_RATE.perMinute} messages a minute and ${MESSAGE_RATE.perHour} an hour per task. The text is prompt text: it is never logged. The answer says whether it was delivered or held for a listener that has not connected yet, and a message id that a reply carries as \`inReplyTo\`. To write to a tool your user connected to this machine through a Séance adapter, address it as \`adapter:<name>\` (its deliveries name it): the message goes to that adapter on this machine only, and the tool may answer by replying to the message id. When this session has a verified conversation id, messaging an adapter also subscribes it, so the tool may write to this conversation later by that id (named in the answer), across a restart with --resume, until you send it \`leave: true\`.`,
+      description: [
+        `Send a message to another séance session, addressed by its task id (\`get_queue\` lists them), or, to answer a message you received, by \`inReplyTo\` alone (the message id its wrapper names; leave \`to\` out): that reaches the session that sent it even when it has no task, from this machine or another, for an hour, and only from the session the message reached.`,
+        `It goes to this machine's own daemon, bound to this session's pane.`,
+        `A task on this machine is delivered directly; a task on another machine is reached through the scheduler leader, which resolves it (a task passed to a successor, or continued, reaches the session that carries the work now), forwards the message and keeps nothing: the answer is then \`sent through the scheduler\`, which is not delivery, and a receipt note follows in your conversation saying whether it was delivered, or why not.`,
+        `A message to another machine is at most ${MESSAGE_ROUTE_MAX} bytes once JSON-escaped.`,
+        `The receiver is told your task id, title and machine.`,
+        `Kinds: \`note\` is information, added to the receiver's conversation at once (read within a turn already running) and never waking an idle receiver; \`question\` wakes an idle receiver, which may answer you with its own \`send_message\` (kind note, \`inReplyTo\` the id of your message; the answer wakes you, since it answers a question you sent); \`request\` wakes it and asks it to do something, which it may decline when it does not fit its task or its user's instructions.`,
+        `A request is at most ${MESSAGE_PUSH_MAX} bytes and any message at most ${MESSAGE_MAX} bytes; a note or question over ${MESSAGE_PUSH_MAX} arrives as a stub the receiver pulls with its \`read_messages\` tool.`,
+        `At most ${MESSAGE_RATE.perMinute} messages a minute and ${MESSAGE_RATE.perHour} an hour per task.`,
+        `The text is prompt text: it is never logged.`,
+        `The answer says whether it was delivered or held for a listener that has not connected yet, and a message id that a reply carries as \`inReplyTo\`.`,
+        `To write to a tool your user connected to this machine through a Séance adapter, address it as \`adapter:<name>\` (its deliveries name it): the message goes to that adapter on this machine only, and the tool may answer by replying to the message id.`,
+        `When this session has a verified conversation id, messaging an adapter also subscribes it, so the tool may write to this conversation later by that id (named in the answer), across a restart with --resume, until you send it \`leave: true\`.`,
+      ].join(" "),
       inputSchema: z.strictObject({
         to: z
           .string()
@@ -2239,7 +2471,20 @@ export function buildMcpServer(
     WATCH_TOOL,
     {
       title: "Wait on a GitHub PR or Actions run",
-      description: `Instead of polling GitHub, have the fleet watch a pull request or Actions run (its github.com URL) and wake this session with a note in its inbox when something happens: a PR's checks pass or fail, a conflict, its merge or close; a run's completion. After a successful call, end your turn: the note wakes you. Do not poll the same target meanwhile. \`head\` (a PR only) is the commit you pushed, so a result for an older head is not taken for yours. \`comments\` (a PR only, opt-in) also wakes you on new comments and reviews: set it only when this session is meant to answer review. The note gives counts and review states, never the text; read it yourself with \`gh\`. Activity by the fleet's own GitHub user never counts, since every session posts as it (and so may your user): review between agents goes by \`send_message\`, not PR comments. After ${WATCH_COMMENT_RUN_MAX} notes in a row of review activity alone, with no other event between, the watch stops reading it and says so. Calling again with the same URL replaces its watch (a new \`head\` after a fix push). A watch ends with this session, when its PR is merged or closed or its run completes, or after ${WATCH_TTL_MS / 3_600_000} h. A refusal says how to wait yourself instead. Needs the inbox mod in this session's Claude account.`,
+      description: [
+        `Instead of polling GitHub, have the fleet watch a pull request or Actions run (its github.com URL) and wake this session with a note in its inbox when something happens: a PR's checks pass or fail, a conflict, its merge or close; a run's completion.`,
+        `After a successful call, end your turn: the note wakes you.`,
+        `Do not poll the same target meanwhile.`,
+        `\`head\` (a PR only) is the commit you pushed, so a result for an older head is not taken for yours.`,
+        `\`comments\` (a PR only, opt-in) also wakes you on new comments and reviews: set it only when this session is meant to answer review.`,
+        `The note gives counts and review states, never the text; read it yourself with \`gh\`.`,
+        `Activity by the fleet's own GitHub user never counts, since every session posts as it (and so may your user): review between agents goes by \`send_message\`, not PR comments.`,
+        `After ${WATCH_COMMENT_RUN_MAX} notes in a row of review activity alone, with no other event between, the watch stops reading it and says so.`,
+        `Calling again with the same URL replaces its watch (a new \`head\` after a fix push).`,
+        `A watch ends with this session, when its PR is merged or closed or its run completes, or after ${WATCH_TTL_MS / 3_600_000} h.`,
+        `A refusal says how to wait yourself instead.`,
+        `Needs the inbox mod in this session's Claude account.`,
+      ].join(" "),
       inputSchema: z.strictObject({
         url: z.string().describe("https://github.com/<owner>/<repo>/pull/<n> or …/actions/runs/<id>"),
         head: z.string().optional().describe("PR only: the full sha of the commit you pushed"),
@@ -2278,8 +2523,12 @@ export function buildMcpServer(
     KEEP_OPEN_TOOL,
     {
       title: "Keep this session open",
-      description:
-        "Ask this machine's custodian never to close this session, for one meant to stay open after its work looks done: a standing assistant, a long-lived watcher, a session the owner returns to. Only when your task or the owner says the session is long-lived; never to avoid being cleaned up after finishing ordinary work. The hold lasts while this `claude` process runs (a restart or resume drops it) and touches nothing else: the owner can still close the session, and the custodian may still nudge it. `keep: false` releases it.",
+      description: [
+        "Ask this machine's custodian never to close this session, for one meant to stay open after its work looks done: a standing assistant, a long-lived watcher, a session the owner returns to.",
+        "Only when your task or the owner says the session is long-lived; never to avoid being cleaned up after finishing ordinary work.",
+        "The hold lasts while this `claude` process runs (a restart or resume drops it) and touches nothing else: the owner can still close the session, and the custodian may still nudge it.",
+        "`keep: false` releases it.",
+      ].join(" "),
       inputSchema: z.strictObject({
         keep: z.boolean().optional().describe("false releases the hold; default true"),
       }),
@@ -2390,12 +2639,17 @@ function settledText(task: Task): string {
 /** What a session whose task is finished does with work left over. `branch`: what was pushed, when it was. */
 function settledInstead(branch: string | null): string {
   const named = branch === null ? "this worktree's branch (push it first)" : `branch ${branch}`;
-  return `This session is not closed and stays open. Instead: carry the remaining work on here; or, if this session cannot go on, queue it as a new task with spawn_session, your record as its prompt, telling it to check out ${named} and carry on from there.`;
+  return [
+    `This session is not closed and stays open.`,
+    `Instead: carry the remaining work on here; or, if this session cannot go on, queue it as a new task with spawn_session, your record as its prompt, telling it to check out ${named} and carry on from there.`,
+  ].join(" ");
 }
 
 /** Said after any refusal of a pushed pass: nothing will close the session. */
-const REFUSED_INSTEAD =
-  "This session is not closed by the pass and stays open. Instead: fix the cause and call pass_to_successor again, or carry on here; if this session cannot go on, end the turn with a summary of what is left, so its owner can act.";
+const REFUSED_INSTEAD = [
+  "This session is not closed by the pass and stays open.",
+  "Instead: fix the cause and call pass_to_successor again, or carry on here; if this session cannot go on, end the turn with a summary of what is left, so its owner can act.",
+].join(" ");
 
 /** A session pass's refusal, where the generic wording would mislead a session whose branch is already pushed. */
 const SESSION_PASS_REFUSED: Readonly<Record<string, string | undefined>> = {

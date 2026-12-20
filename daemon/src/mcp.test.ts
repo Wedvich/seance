@@ -1639,7 +1639,13 @@ function taggingMachines(): Machine[] {
 /** A leader that reports, takes task tags and runs Codex tasks, advertising `more` too (`codexCheckpoint`, …). */
 function codexMachines(...more: readonly Capability[]): Machine[] {
   const [leader, ...rest] = autoMachines();
-  const capabilities = [CAPABILITIES.reportedDone, CAPABILITIES.taskTags, CAPABILITIES.codex, ...more];
+  const capabilities = [
+    CAPABILITIES.reportedDone,
+    CAPABILITIES.taskTags,
+    CAPABILITIES.codex,
+    CAPABILITIES.codexFamilies,
+    ...more,
+  ];
   return [machine({ ...leader, capabilities }), ...rest];
 }
 

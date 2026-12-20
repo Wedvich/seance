@@ -18,7 +18,7 @@ import {
 } from "@seance/shared";
 import { fakeRelay, machine, type FakeRelay } from "../test/fake-app-relay.ts";
 import { pollUntil } from "../test/fixtures.ts";
-import { AMEND_DEPS_UNSUPPORTED } from "./auto.ts";
+import { AMEND_DEPS_UNSUPPORTED, CODEX_FAMILIES_UNSUPPORTED } from "./auto.ts";
 import { createBroker, parseBrokerRequest, type Broker } from "./broker.ts";
 import {
   brokerDeadlineMs,
@@ -986,6 +986,19 @@ describe("the broker's scheduler actions", () => {
       expect(fakes[0]?.requests).toEqual([]);
       // The same leader still takes an amend without one.
       expect(await broker.handle(amend({ title: "t" }, { id: "a2" }))).toMatchObject({ ok: true });
+      broker.stop();
+    });
+
+    test("a Codex family to a leader that takes amend but not codexFamilies is refused, nothing read or sent", async () => {
+      const { broker, fakes } = rig(() => ({ task: { id: TASK_ID } }), {
+        scheduler: LEADING,
+        capabilities: [CAPABILITIES.amend],
+      });
+      const reply = failed(await broker.handle(amend({ model: "astra" })));
+      expect(reply).toMatchObject({ code: "invalid_request", message: CODEX_FAMILIES_UNSUPPORTED });
+      expect(fakes[0]?.requests).toEqual([]);
+      // A literal model id still passes.
+      expect(await broker.handle(amend({ model: "gpt-6.2-sol" }, { id: "a2" }))).toMatchObject({ ok: true });
       broker.stop();
     });
 

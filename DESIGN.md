@@ -647,7 +647,7 @@ Codex (docs/codex.md, "Threat model changes", points to each bullet below):
   uid in a 0700 directory of its uid (anything else ends the launch), only for a pane this process launched, and only
   while `initialize` answers the home's own realpath. Any same-uid process can dial it too, as it can drive tmux: the
   boundary is unchanged. `run.sh` is constant text written 0600 with `wx`, every path through `shq()`.
-- **What the daemon sends a Codex server, and keeps.** Constant method names (`initialize`, `thread/start` or
+- **What the daemon sends a Codex server, and keeps.** Constant method names (`initialize`, `model/list`, `thread/start` or
   `thread/resume`, `turn/start`, `turn/steer`, `thread/inject_items`, `turn/interrupt`, `thread/turns/list`,
   `account/rateLimits/read`, the turn-end classifier's `thread/unsubscribe` ("A Codex turn that ends asking"), and
   "Codex remote control"'s on a connection of their own), whose params are only the thread id this daemon's own
@@ -660,7 +660,8 @@ Codex (docs/codex.md, "Threat model changes", points to each bullet below):
   asked to keep, which a weak model at low effort broke in the spike; the daemon never leaves it, the TUI or the phone
   does); `cwd` the worktree path the spawn path made, `approvalPolicy`,
   `sandbox` and `approvalsReviewer` from the machine's own `config.json` only (never a frame, autonomy level or
-  session), `model` and `effort` from the parsed spec, and the seed as the first turn's text input (a task's files by
+  session), `model` and `effort` from the parsed spec (a model family resolves through the same server’s visible
+  `model/list` pages, with only its own cursor echoed back), and the seed as the first turn's text input (a task's files by
   their daemon paths in it, as Claude's seed does: no `localImage` item, no other input type, no new param), never argv, a file or `developerInstructions`, which carries only the constant
   `CODEX_STANDING_INSTRUCTION` (a task's) and the publish authorization (a fresh worktree's on a GitHub clone,
   `publishAuthorization`): a constant sentence whose only values are the clone's `origin` owner and name as
@@ -1232,7 +1233,7 @@ PWA's only wire address — and it is AAD-bound, so both ends must agree byte-fo
 
 ### The map: one spawn, end to end
 
-`shared/src/types.ts` is the schema of record for every frame and payload — this diagram and the table below are
+`shared/src/types.ts` is the schema of record for every frame and payload — this diagram and the list below are
 orientation, not a second copy of the shapes. The prose that follows them holds the decisions.
 
 ```mermaid
@@ -1262,27 +1263,83 @@ sequenceDiagram
 Who owns each frame family in code — the place to change when a frame changes (the op's own parser and handler sit
 beside it, named for the op):
 
-| Frame family                                                                                                                                                                        | Sent from                                                                                                                                                          | Handled in                                                                                                                                                                                           |
-| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `register`                                                                                                                                                                          | `daemon/src/relay-client.ts`, signed via `shared/src/identity.ts` (v2 over `roles`)                                                                                | `relay/src/hub.ts`, bounded in `relay/src/wire.ts`, verified via `shared/src/identity.ts`                                                                                                            |
-| `lead` / `follow`, `lead-proof`                                                                                                                                                     | `relay/src/hub.ts` `#renominate` on `relay/src/leadership.ts`'s answer; the daemon's `#proveLead` on every `lead`                                                  | `daemon/src/leader.ts` starts or ends a term; the hub keeps the term's first proof on the leader record and carries it in `registry`, opened by `shared/src/app-client.ts`                           |
-| `registry`, `undeliverable`, `forget`, `forget-refused`                                                                                                                             | `relay/src/hub.ts`; `forget` from `shared/src/app-client.ts`                                                                                                       | `shared/src/app-client.ts` (`registry.scheduler` is `ready` only when the nominee's entry and proof open); `forget` in the hub, its registry push the only ack                                       |
-| `"ping"` / `"pong"`                                                                                                                                                                 | both socket legs                                                                                                                                                   | DO auto-response, without waking `hub.ts`; the sweep reads the timestamps                                                                                                                            |
-| envelope `seal` / `open`, AAD, replay                                                                                                                                               | `shared/src/crypto.ts`                                                                                                                                             | the same file — both ends share it, or nothing decrypts                                                                                                                                              |
-| `status`                                                                                                                                                                            | `daemon/src/run-collectors.ts` via `relay-client.ts`, every 30s and after each register                                                                            | `relay/src/hub.ts` (latest on the socket attachment, kept in the entry on close), forwarded and carried in `registry`; opened by the app-client like `machine-info`                                  |
-| app → machine ops (`sessions`, `spawn`, `despawn`, `rescan`, `metrics`, `usage`, `availability`, `custodian`, `session-tag`, `owner-reply`, `session-digest`)                       | `shared/src/app-client.ts`, from the PWA's stores, MCP, the CLI, Raycast and the archivist; `daemon/src/local-client.ts` over the local op socket                  | routed by `relay/src/hub.ts`, opened in `daemon/src/relay-client.ts`, dispatched in `daemon/src/handlers.ts`                                                                                         |
-| machine → app replies                                                                                                                                                               | `daemon/src/relay-client.ts`, sized at the transport (`#sealReply`)                                                                                                | broadcast by `relay/src/hub.ts`; correlated on `re` in `shared/src/app-client.ts`                                                                                                                    |
-| `"machines"` broadcast (`update-available`)                                                                                                                                         | `daemon/src/run.ts` `broadcast()`                                                                                                                                  | fanned by the hub to registered daemons but the sender; allowlisted in `relay-client.ts`; `daemon/src/update.ts`                                                                                     |
-| app → scheduler ops (`queue`, `route-preview`, `cancel`, `mark-done`, `run-now`, `pause`, `resume`, `discard`, `set-limits`, `pass`, `amend`, `push-subscribe`, `push-unsubscribe`) | `shared/src/app-client.ts` (and `amend-client.ts`): the PWA's `scheduler-store.ts`, MCP and the CLI (`daemon/src/auto.ts`, `cli-auto.ts`), the broker when keyless | the hub routes to the nominated leader (none: `undeliverable` to an app, dropped from a daemon); `daemon/src/leader-requests.ts` `answer`, each op through its own parser; `not_leader` with no term |
-| daemon → scheduler events (`session-event`, `session-pass`, `session-message`, `custodian-event`, `watch-set`, `branch-state`)                                                      | the emitting daemon module through `RelayClient`; in process on the leader's own machine                                                                           | `daemon/src/leader.ts` `onEvent`, under the daemon's one scheduler `ReplayGuard`, each through its own parser                                                                                        |
-| scheduler → machine and app (`spawn`, `sessions`, `despawn`, `push-branch`, `pass-close`, `deliver-message`, `message-receipt`, `watch-event`; `queue-changed` to apps)             | the leader's app-role leg (`termFleet`, `termMessages`, `termWatches` in `daemon/src/leader-adapters.ts`), or in process through `createLocalOps(…, "leader")`     | fenced by the hub's `#isCurrentTerm` (a stale term is `undeliverable not_leader`, ending it), then as any app `msg`; `queue-changed` heard only by an app client, only `from: "scheduler"`           |
-| archivist ops (`archive-status`, `archive-metrics`, `archive-tasks`)                                                                                                                | `shared/src/app-client.ts` from the PWA                                                                                                                            | the seat's `handle` in `archivist/src/run.ts`, sealed `from: "app"` only                                                                                                                             |
-| store frames (`store-list`/`-get`/`-put`/`-delete` → `store-listed`/`-record`/`-written`/`-refused`)                                                                                | apps via the app-client; the leader's socket via `daemon/src/queue-store.ts` and `settings-store.ts`, with `term` on writes; the broker's enqueue                  | `relay/src/wire.ts`, rules in `relay/src/store.ts`, `#onStoreFrame` in the hub; replies through `parseStoreReply`                                                                                    |
-| `store-changed`                                                                                                                                                                     | the hub's `#nudgeLeader` (a write the leader did not make) and `#nudgeApps` (`account:`, `stars:`)                                                                 | `Leader.onStoreChanged` (`task:` keys only); the app-client's `onStoreChanged` listeners                                                                                                             |
-| records at rest (`task`, `pause-state`, `scheduler-settings`, `settings`, `account`, `quota`, `starred-repos`)                                                                      | each kind's sealer in `shared/src/` or the leader's stores                                                                                                         | `openAtRest` and the kind's parser and binding (Threat model, "A blob opened outside the replay guard…"; `starred-repos`: Scheduler, "Starred repos")                                                |
-| local-socket frames (`session-event`, `pass`, `message`, `inbox`, `watch`, `keep-open`) and the round's `custodian`                                                                 | MCP tools and the mods' children through the CLI                                                                                                                   | Local op socket; `custodian` only on the round's own socket                                                                                                                                          |
-| HTTP `PUT` / `GET /attachments/<id>`                                                                                                                                                | the app-client's `uploadAttachment`; the daemon's `attachments.ts`                                                                                                 | `relay/src/attachments.ts`, after the Hub's allowance on upload; R2                                                                                                                                  |
-| leader-set spawn fields (`attachments`, `ref`, `inheritedPr`)                                                                                                                       | the leader's `#dispatch` (`scheduler/src/scheduler.ts`)                                                                                                            | `handleSpawn` in `daemon/src/handlers.ts`, only on a scheduler-sealed spawn with a task id                                                                                                           |
+- **`register`**
+  - Sent from: `daemon/src/relay-client.ts`, signed via `shared/src/identity.ts` (v2 over `roles`)
+  - Handled in: `relay/src/hub.ts`, bounded in `relay/src/wire.ts`, verified via `shared/src/identity.ts`
+- **`lead` / `follow`, `lead-proof`**
+  - Sent from: `relay/src/hub.ts` `#renominate` on `relay/src/leadership.ts`'s answer; the daemon's `#proveLead` on
+    every `lead`
+  - Handled in: `daemon/src/leader.ts` starts or ends a term; the hub keeps the term's first proof on the leader record
+    and carries it in `registry`, opened by `shared/src/app-client.ts`
+- **`registry`, `undeliverable`, `forget`, `forget-refused`**
+  - Sent from: `relay/src/hub.ts`; `forget` from `shared/src/app-client.ts`
+  - Handled in: `shared/src/app-client.ts` (`registry.scheduler` is `ready` only when the nominee's entry and proof
+    open); `forget` in the hub, its registry push the only ack
+- **`"ping"` / `"pong"`**
+  - Sent from: both socket legs
+  - Handled in: DO auto-response, without waking `hub.ts`; the sweep reads the timestamps
+- **envelope `seal` / `open`, AAD, replay**
+  - Sent from: `shared/src/crypto.ts`
+  - Handled in: the same file — both ends share it, or nothing decrypts
+- **`status`**
+  - Sent from: `daemon/src/run-collectors.ts` via `relay-client.ts`, every 30s and after each register
+  - Handled in: `relay/src/hub.ts` (latest on the socket attachment, kept in the entry on close), forwarded and carried
+    in `registry`; opened by the app-client like `machine-info`
+- **app → machine ops**: `sessions`, `spawn`, `despawn`, `rescan`, `metrics`, `usage`, `availability`, `custodian`,
+  `session-tag`, `owner-reply`, `session-digest`
+  - Sent from: `shared/src/app-client.ts`, from the PWA's stores, MCP, the CLI, Raycast and the archivist;
+    `daemon/src/local-client.ts` over the local op socket
+  - Handled in: routed by `relay/src/hub.ts`, opened in `daemon/src/relay-client.ts`, dispatched in
+    `daemon/src/handlers.ts`
+- **machine → app replies**
+  - Sent from: `daemon/src/relay-client.ts`, sized at the transport (`#sealReply`)
+  - Handled in: broadcast by `relay/src/hub.ts`; correlated on `re` in `shared/src/app-client.ts`
+- **`"machines"` broadcast**: `update-available`
+  - Sent from: `daemon/src/run.ts` `broadcast()`
+  - Handled in: fanned by the hub to registered daemons but the sender; allowlisted in `relay-client.ts`;
+    `daemon/src/update.ts`
+- **app → scheduler ops**: `queue`, `route-preview`, `cancel`, `mark-done`, `run-now`, `pause`, `resume`, `discard`,
+  `set-limits`, `pass`, `amend`, `push-subscribe`, `push-unsubscribe`
+  - Sent from: `shared/src/app-client.ts` (and `amend-client.ts`): the PWA's `scheduler-store.ts`, MCP and the CLI
+    (`daemon/src/auto.ts`, `cli-auto.ts`), the broker when keyless
+  - Handled in: the hub routes to the nominated leader (none: `undeliverable` to an app, dropped from a daemon);
+    `daemon/src/leader-requests.ts` `answer`, each op through its own parser; `not_leader` with no term
+- **daemon → scheduler events**: `session-event`, `session-pass`, `session-message`, `custodian-event`, `watch-set`,
+  `branch-state`
+  - Sent from: the emitting daemon module through `RelayClient`; in process on the leader's own machine
+  - Handled in: `daemon/src/leader.ts` `onEvent`, under the daemon's one scheduler `ReplayGuard`, each through its own
+    parser
+- **scheduler → machine and app**: `spawn`, `sessions`, `despawn`, `push-branch`, `pass-close`, `deliver-message`,
+  `message-receipt`, `watch-event`; `queue-changed` to apps
+  - Sent from: the leader's app-role leg (`termFleet`, `termMessages`, `termWatches` in
+    `daemon/src/leader-adapters.ts`), or in process through `createLocalOps(…, "leader")`
+  - Handled in: fenced by the hub's `#isCurrentTerm` (a stale term is `undeliverable not_leader`, ending it), then as
+    any app `msg`; `queue-changed` heard only by an app client, only `from: "scheduler"`
+- **archivist ops**: `archive-status`, `archive-metrics`, `archive-tasks`
+  - Sent from: `shared/src/app-client.ts` from the PWA
+  - Handled in: the seat's `handle` in `archivist/src/run.ts`, sealed `from: "app"` only
+- **store frames**: `store-list`/`-get`/`-put`/`-delete` → `store-listed`/`-record`/`-written`/`-refused`
+  - Sent from: apps via the app-client; the leader's socket via `daemon/src/queue-store.ts` and `settings-store.ts`,
+    with `term` on writes; the broker's enqueue
+  - Handled in: `relay/src/wire.ts`, rules in `relay/src/store.ts`, `#onStoreFrame` in the hub; replies through
+    `parseStoreReply`
+- **`store-changed`**
+  - Sent from: the hub's `#nudgeLeader` (a write the leader did not make) and `#nudgeApps` (`account:`, `stars:`)
+  - Handled in: `Leader.onStoreChanged` (`task:` keys only); the app-client's `onStoreChanged` listeners
+- **records at rest**: `task`, `pause-state`, `scheduler-settings`, `settings`, `account`, `quota`, `starred-repos`
+  - Sent from: each kind's sealer in `shared/src/` or the leader's stores
+  - Handled in: `openAtRest` and the kind's parser and binding (Threat model, "A blob opened outside the replay guard…";
+    `starred-repos`: Scheduler, "Starred repos")
+- **local-socket frames**: `session-event`, `pass`, `message`, `inbox`, `watch`, `keep-open`, and the round's
+  `custodian`
+  - Sent from: MCP tools and the mods' children through the CLI
+  - Handled in: Local op socket; `custodian` only on the round's own socket
+- **HTTP `PUT` / `GET /attachments/<id>`**
+  - Sent from: the app-client's `uploadAttachment`; the daemon's `attachments.ts`
+  - Handled in: `relay/src/attachments.ts`, after the Hub's allowance on upload; R2
+- **leader-set spawn fields**: `attachments`, `ref`, `inheritedPr`
+  - Sent from: the leader's `#dispatch` (`scheduler/src/scheduler.ts`)
+  - Handled in: `handleSpawn` in `daemon/src/handlers.ts`, only on a scheduler-sealed spawn with a task id
 
 Other senders reach the same handlers. `sessions`, `spawn`, `despawn` and `rescan` also come over the local op socket
 (`daemon/src/local-client.ts`); the daemon builds one handler per surface over a single context, so they differ only in
@@ -2542,9 +2599,10 @@ record's shape and sealing: `.claude/rules/task-records.md`.
   - **The agent stays explicit**: no task leaves it to the leader. The owner chose the policy for when one may (Codex
     as overflow, judged only once every Claude candidate is rejected; no credits while either account has included
     usage left) and deferred the ask (docs/codex.md, "Choosing the agent (phase 4)").
-  - **Models**: `CODEX_MODELS` and `DEFAULT_CODEX_MODEL` (`shared/src/types.ts`), from `codex app-server`'s
-    `model/list`: the newest version in each family, in its order, and its default. `model` stays a free bounded
-    string; no reader infers the agent from it.
+  - **Models**: the picker stores Astra, Sol, Terra or Luna as a family. The selected login's server resolves it
+    at launch through `model/list`, taking the highest numeric version in that family. A missing family fails the
+    launch. Explicit IDs and the omitted-model default pass through. The leader and target advertise `codexFamilies`. A family selection is sealed with
+    `CODEX_FAMILY_DEP_SENTINEL`, so a previous leader leaves it unread until a capable leader takes over.
   - **Clients** (docs/codex.md item 8). Each writes `agent` only by an explicit pick, never from a model string, only
     to a verified leader advertising `CAPABILITIES.codex`, and refuses `codexSpecRefusal`'s combinations before a
     write in one wording (`codexRefusalText`). The PWA's model sheet groups rows by agent, a row being agent and model

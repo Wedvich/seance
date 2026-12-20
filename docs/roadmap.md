@@ -56,6 +56,7 @@ third-party telemetry, a Full-access default (Séance's stays `checkpoint`), and
 | Session view: v1 digest, v2 live view | docs/session-view.md         | V1, V2 built; decided    | 0       | `sessionDigest`, `sessionAccount`, `sessionView`, `sessionBackfill` |
 | Reply from the PWA                    | docs/pwa-reply.md            | built                    | 0       | `ownerReply`                                                        |
 | Durable orchestrator                  | docs/durable-orchestrator.md | input to Q12–Q18 only    | 9       | `gates` (a proposal)                                                |
+| Overlapping work and conflicts        | docs/overlap.md              | draft                    | 8       | `footprints` (a proposal)                                           |
 | Repeat and hooks                      | docs/triggers.md             | repeat: built; hooks: no | 0 block | `repeat` (built); `hooks` (not to be built)                         |
 | Fan-out across models                 | docs/variants.md             | draft                    | 11      | `variants`, `continueVariant` (if its Q3 is taken)                  |
 | PR-watch stop rules                   | docs/watch-comments.md       | built (outside repo too) | 0       | `watchComments`                                                     |

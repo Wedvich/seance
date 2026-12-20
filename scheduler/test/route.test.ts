@@ -1806,6 +1806,14 @@ describe("a Codex task", () => {
     }
   });
 
+  test("a family routes only to a daemon that resolves it, while an explicit version can run on either", () => {
+    const family = codexTask({ model: "astra" });
+    expect(codes(only(decide([codexMachine()], { task: family })))).toEqual(["agent_unsupported"]);
+    const current = codexMachine({ capabilities: [...CODEX_CAPS, CAPABILITIES.codexFamilies] });
+    expect(decide([current], { task: family }).chosen).toEqual(target);
+    expect(decide([codexMachine()], { task: codexTask({ model: "gpt-6.2-astra" }) }).chosen).toEqual(target);
+  });
+
   test("files go only to a machine advertising codexAttachments: an older Codex daemon would refuse the spawn", () => {
     const fetches = [...CODEX_CAPS, CAPABILITIES.attachments];
     const attached = codexTask({ attachments: [attachment(1)] });
