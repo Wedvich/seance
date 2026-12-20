@@ -1276,264 +1276,357 @@ export interface MachineInfo {
 }
 
 /**
- * `MachineInfo.capabilities` entries. `metrics`: the op — a daemon without it
- * ignores the op, which an app sees only as a timeout. `taskId`: the spawn
- * field — a daemon without it spawns a duplicate rather than refusing one.
- * `baseBranch`: the spawn field (M4, stacking) — a daemon without it drops the
- * field and starts the worktree from the default branch, so a leader sends it
- * only to a daemon advertising this. `exitStatus`: its
- * `sessions` `progress` carries `TaskProgress.exit` — a leader then settles a
- * PR-less `ended` event by that machine's next answer, not by the event, whose
- * hook runs before the pane dies (DESIGN.md, Daemon, "Exit status").
- * `reportedDone`: this daemon ingests a session's `done` report, and as a
- * leader acts on `TaskSpec.until` and `after: "done"` — what a client checks
- * of the verified leader before writing either, since an older leader strips
- * `until` on its first write and holds a `done` edge unreadable.
- * `pinAccount`: as a leader, routes on `TaskSpec.pin.account` and
- * `TaskSpec.avoid` — what a client checks of the verified leader before writing
- * either. An older leader would rebuild the spec without both; the record's
- * `PIN_SENTINEL` makes it unreadable to one instead (`TaskSpec.pin`).
- * `continueTask`: as a daemon, spawns `mode: "continue"`; as a leader, routes and
- * dispatches a continue task — what a client checks of the verified leader before
- * writing one (an older leader refuses the mode, holding the record unreadable).
- * `continueCancelled`: as a daemon, continues a task that was cancelled after it
- * was placed. It refuses a continuation when a newer launch noted the same
- * worktree, and words the seed from the old note's exit. Clients offer Continue
- * on a cancelled task only on a machine advertising it.
- * `continueSession`: as a daemon, gives each task spawn a Claude session id of its
- * own choosing (`--session-id`), notes it, and continues by resuming that id
- * (`--resume`) rather than with `--continue`, which misses a worktree spawn's
- * conversation where Claude filed it under the clone. Clients offer Continue, and a
- * leader routes a continuation, only to a machine advertising it.
- * `continueHandoff`: as a daemon, notes a hand-off in its launch ledger, words the
- * seed of a continuation of a handed-off session, copies a continued launch's PR URL
- * into the continuation's note (`continuedPr`) and accepts `hand_off_task` from a
- * continuation on it; as a leader, records `Task.continuedBy` on an `awaiting-merge`
- * task and keeps continuation chains past the prune. Clients offer Continue on an
- * `awaiting-merge` task only when both the task's machine and the verified leader
- * advertise it: an older daemon would word the seed "cancelled from séance" and
- * refuse the continuation's hand-off, and an older leader never writes `continuedBy`,
- * so a second Continue would resume a session a continuation already owns.
- * `runNow`: as a leader, answers `run-now` — what a client checks of the
- * verified leader before offering it (an older one refuses the op as unknown).
- * `runNowPaused`: as a leader, `run-now` places past a whole-queue pause too. A client
- * offers Start now for a task the pause alone holds only to a verified leader advertising
- * it: an older one answers `unplaceable`.
- * `attachments`: as a daemon, fetches and seeds `SpawnRequest.attachments`; as a
- * leader, routes, dispatches and leans them — what the PWA checks of the verified
- * leader before offering to attach. One build does both halves.
- * `authHealth`: as a daemon, reports each signed-in exclave's login state from its
- * credential store in `status` (`ax`/`ae`/`au`; DESIGN.md "Auth health"), so a reader
- * knows an exclave in none of the three is `ok` rather than unread.
- * `traits`: as a daemon, fills `ExclaveInfo.traits` from its own config; as a leader,
- * routes on `TaskSpec.requires` (`trait_absent`). Clients write `requires` only to a
- * verified leader advertising it: an older one drops the field, and the sentinel
- * (`REQUIRES_DEP_SENTINEL`) only keeps it from placing the task anywhere. One build
- * does both halves.
- * `successor` (passing a task to a successor, the outside path): as a daemon, answers
- * `push-branch`; as a leader, answers `pass` and routes and admits a task carrying
- * `spec.succeeds`. What `pass_task`, the PWA and the CLI check of the verified leader,
- * and what a leader checks of the old task's machine before it asks for a push. The
- * session's own path has a capability of its own (`successorSelf`): a leader advertising
- * only `successor` would drop a session's `session-pass` event and time the tool out on
- * every attempt. `successorSelf`: as a daemon, ingests the `pass` frame of its local socket
- * and answers `pass-close`; as a leader, ingests `session-pass`. What `pass_to_successor`
- * checks of the verified leader.
- * `successorCarried`: carried branches (DESIGN.md, "Carried branches"). As a daemon, takes `pass_to_successor`'s
- * `branches` and `push-branch`'s `carried`, and may leave the task's own branch unpushed; as a leader, takes
- * `SessionPass.carried` (and one without its own `remoteBranch`), sends `push-branch`'s `carried`, keeps
- * `TaskSpec.carried` behind `CARRIED_DEP_SENTINEL` and routes on it (`carried_absent`). A daemon sends either only
- * to a leader advertising it, and a leader sends `carried` only to a machine advertising it.
- * `successorAuto`: as a leader, runs the automatic quota trigger and writes `trigger: "quota"`
- * with `since`. Nothing gates on it yet; it marks the leader's version in `status`.
- * `amend`: as a leader, answers `amend` (a waiting task's prompt, title, model or effort
- * changed in place) — what a client checks of the verified leader before offering it (an
- * older one refuses the op as unknown).
- * `amendDeps`: as a leader, takes `AmendRequest.deps` (what a waiting task waits on, replaced in place against a
- * basis; DESIGN.md, Scheduler, "Amending a waiting task"). A client sends `deps` only to a verified leader advertising
- * it: an older one refuses the unknown key `invalid_request` (`parseAmendRequest` is strict) and writes nothing.
- * `close`: as a daemon, answers `availability`, sends `cl`, refuses a scheduler spawn
- * `machine_closed` while closed.
- * `drain`: as a leader, routes around `cl` and routes a `machine_closed` refusal again; a
- * client closes a machine only while the verified leader advertises it, since an older
- * leader fails the task.
- * `drainPass`: as a leader, passes the work off a closed machine (`trigger: "drain"`) and writes
- * `Task.drained`; what a client checks of the verified leader before showing a drain's per-task
- * counts or offering `seance close --wait`.
- * `drainAsk`: as a daemon, asks its sessions to pass themselves when closed (drain step A) and honours
- * `now`; clients gate `now`/"Drain now" on it, and the leader reads it in reconcile (`#asksItsDaemon`).
- * `softClose`: as a daemon, honours `availability`'s `soft`, keeps `closed.drainAt` and reports `MachineStatus.dr`; as a
- * leader, drains a machine only from `drainStart` (`dr`, else `cl` for a daemon without it). A client offers the soft
- * close only to a target advertising it under a verified leader advertising it.
- * `messages`: as a daemon, binds `inbox` listeners by peer pid and delivers `message` frames to its own tasked panes
- * (docs/messaging.md); advertised only where the host names a socket's peer.
- * `messageRoute`: as a daemon, answers the leader's `deliver-message` and `message-receipt`; as a leader, routes a
- * `session-message`. Advertised by every daemon (any may lead; receiving a forward needs no peer binding of its own).
- * `send_message` checks the verified leader for it before sending a message off its machine, and the leader checks the
- * target for it (with `messages`) before forwarding.
- * `messageReply`: as a daemon, acks untasked listeners, keeps the `sent` and `received` handle tables, delivers a reply by
- * handle (`replyTo`) and sets `wake`; as a leader, routes a `session-message` carrying `replyTo`. Advertised beside
- * `messages` (the daemon half needs peer binding). `send_message` checks the verified leader for it before routing a
- * reply, and the leader checks the target for it before forwarding one.
- * `custodian`: as a daemon, holds a custodian seat (docs/custodian.md) — its config carries `custodian`.
- * Configured, not checked: a host that fails the sandbox or agent checks runs no round and still advertises it
- * (its `MachineStatus.cu` then says `failing`). The machine card shows its Custodian row only for a machine that
- * advertises it; a daemon advertises it only while its seat is enabled (`seatEnabled`). It also means the daemon
- * answers the `custodian` app op (round now, pause, resume): no daemon advertised it before the op existed, since
- * rounds were held (`ROUNDS_LIVE`) on every build before custodian 4b, so the one bit gates the machine card's menu too.
- * `watches`: as a leader, takes `watch-set`, reads watched PRs and runs in its PR poller and sends `watch-event`; as a
- * daemon, keeps its sessions' watch table (the local `watch` frame, `watch-set`) and places a note for each
- * `watch-event`. A leader sends `watch-event` only to a machine advertising it, and a daemon sends
- * `watch-set` only to a verified leader advertising it. An older leader drops the unknown event op. A step-2 daemon
- * (which advertised this before the table existed) answers every event `delivered: []`, so nothing is ever marked
- * delivered for it, and closes a `watch` frame as malformed.
- * `watchComments`: as a leader, takes a `watch-set` entry's `comments` and `since`, reads that PR's review activity
- * (the `m<i>` run) and sends a `comments` event (docs/watch-comments.md; DESIGN.md, "PR status", "Review activity").
- * A daemon sends either field only to a verified leader advertising it: an older leader's `parseWatchSet` refuses the
- * entry `invalid`, and the daemon ends the watch. Advertised by every daemon, as `watches`, since any may lead. A
- * daemon of build step 2 advertises it with no daemon half (its `watch` frame refuses a `comments` field), as `watches`
- * was before its frame existed. A leader sends `comments` only for a watch whose set asked for it: no second flag.
- * `sessionTag`: as a daemon, answers `session-tag` (the owner's label on an untasked conversation, DESIGN.md, "Session identity", "The owner's label"),
- * keeps it in `conversations.json` and joins it into `SessionEntry.tags` as `owner.label`. Advertised unconditionally: the
- * conversation table it needs starts with the session-events capability, which every daemon runs. The PWA offers a session's
- * Rename only on a machine advertising it: an older daemon ignores the unknown op, which an app sees only as a timeout.
- * `limits`: as a leader, reads its session limit from `settings:scheduler` (none until one is set) and answers
- * `set-limits`. An older leader runs its built-in caps (8 in flight, 4 or 2 per account) and answers the op
- * `invalid_request`, so a client offers the limit only to a verified leader advertising it.
- * `taskTags`: as a leader, parses, keeps and re-seals `TaskSpec.tags` behind `TAGS_DEP_SENTINEL` and takes
- * `AmendRequest.ownerTags`, and sends `SpawnRequest.ref` to a daemon advertising it; as a daemon, takes
- * `SpawnRequest.ref`. A client writes `tags` or `ownerTags` only to a verified leader advertising it (a continuation
- * drops its copied tags instead of refusing), since an older leader holds a tagged record unreadable.
- * `codex`: as a leader, parses, keeps and re-seals `TaskSpec.agent` behind `AGENT_DEP_SENTINEL`, routes a Codex task on
- * the machine's Codex login (DESIGN.md, Scheduler, "Codex tasks") and sends `SpawnRequest.agent` only to a machine
- * advertising it; as a daemon, launches `agent: "codex"` and is placed on only while its `logins` holds a signed-in
- * Codex login at or above the floor. One build does both halves; no daemon advertises it before the Codex launch
- * (docs/codex.md, build order item 7), so until then no Codex task is placed. A client writes `agent` only to a verified
- * leader advertising it.
- * `codexContinue`: as a leader, routes a Codex task carrying `continues` (`mode: "continue"`) only to a machine
- * advertising it; as a daemon, continues a Codex launch by `thread/resume` of the thread its own launch ledger noted
- * (DESIGN.md, Daemon, "Continuing a Codex session"). Advertised by every daemon, whatever its login: `codex` already
- * says whether a machine runs Codex at all. A client writes a Codex continuation only to a verified leader advertising
- * it, and offers one only for a task whose machine does: an item-4 to item-9 leader refuses `continues` beside
- * `agent` (`agent_unsupported`) and would hold the record forever, and such a daemon refuses the spawn
- * `not_continuable`, so neither ever runs it as Claude. One build does both halves.
- * `sessionLive`: as a daemon, sends `SessionEntry.live` on an app's `sessions` and `MachineStatus.sg` on every status
- * (docs/work.md, "Wire"). Advertised unconditionally, as `sessionTag`: the conversation table both read always runs.
- * A client without it on a machine reads its untasked sessions as state unknown and re-reads them on `sess` changes.
- * `codexPass`: a Codex task passes to a successor (docs/codex.md, build order item 11; DESIGN.md, Scheduler, "Codex
- * tasks"). As a leader, passes one (any trigger) only off a machine advertising it, its account the machine's Codex
- * login's, and places a Codex task carrying `succeeds` only on a machine advertising it; as a daemon, takes a Codex
- * pane's own pass, asks its sessions to drain and lets the custodian interrupt one, each over the session's connection,
- * never keys. Advertised beside `drainAsk` (a despawn is wired). An older leader of the Codex build refuses
- * `succeeds` beside `agent` (`codexSpecRefusal`), so it places such a successor nowhere and passes no Codex task. A
- * client offers a Codex task's pass only to a verified leader and a task machine advertising it.
- * `codexFamilies`: the leader routes family selections only to machines advertising this capability; each resolves
- * the family through the selected login’s app-server before starting or resuming the thread.
- * `codexCheckpoint`: as a leader, places a Codex task at autonomy `checkpoint` (docs/codex.md, D6 lifted at build order
- * item 9; DESIGN.md, Scheduler, "Codex tasks"). An older leader holds such a record readable and places it nowhere
- * (`agent_unsupported`), so a client writes a Codex task at `checkpoint` only to a verified leader advertising it.
- * Leader half only: a daemon of any Codex build runs the level, and pairing never decides whether a task starts.
- * `codexAttachments`: a Codex task carries attachments (docs/codex.md, build order item 13; DESIGN.md, Scheduler,
- * "Codex tasks"). As a daemon, launches a Codex spawn carrying them, their paths listed in the seed (the first turn's
- * text); as a leader, places a Codex task carrying them only on a machine advertising it. Advertised by every daemon,
- * as `codexContinue`: `codex` says whether a machine runs Codex at all. An older leader of the Codex build refuses
- * `attachments` beside `agent` (`agent_unsupported` on every candidate), so it holds such a record readable and places
- * it nowhere, and an older daemon refuses the spawn `launch_error`. A client writes a Codex task carrying files only to
- * a verified leader advertising it. One build does both halves.
- * `codexMax`: a Codex task runs at effort `max` on a model whose `model/list` takes it (`CODEX_MODEL_EFFORTS`;
- * DESIGN.md, Scheduler, "Codex tasks"). As a daemon, launches a Codex spawn at `max`; as a leader, places a Codex task
- * at `max` only on a machine advertising it whose login runs `CODEX_MAX_VERSION` or later (`login_outdated`
- * otherwise). Advertised by every daemon, as `codexAttachments`. An older leader of the Codex build refuses `max` beside
- * `agent` (`agent_unsupported` on every candidate), so it holds such a record readable and places it nowhere, and an
- * older daemon refuses the spawn `launch_error`. A client writes a Codex task at `max`, by create or amend, only to a
- * verified leader advertising it. One build does both halves.
- * `codexSteer`: a Codex task runs at autonomy `steer` (docs/codex.md, "Plan mode"). As a daemon, opens a `steer`
- * launch's first turn in Codex's plan mode, over a connection that opts into the app-server's experimental API; as a
- * leader, places a Codex task at `steer` only on a machine advertising it whose login runs `CODEX_STEER_VERSION` or
- * later (`login_outdated` otherwise). Advertised by every daemon, as `codexMax`. An older leader of the Codex build
- * refuses `steer` beside `agent` (`agent_unsupported` on every candidate), so it holds such a record readable and places
- * it nowhere. An older daemon would run the spawn without plan mode (it never refused `steer`), so the machine's flag
- * is the only guard on that half. A client writes a Codex task at `steer` only to a verified leader advertising it. One
- * build does both halves.
- * `usage`: the `usage` op (DESIGN.md, Daemon, "Token usage"); a daemon without it drops the op, so the archivist
- * pulls only from a machine advertising it.
- * `repeat`: as a leader, parses, keeps and re-seals `TaskSpec.repeat`, `series` and `failures` behind
- * `REPEAT_DEP_SENTINEL`, mints a series' next run when one finishes, caps live series at admission
- * (`REPEAT_LIMITS.liveSeries`) and takes `AmendRequest.repeat` (DESIGN.md, Scheduler, "Repeating tasks"). Leader half
- * only: a run is an ordinary task to every daemon. A client writes `repeat`, at create or by amend, only to a verified
- * leader advertising it: an older leader holds the record unreadable and refuses the amend key.
- * `sessionDigest`: as a daemon, keeps each bound process's session digest (docs/session-view.md D1), answers
- * `session-digest` and sends `SessionEntry.plan` on an app's `sessions`. Advertised unconditionally, as `sessionLive`:
- * the conversation table it reads always runs. An older daemon ignores the unknown op, which an app sees only as a
- * timeout, so a client sends it, and reads `plan`, only for a machine advertising it.
- * `sessionAccount`: as a daemon, sends `SessionEntry.accountId` on an app's `sessions` (docs/session-view.md D6).
- * Advertised unconditionally: the exclave scan always runs. The PWA names an untasked session's account only on a
- * machine advertising it, and reads an entry's `accountId` from no other.
- * `ownerReply`: as a daemon, answers `owner-reply` (docs/pwa-reply.md): the owner's reply into a tasked session by task
- * id or an untasked one by its pane and verified conversation, Claude and Codex alike. Advertised beside `messages`
- * (delivery needs a bound listener). Daemon half only: the leader takes no part. An older daemon ignores the unknown op,
- * which an app sees only as a timeout, so the PWA offers a reply only on a machine advertising it.
- * `sessionView`: as a daemon, answers `session-view` (the owner's lease on a pane's live view) and sends
- * `session-view-event` batches while a lease is open; it also tells each viewed Claude pane's `session-feed` child its
- * viewer count, and maps a viewed Codex pane's messages and items (docs/session-view.md D4, docs/session-events.md E4
- * and E5). Advertised unconditionally, as `sessionDigest`: the conversation table it reads always runs. An older daemon
- * ignores the unknown op, which an app sees only as a timeout, so the PWA opens a view only on a machine advertising it.
- * `queueRemote`: as a leader, takes `QueueRequest.remote` (the tasks whose `remoteSession` is that id, past the
- * reply's cap). Leader half only, advertised unconditionally. A client sends it only to a verified leader advertising
- * it; an older one ignores the key and answers the capped list, which a lookup reads as the leader's whole answer.
+ * `MachineInfo.capabilities` entries. Keys stay sorted, each flag's paragraph on its key (a test holds the order), so
+ * two branches adding flags touch different lines instead of both appending at the end.
  */
 export const CAPABILITIES = {
-  metrics: "metrics",
-  taskId: "taskId",
-  baseBranch: "baseBranch",
-  exitStatus: "exitStatus",
-  reportedDone: "reportedDone",
-  pinAccount: "pinAccount",
-  continueTask: "continueTask",
-  continueCancelled: "continueCancelled",
-  continueSession: "continueSession",
-  continueHandoff: "continueHandoff",
-  runNow: "runNow",
-  runNowPaused: "runNowPaused",
-  attachments: "attachments",
-  authHealth: "authHealth",
-  traits: "traits",
-  successor: "successor",
-  successorSelf: "successorSelf",
-  successorCarried: "successorCarried",
-  successorAuto: "successorAuto",
+  /**
+   * `amend`: as a leader, answers `amend` (a waiting task's prompt, title, model or effort changed in place) — what a
+   * client checks of the verified leader before offering it (an older one refuses the op as unknown).
+   */
   amend: "amend",
+  /**
+   * `amendDeps`: as a leader, takes `AmendRequest.deps` (what a waiting task waits on, replaced in place against a
+   * basis; DESIGN.md, Scheduler, "Amending a waiting task"). A client sends `deps` only to a verified leader
+   * advertising it: an older one refuses the unknown key `invalid_request` (`parseAmendRequest` is strict) and writes
+   * nothing.
+   */
   amendDeps: "amendDeps",
+  /**
+   * `attachments`: as a daemon, fetches and seeds `SpawnRequest.attachments`; as a leader, routes, dispatches and leans
+   * them — what the PWA checks of the verified leader before offering to attach. One build does both halves.
+   */
+  attachments: "attachments",
+  /**
+   * `authHealth`: as a daemon, reports each signed-in exclave's login state from its credential store in `status`
+   * (`ax`/`ae`/`au`; DESIGN.md "Auth health"), so a reader knows an exclave in none of the three is `ok` rather than
+   * unread.
+   */
+  authHealth: "authHealth",
+  /**
+   * `baseBranch`: the spawn field (M4, stacking) — a daemon without it drops the field and starts the worktree from the
+   * default branch, so a leader sends it only to a daemon advertising this.
+   */
+  baseBranch: "baseBranch",
+  /**
+   * `close`: as a daemon, answers `availability`, sends `cl`, refuses a scheduler spawn `machine_closed` while closed.
+   */
   close: "close",
-  drain: "drain",
-  drainPass: "drainPass",
-  drainAsk: "drainAsk",
-  softClose: "softClose",
-  messages: "messages",
-  messageRoute: "messageRoute",
-  messageReply: "messageReply",
-  custodian: "custodian",
-  limits: "limits",
-  watches: "watches",
-  taskTags: "taskTags",
-  sessionTag: "sessionTag",
+  /**
+   * `codex`: as a leader, parses, keeps and re-seals `TaskSpec.agent` behind `AGENT_DEP_SENTINEL`, routes a Codex task
+   * on the machine's Codex login (DESIGN.md, Scheduler, "Codex tasks") and sends `SpawnRequest.agent` only to a machine
+   * advertising it; as a daemon, launches `agent: "codex"` and is placed on only while its `logins` holds a signed-in
+   * Codex login at or above the floor. One build does both halves; no daemon advertises it before the Codex launch
+   * (docs/codex.md, build order item 7), so until then no Codex task is placed. A client writes `agent` only to a
+   * verified leader advertising it.
+   */
   codex: "codex",
-  codexContinue: "codexContinue",
-  sessionLive: "sessionLive",
-  codexPass: "codexPass",
-  codexFamilies: "codexFamilies",
-  codexCheckpoint: "codexCheckpoint",
+  /**
+   * `codexAttachments`: a Codex task carries attachments (docs/codex.md, build order item 13; DESIGN.md, Scheduler,
+   * "Codex tasks"). As a daemon, launches a Codex spawn carrying them, their paths listed in the seed (the first turn's
+   * text); as a leader, places a Codex task carrying them only on a machine advertising it. Advertised by every daemon,
+   * as `codexContinue`: `codex` says whether a machine runs Codex at all. An older leader of the Codex build refuses
+   * `attachments` beside `agent` (`agent_unsupported` on every candidate), so it holds such a record readable and
+   * places it nowhere, and an older daemon refuses the spawn `launch_error`. A client writes a Codex task carrying
+   * files only to a verified leader advertising it. One build does both halves.
+   */
   codexAttachments: "codexAttachments",
+  /**
+   * `codexCheckpoint`: as a leader, places a Codex task at autonomy `checkpoint` (docs/codex.md, D6 lifted at build
+   * order item 9; DESIGN.md, Scheduler, "Codex tasks"). An older leader holds such a record readable and places it
+   * nowhere (`agent_unsupported`), so a client writes a Codex task at `checkpoint` only to a verified leader
+   * advertising it. Leader half only: a daemon of any Codex build runs the level, and pairing never decides whether a
+   * task starts.
+   */
+  codexCheckpoint: "codexCheckpoint",
+  /**
+   * `codexContinue`: as a leader, routes a Codex task carrying `continues` (`mode: "continue"`) only to a machine
+   * advertising it; as a daemon, continues a Codex launch by `thread/resume` of the thread its own launch ledger noted
+   * (DESIGN.md, Daemon, "Continuing a Codex session"). Advertised by every daemon, whatever its login: `codex` already
+   * says whether a machine runs Codex at all. A client writes a Codex continuation only to a verified leader
+   * advertising it, and offers one only for a task whose machine does: an item-4 to item-9 leader refuses `continues`
+   * beside `agent` (`agent_unsupported`) and would hold the record forever, and such a daemon refuses the spawn
+   * `not_continuable`, so neither ever runs it as Claude. One build does both halves.
+   */
+  codexContinue: "codexContinue",
+  /**
+   * `codexFamilies`: the leader routes family selections only to machines advertising this capability; each resolves
+   * the family through the selected login’s app-server before starting or resuming the thread.
+   */
+  codexFamilies: "codexFamilies",
+  /**
+   * `codexMax`: a Codex task runs at effort `max` on a model whose `model/list` takes it (`CODEX_MODEL_EFFORTS`;
+   * DESIGN.md, Scheduler, "Codex tasks"). As a daemon, launches a Codex spawn at `max`; as a leader, places a Codex
+   * task at `max` only on a machine advertising it whose login runs `CODEX_MAX_VERSION` or later (`login_outdated`
+   * otherwise). Advertised by every daemon, as `codexAttachments`. An older leader of the Codex build refuses `max`
+   * beside `agent` (`agent_unsupported` on every candidate), so it holds such a record readable and places it nowhere,
+   * and an older daemon refuses the spawn `launch_error`. A client writes a Codex task at `max`, by create or amend,
+   * only to a verified leader advertising it. One build does both halves.
+   */
   codexMax: "codexMax",
+  /**
+   * `codexPass`: a Codex task passes to a successor (docs/codex.md, build order item 11; DESIGN.md, Scheduler, "Codex
+   * tasks"). As a leader, passes one (any trigger) only off a machine advertising it, its account the machine's Codex
+   * login's, and places a Codex task carrying `succeeds` only on a machine advertising it; as a daemon, takes a Codex
+   * pane's own pass, asks its sessions to drain and lets the custodian interrupt one, each over the session's
+   * connection, never keys. Advertised beside `drainAsk` (a despawn is wired). An older leader of the Codex build
+   * refuses `succeeds` beside `agent` (`codexSpecRefusal`), so it places such a successor nowhere and passes no Codex
+   * task. A client offers a Codex task's pass only to a verified leader and a task machine advertising it.
+   */
+  codexPass: "codexPass",
+  /**
+   * `codexSteer`: a Codex task runs at autonomy `steer` (docs/codex.md, "Plan mode"). As a daemon, opens a `steer`
+   * launch's first turn in Codex's plan mode, over a connection that opts into the app-server's experimental API; as a
+   * leader, places a Codex task at `steer` only on a machine advertising it whose login runs `CODEX_STEER_VERSION` or
+   * later (`login_outdated` otherwise). Advertised by every daemon, as `codexMax`. An older leader of the Codex build
+   * refuses `steer` beside `agent` (`agent_unsupported` on every candidate), so it holds such a record readable and
+   * places it nowhere. An older daemon would run the spawn without plan mode (it never refused `steer`), so the
+   * machine's flag is the only guard on that half. A client writes a Codex task at `steer` only to a verified leader
+   * advertising it. One build does both halves.
+   */
   codexSteer: "codexSteer",
-  usage: "usage",
-  repeat: "repeat",
-  sessionDigest: "sessionDigest",
-  sessionAccount: "sessionAccount",
+  /**
+   * `continueCancelled`: as a daemon, continues a task that was cancelled after it was placed. It refuses a
+   * continuation when a newer launch noted the same worktree, and words the seed from the old note's exit. Clients
+   * offer Continue on a cancelled task only on a machine advertising it.
+   */
+  continueCancelled: "continueCancelled",
+  /**
+   * `continueHandoff`: as a daemon, notes a hand-off in its launch ledger, words the seed of a continuation of a
+   * handed-off session, copies a continued launch's PR URL into the continuation's note (`continuedPr`) and accepts
+   * `hand_off_task` from a continuation on it; as a leader, records `Task.continuedBy` on an `awaiting-merge` task and
+   * keeps continuation chains past the prune. Clients offer Continue on an `awaiting-merge` task only when both the
+   * task's machine and the verified leader advertise it: an older daemon would word the seed "cancelled from séance"
+   * and refuse the continuation's hand-off, and an older leader never writes `continuedBy`, so a second Continue would
+   * resume a session a continuation already owns.
+   */
+  continueHandoff: "continueHandoff",
+  /**
+   * `continueSession`: as a daemon, gives each task spawn a Claude session id of its own choosing (`--session-id`),
+   * notes it, and continues by resuming that id (`--resume`) rather than with `--continue`, which misses a worktree
+   * spawn's conversation where Claude filed it under the clone. Clients offer Continue, and a leader routes a
+   * continuation, only to a machine advertising it.
+   */
+  continueSession: "continueSession",
+  /**
+   * `continueTask`: as a daemon, spawns `mode: "continue"`; as a leader, routes and dispatches a continue task — what a
+   * client checks of the verified leader before writing one (an older leader refuses the mode, holding the record
+   * unreadable).
+   */
+  continueTask: "continueTask",
+  /**
+   * `custodian`: as a daemon, holds a custodian seat (docs/custodian.md) — its config carries `custodian`. Configured,
+   * not checked: a host that fails the sandbox or agent checks runs no round and still advertises it (its
+   * `MachineStatus.cu` then says `failing`). The machine card shows its Custodian row only for a machine that
+   * advertises it; a daemon advertises it only while its seat is enabled (`seatEnabled`). It also means the daemon
+   * answers the `custodian` app op (round now, pause, resume): no daemon advertised it before the op existed, since
+   * rounds were held (`ROUNDS_LIVE`) on every build before custodian 4b, so the one bit gates the machine card's menu
+   * too.
+   */
+  custodian: "custodian",
+  /**
+   * `drain`: as a leader, routes around `cl` and routes a `machine_closed` refusal again; a client closes a machine
+   * only while the verified leader advertises it, since an older leader fails the task.
+   */
+  drain: "drain",
+  /**
+   * `drainAsk`: as a daemon, asks its sessions to pass themselves when closed (drain step A) and honours `now`; clients
+   * gate `now`/"Drain now" on it, and the leader reads it in reconcile (`#asksItsDaemon`).
+   */
+  drainAsk: "drainAsk",
+  /**
+   * `drainPass`: as a leader, passes the work off a closed machine (`trigger: "drain"`) and writes `Task.drained`; what
+   * a client checks of the verified leader before showing a drain's per-task counts or offering `seance close --wait`.
+   */
+  drainPass: "drainPass",
+  /**
+   * `exitStatus`: its `sessions` `progress` carries `TaskProgress.exit` — a leader then settles a PR-less `ended` event
+   * by that machine's next answer, not by the event, whose hook runs before the pane dies (DESIGN.md, Daemon, "Exit
+   * status").
+   */
+  exitStatus: "exitStatus",
+  /**
+   * `limits`: as a leader, reads its session limit from `settings:scheduler` (none until one is set) and answers
+   * `set-limits`. An older leader runs its built-in caps (8 in flight, 4 or 2 per account) and answers the op
+   * `invalid_request`, so a client offers the limit only to a verified leader advertising it.
+   */
+  limits: "limits",
+  /**
+   * `messageReply`: as a daemon, acks untasked listeners, keeps the `sent` and `received` handle tables, delivers a
+   * reply by handle (`replyTo`) and sets `wake`; as a leader, routes a `session-message` carrying `replyTo`. Advertised
+   * beside `messages` (the daemon half needs peer binding). `send_message` checks the verified leader for it before
+   * routing a reply, and the leader checks the target for it before forwarding one.
+   */
+  messageReply: "messageReply",
+  /**
+   * `messageRoute`: as a daemon, answers the leader's `deliver-message` and `message-receipt`; as a leader, routes a
+   * `session-message`. Advertised by every daemon (any may lead; receiving a forward needs no peer binding of its own).
+   * `send_message` checks the verified leader for it before sending a message off its machine, and the leader checks
+   * the target for it (with `messages`) before forwarding.
+   */
+  messageRoute: "messageRoute",
+  /**
+   * `messages`: as a daemon, binds `inbox` listeners by peer pid and delivers `message` frames to its own tasked panes
+   * (docs/messaging.md); advertised only where the host names a socket's peer.
+   */
+  messages: "messages",
+  /**
+   * `metrics`: the op — a daemon without it ignores the op, which an app sees only as a timeout.
+   */
+  metrics: "metrics",
+  /**
+   * `ownerReply`: as a daemon, answers `owner-reply` (docs/pwa-reply.md): the owner's reply into a tasked session by
+   * task id or an untasked one by its pane and verified conversation, Claude and Codex alike. Advertised beside
+   * `messages` (delivery needs a bound listener). Daemon half only: the leader takes no part. An older daemon ignores
+   * the unknown op, which an app sees only as a timeout, so the PWA offers a reply only on a machine advertising it.
+   */
   ownerReply: "ownerReply",
-  sessionView: "sessionView",
-  watchComments: "watchComments",
+  /**
+   * `pinAccount`: as a leader, routes on `TaskSpec.pin.account` and `TaskSpec.avoid` — what a client checks of the
+   * verified leader before writing either. An older leader would rebuild the spec without both; the record's
+   * `PIN_SENTINEL` makes it unreadable to one instead (`TaskSpec.pin`).
+   */
+  pinAccount: "pinAccount",
+  /**
+   * `queueRemote`: as a leader, takes `QueueRequest.remote` (the tasks whose `remoteSession` is that id, past the
+   * reply's cap). Leader half only, advertised unconditionally. A client sends it only to a verified leader advertising
+   * it; an older one ignores the key and answers the capped list, which a lookup reads as the leader's whole answer.
+   */
   queueRemote: "queueRemote",
+  /**
+   * `repeat`: as a leader, parses, keeps and re-seals `TaskSpec.repeat`, `series` and `failures` behind
+   * `REPEAT_DEP_SENTINEL`, mints a series' next run when one finishes, caps live series at admission
+   * (`REPEAT_LIMITS.liveSeries`) and takes `AmendRequest.repeat` (DESIGN.md, Scheduler, "Repeating tasks"). Leader half
+   * only: a run is an ordinary task to every daemon. A client writes `repeat`, at create or by amend, only to a
+   * verified leader advertising it: an older leader holds the record unreadable and refuses the amend key.
+   */
+  repeat: "repeat",
+  /**
+   * `reportedDone`: this daemon ingests a session's `done` report, and as a leader acts on `TaskSpec.until` and `after:
+   * "done"` — what a client checks of the verified leader before writing either, since an older leader strips `until`
+   * on its first write and holds a `done` edge unreadable.
+   */
+  reportedDone: "reportedDone",
+  /**
+   * `runNow`: as a leader, answers `run-now` — what a client checks of the verified leader before offering it (an older
+   * one refuses the op as unknown).
+   */
+  runNow: "runNow",
+  /**
+   * `runNowPaused`: as a leader, `run-now` places past a whole-queue pause too. A client offers Start now for a task
+   * the pause alone holds only to a verified leader advertising it: an older one answers `unplaceable`.
+   */
+  runNowPaused: "runNowPaused",
+  /**
+   * `sessionAccount`: as a daemon, sends `SessionEntry.accountId` on an app's `sessions` (docs/session-view.md D6).
+   * Advertised unconditionally: the exclave scan always runs. The PWA names an untasked session's account only on a
+   * machine advertising it, and reads an entry's `accountId` from no other.
+   */
+  sessionAccount: "sessionAccount",
+  /**
+   * `sessionDigest`: as a daemon, keeps each bound process's session digest (docs/session-view.md D1), answers
+   * `session-digest` and sends `SessionEntry.plan` on an app's `sessions`. Advertised unconditionally, as
+   * `sessionLive`: the conversation table it reads always runs. An older daemon ignores the unknown op, which an app
+   * sees only as a timeout, so a client sends it, and reads `plan`, only for a machine advertising it.
+   */
+  sessionDigest: "sessionDigest",
+  /**
+   * `sessionLive`: as a daemon, sends `SessionEntry.live` on an app's `sessions` and `MachineStatus.sg` on every status
+   * (docs/work.md, "Wire"). Advertised unconditionally, as `sessionTag`: the conversation table both read always runs.
+   * A client without it on a machine reads its untasked sessions as state unknown and re-reads them on `sess` changes.
+   */
+  sessionLive: "sessionLive",
+  /**
+   * `sessionTag`: as a daemon, answers `session-tag` (the owner's label on an untasked conversation, DESIGN.md,
+   * "Session identity", "The owner's label"), keeps it in `conversations.json` and joins it into `SessionEntry.tags` as
+   * `owner.label`. Advertised unconditionally: the conversation table it needs starts with the session-events
+   * capability, which every daemon runs. The PWA offers a session's Rename only on a machine advertising it: an older
+   * daemon ignores the unknown op, which an app sees only as a timeout.
+   */
+  sessionTag: "sessionTag",
+  /**
+   * `sessionView`: as a daemon, answers `session-view` (the owner's lease on a pane's live view) and sends
+   * `session-view-event` batches while a lease is open; it also tells each viewed Claude pane's `session-feed` child
+   * its viewer count, and maps a viewed Codex pane's messages and items (docs/session-view.md D4,
+   * docs/session-events.md E4 and E5). Advertised unconditionally, as `sessionDigest`: the conversation table it reads
+   * always runs. An older daemon ignores the unknown op, which an app sees only as a timeout, so the PWA opens a view
+   * only on a machine advertising it.
+   */
+  sessionView: "sessionView",
+  /**
+   * `softClose`: as a daemon, honours `availability`'s `soft`, keeps `closed.drainAt` and reports `MachineStatus.dr`;
+   * as a leader, drains a machine only from `drainStart` (`dr`, else `cl` for a daemon without it). A client offers the
+   * soft close only to a target advertising it under a verified leader advertising it.
+   */
+  softClose: "softClose",
+  /**
+   * `successor` (passing a task to a successor, the outside path): as a daemon, answers `push-branch`; as a leader,
+   * answers `pass` and routes and admits a task carrying `spec.succeeds`. What `pass_task`, the PWA and the CLI check
+   * of the verified leader, and what a leader checks of the old task's machine before it asks for a push. The session's
+   * own path has a capability of its own (`successorSelf`): a leader advertising only `successor` would drop a
+   * session's `session-pass` event and time the tool out on every attempt.
+   */
+  successor: "successor",
+  /**
+   * `successorAuto`: as a leader, runs the automatic quota trigger and writes `trigger: "quota"` with `since`. Nothing
+   * gates on it yet; it marks the leader's version in `status`.
+   */
+  successorAuto: "successorAuto",
+  /**
+   * `successorCarried`: carried branches (DESIGN.md, "Carried branches"). As a daemon, takes `pass_to_successor`'s
+   * `branches` and `push-branch`'s `carried`, and may leave the task's own branch unpushed; as a leader, takes
+   * `SessionPass.carried` (and one without its own `remoteBranch`), sends `push-branch`'s `carried`, keeps
+   * `TaskSpec.carried` behind `CARRIED_DEP_SENTINEL` and routes on it (`carried_absent`). A daemon sends either only to
+   * a leader advertising it, and a leader sends `carried` only to a machine advertising it.
+   */
+  successorCarried: "successorCarried",
+  /**
+   * `successorSelf`: as a daemon, ingests the `pass` frame of its local socket and answers `pass-close`; as a leader,
+   * ingests `session-pass`. What `pass_to_successor` checks of the verified leader.
+   */
+  successorSelf: "successorSelf",
+  /**
+   * `taskId`: the spawn field — a daemon without it spawns a duplicate rather than refusing one.
+   */
+  taskId: "taskId",
+  /**
+   * `taskTags`: as a leader, parses, keeps and re-seals `TaskSpec.tags` behind `TAGS_DEP_SENTINEL` and takes
+   * `AmendRequest.ownerTags`, and sends `SpawnRequest.ref` to a daemon advertising it; as a daemon, takes
+   * `SpawnRequest.ref`. A client writes `tags` or `ownerTags` only to a verified leader advertising it (a continuation
+   * drops its copied tags instead of refusing), since an older leader holds a tagged record unreadable.
+   */
+  taskTags: "taskTags",
+  /**
+   * `traits`: as a daemon, fills `ExclaveInfo.traits` from its own config; as a leader, routes on `TaskSpec.requires`
+   * (`trait_absent`). Clients write `requires` only to a verified leader advertising it: an older one drops the field,
+   * and the sentinel (`REQUIRES_DEP_SENTINEL`) only keeps it from placing the task anywhere. One build does both
+   * halves.
+   */
+  traits: "traits",
+  /**
+   * `usage`: the `usage` op (DESIGN.md, Daemon, "Token usage"); a daemon without it drops the op, so the archivist
+   * pulls only from a machine advertising it.
+   */
+  usage: "usage",
+  /**
+   * `watchComments`: as a leader, takes a `watch-set` entry's `comments` and `since`, reads that PR's review activity
+   * (the `m<i>` run) and sends a `comments` event (docs/watch-comments.md; DESIGN.md, "PR status", "Review activity").
+   * A daemon sends either field only to a verified leader advertising it: an older leader's `parseWatchSet` refuses the
+   * entry `invalid`, and the daemon ends the watch. Advertised by every daemon, as `watches`, since any may lead. A
+   * daemon of build step 2 advertises it with no daemon half (its `watch` frame refuses a `comments` field), as
+   * `watches` was before its frame existed. A leader sends `comments` only for a watch whose set asked for it: no
+   * second flag.
+   */
+  watchComments: "watchComments",
+  /**
+   * `watches`: as a leader, takes `watch-set`, reads watched PRs and runs in its PR poller and sends `watch-event`; as
+   * a daemon, keeps its sessions' watch table (the local `watch` frame, `watch-set`) and places a note for each
+   * `watch-event`. A leader sends `watch-event` only to a machine advertising it, and a daemon sends `watch-set` only
+   * to a verified leader advertising it. An older leader drops the unknown event op. A step-2 daemon (which advertised
+   * this before the table existed) answers every event `delivered: []`, so nothing is ever marked delivered for it, and
+   * closes a `watch` frame as malformed.
+   */
+  watches: "watches",
 } as const;
 
 export type Capability = (typeof CAPABILITIES)[keyof typeof CAPABILITIES];
