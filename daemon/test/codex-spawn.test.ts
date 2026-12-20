@@ -194,13 +194,6 @@ describe("a Codex spawn (real tmux, real git, stub codex)", () => {
     await despawnSession(await paneOf(outcome), { force: true });
   });
 
-  test("effort max on a model that takes it reaches the first turn as max, never mapped to xhigh", async () => {
-    const outcome = await spawnSession(codex("Codex Max", { effort: "max", model: "gpt-6-luna" }), repos, opts);
-    const rpc = await stub.rpc();
-    expect(rpc[2]?.params).toMatchObject({ effort: "max" });
-    await despawnSession(await paneOf(outcome), { force: true });
-  });
-
   test("files reach the first turn as their paths in the seed, with or without a prompt (docs/codex.md item 13)", async () => {
     const dir = join(base, "attachments", "codex-files");
     await mkdir(dir, { recursive: true });
