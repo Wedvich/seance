@@ -189,12 +189,20 @@ the `codex app-server` of a pane it launched (or, on a restart, of a pane of our
   against the server's process after the same re-read, and display-only as a frame's `sessionDigest` is. A
   digest-only report reaches no `ingest`.
 - The daemon sends a server only constant methods with daemon-held params (the thread it started, a turn id
-  its server named, the constant `DRAIN_PROMPT` as the drain's turn) and never answers a server request: an approval
+  its server named, the constant `DRAIN_PROMPT` as the drain's turn, the turn-end classifier's below) and never answers a server request: an approval
   is never granted by the daemon. The drain's and the custodian's acts reach a Codex pane only this way, never keys
   (drain.md, custodian.md). The remote-control slot adds only `remoteControl/enable` and `disable`
   (`{ephemeral: true}`) and `status/read`, over a one-shot connection of its own with `experimentalApi` (a session's
   connection never opts in), moved only by `remote.json` and the sessions' own launch levels (DESIGN.md, "Codex remote
   control").
+- The turn-end classifier (`codex/asks.ts`; DESIGN.md, threat model, "A Codex turn that ends asking") is the one
+  model turn the daemon starts of its own: an ephemeral `thread/start` with constant params (a `read-only` sandbox,
+  `never` approvals, the run dir as cwd, `config` turning off the MCP server and every tool), one `turn/start` whose
+  only input is the session's own last agent message's tail (`ASKS_TAIL`), fenced, under a constant schema, then
+  `turn/interrupt` and `thread/unsubscribe` of that thread alone. Of its notifications only the thread id its own
+  `thread/start` answered is read, and only its label; the tail is held until its turn ends. Its verdict only sets
+  `asks` on that turn's end, which a newer turn or the thread's close drops. Widening its tools, input or what is read
+  back is a threat-model change.
 - A Codex pane's own local `session-event` frames take `done`, `handoff` and `pass` (items 4 and 5 above, as a Claude
   pane's; the pass's close waits for the turn end its server reports) only; a state is dropped, so nothing else
   running in the pane speaks for it. `sessionOf`'s session for a

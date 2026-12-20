@@ -641,7 +641,7 @@ Codex (docs/codex.md, "Threat model changes", points to each bullet below):
   boundary is unchanged. `run.sh` is constant text written 0600 with `wx`, every path through `shq()`.
 - **What the daemon sends a Codex server, and keeps.** Constant method names (`initialize`, `thread/start` or
   `thread/resume`, `turn/start`, `turn/steer`, `thread/inject_items`, `turn/interrupt`, `thread/turns/list`,
-  `account/rateLimits/read`, and
+  `account/rateLimits/read`, the turn-end classifier's `thread/unsubscribe` ("A Codex turn that ends asking"), and
   "Codex remote control"'s on a connection of their own), whose params are only the thread id this daemon's own
   `thread/start` answered, a turn id its server named and constants; `cwd` the worktree path the spawn path made, `approvalPolicy`,
   `sandbox` and `approvalsReviewer` from the machine's own `config.json` only (never a frame, autonomy level or
@@ -666,9 +666,22 @@ Codex (docs/codex.md, "Threat model changes", points to each bullet below):
   still Codex's, at the step a bound local-socket frame reaches after binding, with `agent: {kind: "codex", session:
   <thread id>}` verified against the launch ledger. It sends nothing a notification named, answers no server request (an approval stays the owner's or
   Codex's reviewer's), and keeps only an enum state, a bounded turn id, the login's rate-limit reading (taken only for
-  its own account id) and the display-only digest ("A session's digest is display for the owner's app only"). The
+  its own account id), the display-only digest ("A session's digest is display for the owner's app only") and, until
+  its turn ends, the last agent message's tail for the turn-end classifier alone ("A Codex turn that ends asking"). The
   pane's own `seance mcp`, bound by peer pid to the innermost `codex`, may report `done`, hand off and pass, and a state
   from it is dropped, so a `claude -p` started in the pane never speaks for it.
+- **A Codex turn that ends asking** (Session events, "A turn that ends asking", "In the daemon, for Codex"). A new act:
+  the daemon starts a model turn on the session's own server, on the machine's Codex login, which only the session's
+  seed, messages and the drain's prompt did before. Bounded so: the thread is ephemeral and started by the daemon
+  (`thread/start` with constant params, the run dir as cwd), its one input the session's own answer's last 2,000
+  characters, fenced as data under a constant prompt and schema, the same text the session's own model wrote and the
+  owner can read in its TUI; it can act on nothing (a `read-only` sandbox, `never` approvals, no MCP server, shell,
+  web, app, plugin or sub-agent, no project docs), and only its label is read: its notifications are taken only for the
+  thread id its own `thread/start` answered, never reported, viewed, delivered to or resumed, and the session's own
+  thread's are unchanged. The tail is held in memory until its turn ends, a reply to `REPLY_MAX` characters until the
+  verdict, neither logged nor sent. One call per completed turn that answered, paid from the same login as the turn;
+  a session that makes the classifier say `ASKS` gets what a Claude session's can ("A turn that ends asking",
+  "Threat model"). Widening the thread's tools, its input or what is read back is a threat-model change.
 - **A Codex task's pass, drain ask and interrupt** (Scheduler, "Codex tasks"; Daemon, "The drain's session ask"). No new
   act: the push, record and create are the pass's own, and the close is the driver's. New are two requests on the
   existing connection: `turn/interrupt` of the turn the server named, where Claude's is Escape, and `turn/start` with
@@ -9625,7 +9638,27 @@ reply codes are `SESSION_EVENT_REPLY_CODES` (`daemon/src/session-event-frame.ts`
     told not to follow it, and comes back as one bit. A session, or text it quotes, that makes the classifier say
     `ASKS` gets its own row under Needs you and one push per stay, which it can already get by opening an
     AskUserQuestion. Nothing binds, routes, moves, settles, releases or closes on it; the custodian only refrains. A
-    Codex session has no classifier yet (docs/codex.md, "Questions read as idle").
+    Codex session's classifier is the daemon's (next) and its own entry in the threat model ("A Codex turn that ends
+    asking").
+  - **In the daemon, for Codex** (`daemon/src/codex/asks.ts`; docs/codex.md, "Questions read as idle", spike S10). No
+    mod sees a Codex turn, so the registry (`codexSessions`) classifies it: at a `turn/completed` whose turn
+    `completed` and left an agent message, it holds that turn-end idle and asks the session's own server, on the
+    connection it already holds, in an ephemeral thread (`gpt-6-luna`, effort `low`, the mod's prompt plus "never use a
+    tool" as `baseInstructions`, a constant `outputSchema` of one `ASKS`/`DONE` label) with the answer's last 2,000
+    characters fenced as the turn's only input. The idle then goes once, `asks` beside it on `ASKS`; anything else, an
+    error, a closed connection or 5 s is plain idle, and a newer turn (its `busy` or `needs-input` status, or its start) or the thread's close first drops the held idle,
+    as the mod's newer turn drops its idle; any other state goes meanwhile and the turn's end still follows, so a
+    hand-off or pass waiting on it never misses it. The classifier thread can act on nothing: `read-only` sandbox, `never` approvals, the
+    run dir as cwd, and `config` turning off Séance's MCP server, the shell, the web, apps, plugins, sub-agents, project
+    docs and environment context. Once settled its turn is interrupted if still running and the thread unsubscribed,
+    which lets the server unload it. Rejected: a `codex exec` child per turn (a process and a cold start each, for the
+    isolation the ephemeral thread already gives: S10 found it in no `thread/list`, no TUI and no agent picker), and
+    reading `auth.json` to call the API directly (the daemon never opens it). Why this is not the classifier the mod's
+    bullet rejects: the daemon holds no credential here either, since the session's own server pays, and the text
+    never crosses the local socket, since the daemon already holds the connection that hears it. Cost: one call per
+    completed Codex turn that answered, about 5.3K input tokens and 15 output, 2–3.5 s (S10, 0.171.0). A Codex model
+    may later mark a question natively (an agent message's `questions`, behind a flag still under development in
+    0.171.0); this classifier stands until then.
 - **The session digest** (docs/session-events.md; docs/session-view.md V1a; `CAPABILITIES.sessionDigest`). Where a
   session is, for the owner who opens its row: its plan, its last tool, a diff stat and its background work, held in
   the daemon's memory and read on demand, never pushed. A Codex session's plan and last tool come from its own
@@ -9772,8 +9805,11 @@ V1"); its server's notifications say the same. The threat model's "A Codex sessi
   `idle`. `turn/completed`, whatever the turn's status, is `idle` with `turnEnded`, after the status's own `idle`: a
   status `idle` alone is no turn's end (one follows a `systemError`). `turn/started` names the turn a close interrupts.
   `thread/closed` is `ended`. `account/rateLimits/updated` is the login's (below). `turn/plan/updated` and the tool
-  items' `item/started` and `item/completed` are the session digest (below). Anything else (deltas, messages,
-  reasoning, a reviewer's rationale) is nothing, and so is a status this build does not know.
+  items' `item/started` and `item/completed` are the session digest (below). An agent message's `item/completed` is
+  its last 2,000 characters, held only until its turn ends, for the turn-end classifier (Session events, "A turn that
+  ends asking", "In the daemon, for Codex"); `turn/completed` says whether its turn `completed`, the only end that
+  classifier reads. Anything else (deltas, a user message, reasoning, a reviewer's rationale) is nothing, and so is a
+  status this build does not know.
 - **The session digest, from Codex** (docs/session-events.md E3; Daemon, "Session events", "The session digest").
   Level 1 only: no message, no reasoning. `turn/plan/updated`'s `plan` is the whole plan, its step statuses mapped to
   the digest's (an unknown one drops its step alone) and held to its caps by `parsePlan`. The tool items each are named
