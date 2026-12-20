@@ -6786,6 +6786,23 @@ describe("a Codex pick", () => {
     expect(deriveView(new Store(claude, form).getState(), 0).modelEffortTile.tag).toBeNull();
   });
 
+  test("previews with its level, asking again when the level moves; a Claude pick's preview carries none", async () => {
+    const client = fleet([CAPABILITIES.codex, CAPABILITIES.codexCheckpoint, CAPABILITIES.codexSteer]);
+    const store = new Store(client, form);
+    store.setModel(codex);
+    await until(() => client.previews.length === 1, "the Codex pick's preview");
+    store.setAutonomy("steer");
+    await until(() => client.previews.length === 2, "the preview at steer");
+    expect(client.previews.at(-1)).toMatchObject({ agent: "codex", autonomy: "steer", plan: true });
+
+    const claude = fleet([CAPABILITIES.codex, CAPABILITIES.codexSteer]);
+    const claudeStore = new Store(claude, form);
+    claudeStore.setAutonomy("steer");
+    await claudeStore.refreshPreview();
+    expect(claude.previews.at(-1)).not.toHaveProperty("autonomy");
+    expect(claude.previews.at(-1)).not.toHaveProperty("plan");
+  });
+
   test("is refused before anything is written at steer or checkpoint to a leader that can't run it, or to one without Codex", async () => {
     const client = fleet([CAPABILITIES.codex, CAPABILITIES.codexCheckpoint]);
     const store = new Store(client, form);
