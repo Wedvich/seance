@@ -4,8 +4,10 @@
 (2026-12-20, "Questions read as idle"), the rest design.** A turn that ends asking is in DESIGN.md: Session events, "A
 turn that ends asking" ("In the daemon, for Codex"); "Codex session events"; and the threat model's "A Codex turn that
 ends asking". Effort `max` on a model whose `model/list` names it (2026-12-20, the gate `CAPABILITIES.codexMax`) is in
-DESIGN.md: Scheduler, "Codex tasks"; Wire protocol's compatibility list; "Effort max" below. `steer` stays refused:
-"Plan mode" below records the spike of 2026-12-20 and what lifting it would take. Item 13
+DESIGN.md: Scheduler, "Codex tasks"; Wire protocol's compatibility list; "Effort max" below. `steer` (2026-12-20, the
+gate `CAPABILITIES.codexSteer`), the first turn in Codex's own plan mode, is in DESIGN.md: Scheduler, "Codex tasks";
+Wire protocol's compatibility list; and the threat model's "The task field `agent`" and "What the daemon sends a Codex
+server, and keeps"; "Plan mode" below records the spikes and the owner's choice. Item 13
 (2026-11-26), attachments on a Codex task (their paths in the seed, the gate `CAPABILITIES.codexAttachments`), is in
 DESIGN.md: Scheduler, "Codex tasks"; Daemon, "Codex sessions"; Wire protocol's compatibility list; and the threat
 model's "What the daemon sends a Codex server, and keeps" (unchanged: paths only, as seed text). Item 12
@@ -131,8 +133,9 @@ This doc's:
 - **D6. Phase 2 runs Codex tasks at `autonomy: "auto"` only.** _Decided, because_ in Codex's default mode a question is
   prose and reads as an idle turn end with no alert ("Questions read as idle"). Phase 3 opens `checkpoint`. Cheap to
   reverse. _Lifted 2026-11-24 (item 9):_ `checkpoint` runs, written by a client only to a leader advertising
-  `CAPABILITIES.codexCheckpoint`; a `checkpoint` session is first for the phone (the slot). `steer` stays refused.
-  Since 2026-12-20 a prose question alerts as a Claude session's does ("Questions read as idle").
+  `CAPABILITIES.codexCheckpoint`; a `checkpoint` session (and since 2026-12-20 a `steer` one) is first for the phone
+  (the slot). `steer` runs since 2026-12-20 ("Plan mode"), gated on `CAPABILITIES.codexSteer`. Since 2026-12-20 a
+  prose question alerts as a Claude session's does ("Questions read as idle").
 
 ## The account
 
@@ -346,9 +349,8 @@ the machine's Codex login instead of the exclave's Claude login (`accountOf(mach
   `EFFORTS`; `max` beside `agent: "codex"` runs only on a model whose `model/list` names it ("Effort max"), never
   mapped silently to `xhigh`, which would run something nobody asked for. The record always says `agent` explicitly; no reader infers it from a model name.
 - **Refused beside `agent: "codex"` in V1:** effort `max` on a model that does not name it (lifted for one that does,
-  2026-12-20), `steer`/`plan` (no plan mode reaches the app-server's `turn/start` in 0.170; 0.171's is a prompt only,
-  "Plan mode"), any level but `auto` in phase 2 (D6, lifted for
-  `checkpoint` at item 9) (`continues` until item 10; `succeeds` until item 11, gated on `CAPABILITIES.codexPass`;
+  2026-12-20), `steer`/`plan` (no plan mode reaches the app-server's `turn/start` in 0.170; lifted 2026-12-20, "Plan
+  mode"), any level but `auto` in phase 2 (D6, lifted for `checkpoint` at item 9) (`continues` until item 10; `succeeds` until item 11, gated on `CAPABILITIES.codexPass`;
   `attachments` until item 13, gated on `CAPABILITIES.codexAttachments`). Clients refuse them before a write (`specError` in `daemon/src/auto.ts` for MCP,
   the broker and the CLI; the PWA's form). A record that carries one anyway stays readable and the leader places it
   nowhere (`agent_unsupported` on every candidate), so a later build that supports it can run it. `until`, deps,
@@ -505,7 +507,7 @@ notes arrive as messages do.
   (`remoteControl/client/revoke`; `disable` would leave an offline entry). The enrollment lives in the home, so it
   survives restarts.
 - **Who holds the slot:** the daemon enables remote control (`remoteControl/enable`) on one live session's server when
-  the slot is free, a `checkpoint` task before an `auto` one, and passes it on when that session ends. Pairing never
+  the slot is free, a `checkpoint` or `steer` task before an `auto` one, and passes it on when that session ends. Pairing never
   decides whether a task starts (O3).
 - **`agent.remote`**: a link into the ChatGPT app for a thread, if one exists (S7); without it the PWA links nothing
   for a Codex task.
@@ -724,36 +726,54 @@ home) names `max` in `supportedReasoningEfforts` on every model it lists (`ultra
 
 ## Plan mode
 
-**Spiked 2026-12-20, not built: `steer` stays refused until the owner chooses how a Codex session leaves plan mode.**
-Run on Linux (Thad) against `codex app-server` 0.172.0 over stdio in Séance's home, a scratch repo as cwd, with D5's
-settings (`on-request`, `workspace-write`, `auto_review`).
+**Built 2026-12-20: `steer` opens the first turn in Codex's own plan mode, which the owner leaves from Codex.** The
+gate is `CAPABILITIES.codexSteer` on leader and machine, and a login at `CODEX_STEER_VERSION` (0.172.0). Spiked the
+same day on Linux (Thad) against `codex app-server` 0.172.0, over stdio and `--listen`, in Séance's home, with a scratch
+repo as cwd and D5's settings (`on-request`, `workspace-write`, `auto_review`).
 
 - **What reaches the app-server.** `turn/start` takes `collaborationMode: {mode: "plan" | "default", settings: {model,
-  reasoning_effort, developer_instructions}}`, marked EXPERIMENTAL: it needs `experimentalApi` at `initialize`, which
-  a session's connection does not set today (only remote control's does). `collaborationMode/list` names two presets,
-  Plan (`reasoning_effort: medium`) and Default. `developer_instructions: null` takes Codex's built-in "Plan Mode
-  (Conversational)" text, and the mode adds a `request_user_input` tool (a server request,
-  `item/tool/requestUserInput`).
+  reasoning_effort, developer_instructions}}`. It is marked EXPERIMENTAL and needs `experimentalApi` at `initialize`.
+  `collaborationMode/list` names two presets, Plan (`reasoning_effort: medium`) and Default. `developer_instructions:
+  null` takes Codex's built-in "Plan Mode (Conversational)" text. The mode adds a `request_user_input` tool (a server
+  request, `item/tool/requestUserInput`). The mode's settings take precedence over the turn's model and effort, so the
+  daemon puts the task's in them. The thread's own `developerInstructions` (`CODEX_STANDING_INSTRUCTION`) still holds:
+  a rule set there was kept in a plan turn and in the default turn after it.
+- **Which connection sends it.** A connection that never resumed the thread can start a turn on it: a one-shot
+  experimental connection's plan `turn/start` ran, and the stable connection that started the thread heard every
+  notification of that turn (its `plan` item included). So the session's own connection stays on the stable API, as
+  remote control's design wanted, and the plan turn goes over `experimentalCall`. A stable connection hears no
+  `thread/settings/updated`; an experimental one that resumed the thread does. `thread/resume`'s answer names the mode
+  either way.
 - **It is a prompt, not a permission.** Plan mode changes the instructions and the tools, not the sandbox. On
   `gpt-6.2-sol` at medium the turn read files, ran only read-only commands and ended with a `plan` item, nothing
   edited. On `gpt-6-luna` at low the same request was carried out in plan mode: both files written, no plan. Claude's
   plan mode refuses edits in the harness; Codex's relies on the model obeying it.
-- **A tightening holds it.** With the plan turn also overriding `sandboxPolicy: {type: "readOnly"}` and
-  `approvalPolicy: "never"`, `gpt-6-luna` at low could not write and said so; a later turn with `collaborationMode`
-  `default` and the machine's own sandbox and policy restored carried the plan out.
-- **It is sticky.** `turn/start`'s overrides last "for this turn and subsequent turns", and the mode does too: a
-  second turn sent with no `collaborationMode` ("Looks good, go ahead.") stayed in plan mode and answered "Plan Mode is
-  still active, so no files were changed". `thread/settings/updated` reports the thread's `collaborationMode` (and
-  sandbox and policy) to every client, so the daemon can see a change another client made. Not tried: the TUI joined
-  by `resume --remote`, or the ChatGPT app over remote control, switching modes.
-- **Leaving plan mode is the choice.** Claude's `steer` leaves plan mode when the owner approves the plan in Claude's
-  own dialog. A Codex thread leaves it only on a turn (or `thread/settings/update`) naming `default`, and a turn the
-  daemon sends for a message or the owner's reply carries no mode today, so "go ahead" from the PWA would leave the
-  session planning. Building `steer` means choosing who flips it: the daemon on the owner's reply alone (a new act on
-  the owner's sealed reply), the TUI or the phone (the daemon then restoring the sandbox when
-  `thread/settings/updated` shows `default`), or both. And it means a threat-model change: the session connection
-  opting into the experimental API, and a sandbox and policy that an autonomy level now tightens, where D5 says none
-  changes them.
+- **It is sticky.** The mode lasts "for this turn and subsequent turns": a second turn sent with no `collaborationMode`
+  ("Looks good, go ahead.") stayed in plan mode and answered "Plan Mode is still active, so no files were changed". So
+  a message or the owner's reply from the PWA, which carries no mode, keeps the session planning.
+- **How the TUI leaves it.** When a plan turn ends with a plan, the TUI asks "Implement this plan?" ("Yes, implement
+  this plan": switch to Default and start coding; "Yes, clear context and implement"; "No, stay in Plan mode"). The
+  first sends `collaborationMode` `default` and the turn "Implement the plan." at once: the thread's settings changed
+  and the turn began 5 ms apart. Shift+Tab cycles the mode by hand; the footer shows "Plan mode". The ChatGPT app over
+  remote control was not tried.
+- **Tightening the sandbox races that.** A plan turn overriding `sandboxPolicy: {type: "readOnly"}` and
+  `approvalPolicy: "never"` held `gpt-6-luna` at low, and `thread/settings/update` (sandbox, approval and reviewer only,
+  no mode) restored the machine's own for later turns. But a running turn's sandbox cannot change
+  (`turn/settings/update` takes no sandbox), and Codex has no setting of its own for plan mode's sandbox (its config
+  names only `plan_mode_reasoning_effort`). A daemon restoring on `thread/settings/updated` landed 10 ms after the
+  TUI's switch, 5 ms after "Implement the plan." began, which ran read-only and wrote nothing.
+- **Decided (owner, 2026-12-20): plan by prompt only.** Asked who leaves plan mode, the owner chose the TUI or the
+  phone, never the daemon on a reply. Told of the race above, the owner chose plan mode as Codex has it, over a
+  read-only plan with the implement turn's write lost, a daemon that interrupts and restarts that turn, or `steer`
+  kept refused. So no autonomy level changes approval, sandbox or reviewer (D5 holds), the daemon sends no
+  `thread/settings/update` and reads no `thread/settings/updated`, and a weak model at low effort may act in plan mode.
+  _Alternatives, rejected:_ the daemon leaving plan mode on the owner's reply (a new act on the owner's sealed
+  reply, and the TUI's own "Yes, implement" would still need the sandbox restored); a read-only plan (the race above);
+  refusing `steer` below some model (one run per model is no evidence for a line).
+- **Left:** a continuation of a `steer` task runs at `checkpoint` (`continuationSpec`), as Claude's does, and so does
+  a manual, quota or session pass; a drain's successor keeps `steer` and plans again. A `steer` session's plan reaches
+  the Work screen as its digest's plan (`plan` items), as any Codex plan does. Codex's `request_user_input` asks in
+  the TUI; nothing in Séance answers it, as with an approval.
 
 ## Choosing the agent (phase 4)
 
@@ -793,7 +813,7 @@ Whatever is chosen below, these hold, since every record and client written so f
   shared (`EFFORTS` minus `max`, which Codex refuses; `max` beside `"any"` is refused, never silently made Claude).
   _Alternative:_ a model per agent (`models: { claude, codex }`), more to parse and to show, for a choice nobody has
   asked for yet.
-- **What only Claude can run** (`codexSpecRefusal`: `steer`/`plan`; and attachments on a machine not advertising
+- **What only Claude can run** (`codexSpecRefusal`: `max` on a model that does not name it; and attachments on a machine not advertising
   `CAPABILITIES.codexAttachments`, item 13) beside `"any"`: the Codex candidates are rejected `agent_unsupported`, as
   for a pinned Codex task, so the task runs on Claude and the decision record says
   why. Not refused at the client: "either" is honest about it, and nothing runs that was not asked for.

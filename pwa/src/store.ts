@@ -49,6 +49,7 @@ import {
   parseSessionViewResponse,
   CAPABILITIES,
   codexNeedsCheckpointLeader,
+  codexNeedsSteerLeader,
   codexRefusalText,
   codexSpecRefusal,
   queuedTask,
@@ -144,6 +145,7 @@ import {
   deriveCodexAttachmentsAvailability,
   deriveCodexAvailability,
   deriveCodexCheckpointAvailability,
+  deriveCodexSteerAvailability,
   deriveCodexProblem,
   deriveTraitsAvailability,
   heldNeedsLeader,
@@ -158,6 +160,7 @@ import {
   TASK_TAGS_UNAVAILABLE,
   CODEX_ATTACHMENTS_UNAVAILABLE,
   CODEX_CHECKPOINT_UNAVAILABLE,
+  CODEX_STEER_UNAVAILABLE,
   CODEX_UNAVAILABLE,
   TRAITS_UNAVAILABLE,
 } from "./view.ts";
@@ -2270,6 +2273,10 @@ export class Store {
     }
     if (codexNeedsCheckpointLeader(task.spec) && !deriveCodexCheckpointAvailability(this.#state.relay)) {
       this.#heldFailed(task, `${CODEX_CHECKPOINT_UNAVAILABLE}. Try again once it does, or discard it.`);
+      return;
+    }
+    if (codexNeedsSteerLeader(task.spec) && !deriveCodexSteerAvailability(this.#state.relay)) {
+      this.#heldFailed(task, `${CODEX_STEER_UNAVAILABLE}. Try again once it does, or discard it.`);
       return;
     }
     // The same checks the form made, against the registry as it stands when the task is sent.

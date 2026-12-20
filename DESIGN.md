@@ -637,7 +637,9 @@ Codex (docs/codex.md, "Threat model changes", points to each bullet below):
   running Claude. What `codexSpecRefusal` refuses is refused before a write and placed nowhere. Attachments beside it
   go only through `CAPABILITIES.codexAttachments` on both leader and machine, and reach the session as seed paths, as
   Claude's: no new act. Effort `max` goes only through `CAPABILITIES.codexMax` on both, on a model `CODEX_MODEL_EFFORTS`
-  names it for: the same `effort` param `turn/start` already carried, no new act.
+  names it for: the same `effort` param `turn/start` already carried, no new act. Autonomy `steer` goes only through
+  `CAPABILITIES.codexSteer` on both (an older daemon would run it without plan mode, so the machine's flag is that
+  half's only guard), and is the one new request below: the first turn's `collaborationMode`.
 - **A Codex pane's server socket** (Daemon, "Codex sessions"). The pane's `codex app-server --listen` path is `s.sock`
   in a run dir the daemon made (`/tmp/seance-cx-<mkdtemp>`), held by `lstat` to a real directory of the daemon's uid at
   0700 before anything is written. Codex links it to a 0600 socket in its own 0700 `/tmp/codex-daemon-<uid>/`; the daemon
@@ -649,7 +651,14 @@ Codex (docs/codex.md, "Threat model changes", points to each bullet below):
   `thread/resume`, `turn/start`, `turn/steer`, `thread/inject_items`, `turn/interrupt`, `thread/turns/list`,
   `account/rateLimits/read`, the turn-end classifier's `thread/unsubscribe` ("A Codex turn that ends asking"), and
   "Codex remote control"'s on a connection of their own), whose params are only the thread id this daemon's own
-  `thread/start` answered, a turn id its server named and constants; `cwd` the worktree path the spawn path made, `approvalPolicy`,
+  `thread/start` answered, a turn id its server named and constants; a `steer` launch's first `turn/start` also carries
+  `collaborationMode: {mode: "plan", settings: {model, reasoning_effort, developer_instructions: null}}` (the constant
+  mode, the parsed spec's model and effort, the mode's built-in text), the one experimental param a session's turn
+  takes, so that one request goes over a one-shot connection that opts into the experimental API (`experimentalCall`,
+  after the same dial and home checks), never the session's own, which hears its turn as the thread's subscriber
+  (docs/codex.md, "Plan mode": the owner's decision, 2026-12-20, is plan mode as Codex has it, a prompt the model is
+  asked to keep, which a weak model at low effort broke in the spike; the daemon never leaves it, the TUI or the phone
+  does); `cwd` the worktree path the spawn path made, `approvalPolicy`,
   `sandbox` and `approvalsReviewer` from the machine's own `config.json` only (never a frame, autonomy level or
   session), `model` and `effort` from the parsed spec, and the seed as the first turn's text input (a task's files by
   their daemon paths in it, as Claude's seed does: no `localImage` item, no other input type, no new param), never argv, a file or `developerInstructions`, which carries only the constant
@@ -714,7 +723,8 @@ Codex (docs/codex.md, "Threat model changes", points to each bullet below):
   offered and `AgentLogin.paired`, never whether a task starts (O3). The daemon sends only the `remoteControl/*` calls
   with constant params over a one-shot connection to a server of a pane it launched (after the same dial checks), and
   the verbs their `pairing/*` and `client/*` calls to a server of their own in a 0700 run dir, killed by group however
-  the verb ends. No frame field reaches a param, and a session's own connection never opts into the experimental API.
+  the verb ends. No frame field reaches a param, and a session's own connection never opts into the experimental API
+  (nor does any other but these and a `steer` launch's one plan-mode `turn/start`).
 
 - The OOM confirmation's reads (`daemon/src/oom-kill.ts`, Daemon, "Exit status") take no wire value: the pid is tmux's
   `#{pane_pid}`, so the paths are `/proc/<pid>/{cgroup,status}` and `memory.events` under the cgroup mount the kernel's
@@ -1656,8 +1666,8 @@ No relay change and no rollout order unless a line says so. Per field:
 - `TaskSpec.agent`, `SpawnRequest.agent`, `CAPABILITIES.codex`, reasons `agent_unsupported`, `login_absent`,
   `login_outdated`, `login_blocked`: sentinel `AGENT_DEP_SENTINEL` and capability `codex` (Threat model, "The task field
   `agent`"); an older archivist skips the record. Rollout: leaders first.
-- `CAPABILITIES.codexContinue`, `codexPass`, `codexCheckpoint`, `codexAttachments`, `codexMax` (docs/codex.md items 9–13
-  and "Effort max";
+- `CAPABILITIES.codexContinue`, `codexPass`, `codexCheckpoint`, `codexAttachments`, `codexMax`, `codexSteer`
+  (docs/codex.md items 9–13, "Effort max" and "Plan mode";
   Scheduler, "Codex tasks"): capabilities on leader and machine, each guarding a Codex combination an older Codex-build
   leader refuses (`codexSpecRefusal`: it holds the record readable and places it nowhere) and a pre-Codex leader holds
   unreadable (`AGENT_DEP_SENTINEL`), so none needs a sentinel of its own. A continuation and a successor keep the task's
@@ -1666,7 +1676,8 @@ No relay change and no rollout order unless a line says so. Per field:
   phone. `codexMax` gates creates only (`codexGateError`, the broker): a continuation or successor of a `max` task
   copies the effort, and _decided_ to need no offer gate, because such a task exists only under a leader advertising
   it, and an older leader that took over holds the copy readable and places it nowhere (never runs it at another
-  effort). Rollout: leaders first.
+  effort). `codexSteer` gates creates only, for the same reason: a continuation and a manual, quota or session pass of
+  a `steer` task run at `checkpoint` anyway, and only a drain's successor keeps `steer`. Rollout: leaders first.
 - **Passing to a successor** (Scheduler, "Passing to a successor"):
   - `TaskState` `superseded`: an unknown state, so an older reader holds the record unreadable — the intended
     fail-safe, since an unreadable predecessor makes its dependents wait where a failure code would fail them.
@@ -2504,10 +2515,13 @@ record's shape and sealing: `.claude/rules/task-records.md`.
     otherwise. A Claude task's candidates never read `logins`.
   - **Refused beside `agent` in V1** (`codexSpecRefusal`): effort `max` on a model whose `model/list` does not name it
     (`CODEX_MODEL_EFFORTS`, a model not in it included, since the server takes any effort without a word; never mapped
-    to `xhigh`) and `steer` (and `plan`, which reads it; docs/codex.md, "Plan mode", for why it stays refused).
-    `attachments`, `checkpoint`, `continues`, `succeeds` and `max` on a model that names it run, each gated on its own
-    capability (`codexAttachments`, `codexCheckpoint` on the leader, `codexContinue`, `codexPass`, `codexMax`;
-    `agent_unsupported` or `continue_unsupported` otherwise). `max` is also placed only on a login at
+    to `xhigh`). `attachments`, `checkpoint`, `steer` (and `plan`, which reads it), `continues`, `succeeds` and `max` on
+    a model that names it run, each gated on its own capability (`codexAttachments`, `codexCheckpoint` on the leader,
+    `codexSteer`, `codexContinue`, `codexPass`, `codexMax`; `agent_unsupported` or `continue_unsupported` otherwise).
+    `steer` opens the session's first turn in Codex's plan mode, which the owner leaves from Codex's own TUI or phone
+    ("Yes, implement this plan", or Shift+Tab), never Séance: approval, sandbox and reviewer stay `config.json`'s (D5),
+    so plan mode is the prompt Codex gives the model, not a permission (docs/codex.md, "Plan mode"). It is also placed
+    only on a login at `CODEX_STEER_VERSION` (0.172.0, the version it was spiked on) or later (`login_outdated`). `max` is also placed only on a login at
     `CODEX_MAX_VERSION` (0.172.0, the version `CODEX_MODEL_EFFORTS` was read from) or later (`login_outdated`), and offered on
     the wire only (MCP, the CLI, a stored task), as Claude's is: the PWA's picker offers it to no agent. `specError` refuses before a write for MCP, the broker and the CLI; a record
     carrying a refused field anyway stays readable and is placed nowhere, so a later build can run it. An amend to
@@ -4843,8 +4857,8 @@ plain bookmark ignore the manifest member, and nothing replaces it there.
   - **`AgentLogin.paired`**: read from `remote.json` each minute; display only (MCP `list_machines`; the PWA's login row
     carries nothing kind-specific), never a routing input (O3).
   - **The slot** (`createRemoteSlot`). While `paired`, the daemon enables remote control, ephemerally over a one-shot
-    `experimentalApi` connection, on one session's server: a `checkpoint` session's before any other, else the oldest;
-    a `checkpoint` session takes the slot from a holder at another level, never from another `checkpoint` one. When
+    `experimentalApi` connection, on one session's server: a `checkpoint` or `steer` session's (where a person answers) before any other, else the oldest;
+    such a session takes the slot from a holder at another level, never from another such one. When
     the holder leaves, the daemon disables its server and offers the next. A session's level is its run dir's
     `autonomy` file (one that cannot be read ranks as `auto`); `errored` counts as held (Codex connects it once the
     other lets go); a server whose `enable` fails is skipped while it lives; unpaired, the holder is disabled and no

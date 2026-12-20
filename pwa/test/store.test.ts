@@ -6786,15 +6786,27 @@ describe("a Codex pick", () => {
     expect(deriveView(new Store(claude, form).getState(), 0).modelEffortTile.tag).toBeNull();
   });
 
-  test("is refused before anything is written at steer, at checkpoint to an item 8 leader, or to one without Codex", async () => {
+  test("is refused before anything is written at steer or checkpoint to a leader that can't run it, or to one without Codex", async () => {
     const client = fleet([CAPABILITIES.codex, CAPABILITIES.codexCheckpoint]);
     const store = new Store(client, form);
     store.setModel(codex);
     store.setAutonomy("steer");
     const view = deriveView(store.getState(), 0);
-    expect(view.formStatus).toBe("Codex can't run at Plan autonomy yet. Pick Checkpoint or Auto, or a Claude model");
+    expect(view.formStatus).toBe(
+      "The scheduler's leader doesn't run Codex at Plan autonomy yet. Pick Checkpoint, or update seanced on its machine",
+    );
+    expect(view.button.label).toBe("Codex can't Plan");
     await store.spawn();
     expect(client.creates).toEqual([]);
+
+    // Plan goes to a leader advertising codexSteer.
+    const steering = fleet([CAPABILITIES.codex, CAPABILITIES.codexCheckpoint, CAPABILITIES.codexSteer]);
+    const steeringStore = new Store(steering, form);
+    steeringStore.setModel(codex);
+    steeringStore.setAutonomy("steer");
+    expect(deriveView(steeringStore.getState(), 0).formStatus ?? "").not.toContain("Codex");
+    await steeringStore.spawn();
+    expect(firstCreate(steering).spec).toMatchObject({ agent: "codex", autonomy: "steer" });
 
     // Checkpoint, the default, goes to a leader advertising codexCheckpoint…
     store.setAutonomy("checkpoint");

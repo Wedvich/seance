@@ -142,8 +142,11 @@ describe("a Codex spawn (real tmux, real git, stub codex)", () => {
 
     const rpc = await stub.rpc();
     expect(rpc.map((call) => call.method)).toEqual(["initialize", "thread/start", "turn/start"]);
+    // The session's own connection stays on the stable API; `checkpoint`, the default, opens no plan mode.
+    expect(rpc[0]?.params).toMatchObject({ capabilities: null });
     expect(rpc[1]?.params).toEqual({ cwd: outcome.path, model: DEFAULT_CODEX_MODEL, ...CONFIG });
     expect(rpc[2]?.params).toMatchObject({ threadId: thread, input: [{ type: "text" }] });
+    expect(rpc[2]?.params).not.toHaveProperty("collaborationMode");
     expect(JSON.stringify(rpc[2]?.params)).toContain(PROMPT);
     // Codex's own words: no AskUserQuestion, and AGENTS.md beside CLAUDE.md (autonomy.ts).
     expect(JSON.stringify(rpc[2]?.params)).toContain("end your turn with the question stated");
@@ -186,11 +189,28 @@ describe("a Codex spawn (real tmux, real git, stub codex)", () => {
     await pollUntil(() => runDirGone(runDir), "the run dir to go");
   });
 
-  test("an effort is sent with the first turn only when set; a model only as asked", async () => {
-    const outcome = await spawnSession(codex("Codex Effort", { effort: "high", model: "gpt-6.2" }), repos, opts);
+  test("steer opens the first turn in plan mode, over a one-shot connection that opts in, at the task's model and effort", async () => {
+    const outcome = await spawnSession(
+      codex("Codex Plan", { effort: "high", model: "gpt-6.2", autonomy: "steer" }),
+      repos,
+      opts,
+    );
     const rpc = await stub.rpc();
-    expect(rpc[1]?.params).toMatchObject({ model: "gpt-6.2" });
-    expect(rpc[2]?.params).toMatchObject({ effort: "high" });
+    expect(rpc.map((call) => call.method)).toEqual(["initialize", "thread/start", "initialize", "turn/start"]);
+    // The session's own connection never opts in; approval, sandbox and reviewer stay `config.json`'s (D5).
+    expect(rpc[0]?.params).toMatchObject({ capabilities: null });
+    expect(rpc[1]?.params).toEqual({ cwd: outcome.path, model: "gpt-6.2", ...CONFIG });
+    expect(rpc[2]?.params).toMatchObject({ capabilities: { experimentalApi: true } });
+    expect(rpc[3]?.params).toMatchObject({
+      threadId: outcome.session,
+      collaborationMode: {
+        mode: "plan",
+        settings: { model: "gpt-6.2", reasoning_effort: "high", developer_instructions: null },
+      },
+    });
+    // The mode's settings carry the effort, and take precedence over a top-level one.
+    expect(rpc[3]?.params).not.toHaveProperty("effort");
+    expect(JSON.stringify(rpc[3]?.params)).toContain(PROMPT);
     await despawnSession(await paneOf(outcome), { force: true });
   });
 
@@ -209,20 +229,25 @@ describe("a Codex spawn (real tmux, real git, stub codex)", () => {
         hash: "A".repeat(43),
       },
     ];
-    for (const [title, prompt] of [
-      ["Codex Files", PROMPT],
-      ["Codex Files Only", ""],
+    // Each launch also carries the first turn's effort only when set, and a model only as asked.
+    for (const [title, prompt, effort] of [
+      ["Codex Files", PROMPT, "high"],
+      ["Codex Files Only", "", undefined],
     ] as const) {
       // oxlint-disable-next-line no-await-in-loop -- sequential: each reads the stub's calls of its own launch
       const outcome = await spawnSession(
-        codex(title, { prompt, attachments: manifest }),
+        codex(title, { prompt, attachments: manifest, ...(effort === undefined ? {} : { effort, model: "gpt-6.2" }) }),
         repos,
         opts,
         undefined,
         staged,
       );
       // oxlint-disable-next-line no-await-in-loop -- as above
-      const input = JSON.stringify((await stub.rpc())[2]?.params);
+      const rpc = await stub.rpc();
+      expect(rpc[1]?.params).toMatchObject({ model: effort === undefined ? DEFAULT_CODEX_MODEL : "gpt-6.2" });
+      if (effort === undefined) expect(rpc[2]?.params).not.toHaveProperty("effort");
+      else expect(rpc[2]?.params).toMatchObject({ effort });
+      const input = JSON.stringify(rpc[2]?.params);
       expect(input).toContain("Attached files (the user's originals, at these paths):");
       expect(input).toContain(`- ${path} — \\"shot.png\\", image/png, 16 bytes`);
       // The path is the seed's only: never argv, never `--add-dir`.

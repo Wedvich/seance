@@ -37,7 +37,7 @@ export type CodexMethod =
   // The turn-end classifier's thread only (`asks.ts`): never the session's own.
   | "thread/unsubscribe"
   // Remote control (DESIGN.md, Daemon, "Codex remote control"): experimental, answered only over a connection
-  // `initializeCodex` opened with `experimental`, never a session's own.
+  // `initializeCodex` opened with `experimental` (`experimentalCall`), never a session's own.
   | "remoteControl/enable"
   | "remoteControl/disable"
   | "remoteControl/status/read"
@@ -96,8 +96,8 @@ export async function initializeCodex(
 ): Promise<{ readonly ok: true } | { readonly ok: false; readonly answer: CodexAnswer | "home" }> {
   const init = await connection.request("initialize", {
     clientInfo: { name: "seance", title: null, version: CLIENT_VERSION },
-    // Remote control answers only a connection that opted in (the item 9 spike); a session's own connection stays on
-    // the stable API, so the notifications it parses keep their shape.
+    // Remote control and plan mode answer only a connection that opted in (the item 9 spike; docs/codex.md, "Plan
+    // mode"); a session's own connection stays on the stable API, so the notifications it parses keep their shape.
     capabilities: opts.experimental === true ? { experimentalApi: true } : null,
   });
   if (init.kind !== "result") return { ok: false, answer: init };
@@ -107,6 +107,32 @@ export async function initializeCodex(
   }
   connection.notify("initialized");
   return { ok: true };
+}
+
+/** What `experimentalCall` may send: remote control's methods, and a `steer` launch's first turn in plan mode. */
+export type ExperimentalMethod = Extract<CodexMethod, `remoteControl/${string}`> | "turn/start";
+
+/**
+ * One request over a connection of its own that opts into the experimental API, closed once answered (DESIGN.md,
+ * Threat model, "What the daemon sends a pane's server"). A session's own connection never opts in: the notifications
+ * `codexSignals` parses keep the stable shape, and a turn this call starts is still heard there, by the thread's
+ * subscriber. Null when the server could not be dialled or answers on another home.
+ */
+export async function experimentalCall(
+  runDir: string,
+  home: string,
+  method: ExperimentalMethod,
+  params: Readonly<Record<string, unknown>>,
+  timeoutMs?: number,
+): Promise<CodexAnswer | null> {
+  const connection = await connectCodex(runDir);
+  if (connection === null) return null;
+  try {
+    if (!(await initializeCodex(connection, home, { experimental: true })).ok) return null;
+    return await connection.request(method, params, timeoutMs);
+  } finally {
+    connection.close();
+  }
 }
 
 /**

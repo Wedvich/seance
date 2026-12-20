@@ -878,7 +878,7 @@ seance spawn --every 5h seance -p "triage new issues"
 seance spawn --autonomy steer seance -p "plan the queue rewrite"
 #   starts in plan mode and waits for approval; auto decides reversible choices itself
 seance spawn --agent codex seance -p "bump the lint config"
-#   runs on a machine's Codex login, at its default model; Codex runs at checkpoint (the default) or auto, never steer, and needs a leader that runs Codex
+#   runs on a machine's Codex login, at its default model; Codex runs at any level (steer opens Codex's plan mode, left from Codex's terminal or phone), and needs a leader that runs Codex
 seance spawn --now seance -t "flaky test" -p "fix the flaky spawn test"
 #   spawned 'flaky test' (~/repos/seance/.claude/worktrees/flaky-test)
 seance spawn --now seance --here   # run in the checkout as it stands, no worktree
@@ -987,7 +987,7 @@ waits for approval, `auto` decides reversible choices itself and records them fo
 (DESIGN.md, "Autonomy level"); `queue_batch` takes one for the whole batch, and a continuation
 keeps its task's (a `steer` task's continues at `checkpoint`). `agent: "codex"` (on `spawn_session` and
 each `queue_batch` member) runs the task on a machine's Codex login instead of Claude Code; a model
-name never picks the agent. For now it takes no `steer`, and `max` effort only on a Codex model that runs it (a leader on a build that runs it), and needs a scheduler leader on a build that runs Codex tasks (at `checkpoint`, one on a build that runs them there). `continue_task` resumes a Codex task's own thread, as Codex, on a leader and machine whose build continues Codex tasks. There is no separate `plan` input:
+name never picks the agent. It takes `max` effort only on a Codex model that runs it, and `max` or `steer` only under a leader on a build that runs them. At `steer` it opens in Codex's plan mode, which the owner leaves from Codex's own terminal or phone ("Yes, implement this plan", or Shift+Tab), not from Séance. It needs a scheduler leader on a build that runs Codex tasks (at `checkpoint`, one on a build that runs them there). `continue_task` resumes a Codex task's own thread, as Codex, on a leader and machine whose build continues Codex tasks. There is no separate `plan` input:
 every tool refuses a key it does not know, naming it, rather than ignoring it. The queue is the relay's, so a task waiting for capacity
 survives leadership moving — every relay deploy and daemon self-update — and so does one
 queued while no scheduler leads: the next leader runs it.

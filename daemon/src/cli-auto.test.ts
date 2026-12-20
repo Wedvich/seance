@@ -648,12 +648,16 @@ describe("spawnAuto's placement flags", () => {
       expect(fake.creates).toEqual([]);
     });
 
-    test("a V1 refusal is named before the relay is dialled: Codex never runs at steer", async () => {
-      const fake = leading([CAPABILITIES.codex, CAPABILITIES.codexCheckpoint]);
-      const { ok, text } = await run(fake, { agent: "codex", autonomy: "steer" });
-      expect(ok).toBe(false);
-      expect(text).toContain("a Codex task runs only at autonomy auto or checkpoint for now, not steer");
-      expect(fake.started).toBe(0);
+    test("steer is written only to a leader advertising codexSteer", async () => {
+      const older = leading([CAPABILITIES.codex, CAPABILITIES.codexCheckpoint]);
+      const refused = await run(older, { agent: "codex", autonomy: "steer" });
+      expect(refused.ok).toBe(false);
+      expect(refused.text).toContain("runs no Codex task at autonomy steer yet");
+      expect(older.creates).toEqual([]);
+
+      const fake = leading([CAPABILITIES.codex, CAPABILITIES.codexCheckpoint, CAPABILITIES.codexSteer]);
+      expect((await run(fake, { agent: "codex", autonomy: "steer" })).ok).toBe(true);
+      expect(fake.creates[0]?.spec).toMatchObject({ agent: "codex", autonomy: "steer" });
     });
 
     test("checkpoint, the default level, is written only to a leader advertising codexCheckpoint", async () => {

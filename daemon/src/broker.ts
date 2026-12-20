@@ -3,6 +3,7 @@ import {
   CAPABILITIES,
   codexNeedsCheckpointLeader,
   codexNeedsMaxLeader,
+  codexNeedsSteerLeader,
   codexRefusalText,
   codexSpecRefusal,
   isRecord,
@@ -405,6 +406,14 @@ export function createBroker(opts: BrokerOpts): Broker {
               id,
               "invalid_request",
               "the scheduler's leader runs no Codex task at effort max yet, or no verified scheduler is leading",
+            );
+          }
+          // An older leader refuses `steer` beside `agent` and would hold the record forever.
+          if (codexNeedsSteerLeader(request.spec) && !advertises(machines, scheduler, CAPABILITIES.codexSteer)) {
+            return await fail(
+              id,
+              "invalid_request",
+              "the scheduler's leader runs no Codex task at autonomy steer yet, or no verified scheduler is leading",
             );
           }
           // An older leader refuses `attachments` beside `agent` and would hold the record forever.
