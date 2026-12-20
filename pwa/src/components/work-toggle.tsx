@@ -1,5 +1,6 @@
 import type { ComponentChildren, JSX } from "preact";
 import { useLayoutEffect, useRef, useState } from "preact/hooks";
+import { dimSystemBars } from "../theme.ts";
 import { StrokeIcon } from "./icons.tsx";
 
 /**
@@ -56,6 +57,9 @@ export function WorkDrawer(props: {
     // Before removal, so focus goes back to the toggle that opened it.
     return () => node.close();
   }, [show]);
+
+  // Follows `open`, not `show`: the bars brighten as the slide out starts, with the scrim's fade.
+  useLayoutEffect(() => (open ? dimSystemBars() : undefined), [open]);
 
   if (!show) return null;
   return (
