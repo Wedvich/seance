@@ -480,8 +480,9 @@ sequenceDiagram
 **Built 2026-12-20.** A new thread on a worktree the spawn path made, in a clone whose `origin` is on GitHub, carries
 the owner's authorization to publish its own branch in its `developerInstructions`, after a task's standing
 instruction (`publishAuthorization`, `daemon/src/agents/codex.ts`): push `worktree-<name>` to `github.com/<owner>/<repo>`
-and open a pull request from it there; that branch and that repository only, never the default branch, no other
-remote. A `here` spawn (no worktree, so no branch of its own) and a non-GitHub origin get none; a resumed thread keeps
+and open a pull request from it there, never to the default branch. It authorizes; it forbids nothing else: a
+successor's seed asks it to push to its predecessor's branch, and a pass's carried branches to their own clones'
+`origin`s (DESIGN.md, "Carried branches"), and the seed is a user message the reviewer trusts too. A `here` spawn (no worktree, so no branch of its own) and a non-GitHub origin get none; a resumed thread keeps
 what its start set.
 
 - **Why** (2026-12-20, codex-cli 0.172.0). The reviewer's prompt counts only user and developer messages, `AGENTS.md`

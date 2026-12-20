@@ -279,8 +279,7 @@ describe("a Codex spawn (real tmux, real git, stub codex)", () => {
       const authorization =
         "Your user authorizes you to push this session's own branch, worktree-codex-publish, to its repository's " +
         "origin remote, github.com/example-owner/my.repo, and to open a pull request from that branch in " +
-        "github.com/example-owner/my.repo. This covers that one branch and that one repository only: never the " +
-        "default branch, and no other remote.";
+        "github.com/example-owner/my.repo. Never push to the default branch.";
       expect(instructions[0]).toBe(`${CODEX_STANDING_INSTRUCTION}\n\n${authorization}`);
       // No task, no standing instruction; the authorization names that session's own branch.
       expect(instructions[1]).toBe(authorization.replaceAll("worktree-codex-publish", "worktree-codex-publish-plain"));

@@ -666,7 +666,8 @@ Codex (docs/codex.md, "Threat model changes", points to each bullet below):
   `publishAuthorization`): a constant sentence whose only values are the clone's `origin` owner and name as
   `githubRepoOf` holds them and the spawn path's `worktree-<name>`, refused for a name not of `slugify`'s shape. It
   tells Codex's auto reviewer, which trusts developer messages, that the owner authorizes pushing that branch to that
-  repository and opening a PR there, and nothing else (docs/codex.md, "Publishing"). A continuation sends `thread/resume` for its ledger's thread; the drain's `turn/start`
+  repository and opening a PR there, never the default branch, and forbids no other push a seed asks for (a
+  successor's, a carried branch's) (docs/codex.md, "Publishing"). A continuation sends `thread/resume` for its ledger's thread; the drain's `turn/start`
   carries only `DRAIN_PROMPT`; a message's `turn/steer`/`turn/start`/`thread/inject_items` is the next items'. Nothing reaches the pane's argv
   but daemon paths and the thread id, after `isAgentSessionId`, as a shell variable's value after `--`. The daemon keeps
   only answers to its own requests (a result, or an error's code, never its message), each frame bounded at 16 MiB; it

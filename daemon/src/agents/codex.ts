@@ -366,7 +366,7 @@ export function publishAuthorization(repo: GithubRepo, worktreeName: string): st
   return (
     `Your user authorizes you to push this session's own branch, worktree-${worktreeName}, to its repository's ` +
     `origin remote, ${destination}, and to open a pull request from that branch in ${destination}. ` +
-    "This covers that one branch and that one repository only: never the default branch, and no other remote."
+    "Never push to the default branch."
   );
 }
 
