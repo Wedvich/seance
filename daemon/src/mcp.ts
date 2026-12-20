@@ -886,7 +886,8 @@ const AMEND_EDGE = z.strictObject({
 
 const REF_EXAMPLES = '"github:owner/repo#12" for a pull request or issue, "linear:ENG-123" for a Linear issue';
 const REF_DESCRIPTION = `What this task is for, as source:id: ${REF_EXAMPLES} (a lowercase source of letters, digits and hyphens, a colon, then an id of at most 64 letters, digits and ._#/-, no spaces). Informational: the scheduler stores and shows it (get_queue lists it as tags["creator.ref"]), and reads nothing from the tracker`;
-const REF_URL_DESCRIPTION = "Optional https: URL of what the ref names, shown beside it in the app. Never alone: a URL with no ref is refused";
+const REF_URL_DESCRIPTION =
+  "Optional https: URL of what the ref names, shown beside it in the app. Never alone: a URL with no ref is refused";
 
 const AUTONOMY_FIELD = z
   .enum(AUTONOMY_LEVELS)
