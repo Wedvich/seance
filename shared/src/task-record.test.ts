@@ -384,7 +384,7 @@ describe("task records at rest", () => {
     });
 
     test("a record carrying what V1 refuses beside it stays readable", async () => {
-      const task = codex({ effort: "max", autonomy: "checkpoint" });
+      const task = codex({ effort: "max", model: "gpt-5-codex", autonomy: "steer", plan: true });
       expect(await open(await sealed(task), task.id)).toEqual({ version: 1, task });
     });
   });

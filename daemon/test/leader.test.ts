@@ -3546,7 +3546,11 @@ describe("amend", () => {
         },
       }),
     );
-    await store.put("cdx", 0, task("cdx", { state: "queued", spec: { ...spec, agent: "codex", autonomy: "auto" } }));
+    await store.put(
+      "cdx",
+      0,
+      task("cdx", { state: "queued", spec: { ...spec, agent: "codex", autonomy: "auto", model: "gpt-5-codex" } }),
+    );
     const { leader, replies } = leaderOver(relay, store);
     const ids: Record<string, string> = {};
     const basis = await promptBasis(SECRET);

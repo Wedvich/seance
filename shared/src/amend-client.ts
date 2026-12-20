@@ -53,8 +53,9 @@ const APPEND_ATTEMPTS = 3;
  * (`applyDepsChange`) with that list's `depsBasis`; one read serves both. Only then is a `prompt_changed` or a
  * `deps_changed` sent again, the change re-applied to the task read afresh: the refusal says it did not land, and a
  * refusal of either basis re-applies both. A lost answer (null) is never retried — it may have landed, and a second
- * append would add the text twice. Effort `max` reads the task too, and is refused unsent on a Codex one
- * (`codexAmendRefusal`), which the leader would only refuse again. Any other draft needs no read.
+ * append would add the text twice. Effort `max` reads the task too, and is refused unsent where a Codex one's model
+ * would not take it (`codexAmendRefusal`), which the leader would only refuse again. A model change alone is sent
+ * unread: the leader's `amendSpec` refuses one that leaves a stored `max` on a model without it. Any other draft needs no read.
  */
 export async function sendAmend(
   client: AmendSender,

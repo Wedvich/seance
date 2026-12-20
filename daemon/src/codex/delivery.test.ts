@@ -364,6 +364,36 @@ describe("a message into a Codex session", () => {
     expect(again.d.held()).toBe(0);
   });
 
+  test("a held request whose turn the server then refuses is injected, and holds no later note behind it", async () => {
+    const s = server();
+    const { d, refusals } = delivery(s);
+    s.before = () => {
+      s.open = false;
+    };
+    d.take(line("request", "kept"));
+    await settle();
+    expect(d.held()).toBe(1);
+    s.open = true;
+    // A turn this daemon never heard of is running, so the server refuses the start.
+    s.before = (call) => {
+      if (call.method === "turn/start") s.turn = "turn-other";
+    };
+    s.calls.length = 0;
+    d.resumed();
+    await settle();
+    expect(refusals).toEqual(["turn/start"]);
+    expect(sent(s.calls)).toEqual([
+      ["turn/start", ["kept"]],
+      ["thread/inject_items", ["kept"]],
+    ]);
+    expect(d.held()).toBe(0);
+    s.before = null;
+    s.calls.length = 0;
+    d.take(line("note", "fyi"));
+    await settle();
+    expect(sent(s.calls)).toEqual([["thread/inject_items", ["fyi"]]]);
+  });
+
   test("held notes past the inbox's cap drop the oldest, and the next delivery says how many", async () => {
     const s = server();
     s.injects = false;

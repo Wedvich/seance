@@ -109,6 +109,19 @@ export function isEffort(value: unknown): value is Effort {
  */
 export const CODEX_MODELS = ["gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna"] as const;
 
+/**
+ * The efforts each of `CODEX_MODELS` takes, from `model/list`'s `supportedReasoningEfforts` on `codex app-server`
+ * 0.172.0 (2026-12-20), kept to Séance's `EFFORTS` (Codex's `ultra` is none of them). What a Codex task at effort
+ * `max` is checked against (`codexSpecRefusal`): the server takes an effort its model does not list without a word
+ * (`ultra` on `gpt-6-luna` ran, 2026-12-20), so this table is the only check, and a model not in it runs no `max`.
+ */
+export const CODEX_MODEL_EFFORTS = {
+  "gpt-6.2-astra": EFFORTS,
+  "gpt-6.2-sol": EFFORTS,
+  "gpt-6.1-terra": EFFORTS,
+  "gpt-6-luna": EFFORTS,
+} as const satisfies Record<(typeof CODEX_MODELS)[number], readonly Effort[]>;
+
 /** The entry 0.171.0's `model/list` marks `isDefault`: what a Codex task with no `model` runs. */
 export const DEFAULT_CODEX_MODEL = "gpt-6.2-sol";
 
@@ -1426,6 +1439,13 @@ export interface MachineInfo {
  * `attachments` beside `agent` (`agent_unsupported` on every candidate), so it holds such a record readable and places
  * it nowhere, and an older daemon refuses the spawn `launch_error`. A client writes a Codex task carrying files only to
  * a verified leader advertising it. One build does both halves.
+ * `codexMax`: a Codex task runs at effort `max` on a model whose `model/list` takes it (`CODEX_MODEL_EFFORTS`;
+ * DESIGN.md, Scheduler, "Codex tasks"). As a daemon, launches a Codex spawn at `max`; as a leader, places a Codex task
+ * at `max` only on a machine advertising it whose login runs `CODEX_MAX_VERSION` or later (`login_outdated`
+ * otherwise). Advertised by every daemon, as `codexAttachments`. An older leader of the Codex build refuses `max` beside
+ * `agent` (`agent_unsupported` on every candidate), so it holds such a record readable and places it nowhere, and an
+ * older daemon refuses the spawn `launch_error`. A client writes a Codex task at `max`, by create or amend, only to a
+ * verified leader advertising it. One build does both halves.
  * `usage`: the `usage` op (DESIGN.md, Daemon, "Token usage"); a daemon without it drops the op, so the archivist
  * pulls only from a machine advertising it.
  * `repeat`: as a leader, parses, keeps and re-seals `TaskSpec.repeat`, `series` and `failures` behind
@@ -1494,6 +1514,7 @@ export const CAPABILITIES = {
   codexPass: "codexPass",
   codexCheckpoint: "codexCheckpoint",
   codexAttachments: "codexAttachments",
+  codexMax: "codexMax",
   usage: "usage",
   repeat: "repeat",
   sessionDigest: "sessionDigest",

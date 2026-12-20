@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { TASK_REQUEST_LIMITS, TASK_SPEC_LIMITS } from "@seance/shared";
+import { codexRefusalText, TASK_REQUEST_LIMITS, TASK_SPEC_LIMITS } from "@seance/shared";
 import { machine } from "../test/fake-app-relay.ts";
 import { specError, requiresCheck, usesReported, type AutoSpec } from "./auto.ts";
 
@@ -23,7 +23,11 @@ describe("specError", () => {
   test("a Codex task is refused before a write with each field V1 does not run, and accepted with none", () => {
     const codex: AutoSpec = { ...BASE, agent: "codex", autonomy: "auto" };
     expect(specError(codex)).toBeNull();
-    expect(specError({ ...codex, effort: "max" })).toBe("a Codex task can't run with effort max yet");
+    // `max` runs on a model whose `model/list` names it, the default's included; never on one Séance cannot vouch for.
+    expect(specError({ ...codex, effort: "max" })).toBeNull();
+    expect(specError({ ...codex, effort: "max", model: "gpt-6-luna" })).toBeNull();
+    expect(specError({ ...codex, effort: "max", model: "gpt-5-codex" })).toBe(codexRefusalText("effort max"));
+    expect(codexRefusalText("effort max")).toContain("gpt-6.2-sol");
     // `checkpoint`, the default, runs since item 9; `steer` does not.
     expect(specError({ ...BASE, agent: "codex" })).toBeNull();
     expect(specError({ ...BASE, agent: "codex", autonomy: "checkpoint" })).toBeNull();

@@ -9,7 +9,14 @@ import {
   type AmendSender,
 } from "./amend-client.ts";
 import type { StoreRefusal, TaskLookup } from "./app-client.ts";
-import { TASK_SPEC_LIMITS, type AmendRequest, type Task, type TaskDep, type TaskReply } from "./types.ts";
+import {
+  TASK_SPEC_LIMITS,
+  type AmendRequest,
+  type Task,
+  type TaskDep,
+  type TaskReply,
+  type TaskSpec,
+} from "./types.ts";
 
 function task(prompt: string | undefined): Task {
   return {
@@ -109,14 +116,15 @@ describe("sendAmend", () => {
     }
   });
 
-  test("effort max on a Codex task is refused unsent, in codexRefusalText's words; on a Claude one it is sent", async () => {
-    const codex: TaskLookup = {
+  test("effort max on a Codex model that does not take it is refused unsent, in codexRefusalText's words", async () => {
+    const codexOn = (fields: Partial<TaskSpec>): TaskLookup => ({
       ok: true,
       task: {
         version: 1,
-        task: { ...task("do it"), spec: { ...task("do it").spec, agent: "codex", autonomy: "auto" } },
+        task: { ...task("do it"), spec: { ...task("do it").spec, agent: "codex", autonomy: "auto", ...fields } },
       },
-    };
+    });
+    const codex = codexOn({ model: "gpt-5-codex" });
     for (const draft of [
       { taskId: "t-1", effort: "max" },
       { ...append, effort: "max" },
@@ -138,6 +146,11 @@ describe("sendAmend", () => {
 
     const claude = client([found("do it")], [landed]);
     expect(await sendAmend(claude, { taskId: "t-1", effort: "max" })).toEqual(landed);
+
+    // On a model that takes it, `max` is sent after the read.
+    const listed = client([codexOn({})], [landed]);
+    expect(await sendAmend(listed, { taskId: "t-1", effort: "max" })).toEqual(landed);
+    expect(listed.reads).toBe(1);
     expect(claude.reads).toBe(1);
     expect(claude.sent).toEqual([{ taskId: "t-1", effort: "max" }]);
 
