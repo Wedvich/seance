@@ -1,7 +1,9 @@
 # Codex as a first-class account — design
 
-**Status: phase 1 (items 1, 2, 3), phase 2 (items 4 to 8) and items 9 to 13 built, and a turn that ends asking
-(2026-12-20, "Questions read as idle"), the rest design.** A turn that ends asking is in DESIGN.md: Session events, "A
+**Status: phase 1 (items 1, 2, 3), phase 2 (items 4 to 8) and items 9 to 13 built, a turn that ends asking
+(2026-12-20, "Questions read as idle") and the publish authorization (2026-12-20, "Publishing") built, the rest
+design.** The publish authorization is in DESIGN.md: Daemon, "Codex sessions"; and the threat model's "What the daemon
+sends a Codex server, and keeps". A turn that ends asking is in DESIGN.md: Session events, "A
 turn that ends asking" ("In the daemon, for Codex"); "Codex session events"; and the threat model's "A Codex turn that
 ends asking". Effort `max` on a model whose `model/list` names it (2026-12-20, the gate `CAPABILITIES.codexMax`) is in
 DESIGN.md: Scheduler, "Codex tasks"; Wire protocol's compatibility list; "Effort max" below. `steer` (2026-12-20, the
@@ -474,6 +476,40 @@ sequenceDiagram
   clone's git dir as a writable root) would save the reviewer's calls; whether to is measured in phase 2, not decided
   here.
 
+### Publishing
+
+**Built 2026-12-20.** A new thread on a worktree the spawn path made, in a clone whose `origin` is on GitHub, carries
+the owner's authorization to publish its own branch in its `developerInstructions`, after a task's standing
+instruction (`publishAuthorization`, `daemon/src/agents/codex.ts`): push `worktree-<name>` to `github.com/<owner>/<repo>`
+and open a pull request from it there, never to the default branch. It authorizes; it forbids nothing else: a
+successor's seed asks it to push to its predecessor's branch, and a pass's carried branches to their own clones'
+`origin`s (DESIGN.md, "Carried branches"), and the seed is a user message the reviewer trusts too. A `here` spawn (no worktree, so no branch of its own) and a non-GitHub origin get none; a resumed thread keeps
+what its start set.
+
+- **Why** (2026-12-20, codex-cli 0.172.0). The reviewer's prompt counts only user and developer messages, `AGENTS.md`
+  and answers to `request_user_input` as trusted, and its default policy trusts "private, verified organization or
+  user-owned repositories" alone. It runs with no network, so it cannot verify any remote. A drawer task's
+  `git push` to `origin` was denied (`risk_level: high`, `user_authorization: medium`: "the transcript does not
+  establish that this destination is a trusted user/org-owned repository or specifically authorize sensitive code
+  egress to it"), though the owner had asked for a PR, and was allowed once the owner named the branch and
+  `github.com/Wedvich/seance`. Probes on Séance's home (an ephemeral thread, a seance clone, a one-commit branch, an
+  `origin` naming a repository that does not exist, so nothing could land) approved all four pushes they reviewed, two
+  with an earlier wording and two without, so the denial depends on the trajectory and was not reproduced; with the
+  sentence as built, both pushes reviewed were approved with `user_authorization: high` and no injection flag. The sentence removes the reason that
+  denial gave. It does not make the reviewer approve every push.
+- **What Séance trusts.** The owner and name are `githubRepoOf`'s (`[a-z0-9-]`, `[a-z0-9._-]`), read from the clone's
+  `origin` as reap reads it; the branch is the spawn path's `worktree-<name>`, a name of `slugify`'s shape or no
+  sentence. No frame, session or config text beyond those character sets reaches a message Codex trusts. A process
+  that rewrites the clone's `origin` before a spawn can point the authorization at another repository, and the same
+  process could push there itself; a Codex session cannot, since `.git` is read-only in its sandbox (S8) and the write
+  is an escalation the reviewer judges.
+- **Rejected:** `auto_review.policy` in the generated `config.toml` or a thread's `config` (it replaces the default
+  policy whole, so Séance would keep a copy of OpenAI's that drifts with each release); `guardian_extra_policy`
+  (additive, but read only from the managed `requirements.toml`, `/etc/codex/`, which needs root and binds the owner's
+  own Codex too); widening the sandbox's network (every command gets the network, to save a review); a flag per task
+  or per machine (the owner asked for no extra steps, and Claude sessions already push and open PRs from their
+  worktrees).
+
 ### Tools
 
 `seance mcp` is registered in the home's `config.toml`, so it runs as a child of the pane's server and binds by peer
@@ -510,8 +546,8 @@ notes arrive as messages do.
 - **Who holds the slot:** the daemon enables remote control (`remoteControl/enable`) on one live session's server when
   the slot is free, a `checkpoint` or `steer` task before an `auto` one, and passes it on when that session ends. Pairing never
   decides whether a task starts (O3).
-- **`agent.remote`**: a link into the ChatGPT app for a thread, if one exists (S7); without it the PWA links nothing
-  for a Codex task.
+- **`agent.remote`**: a link into the ChatGPT app for a thread, if one exists (S7; none on 0.170 or 0.172); without it
+  the PWA links nothing for a Codex task.
 - _Built (item 9, 2026-11-24):_ DESIGN.md, Daemon, "Codex remote control" is the record. _Corrected at build:_ the
   methods are experimental, so every remote-control call goes over a connection of its own opened with
   `experimentalApi`; `pair` drives a `--listen` server of its own (a stdio one enrolls another environment, S5's
@@ -546,7 +582,8 @@ numbers are the ones this doc's header cites.
 6. **What the daemon keeps from a server**: the same two bullets.
 7. **A model approves escalations** (D5): under `auto_review`, Codex's reviewing agent, not a person, lets a command out
    of the sandbox. Only the machine's `config.json` sets the reviewer, the policy and the sandbox; no frame, autonomy
-   level or session does, and `danger-full-access` is refused.
+   level or session does, and `danger-full-access` is refused. The one thing Séance tells the reviewer is "Publishing"'s authorization:
+   a constant sentence naming the session's own branch and its clone's GitHub `origin`, never a frame's text.
 8. **The sandbox's `/tmp` is shared**: on Linux `workspace-write` leaves `/tmp` writable, and a file written there lands
    on the host's `/tmp` (S8). A session's `/tmp` is no more private than a Claude session's.
 9. **The task field** `agent`: "The task field `agent`".
@@ -908,9 +945,25 @@ Run 2026-12-20 (macOS 27.2, codex-cli 0.172.0, Séance's home; the spike script 
 | ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | **S8, macOS half.** The sandbox, the file store and the login flow | **Attachments.** A `codex app-server` on Séance's home with the thread settings a task gets (`workspace-write`, `on-request`, `auto_review`, `config.json`'s defaults; also `never`), cwd a git repo outside the state dir, and a seed in item 13's shape naming a text file and a PNG staged at `stateDir()/attachments/<id>/` (0700 directory, 0600 files, as the daemon stages them). Codex ran `cat` on the text file (exit 0, contents read) and opened the PNG with `view_image` (named its colour), with no escalation and no review; a `touch` beside them failed `Operation not permitted`, so the seatbelt profile was in force. No readable root or other staging place is needed. **File store.** Séance's home holds `auth.json` (0600, `auth_mode` `chatgpt`), written at `seance codex login` and refreshed in place by Codex since (`last_refresh` 2026-12-16); `security find-generic-password -s "Codex Auth"` (the service name in the 0.172.0 binary) finds no keychain item (exit 44), so `cli_auth_credentials_store = "file"` holds on macOS, and the login reads identified in `list_machines`. **Login flow.** The audit log shows one `codex origin=cli op=login outcome=ok` (2026-11-24 13:08:58Z), after #586 made `seance codex login` run `codex login --device-auth`: the device-code flow, the one the doc names. Only the file's keys were read, never a value. |
 
+Run 2026-12-20 (Linux, Thad, 0.172.0, Séance's home; the two limits that came from Codex, rechecked on the fleet's
+newest version):
+
+| Spike                                 | Result                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| ------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **S7, again.** A link to a thread     | Still none, so no candidate was put to the phone. The experimental schema has no URL or link field in any `remoteControl/*` answer (`status/read` and `enable` give `environmentId`, `installationId`, `serverName`, `status`; a client is ids and device facts). The binary's only thread link is still `codex://threads/<id>` (the TUI's terminal hyperlinks, as in 0.170, already tried); `https://chatgpt.com/codex/open-app` is in 0.170 too and takes no thread; `/codex/tasks/` is cloud tasks' (already tried). `agent.remote` stays Claude's.                                                                                                                                  |
+| **S11.** Where an injected note shows | Nowhere a person looks. After a turn, a `user` message by `thread/inject_items` answered `{}` and is in the rollout as a bare `response_item` (no `user_message` event), but `thread/read` with turns, `thread/turns/list`, `thread/items/list` and `thread/timeline/list` (experimental) never list it, on the live server or after a restart and `thread/resume`; nor does `codex resume` in the TUI. The one method that records a message the turns list without `turn/start`, `thread/queue/add` (experimental), runs it as a turn (`turn_trigger: "queue"`) the moment the thread is idle, so a note sent that way wakes the session (docs/messaging.md, D4): no change proposed. |
+
+Side finding of S11: a bare `codex resume` on Séance's home (no `--remote`) starts a managed `app-server` daemon there
+(installing a 282 MB copy under `packages/`), which outlives the TUI and holds the thread's writer lock, so a later
+`thread/resume` is refused "already has an active writer" until `codex app-server daemon stop`. The panes' `codex
+resume --remote` does not. Attach by hand only with `--remote`.
+
+**S1, rest, second half: answered by the fleet.** One Codex login reads the same `accountId` on WSL, Thad and the
+Mac (`list_machines`, 2026-12-20; Thad's own `seance codex status` agrees).
+
 Still to run, each before the phase named; each checks a fact the design already has a path for:
 
-- **S1, rest** (phase 2): a personal Plus login's two id halves, and one account signed in on two machines reading equal.
+- **S1, rest** (phase 2): a personal Plus login's two id halves.
 - **S4, rest** (phase 2): a real login after a revoke and after `refresh_token_reused` reads as expired. It needs a
   login the owner is willing to lose; a refresh failure that is not a `401` would read as unknown, and the rule moves.
 

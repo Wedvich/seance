@@ -4,7 +4,9 @@ import { join } from "node:path";
 import { isRecord } from "@seance/shared";
 import { execFailure, type ExecResult } from "./exec.ts";
 import { askGithub } from "./gh.ts";
+import { resolveCommonDir } from "./gitdir.ts";
 import { hardenedGit, networkGit, refusalDetail, repoConfigRefusal, type TerminalProbe } from "./git-hardened.ts";
+import { normalizeOrigin, readOriginUrl } from "./scan.ts";
 
 /** At most one `fetch --prune` per clone per day. */
 export const FETCH_STALE_MS = 24 * 60 * 60 * 1000;
@@ -376,6 +378,12 @@ export function githubRepoOf(originKey: string | null): GithubRepo | null {
   const match = originKey === null ? null : GITHUB_KEY.exec(originKey);
   const [, owner, name] = match ?? [];
   return owner === undefined || name === undefined ? null : { owner, name };
+}
+
+/** The GitHub repo `origin` names in the clone at `repoPath`, null for any other host or none: reap's own resolution. */
+export async function githubOfClone(repoPath: string): Promise<GithubRepo | null> {
+  const commonDir = await resolveCommonDir(repoPath);
+  return githubRepoOf(normalizeOrigin((commonDir === null ? null : await readOriginUrl(commonDir)) ?? ""));
 }
 
 /**
