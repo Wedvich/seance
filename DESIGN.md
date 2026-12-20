@@ -4912,8 +4912,8 @@ plain bookmark ignore the manifest member, and nothing replaces it there.
     a restart's rejoin keeps an enabled server as holder and disables a second. _Decided:_ `checkpoint` first, because
     that is where a person answers; ephemeral, because a persisted enable would bring every later server on the home
     up competing for the connection, and a server the daemon did not enable must start disabled.
-  - **No link.** S7 found no URL that opens a Codex thread in the ChatGPT app, so `agent.remote` stays Claude's and the
-    PWA links nothing for a Codex task.
+  - **No link.** S7 found no URL that opens a Codex thread in the ChatGPT app, on 0.170 and again on 0.172 (docs/codex.md,
+    "Spikes"), so `agent.remote` stays Claude's and the PWA links nothing for a Codex task.
 - **GitHub rate limits** (`daemon/src/github-rate.ts`, `gh.ts`): this machine's `gh`'s GitHub API budget, in the
   status's `gh`. Every session on every machine signs in as one GitHub user, so all share one 5,000-an-hour REST budget
   and one GraphQL one; sessions' own polling once spent the REST budget in 18 minutes with no warning, and sessions
@@ -8692,7 +8692,9 @@ the daemon, while an injected one is in the server's thread. The spike (codex-cl
 injected into an idle thread (`{type: "message", role: "user", content: [{type: "input_text", text}]}`, stable API)
 answered `{}`, survived the server's restart and `thread/resume`, and the next turn's model quoted it. _Accepted:_ an
 injected note is not a turn, so `thread/resume`'s turns, the TUI and the phone never show it arrived; the model still
-reads it. _Rejected:_ persisting held notes to the state dir, which keeps them visible but puts message text at rest on
+reads it. Rechecked on 0.172.0 (docs/codex.md, "Spikes", S11): `thread/read`, `thread/items/list` and
+`thread/timeline/list` do not list it either, and `thread/queue/add`, whose message shows as a turn, starts that turn on an
+idle thread, so it would wake the session. _Rejected:_ persisting held notes to the state dir, which keeps them visible but puts message text at rest on
 disk and needs a cleanup per session.
 
 #### The owner's reply (`Messages.deliverAsOwner`)
