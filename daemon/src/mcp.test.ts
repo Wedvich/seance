@@ -1715,6 +1715,22 @@ describe("spawn_session on auto, authoring fields", () => {
     expect(fake.creates).toHaveLength(2);
   });
 
+  test("a refused ref names only the field at fault and shows the shape to retry with", async () => {
+    const fake = leaderRelay([], taggingMachines());
+    // The two refusals a caller hit in practice: a URL alone, then a label for a ref.
+    const orphan = await callAuto(fake, { ref_url: "https://github.com/o/r/pull/7" });
+    const label = await callAuto(fake, { ref: "PR #7", ref_url: "https://github.com/o/r/pull/7" });
+    for (const answer of [orphan, label]) {
+      expect(answer.error).toBe(true);
+      expect(answer.text).toContain('"github:owner/repo#12"');
+      expect(answer.text).not.toContain("https: URL");
+    }
+    expect((await callAuto(fake, { ref: "github:o/r#7", ref_url: "https://github.com/o/r/pull/7" })).error).toBe(false);
+    expect(fake.creates.map((create) => create.spec.tags)).toEqual([
+      { "creator.ref": "github:o/r#7", "creator.ref-url": "https://github.com/o/r/pull/7" },
+    ]);
+  });
+
   test("a leader that does not take task tags refuses a ref, by field, and a spawn with none still queues", async () => {
     const fake = leaderRelay([], reportingMachines());
     const refused = await callAuto(fake, { ref: "linear:ENG-1" });
@@ -1789,7 +1805,7 @@ describe("spawn_session on auto, authoring fields", () => {
       [{ after: Array.from({ length: 17 }, () => ({ task: PRED })) }, "expected array to have <=16 items"],
       [{ ref: "ENG-1" }, "ref must be source:id"],
       [{ ref: "linear:" + "E".repeat(65) }, "ref must be source:id"],
-      [{ ref: "linear:ENG-1", ref_url: "http://linear.app/x" }, "ref_url an https: URL"],
+      [{ ref: "linear:ENG-1", ref_url: "http://linear.app/x" }, "ref_url must be an https: URL"],
       [{ ref_url: "https://linear.app/x" }, "ref_url needs ref"],
       [{ until: "reported", prompt: "" }, 'until "reported" needs a prompt'],
     ];
@@ -2862,6 +2878,10 @@ describe("queue_batch", () => {
       [[member(), member({ until: "reported", prompt: "" })], 'task 2: until "reported" needs a prompt'],
       [
         [member(), member({ external_ref: "linear:ENG-1", external_ref_url: "http://x" })],
+        "task 2: external_ref_url must be an https: URL",
+      ],
+      [
+        [member(), member({ external_ref: "PR #1", external_ref_url: "https://x.example/1" })],
         "task 2: external_ref must be source:id",
       ],
       [[member(), member({ external_ref_url: "https://x.example/1" })], "task 2: external_ref_url needs external_ref"],
