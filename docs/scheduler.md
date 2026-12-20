@@ -1137,6 +1137,10 @@ of M4 has landed.
     panes one daemon ever ran, a few bytes each, so not worth a sweep until something reads the map.
   - _Built 2026-11-12:_ several PRs per task (`Task.prs`, DESIGN.md "PR status", "Several PRs"):
     the task stands on its newest PR not read closed. _Later:_ one alert per PR.
+  - _Built 2026-12-20:_ a task with several PRs settles `done` by `merged` only on the merge that leaves none open
+    (each merged or closed unmerged; DESIGN.md, "Settled once none is open"), not on its primary's: an earlier merge
+    sets `TaskPr.merged` and the task moves to its newest PR still open. No sentinel or capability (an older leader
+    settles on its primary, as before). The PWA and `get_queue` (`openPrs`) count the PRs it still waits on.
   - _Built 2026-11-12:_ a blocked task's "Continuing as …" line names a continuation waiting on its newest
     landed link (`continuingOf` looks from `Task.continuedBy`, not the task). A failed or cancelled task
     has no pointer and its line still looks one level down: its button moves to the taker, so none is lost.

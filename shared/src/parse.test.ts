@@ -2166,10 +2166,14 @@ describe("store", () => {
     // A lone PR read closed keeps its flag.
     const lone: Task = { ...listed, prs: [{ url: url(5), closed: true }] };
     expect(parseTask(lone)).toEqual(lone);
+    const merged: Task = { ...listed, prs: [{ url: url(5) }, { url: url(6), merged: true }] };
+    expect(parseTask(merged)).toEqual(merged);
     const { prs: _prs, ...bare } = listed;
     const long = (n: number): string => `https://${"x".repeat(TASK_PRS_MAX_LENGTH / 2)}.example/${n}`;
     for (const prs of [
       [{ url: url(5) }, { url: url(6), closed: false }],
+      [{ url: url(5) }, { url: url(6), merged: false }],
+      [{ url: url(5) }, { url: url(6), closed: true, merged: true }],
       [{ url: url(5) }, { url: "http://github.com/acme/app/pull/6" }],
       [{ url: url(5) }, { url: url(5) }],
       [{ url: url(6) }],

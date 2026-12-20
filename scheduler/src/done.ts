@@ -1,4 +1,5 @@
 import {
+  isOpenPr,
   isPrReadable,
   primaryPr,
   PR_STATUS_REFRESH_MS,
@@ -41,15 +42,17 @@ function trusted(task: Task, entry: Progress): Progress {
 }
 
 /**
- * `prs` within `TASK_PRS_MAX` and `TASK_PRS_MAX_LENGTH`: the oldest that is not the primary
- * dropped first. Dropping one that is not the primary never changes which is.
+ * `prs` within `TASK_PRS_MAX` and `TASK_PRS_MAX_LENGTH`: the oldest finished one (`isOpenPr`) that is not the
+ * primary dropped first, then the oldest. Dropping one that is not the primary never changes which is.
  */
 function capped(prs: readonly TaskPr[]): readonly TaskPr[] {
   const primary = primaryPr(prs);
   let kept = prs;
   const length = (list: readonly TaskPr[]): number => list.reduce((sum, pr) => sum + pr.url.length, 0);
   while (kept.length > 1 && (kept.length > TASK_PRS_MAX || length(kept) > TASK_PRS_MAX_LENGTH)) {
-    const oldest = kept.findIndex((pr) => pr.url !== primary);
+    // A finished one first: dropping a PR still open would let the task settle with it open (`prChange`).
+    const finished = kept.findIndex((pr) => pr.url !== primary && !isOpenPr(pr));
+    const oldest = finished === -1 ? kept.findIndex((pr) => pr.url !== primary) : finished;
     kept = kept.toSpliced(oldest, 1);
   }
   return kept;
@@ -118,6 +121,15 @@ function hasWork(after: Task): boolean {
   return after.pushed === true;
 }
 
+/**
+ * Whether a branch's merge may speak for the whole task: only while it holds at most one PR not read closed. Reap's
+ * verdict is for the task's own branch, and with two PRs still to land (one in a sibling clone, say) it says nothing
+ * of the other; a task the forge reads settles on its last merge instead (`prChange`).
+ */
+function branchSpeaksForTask(task: Task): boolean {
+  return taskPrs(task).filter((pr) => pr.closed !== true).length <= 1;
+}
+
 /** `until: "reported"` (#21): a merge settles nothing there; the session's report, or its exit, does. */
 function settlesOnReport(task: Task): boolean {
   return task.spec.until === "reported";
@@ -162,7 +174,7 @@ export function progressed(task: Task, entry: Progress | undefined): Task {
   if (entry === undefined) return task;
   const seen = trusted(task, entry);
   const next = absorb(task, seen);
-  const merged = seen.merged === true && hasWork(next);
+  const merged = seen.merged === true && hasWork(next) && branchSpeaksForTask(next);
   if (!settlesOnReport(next)) {
     if (merged) return advance(next, "done", { doneBy: "merged" });
     const prless = seen.reported === true && PLACED.includes(next.state) && reportSettles(next);
@@ -198,7 +210,7 @@ export function ended(task: Task, entry: Progress | undefined, fields: TaskField
   if (settlesOnReport(known) && seen?.reported === true) return advance(known, "done", { doneBy: "reported" });
   // Under `until: "reported"` too, and a merge recorded while it ran counts: with its session gone, no report
   // can follow, and an `awaiting-merge` task already merged would wait on nothing.
-  const merged = (seen?.merged === true && hasWork(known)) || known.merged === true;
+  const merged = (seen?.merged === true && hasWork(known) && branchSpeaksForTask(known)) || known.merged === true;
   if (merged) return advance(known, "done", { doneBy: "merged" });
   // A pass whose close landed (`Task.successor`): whatever else the end would have made of the task, its
   // work lives on in the successor, which holds the PR. A merge and the session's own report won above.
@@ -251,19 +263,19 @@ export function branchChange(task: Task, state: BranchState, from: string): Task
 
 /**
  * The leader's forge reading of one of the task's PRs (`taskPrs`; `daemon/src/pr-status.ts`).
- * Each reading sets that PR's `closed` flag (closed iff read `closed`, so a reopen clears it),
- * and the primary (`prUrl`, `primaryPr`) follows: a moved primary is written alone — `prBound`
- * drops the old one's reading, and the poller reads the new one, newest first, in the same poll.
- * A reading for any other PR writes only when its flag changed.
+ * Each reading sets that PR's flags: `closed` iff read closed (so a reopen clears it), and `merged` once read merged
+ * (stacked or not) while another is still open, for good. The primary (`prUrl`, `primaryPr`) follows: a moved
+ * primary is written alone — `prBound` drops the old one's reading, and the poller reads the new one, newest first, in
+ * the same poll. A reading for any other PR writes only when its flags changed.
  *
- * The primary's own reading is applied to `task`: recorded as `Task.pr`, and a merge into the default branch settling it
- * `done` by `merged` — a session still running included, so a placed task is
- * marked `leftRunning` as `markDone` marks a `lost` one. A `stacked` merge (into
- * another PR's branch) is recorded and settles nothing: the work is not on the
- * default branch, and a dependent would be released on nothing. Under `until: "reported"` a merge is only recorded
- * (`Task.merged`) while its session runs, as `progressed` does. `closed` is recorded and moves
- * nothing but the primary. Null when it changes nothing: the task finished with a merged
- * reading, waiting or reserved (no session to have opened a PR yet), the URL read not one of its
+ * A task settles `done` by `merged` on the merge that leaves none of its PRs open (`isOpenPr`): every other one read
+ * merged or closed unmerged. So a task with two open PRs waits for both, and one folded away and closed holds nothing
+ * open. Until then a merge only flags its PR, and the primary moves to the newest still open. The settling merge is left
+ * unflagged, so its PR is the primary and its reading `Task.pr` — a session still running included, so a placed task
+ * is marked `leftRunning` as `markDone` marks a `lost` one. A `stacked` merge (into another PR's branch) is recorded and settles nothing, nor flags its PR: the work is not on the
+ * default branch, and a dependent would be released on nothing; with others still open it only flags its PR. Under `until: "reported"` the settling merge is only
+ * recorded (`Task.merged`) while its session runs, as `progressed` does. Null when it changes nothing: the task
+ * finished with a merged reading, waiting or reserved (no session to have opened a PR yet), the URL read not one of its
  * PRs, or an unchanged reading still inside `PR_STATUS_REFRESH_MS`.
  *
  * No `trusted`/`hasWork`/branch gate, unlike `progressed`: the forge answers
@@ -282,10 +294,20 @@ export function prChange(task: Task, prUrl: string, status: PrStatus): Task | nu
   if (!wantsPrReading(task)) return null;
   const prs = taskPrs(task);
   const at = prs.findIndex((p) => p.url === prUrl);
-  if (at === -1) return null;
-  const closed = status.state === "closed";
-  const flipped = (prs[at]?.closed === true) !== closed;
-  const listed = flipped ? prs.with(at, closed ? { url: prUrl, closed } : { url: prUrl }) : prs;
+  const was = prs[at];
+  if (was === undefined) return null;
+  const landed = status.state === "merged" && status.stacked !== true;
+  // The read PR landed and none other is left open: the task's work is all in.
+  const finishes = landed && prs.every((pr) => pr.url === prUrl || !isOpenPr(pr));
+  // Only a merge that leaves another open is flagged: the one that finishes the set stays unflagged, so it is the
+  // primary and its reading the task's `pr` (a lone PR is never flagged, nor written as a list every poll). A stacked
+  // merge is flagged too, though it never finishes the set itself: its work rides its parent branch's merge, and
+  // left open it would hold the task for good when the parent was squash-merged.
+  const merged = !finishes && prs.length > 1 && (was.merged === true || status.state === "merged");
+  const closed = !merged && status.state === "closed";
+  const flipped = (was.closed === true) !== closed || (was.merged === true) !== merged;
+  const flags = { ...(closed ? { closed } : {}), ...(merged ? { merged } : {}) };
+  const listed = flipped ? prs.with(at, { url: prUrl, ...flags }) : prs;
   const relisted = flipped ? prFields(listed) : {};
   if (primaryPr(listed) !== task.prUrl) {
     const moved = { ...task, ...prFields(listed) };
@@ -300,9 +322,8 @@ export function prChange(task: Task, prUrl: string, status: PrStatus): Task | nu
   if (!isPrReadable(task.state) && !readsPrWhileWaiting(task)) {
     return { ...task, ...relisted, pr: prChipFields(pr) };
   }
-  const landed = status.state === "merged" && status.stacked !== true;
-  const settles = landed && mergeSettles(task);
-  const marks = landed && !mergeSettles(task) && task.merged !== true;
+  const settles = finishes && mergeSettles(task);
+  const marks = finishes && !mergeSettles(task) && task.merged !== true;
   // Every field, not three: a new head with the same state must be written, or the alert's dedupe stalls.
   const same = samePrReading(task.pr, status);
   const fresh = task.pr !== undefined && status.at >= task.pr.at && status.at - task.pr.at < PR_STATUS_REFRESH_MS;
@@ -310,12 +331,21 @@ export function prChange(task: Task, prUrl: string, status: PrStatus): Task | nu
   const relists = Object.keys(relisted).length > 0;
   if (same && (fresh || status.state === "merged") && !settles && !marks && !relists) return null;
   const recorded: Task = { ...task, ...relisted, pr };
-  if (!landed) return recorded;
-  if (!mergeSettles(task)) return mergedOpen(recorded);
-  // The session is left alive, as for a `branch-state` settle; a placed task says so, as a lost one does.
-  const placed = PLACED.includes(task.state);
+  if (!finishes) return recorded;
+  const done = land(recorded);
   // Its own reading is the fresh one `advance` would drop: kept.
-  return { ...advance(recorded, "done", { doneBy: "merged", ...(placed ? { leftRunning: true } : {}) }), pr };
+  return done.state === "done" ? { ...done, pr } : done;
+}
+
+/**
+ * A task whose PRs have all landed: `done` by `merged`, or under `until: "reported"` while its session runs, the merge
+ * recorded (`Task.merged`). The session is left alive, as for a `branch-state` settle; a placed task says so, as a lost
+ * one does.
+ */
+function land(task: Task): Task {
+  if (!mergeSettles(task)) return mergedOpen(task);
+  const placed = PLACED.includes(task.state);
+  return advance(task, "done", { doneBy: "merged", ...(placed ? { leftRunning: true } : {}) });
 }
 
 /**

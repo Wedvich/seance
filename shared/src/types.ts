@@ -4375,11 +4375,16 @@ export interface DrainedStamp {
 
 /**
  * One PR a task's session reported (`Task.prs`). `closed`: the leader's poller last read it
- * closed, so it is not the task's primary while a later or earlier one is not; a reopen clears it.
+ * closed unmerged, so it is not the task's primary while a later or earlier one is not; a reopen clears it.
+ * `merged`: read merged (into the default branch, or `stacked` into another PR's branch, whose merge carries it), for
+ * good, and never beside `closed`. Written only
+ * in a list of two or more: the task settles `done` by `merged` once none is left open and one merged (DESIGN.md,
+ * "PR status", "Several PRs"), and a merged one is not the primary while another is open.
  */
 export interface TaskPr {
   readonly url: string;
   readonly closed?: true;
+  readonly merged?: true;
 }
 
 /** `Task.prs` keeps at most this many PRs, oldest dropped first, never the primary. */

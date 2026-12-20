@@ -28,9 +28,16 @@ describe("splitPrs", () => {
     });
   });
 
-  test("a PR elsewhere the record holds closed is left out", () => {
+  test("a PR elsewhere the record holds closed or merged is left out", () => {
+    const merged = { prUrl: OWN, prs: [{ url: OWN }, { url: SPOKE, merged: true as const }], spec: spec() };
+    expect(splitPrs(merged)).toEqual({ own: OWN, others: [] });
     const task = { prUrl: OWN, prs: [{ url: OWN }, { url: SPOKE, closed: true as const }], spec: spec() };
     expect(splitPrs(task).others).toEqual([]);
+  });
+
+  test("an own PR merged while one elsewhere is open is no own PR to check the branch against", () => {
+    const task = { prUrl: SPOKE, prs: [{ url: OWN, merged: true as const }, { url: SPOKE }], spec: spec() };
+    expect(splitPrs(task)).toEqual({ own: undefined, others: [{ repo: "github.com/acme/spoke", url: SPOKE }] });
   });
 
   test("a successor's carried PRs are still to cover, once each, though its session never reported them", () => {

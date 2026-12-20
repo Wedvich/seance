@@ -305,6 +305,12 @@ describe("taskHeadline on a manual done", () => {
     const left = taskHeadline(task({ doneBy: "merged", assignment: at, leftRunning: true }), machines, NOW);
     expect(left).toBe("Its PR merged — its session may still be running on Mac · default.");
     expect(left).not.toContain("Marked done");
+    // Several PRs: one merged before the one that settled it.
+    const pull = (n: number): string => `https://github.com/acme/app/pull/${n}`;
+    const both = { prUrl: pull(5), prs: [{ url: pull(5) }, { url: pull(6), merged: true as const }] };
+    expect(taskHeadline(task({ doneBy: "merged", assignment: at, ...both }), machines, NOW)).toBe(
+      "Its PRs merged on Mac · default.",
+    );
     // Neighbours: a hand mark keeps its words, with and without a session left running.
     expect(taskHeadline(task({ doneBy: "manual", assignment: at, leftRunning: true }), machines, NOW)).toBe(
       "Marked done — its session may still be running on Mac · default.",
@@ -431,6 +437,15 @@ describe("taskHeadline", () => {
       );
       expect(waiting({ inputReason: "permission" })).toBe("It may be waiting for permission on Mac · default.");
       expect(taskHeadline(task({ state: "awaiting-merge", assignment: at }), asleep, NOW)).toBe(
+        "Its session ended on Mac · default — waiting for the PR to merge.",
+      );
+      const pull = (n: number): string => `https://github.com/acme/app/pull/${n}`;
+      const two = { prUrl: pull(6), prs: [{ url: pull(5) }, { url: pull(6) }] };
+      expect(taskHeadline(task({ state: "awaiting-merge", assignment: at, ...two }), asleep, NOW)).toBe(
+        "Its session ended on Mac · default — waiting for its 2 PRs to merge.",
+      );
+      const one = { prUrl: pull(5), prs: [{ url: pull(5) }, { url: pull(6), merged: true as const }] };
+      expect(taskHeadline(task({ state: "awaiting-merge", assignment: at, ...one }), asleep, NOW)).toBe(
         "Its session ended on Mac · default — waiting for the PR to merge.",
       );
       expect(machineAsleep(task({ state: "awaiting-merge", assignment: at }), asleep)).toBe(false);

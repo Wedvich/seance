@@ -1372,16 +1372,25 @@ describe("a task that opened several PRs", () => {
     });
   });
 
-  test("a reading of a PR that is not the primary writes only when its closed flag changes, a merge included", async () => {
+  test("a reading of a PR that is not the primary writes only when its flags change: a merge flags it for good and settles nothing while the primary is open", async () => {
     const { scheduler, put, store } = setup();
     await put("t", { assignment: ON_A, prUrl: pull(6), prs: [{ url: pull(5) }, { url: pull(6) }] });
     await scheduler.load();
     const written = await version(store, "t");
     await scheduler.onPrStatus("t", pull(5), reading("open"));
-    await scheduler.onPrStatus("t", pull(5), reading("merged"));
     await scheduler.onPrStatus("t", pull(7), reading("closed"));
     expect(await version(store, "t")).toBe(written);
-    expect(scheduler.task("t")).toMatchObject({ state: "running", prUrl: pull(6) });
+    await scheduler.onPrStatus("t", pull(5), reading("merged"));
+    expect(await version(store, "t")).toBe((written ?? 0) + 1);
+    // Merged is for good: no later reading of it writes again.
+    await scheduler.onPrStatus("t", pull(5), reading("merged", READ + PR_STATUS_REFRESH_MS));
+    await scheduler.onPrStatus("t", pull(5), reading("closed"));
+    expect(await version(store, "t")).toBe((written ?? 0) + 1);
+    expect(scheduler.task("t")).toMatchObject({
+      state: "running",
+      prUrl: pull(6),
+      prs: [{ url: pull(5), merged: true }, { url: pull(6) }],
+    });
     expect(scheduler.task("t")?.pr).toBeUndefined();
   });
 
@@ -1428,8 +1437,155 @@ describe("a task that opened several PRs", () => {
 
     await put("u", { assignment: ON_A, prUrl: pull(5), prs: [{ url: pull(5) }, { url: pull(6), closed: true }] });
     await scheduler.load();
+    // Reopened and merged: flagged, and the task now waits on #5, the one still open.
     await scheduler.onPrStatus("u", pull(6), reading("merged"));
-    expect(scheduler.task("u")).toMatchObject({ prUrl: pull(6), state: "done", pr: { state: "merged" } });
+    expect(scheduler.task("u")).toMatchObject({
+      prUrl: pull(5),
+      state: "running",
+      prs: [{ url: pull(5) }, { url: pull(6), merged: true }],
+    });
+    await scheduler.onPrStatus("u", pull(5), reading("merged"));
+    expect(scheduler.task("u")).toMatchObject({
+      prUrl: pull(5),
+      state: "done",
+      prs: [{ url: pull(5) }, { url: pull(6), merged: true }],
+      pr: { state: "merged" },
+    });
+  });
+
+  test("a task with two open PRs settles on the second merge, not the first, whichever lands first", async () => {
+    const { scheduler, put } = setup();
+    const prs = [{ url: pull(5) }, { url: pull(6) }];
+    await put("newer", { assignment: ON_A, prUrl: pull(6), prs });
+    await put("older", { assignment: { ...ON_A, pane: "%2" }, prUrl: pull(6), prs });
+    await put("waiting", { state: "awaiting-merge", prUrl: pull(6), prs });
+    await scheduler.load();
+
+    // The primary lands first: it is flagged, and the task moves to the one still open, its reading dropped.
+    await scheduler.onPrStatus("newer", pull(6), reading("merged"));
+    expect(scheduler.task("newer")).toMatchObject({
+      state: "running",
+      prUrl: pull(5),
+      prs: [{ url: pull(5) }, { url: pull(6), merged: true }],
+    });
+    expect(scheduler.task("newer")?.pr).toBeUndefined();
+    expect(scheduler.task("newer")?.merged).toBeUndefined();
+    await scheduler.onPrStatus("newer", pull(5), reading("open"));
+    expect(scheduler.task("newer")).toMatchObject({ state: "running", pr: { state: "open" } });
+    await scheduler.onPrStatus("newer", pull(5), reading("merged", READ + 1));
+    expect(scheduler.task("newer")).toMatchObject({
+      state: "done",
+      doneBy: "merged",
+      leftRunning: true,
+      prUrl: pull(5),
+      pr: { state: "merged" },
+    });
+
+    // The older lands first: flagged, the primary stays; the primary's merge settles.
+    await scheduler.onPrStatus("older", pull(5), reading("merged"));
+    expect(scheduler.task("older")).toMatchObject({ state: "running", prUrl: pull(6) });
+    await scheduler.onPrStatus("older", pull(6), reading("merged"));
+    expect(scheduler.task("older")).toMatchObject({ state: "done", doneBy: "merged", pr: { state: "merged" } });
+
+    await scheduler.onPrStatus("waiting", pull(6), reading("merged"));
+    expect(scheduler.task("waiting")).toMatchObject({ state: "awaiting-merge", prUrl: pull(5) });
+    await scheduler.onPrStatus("waiting", pull(5), reading("merged"));
+    expect(scheduler.task("waiting")).toMatchObject({ state: "done", doneBy: "merged" });
+    expect(scheduler.task("waiting")?.leftRunning).toBeUndefined();
+  });
+
+  test("a PR merged stacked is flagged and settles nothing itself; the merge into the default branch settles", async () => {
+    const { scheduler, put } = setup();
+    await put("t", { state: "awaiting-merge", prUrl: pull(6), prs: [{ url: pull(5) }, { url: pull(6) }] });
+    await put("u", {
+      state: "awaiting-merge",
+      prUrl: pull(6),
+      prs: [{ url: pull(5), closed: true }, { url: pull(6) }],
+    });
+    await scheduler.load();
+    const stacked: PrStatus = { ...reading("merged"), stacked: true };
+    await scheduler.onPrStatus("t", pull(5), stacked);
+    expect(scheduler.task("t")).toMatchObject({
+      state: "awaiting-merge",
+      prs: [{ url: pull(5), merged: true }, { url: pull(6) }],
+    });
+    await scheduler.onPrStatus("t", pull(6), reading("merged"));
+    expect(scheduler.task("t")).toMatchObject({ state: "done", doneBy: "merged", prUrl: pull(6) });
+    // The primary itself merged stacked, nothing else open: recorded, and nothing settles until it lands.
+    await scheduler.onPrStatus("u", pull(6), stacked);
+    expect(scheduler.task("u")).toMatchObject({ state: "awaiting-merge", prUrl: pull(6), pr: { stacked: true } });
+    await scheduler.onPrStatus("u", pull(6), reading("merged", READ + 1));
+    expect(scheduler.task("u")).toMatchObject({
+      state: "done",
+      prs: [{ url: pull(5), closed: true }, { url: pull(6) }],
+    });
+  });
+
+  test("a PR closed unmerged counts as finished once one merged; none merged settles nothing", async () => {
+    const { scheduler, put } = setup();
+    await put("t", { state: "awaiting-merge", prUrl: pull(6), prs: [{ url: pull(5) }, { url: pull(6) }] });
+    await scheduler.load();
+    await scheduler.onPrStatus("t", pull(6), reading("closed"));
+    await scheduler.onPrStatus("t", pull(5), reading("closed"));
+    expect(scheduler.task("t")).toMatchObject({ state: "awaiting-merge", prUrl: pull(6) });
+    // One reopened and merged: nothing open is left. The settling merge is unflagged: it is the primary.
+    await scheduler.onPrStatus("t", pull(5), reading("merged"));
+    expect(scheduler.task("t")).toMatchObject({
+      state: "done",
+      doneBy: "merged",
+      prUrl: pull(5),
+      prs: [{ url: pull(5) }, { url: pull(6), closed: true }],
+      pr: { state: "merged" },
+    });
+  });
+
+  test("closing the last open PR leaves a merged one the primary, whose next reading settles the task", async () => {
+    const { scheduler, put } = setup();
+    await put("t", {
+      state: "awaiting-merge",
+      prUrl: pull(6),
+      prs: [{ url: pull(5), merged: true }, { url: pull(6) }],
+    });
+    await scheduler.load();
+    await scheduler.onPrStatus("t", pull(6), reading("closed"));
+    expect(scheduler.task("t")).toMatchObject({ state: "awaiting-merge", prUrl: pull(5) });
+    const moved = scheduler.task("t");
+    if (moved === undefined) throw new Error("no task");
+    expect(wantsPrReading(moved)).toBe(true);
+    await scheduler.onPrStatus("t", pull(5), reading("merged", READ + 1));
+    expect(scheduler.task("t")).toMatchObject({
+      state: "done",
+      doneBy: "merged",
+      prUrl: pull(5),
+      prs: [{ url: pull(5) }, { url: pull(6), closed: true }],
+      pr: { state: "merged" },
+    });
+  });
+
+  test("under until: reported only the last merge is recorded, and an ended session's task settles on it", async () => {
+    const { scheduler, put } = setup();
+    const reported = spec({ until: "reported" });
+    const prs = [{ url: pull(5) }, { url: pull(6) }];
+    await put("t", { spec: reported, assignment: ON_A, prUrl: pull(6), prs });
+    await scheduler.load();
+    await scheduler.onPrStatus("t", pull(6), reading("merged"));
+    expect(scheduler.task("t")?.merged).toBeUndefined();
+    await scheduler.onPrStatus("t", pull(5), reading("merged"));
+    expect(scheduler.task("t")).toMatchObject({ state: "running", merged: true });
+  });
+
+  test("a branch's merge settles a task holding one PR not read closed, never one with two", async () => {
+    const merged = { branch: "b", pushed: true, merged: true } as const;
+    const base = { assignment: ON_A, branch: "b", pushed: true as const };
+    const two: Task = { id: "t", spec: spec(), state: "running", createdAt: NOW, ...base, prUrl: pull(6) };
+    const open = { ...two, prs: [{ url: pull(5) }, { url: pull(6) }] };
+    expect(progressed(open, merged)).toMatchObject({ state: "running" });
+    expect(ended(open, merged)).toMatchObject({ state: "awaiting-merge" });
+    const landed = { ...two, prUrl: pull(5), prs: [{ url: pull(5) }, { url: pull(6), merged: true as const }] };
+    expect(progressed(landed, merged)).toMatchObject({ state: "running" });
+    const folded = { ...two, prUrl: pull(5), prs: [{ url: pull(5) }, { url: pull(6), closed: true as const }] };
+    expect(progressed(folded, merged)).toMatchObject({ state: "done", doneBy: "merged" });
+    expect(ended(folded, merged)).toMatchObject({ state: "done", doneBy: "merged" });
   });
 
   test("a reported URL too long to share a list leaves no stale list beside it, in memory or stored", async () => {
@@ -1449,7 +1605,7 @@ describe("a task that opened several PRs", () => {
     expect(reportedPr(task, pull(6))).toEqual({ prUrl: pull(6), prs: [{ url: pull(5) }, { url: pull(6) }] });
   });
 
-  test("the list is capped, oldest dropped first, and the primary never", () => {
+  test("the list is capped, oldest finished one dropped first, then the oldest, and the primary never", () => {
     const urls = Array.from({ length: TASK_PRS_MAX }, (_, i) => pull(i + 1));
     const full: Task = {
       id: "t",
@@ -1462,7 +1618,10 @@ describe("a task that opened several PRs", () => {
     };
     const next = reportedPr(full, pull(99));
     expect(next.prUrl).toBe(pull(99));
-    expect(next.prs?.map((pr) => pr.url)).toEqual([...urls.slice(1), pull(99)]);
+    // The oldest is still open: dropping it would let the task settle with it open.
+    expect(next.prs?.map((pr) => pr.url)).toEqual([pull(1), ...urls.slice(2), pull(99)]);
+    const open: Task = { ...full, prUrl: pull(TASK_PRS_MAX), prs: urls.map((url) => ({ url })) };
+    expect(reportedPr(open, pull(99)).prs?.map((pr) => pr.url)).toEqual([...urls.slice(1), pull(99)]);
 
     // Past the length bound the oldest go until it fits; a primary longer than the bound alone leaves no list.
     const long = (n: number): string => `https://github.com/acme/${"r".repeat(TASK_PRS_MAX_LENGTH - 80)}/pull/${n}`;

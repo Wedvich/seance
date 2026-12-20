@@ -2025,10 +2025,13 @@ export function parseSpillStamp(value: unknown): SpillStamp | null {
 
 function parseTaskPr(value: unknown): TaskPr | null {
   if (!isRecord(value)) return null;
-  const { url, closed } = value;
+  const { url, closed, merged } = value;
   const href = httpsUrl(url);
-  if (href === null || (closed !== undefined && closed !== true)) return null;
-  return { url: href, ...(closed === undefined ? {} : { closed }) };
+  if (href === null || (closed !== undefined && closed !== true) || (merged !== undefined && merged !== true)) {
+    return null;
+  }
+  if (closed === true && merged === true) return null;
+  return { url: href, ...(closed === undefined ? {} : { closed }), ...(merged === undefined ? {} : { merged }) };
 }
 
 /** `Task.prs`, or null when malformed: past its bounds, a URL twice, or no `prUrl` among them to be primary. */

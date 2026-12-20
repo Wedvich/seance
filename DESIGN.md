@@ -2873,8 +2873,9 @@ record's shape and sealing: `.claude/rules/task-records.md`.
   Claude session does not exit at its prompt, so every merged task would hold its slot until someone closed its pane
   (what `until: "reported"` offers, opted into), and busy-versus-idle is a per-turn flicker, not a fact to rest on.
   `closed` is recorded in `Task.pr` and moves nothing; a finished task is never written. The local-git merge stays the
-  fallback where `gh` is absent. No ordering of readings by `at`: it would compare two leaders' clocks. Several PRs
-  settle by the primary (PR status, "Several PRs"). Known gaps: a PR reported while no leader listened is read back only
+  fallback where `gh` is absent. No ordering of readings by `at`: it would compare two leaders' clocks. A task holding
+  several PRs settles on the merge that leaves none of them open, each merged or closed unmerged (PR status, "Several
+  PRs"); an earlier merge only flags its PR. Known gaps: a PR reported while no leader listened is read back only
   as the newest; a task marked done by hand is read once a term; the forge's "open" does not release `after:
   "opened"`; and `absorb` keeps `prUrl` across a branch switch, so PR 1 merging before a new PR settles the task on PR
   1 with the new work unpushed. Accepted: a skill that ships PRs creates its branches by hand, so a recorded branch
@@ -2882,8 +2883,10 @@ record's shape and sealing: `.claude/rules/task-records.md`.
   its state stands, since `after: "opened"` reads it.
   **`branch-state`**, from the task's machine only, records `branch` and `pushed` (`pushed` never goes back within one
   branch, so the first pushed report with a PR releases `opened` for good), and under `until: "merged"` a merge makes
-  the task `done` by `merged`. A report naming a different branch starts it unpushed. A `merged` verdict is believed
-  only of a branch seen pushed: reap's `Merged` reads a branch with no commits past the default as an ancestor, which
+  the task `done` by `merged`, but only while the task holds at most one PR not read closed: the verdict is for its own
+  branch and says nothing of a second PR (in a sibling clone, say), so such a task settles on the forge's reading of
+  its last merge (a gh-less leader's settles by hand). A report naming a different branch starts it unpushed. A
+  `merged` verdict is believed only of a branch seen pushed: reap's `Merged` reads a branch with no commits past the default as an ancestor, which
   is every task branch before its first commit, and a PR URL is tied to no branch. A `here` task ignores `pushed` and
   `merged` (its branch is the checkout's, often the default, trivially merged): its `opened` comes from its PR and its
   `merged` only at `done`, so an `awaiting-merge` `here` task is left out of the sweep and reaches `done` only by
@@ -3535,8 +3538,8 @@ one that holds no merged reading and has not been read this term, that matches
     only beside the PR's reading from the same poll. The viewer's login stays inside the run (.claude/rules/github.md).
 - **What writes.** `Scheduler.onPrStatus` → `prChange` (`scheduler/src/done.ts`) through `#update`, so the write has the
   per-task serial chain, the term fence and the version floor of every other, and apps are nudged. A reading for a URL
-  that is none of the task's PRs writes nothing, one for a PR other than its primary writes only its `closed` flag
-  ("Several PRs"), nor does any on a task that is waiting or reserved, or finished with a merged reading: the poller and
+  that is none of the task's PRs writes nothing, one for a PR other than its primary writes only its `closed` or
+  `merged` flag ("Several PRs"), nor does any on a task that is waiting or reserved, or finished with a merged reading: the poller and
   `prChange` ask one predicate (`wantsPrReading`, `shared/src/task-phase.ts`), so nothing is polled that cannot be
   applied.
 - **A finished task is read once.** One marked done by hand never had its PR read, and its chip would show no reading
@@ -3569,8 +3572,39 @@ one that holds no merged reading and has not been read this term, that matches
   never fatal. No sentinel: an older leader drops `prs` and stays on `prUrl`. Accepted gaps: that loss is permanent (a
   rollback or a mixed fleet forgets earlier PRs and the task can fail `merge_expired` as before), and the launch
   ledger's `TaskProgress` carries only the newest `prUrl`, so a PR reported while no leader listened is missed. The
-  length bound keeps a record at every bound within `STORE_MAX_CT_LENGTH` (`parse.test.ts`). Rejected: "done once all
-  merged", which a PR folded away and closed would hold open for good.
+  length bound keeps a record at every bound within `STORE_MAX_CT_LENGTH` (`parse.test.ts`).
+  - **Settled once none is open** (2026-12-20). A session in one repo often opens PRs in sibling clones too, and
+    carried branches pass such a task on with every PR ("Carried branches"), but the task settled `done` by `merged`
+    on its primary alone: one with two open PRs finished on the first merge, its slot and session released and its
+    `after: "merged"` dependents started while the other was still open. Now a merge settles the task only when it
+    leaves none of its PRs open (`isOpenPr`): every other read merged or closed unmerged. A closed one counts as
+    finished, so a PR folded away and closed holds nothing open, but a task whose PRs all closed unmerged settles
+    nothing, as before (`awaiting-merge` until `merge_expired`, or a mark-done). Until then a merge only sets that
+    PR's `merged` flag (`TaskPr.merged`, never beside `closed`), for good, and `primaryPr` moves to the newest PR still open, so the chip, the blocked read and its alert follow the
+    PR the task waits on and `prBound` drops the merged one's reading. The merge that finishes the set is left
+    unflagged, so it is the primary and its reading `Task.pr`; a lone PR is never flagged. Under `until: "reported"`
+    the same last merge is the one recorded (`Task.merged`), and `after: "merged"` dependents release only on it. A
+    `stacked` merge (into another PR's branch) is flagged too but never settles the task itself: its work rides its
+    parent's merge, which is usually another of the task's PRs, and left counted open it would hold the task for good
+    when that parent is squash-merged (the stacked re-read then never clears). Accepted: a stacked PR whose parent is
+    not the task's own settles with the task's other PRs before its work reaches the default branch.
+    Closing the last open PR when another merged settles at the next poll, on the merged primary's reading. GitHub's
+    states tell the two apart (`MERGED`, `CLOSED`), so `closed` already meant closed unmerged.
+  - **The budget.** No read is added: the poller already reads every PR of a wanted task in its batched query, and
+    now skips one flagged merged that is not the primary (its state cannot change), so a multi-PR task costs fewer
+    aliases than before, not more.
+  - **Mixed versions.** No sentinel and no capability: the flag is leader-written, sits inside `prs`, and no frame
+    carries it. An older leader's parser ignores the key, keeps the list and, on rewriting it, drops the flag. It
+    then settles as it always did, on its own primary (the newest not read closed), which can be a PR already merged,
+    so it may settle the task on the first merge as before; never worse than today, and a newer leader re-flags a
+    merged PR from its next reading, since it reads every unflagged one. A sentinel would make an older leader hold
+    every multi-PR task unreadable instead. Older clients ignore the flag: the PWA says "its PR merged" where a newer
+    one says "its PRs merged", and counts the PRs an `awaiting-merge` task still waits on (`openPrCount`), and MCP's
+    `get_queue` carries `openPrs` the same way.
+  - Rejected: settling `failed` when every PR closed unmerged (the work may have landed another way, and an
+    `awaiting-merge` task already fails `merge_expired` if nothing settles it); a forge read per PR (one batched query
+    covers them all); trusting `branch-state`'s merge for a task with a second PR still open (it speaks for one branch
+    only).
 - **`prBound`.** A reading speaks only for the URL it was taken for, and `prUrl` changes on several paths (`absorb` on a
   session event, a resumed `progress` entry, a fallback in `prChange`), so `#update` drops `pr` from any write that
   moved `prUrl` and carried the old reading, rather than each path remembering to; a reading the write itself set is for
@@ -3582,7 +3616,8 @@ one that holds no merged reading and has not been read this term, that matches
   or a merge would be recorded and never settle, and `targets()` does not count it as finished, or it would be read
   once per term). A merge into the default branch (not `stacked`) settles it `done`
   (`doneBy: "merged"`) without spawning and without `leftRunning`, so dependents release and no session starts to fetch
-  a deleted branch; under `until: "reported"` it is only recorded. A closed, unmerged PR is recorded and moves nothing,
+  a deleted branch; under `until: "reported"` it is only recorded. With several PRs only the merge that leaves none
+  open settles it ("Settled once none is open"). A closed, unmerged PR is recorded and moves nothing,
   so the successor still places and its preamble has it read the PR. `reserved` is not read as waiting. This and
   admission's `judgeSuccessor` are the two exceptions to "`done` from `queued`, `blocked` or `ready` is `mark-done`'s
   alone". `readPrHead` reads the primary PR's head (rules: .claude/rules/github.md), injected into the scheduler as an
@@ -5592,7 +5627,9 @@ work that is not finished. Three paths: the outside one (the PWA, `seance pass`,
     `spec.repo` (by `<o>/<r>` whatever the host, `prInRepo`: an SSH host alias keys a clone `github-work/<o>/<r>`)
     keeps the PR head cross-check (D14a) unchanged; every other **open** one must be covered by a carried branch of its
     repo, its head read by the leader's `readPrHead` under the same rules. A merged or closed PR in another repo is
-    left out (that part is done); in the task's own repo it is still `pr_not_open`. Branches without a PR come only
+    left out (that part is done); in the task's own repo it is still `pr_not_open`, unless the record flags it
+    merged while a PR elsewhere is still open (`TaskPr.merged`, "Settled once none is open"): then the task has no own
+    PR to check against and passes on the open ones. Branches without a PR come only
     from the session: `pass_to_successor`'s `branches: [{ repo, branch }]`, `repo` a scan-set name or an origin
     resolved in the daemon's own scan set on the task's exclave (never a clone of the task's own origin, never a path,
     never a clone whose origin is no `host/path` key of at most `CARRIED_REPO_MAX` units; two clones of one origin
@@ -5642,8 +5679,9 @@ work that is not finished. Three paths: the outside one (the PWA, `seance pass`,
     into the existing PR, and list the branch in `branches` if it passes on. Without its own remote branch the
     preamble says to start from the default branch. The bounds are re-derived for four carried branches at their
     limits; the record is cut first, as before.
-  - **Not here.** A task settles `done` by `merged` on its primary PR alone, so a task with two open PRs finishes when
-    one merges. That is true of every multi-PR task, carried or not, and is its own item.
+  - **Settling.** A task with an open PR in another repo settles `done` by `merged` only once none of its PRs is open
+    (PR status, "Several PRs", "Settled once none is open"), as every multi-PR task does, carried or not: a merge in
+    one repo no longer finishes it while the other's PR is still open.
 - **Rejected.** A capability gate or route filter for `inheritedPr` (the preamble is built at pass time, before
   placement, so a capability cannot make its wording exact, and routing successors only to new daemons would hold work
   off older machines for a convenience); refusing a non-scheduler `inheritedPr` (a new spawn error code with words in
