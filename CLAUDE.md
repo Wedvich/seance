@@ -64,6 +64,14 @@ not auto-discovered, so a new one gets a line here.
   `relay/` or `pwa/` (mechanics in docs/development.md). If the output doesn't name an authenticated account, stop and
   ask the user to run `wrangler login` rather than discovering it mid-deploy.
 
+## Parallel work
+
+- **Queueing related tasks**: put the edits they share (a new `CAPABILITIES` flag, types, DESIGN.md stubs and map
+  entries) in one first task, and queue the rest side by side after it with `after` `when: "merged"`. Chain with
+  `after` only tasks that rewrite the same section: run side by side, they only turn the wait into a rebase.
+- **Add an entry where it belongs, not at the end**: at its sorted place in a sorted list, else beside the entry it
+  relates to. Two PRs appending to one list conflict, whatever each adds.
+
 ## Testing
 
 Writing or changing a test: `.claude/rules/testing.md` loads with any test file. Every change:
