@@ -12,9 +12,30 @@ export function taskPrs(task: Pick<Task, "prUrl" | "prs">): readonly TaskPr[] {
   return prs.some((pr) => pr.url === prUrl) ? prs : [...prs, { url: prUrl }];
 }
 
-/** The PR a task stands on (`Task.prUrl`): the newest not read closed, else the newest. */
+/**
+ * The PR a task stands on (`Task.prUrl`): the newest still open (read neither closed nor merged), else the newest not
+ * read closed, else the newest. A merged one gives way to one still open, which is what the task now waits on.
+ */
 export function primaryPr(prs: readonly TaskPr[]): string | undefined {
-  return (prs.findLast((pr) => pr.closed !== true) ?? prs.at(-1))?.url;
+  return (prs.findLast(isOpenPr) ?? prs.findLast((pr) => pr.closed !== true) ?? prs.at(-1))?.url;
+}
+
+/** How many of a task's PRs are still to be finished (`isOpenPr`): what an `awaiting-merge` task waits on. */
+export function openPrCount(task: Pick<Task, "prUrl" | "prs">): number {
+  return taskPrs(task).filter(isOpenPr).length;
+}
+
+/**
+ * Whether a task settled by `merged` landed more than one PR: one merge flagged before the one that settled it, which
+ * is left unflagged as its primary (`prChange`). What says "its PRs merged" rather than "its PR merged".
+ */
+export function landedSeveral(task: Pick<Task, "prs">): boolean {
+  return (task.prs ?? []).some((pr) => pr.merged === true);
+}
+
+/** Whether a PR of a task is still to be finished: read neither closed nor merged. */
+export function isOpenPr(pr: TaskPr): boolean {
+  return pr.closed !== true && pr.merged !== true;
 }
 
 /**
@@ -34,10 +55,11 @@ export function prRepoKey(url: string): string | null {
 export function carriesBranches(task: Pick<Task, "prUrl" | "prs" | "spec">): boolean {
   const prs = taskPrs(task);
   // As the leader reads them (`splitPrs`, `carriedRepos`): a PR-less carried branch is carried on, and a carried PR
-  // the record does not hold is read there; one it holds is the record's, below, and carries nothing once read closed.
+  // the record does not hold is read there; one it holds is the record's, below, and carries nothing once read closed
+  // or merged.
   if ((task.spec.carried ?? []).some((c) => c.pr === undefined || !prs.some((pr) => pr.url === c.pr))) return true;
   return prs.some((pr) => {
-    if (pr.closed === true) return false;
+    if (!isOpenPr(pr)) return false;
     const key = prRepoKey(pr.url);
     return key !== null && !prInRepo(key, task.spec.repo);
   });

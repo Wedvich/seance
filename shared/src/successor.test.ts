@@ -158,11 +158,12 @@ describe("passOffer", () => {
       reason:
         "it has work in another repo, which the machine it runs on can't push for a successor yet (needs seance update)",
     });
-    // Its own repo's PR, under any host its clone keys, a closed PR elsewhere, and none at all read neither.
+    // Its own repo's PR, under any host its clone keys, a closed or merged PR elsewhere, and none at all read neither.
     for (const task of [
       running({ prUrl: own }),
       running({ prUrl: own }, { repo: "github-work/acme/app" }),
       running({ prUrl: own, prs: [{ url: elsewhere, closed: true }, { url: own }] }),
+      running({ prUrl: own, prs: [{ url: elsewhere, merged: true }, { url: own }] }),
       running(),
     ]) {
       expect(passOffer(task, [machine()], true)).toEqual({ ok: true });

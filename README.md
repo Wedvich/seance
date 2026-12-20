@@ -990,7 +990,7 @@ each `queue_batch` member) runs the task on a machine's Codex login instead of C
 name never picks the agent. The Codex picker remembers Astra, Sol, Terra or Luna. On launch, Séance
 asks the selected login for its newest advertised version of that family. MCP accepts the same family
 names in lowercase (for example, `model: "astra"`) or an exact ID such as `gpt-6.2-astra` to pin a version.
-For now it takes no `steer` and no `max` effort, and needs a scheduler leader on a build that runs Codex tasks (at `checkpoint`, one on a build that runs them there). `continue_task` resumes a Codex task's own thread, as Codex, on a leader and machine whose build continues Codex tasks. There is no separate `plan` input:
+For now it takes no `steer`, and `max` effort only on an exact model ID that runs it, never on a family (a leader on a build that runs it), and needs a scheduler leader on a build that runs Codex tasks (at `checkpoint`, one on a build that runs them there). `continue_task` resumes a Codex task's own thread, as Codex, on a leader and machine whose build continues Codex tasks. There is no separate `plan` input:
 every tool refuses a key it does not know, naming it, rather than ignoring it. The queue is the relay's, so a task waiting for capacity
 survives leadership moving — every relay deploy and daemon self-update — and so does one
 queued while no scheduler leads: the next leader runs it.

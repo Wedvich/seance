@@ -106,6 +106,21 @@ export function isCodexFamily(value: unknown): value is (typeof CODEX_MODELS)[nu
   return CODEX_MODELS.some((family) => family === value);
 }
 
+/**
+ * The efforts each exact Codex model ID takes, from `model/list`'s `supportedReasoningEfforts` on `codex app-server`
+ * 0.172.0 (2026-12-20), kept to Séance's `EFFORTS` (Codex's `ultra` is none of them). What a Codex task at effort
+ * `max` is checked against (`codexSpecRefusal`): the server takes an effort its model does not list without a word
+ * (`ultra` on `gpt-6-luna` ran, 2026-12-20), so this table is the only check, and a model not in it runs no `max`.
+ * Keyed by ID, never by one of `CODEX_MODELS`' families: a family resolves at launch to a version this table may not
+ * hold, so a family takes no `max`.
+ */
+export const CODEX_MODEL_EFFORTS = {
+  "gpt-6.2-astra": EFFORTS,
+  "gpt-6.2-sol": EFFORTS,
+  "gpt-6.1-terra": EFFORTS,
+  "gpt-6-luna": EFFORTS,
+} as const satisfies Record<string, readonly Effort[]>;
+
 /** The entry 0.171.0's `model/list` marks `isDefault`: what a Codex task with no `model` runs. */
 export const DEFAULT_CODEX_MODEL = "gpt-6.2-sol";
 
@@ -1425,6 +1440,13 @@ export interface MachineInfo {
  * `attachments` beside `agent` (`agent_unsupported` on every candidate), so it holds such a record readable and places
  * it nowhere, and an older daemon refuses the spawn `launch_error`. A client writes a Codex task carrying files only to
  * a verified leader advertising it. One build does both halves.
+ * `codexMax`: a Codex task runs at effort `max` on a model whose `model/list` takes it (`CODEX_MODEL_EFFORTS`;
+ * DESIGN.md, Scheduler, "Codex tasks"). As a daemon, launches a Codex spawn at `max`; as a leader, places a Codex task
+ * at `max` only on a machine advertising it whose login runs `CODEX_MAX_VERSION` or later (`login_outdated`
+ * otherwise). Advertised by every daemon, as `codexAttachments`. An older leader of the Codex build refuses `max` beside
+ * `agent` (`agent_unsupported` on every candidate), so it holds such a record readable and places it nowhere, and an
+ * older daemon refuses the spawn `launch_error`. A client writes a Codex task at `max`, by create or amend, only to a
+ * verified leader advertising it. One build does both halves.
  * `usage`: the `usage` op (DESIGN.md, Daemon, "Token usage"); a daemon without it drops the op, so the archivist
  * pulls only from a machine advertising it.
  * `repeat`: as a leader, parses, keeps and re-seals `TaskSpec.repeat`, `series` and `failures` behind
@@ -1494,6 +1516,7 @@ export const CAPABILITIES = {
   codexFamilies: "codexFamilies",
   codexCheckpoint: "codexCheckpoint",
   codexAttachments: "codexAttachments",
+  codexMax: "codexMax",
   usage: "usage",
   repeat: "repeat",
   sessionDigest: "sessionDigest",
@@ -4378,11 +4401,16 @@ export interface DrainedStamp {
 
 /**
  * One PR a task's session reported (`Task.prs`). `closed`: the leader's poller last read it
- * closed, so it is not the task's primary while a later or earlier one is not; a reopen clears it.
+ * closed unmerged, so it is not the task's primary while a later or earlier one is not; a reopen clears it.
+ * `merged`: read merged (into the default branch, or `stacked` into another PR's branch, whose merge carries it), for
+ * good, and never beside `closed`. Written only
+ * in a list of two or more: the task settles `done` by `merged` once none is left open and one merged (DESIGN.md,
+ * "PR status", "Several PRs"), and a merged one is not the primary while another is open.
  */
 export interface TaskPr {
   readonly url: string;
   readonly closed?: true;
+  readonly merged?: true;
 }
 
 /** `Task.prs` keeps at most this many PRs, oldest dropped first, never the primary. */

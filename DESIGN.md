@@ -636,7 +636,8 @@ Codex (docs/codex.md, "Threat model changes", points to each bullet below):
   identified and at the floor (`codexRunnable`), and answers a Codex spawn with no `codex` block `launch_error`, never
   running Claude. What `codexSpecRefusal` refuses is refused before a write and placed nowhere. Attachments beside it
   go only through `CAPABILITIES.codexAttachments` on both leader and machine, and reach the session as seed paths, as
-  Claude's: no new act.
+  Claude's: no new act. Effort `max` goes only through `CAPABILITIES.codexMax` on both, on a model `CODEX_MODEL_EFFORTS`
+  names it for: the same `effort` param `turn/start` already carried, no new act.
 - **A Codex pane's server socket** (Daemon, "Codex sessions"). The pane's `codex app-server --listen` path is `s.sock`
   in a run dir the daemon made (`/tmp/seance-cx-<mkdtemp>`), held by `lstat` to a real directory of the daemon's uid at
   0700 before anything is written. Codex links it to a 0600 socket in its own 0700 `/tmp/codex-daemon-<uid>/`; the daemon
@@ -1656,13 +1657,17 @@ No relay change and no rollout order unless a line says so. Per field:
 - `TaskSpec.agent`, `SpawnRequest.agent`, `CAPABILITIES.codex`, reasons `agent_unsupported`, `login_absent`,
   `login_outdated`, `login_blocked`: sentinel `AGENT_DEP_SENTINEL` and capability `codex` (Threat model, "The task field
   `agent`"); an older archivist skips the record. Rollout: leaders first.
-- `CAPABILITIES.codexContinue`, `codexPass`, `codexCheckpoint`, `codexAttachments` (docs/codex.md items 9–13;
+- `CAPABILITIES.codexContinue`, `codexPass`, `codexCheckpoint`, `codexAttachments`, `codexMax` (docs/codex.md items 9–13
+  and "Effort max";
   Scheduler, "Codex tasks"): capabilities on leader and machine, each guarding a Codex combination an older Codex-build
   leader refuses (`codexSpecRefusal`: it holds the record readable and places it nowhere) and a pre-Codex leader holds
   unreadable (`AGENT_DEP_SENTINEL`), so none needs a sentinel of its own. A continuation and a successor keep the task's
   level, so `continueOffer` and `passOffer` also gate a Codex `checkpoint` task on `codexCheckpoint`. `codexCheckpoint`
   is the leader half only: a daemon of any Codex build runs the level, and only this build's daemon hands one the
-  phone. Rollout: leaders first.
+  phone. `codexMax` gates creates only (`codexGateError`, the broker): a continuation or successor of a `max` task
+  copies the effort, and _decided_ to need no offer gate, because such a task exists only under a leader advertising
+  it, and an older leader that took over holds the copy readable and places it nowhere (never runs it at another
+  effort). Rollout: leaders first.
 - **Passing to a successor** (Scheduler, "Passing to a successor"):
   - `TaskState` `superseded`: an unknown state, so an older reader holds the record unreadable — the intended
     fail-safe, since an unreadable predecessor makes its dependents wait where a failure code would fail them.
@@ -2498,12 +2503,17 @@ record's shape and sealing: `.claude/rules/task-records.md`.
     reading (`lq`), windows matched against `DEFAULT_CODEX_MODEL` when the task names none, the spill gated on
     `AgentLogin.credits`. Every Codex plan is estimated at `unknownTier` (capacity 1) until observed deltas say
     otherwise. A Claude task's candidates never read `logins`.
-  - **Refused beside `agent` in V1** (`codexSpecRefusal`): effort `max` and `steer` (and `plan`, which reads it).
-    `attachments`, `checkpoint`, `continues` and `succeeds` run, each gated on its own capability
-    (`codexAttachments`, `codexCheckpoint` on the leader, `codexContinue`, `codexPass`; `agent_unsupported` or
-    `continue_unsupported` otherwise). `specError` refuses before a write for MCP, the broker and the CLI; a record
+  - **Refused beside `agent` in V1** (`codexSpecRefusal`): effort `max` on a model whose `model/list` does not name it
+    (`CODEX_MODEL_EFFORTS`, a model not in it included, since the server takes any effort without a word; never mapped
+    to `xhigh`) and `steer` (and `plan`, which reads it; docs/codex.md, "Plan mode", for why it stays refused).
+    `attachments`, `checkpoint`, `continues`, `succeeds` and `max` on a model that names it run, each gated on its own
+    capability (`codexAttachments`, `codexCheckpoint` on the leader, `codexContinue`, `codexPass`, `codexMax`;
+    `agent_unsupported` or `continue_unsupported` otherwise). `max` is also placed only on a login at
+    `CODEX_MAX_VERSION` (0.172.0, the version `CODEX_MODEL_EFFORTS` was read from) or later (`login_outdated`), and offered on
+    the wire only (MCP, the CLI, a stored task), as Claude's is: the PWA's picker offers it to no agent. `specError` refuses before a write for MCP, the broker and the CLI; a record
     carrying a refused field anyway stays readable and is placed nowhere, so a later build can run it. An amend to
-    effort `max` is refused by the client and again by the leader (`codexAmendRefusal`, "Amending a waiting task").
+    effort `max` on a model that does not name it, or a model change leaving a stored `max` on one, is refused by the
+    leader (`codexAmendRefusal`, "Amending a waiting task"), and the effort's by the client first.
     `successorSpec` and `continuationSpec` copy `agent`, so a task never silently becomes Claude.
   - **Passing one** (docs/codex.md item 11). Every trigger runs as a Claude task's: the push and the record are
     agent-neutral, `successorSpec` copies `agent`, and the predecessor's close is its driver's. Gated by
@@ -2888,8 +2898,9 @@ record's shape and sealing: `.claude/rules/task-records.md`.
   Claude session does not exit at its prompt, so every merged task would hold its slot until someone closed its pane
   (what `until: "reported"` offers, opted into), and busy-versus-idle is a per-turn flicker, not a fact to rest on.
   `closed` is recorded in `Task.pr` and moves nothing; a finished task is never written. The local-git merge stays the
-  fallback where `gh` is absent. No ordering of readings by `at`: it would compare two leaders' clocks. Several PRs
-  settle by the primary (PR status, "Several PRs"). Known gaps: a PR reported while no leader listened is read back only
+  fallback where `gh` is absent. No ordering of readings by `at`: it would compare two leaders' clocks. A task holding
+  several PRs settles on the merge that leaves none of them open, each merged or closed unmerged (PR status, "Several
+  PRs"); an earlier merge only flags its PR. Known gaps: a PR reported while no leader listened is read back only
   as the newest; a task marked done by hand is read once a term; the forge's "open" does not release `after:
   "opened"`; and `absorb` keeps `prUrl` across a branch switch, so PR 1 merging before a new PR settles the task on PR
   1 with the new work unpushed. Accepted: a skill that ships PRs creates its branches by hand, so a recorded branch
@@ -2897,8 +2908,10 @@ record's shape and sealing: `.claude/rules/task-records.md`.
   its state stands, since `after: "opened"` reads it.
   **`branch-state`**, from the task's machine only, records `branch` and `pushed` (`pushed` never goes back within one
   branch, so the first pushed report with a PR releases `opened` for good), and under `until: "merged"` a merge makes
-  the task `done` by `merged`. A report naming a different branch starts it unpushed. A `merged` verdict is believed
-  only of a branch seen pushed: reap's `Merged` reads a branch with no commits past the default as an ancestor, which
+  the task `done` by `merged`, but only while the task holds at most one PR not read closed: the verdict is for its own
+  branch and says nothing of a second PR (in a sibling clone, say), so such a task settles on the forge's reading of
+  its last merge (a gh-less leader's settles by hand). A report naming a different branch starts it unpushed. A
+  `merged` verdict is believed only of a branch seen pushed: reap's `Merged` reads a branch with no commits past the default as an ancestor, which
   is every task branch before its first commit, and a PR URL is tied to no branch. A `here` task ignores `pushed` and
   `merged` (its branch is the checkout's, often the default, trivially merged): its `opened` comes from its PR and its
   `merged` only at `done`, so an `awaiting-merge` `here` task is left out of the sweep and reaches `done` only by
@@ -3343,8 +3356,8 @@ the leader a `branch-state` when a branch's name, pushed state or merged state c
   Only a daemon observes a branch: one sealed `from: "app"` is dropped and logged like a malformed one, since a PSK
   holder's app could otherwise settle a task `done`.
 - **Decided tails.**
-  - A PR closed without merging keeps its repo fetched every five minutes until the ledger evicts the task (7 days or
-    128 launches): nothing the daemon sees tells a closed PR from one awaiting review. Merge expiry (7 days:
+  - A PR closed without merging keeps its repo fetched every five minutes until the ledger evicts the task (7 days
+    past its session's last listing, or 128 launches): nothing the daemon sees tells a closed PR from one awaiting review. Merge expiry (7 days:
     `mergeExpiryMs` is derived from `LAUNCH_LEDGER_MAX_AGE_MS`, because past it no merge can be reported) fails such a
     task `merge_expired`, its `after: "merged"` dependents with it, so a `here` task, or a PR merged after eviction,
     needs mark-done before then. Owner's decision, made knowing this.
@@ -3550,8 +3563,8 @@ one that holds no merged reading and has not been read this term, that matches
     only beside the PR's reading from the same poll. The viewer's login stays inside the run (.claude/rules/github.md).
 - **What writes.** `Scheduler.onPrStatus` → `prChange` (`scheduler/src/done.ts`) through `#update`, so the write has the
   per-task serial chain, the term fence and the version floor of every other, and apps are nudged. A reading for a URL
-  that is none of the task's PRs writes nothing, one for a PR other than its primary writes only its `closed` flag
-  ("Several PRs"), nor does any on a task that is waiting or reserved, or finished with a merged reading: the poller and
+  that is none of the task's PRs writes nothing, one for a PR other than its primary writes only its `closed` or
+  `merged` flag ("Several PRs"), nor does any on a task that is waiting or reserved, or finished with a merged reading: the poller and
   `prChange` ask one predicate (`wantsPrReading`, `shared/src/task-phase.ts`), so nothing is polled that cannot be
   applied.
 - **A finished task is read once.** One marked done by hand never had its PR read, and its chip would show no reading
@@ -3584,8 +3597,39 @@ one that holds no merged reading and has not been read this term, that matches
   never fatal. No sentinel: an older leader drops `prs` and stays on `prUrl`. Accepted gaps: that loss is permanent (a
   rollback or a mixed fleet forgets earlier PRs and the task can fail `merge_expired` as before), and the launch
   ledger's `TaskProgress` carries only the newest `prUrl`, so a PR reported while no leader listened is missed. The
-  length bound keeps a record at every bound within `STORE_MAX_CT_LENGTH` (`parse.test.ts`). Rejected: "done once all
-  merged", which a PR folded away and closed would hold open for good.
+  length bound keeps a record at every bound within `STORE_MAX_CT_LENGTH` (`parse.test.ts`).
+  - **Settled once none is open** (2026-12-20). A session in one repo often opens PRs in sibling clones too, and
+    carried branches pass such a task on with every PR ("Carried branches"), but the task settled `done` by `merged`
+    on its primary alone: one with two open PRs finished on the first merge, its slot and session released and its
+    `after: "merged"` dependents started while the other was still open. Now a merge settles the task only when it
+    leaves none of its PRs open (`isOpenPr`): every other read merged or closed unmerged. A closed one counts as
+    finished, so a PR folded away and closed holds nothing open, but a task whose PRs all closed unmerged settles
+    nothing, as before (`awaiting-merge` until `merge_expired`, or a mark-done). Until then a merge only sets that
+    PR's `merged` flag (`TaskPr.merged`, never beside `closed`), for good, and `primaryPr` moves to the newest PR still open, so the chip, the blocked read and its alert follow the
+    PR the task waits on and `prBound` drops the merged one's reading. The merge that finishes the set is left
+    unflagged, so it is the primary and its reading `Task.pr`; a lone PR is never flagged. Under `until: "reported"`
+    the same last merge is the one recorded (`Task.merged`), and `after: "merged"` dependents release only on it. A
+    `stacked` merge (into another PR's branch) is flagged too but never settles the task itself: its work rides its
+    parent's merge, which is usually another of the task's PRs, and left counted open it would hold the task for good
+    when that parent is squash-merged (the stacked re-read then never clears). Accepted: a stacked PR whose parent is
+    not the task's own settles with the task's other PRs before its work reaches the default branch.
+    Closing the last open PR when another merged settles at the next poll, on the merged primary's reading. GitHub's
+    states tell the two apart (`MERGED`, `CLOSED`), so `closed` already meant closed unmerged.
+  - **The budget.** No read is added: the poller already reads every PR of a wanted task in its batched query, and
+    now skips one flagged merged that is not the primary (its state cannot change), so a multi-PR task costs fewer
+    aliases than before, not more.
+  - **Mixed versions.** No sentinel and no capability: the flag is leader-written, sits inside `prs`, and no frame
+    carries it. An older leader's parser ignores the key, keeps the list and, on rewriting it, drops the flag. It
+    then settles as it always did, on its own primary (the newest not read closed), which can be a PR already merged,
+    so it may settle the task on the first merge as before; never worse than today, and a newer leader re-flags a
+    merged PR from its next reading, since it reads every unflagged one. A sentinel would make an older leader hold
+    every multi-PR task unreadable instead. Older clients ignore the flag: the PWA says "its PR merged" where a newer
+    one says "its PRs merged", and counts the PRs an `awaiting-merge` task still waits on (`openPrCount`), and MCP's
+    `get_queue` carries `openPrs` the same way.
+  - Rejected: settling `failed` when every PR closed unmerged (the work may have landed another way, and an
+    `awaiting-merge` task already fails `merge_expired` if nothing settles it); a forge read per PR (one batched query
+    covers them all); trusting `branch-state`'s merge for a task with a second PR still open (it speaks for one branch
+    only).
 - **`prBound`.** A reading speaks only for the URL it was taken for, and `prUrl` changes on several paths (`absorb` on a
   session event, a resumed `progress` entry, a fallback in `prChange`), so `#update` drops `pr` from any write that
   moved `prUrl` and carried the old reading, rather than each path remembering to; a reading the write itself set is for
@@ -3597,7 +3641,8 @@ one that holds no merged reading and has not been read this term, that matches
   or a merge would be recorded and never settle, and `targets()` does not count it as finished, or it would be read
   once per term). A merge into the default branch (not `stacked`) settles it `done`
   (`doneBy: "merged"`) without spawning and without `leftRunning`, so dependents release and no session starts to fetch
-  a deleted branch; under `until: "reported"` it is only recorded. A closed, unmerged PR is recorded and moves nothing,
+  a deleted branch; under `until: "reported"` it is only recorded. With several PRs only the merge that leaves none
+  open settles it ("Settled once none is open"). A closed, unmerged PR is recorded and moves nothing,
   so the successor still places and its preamble has it read the PR. `reserved` is not read as waiting. This and
   admission's `judgeSuccessor` are the two exceptions to "`done` from `queued`, `blocked` or `ready` is `mark-done`'s
   alone". `readPrHead` reads the primary PR's head (rules: .claude/rules/github.md), injected into the scheduler as an
@@ -4795,10 +4840,11 @@ plain bookmark ignore the manifest member, and nothing replaces it there.
   (`codexRunnable`: a block, signed in, identified, at the floor), and the session's life is "Codex session events".
   The threat model's "A Codex pane's server socket", "What the daemon sends a Codex server, and keeps" and "A Codex
   launch's thread id" hold it.
-  - **Before any pane** the driver refuses what V1 cannot run (effort `max`; no prompt and no files on a fresh launch,
+  - **Before any pane** the driver refuses what V1 cannot run (effort `max` on a model that does not name it; no prompt and no files on a fresh launch,
     since the TUI can join a thread only after a turn; a home that is not a real 0700 directory of the daemon's uid).
     Attachments are listed by path in the seed; `--add-dir` has no counterpart, since Codex's `workspace-write`
-    sandbox reads outside its cwd (S8; macOS's seatbelt unverified).
+    sandbox reads outside its cwd (S8: Linux's bwrap and, checked 2026-12-20, macOS's seatbelt on the state dir's
+    staged attachments).
   - **The worktree** is the spawn path's own (`addStackedWorktree` at `origin/<default>`'s fetched tip), at claude's
     layout, so reap, the custodian, continue and `pushTaskBranch` find it.
   - **The run dir and script.** `/tmp/seance-cx-<mkdtemp>` (the literal `/tmp`, so the start command and its mark are
@@ -5162,7 +5208,7 @@ the scheduler, its own ledger's path and session id, the path owner, the re-add'
   route-preview refuses the mode.
 - **Refusals.** One spawn error code, `not_continuable`, with the reason in the message; each is audited `failed` and
   leaves no ledger entry for the new id. _Before the write-ahead `launch`_: a spawn not sealed by the scheduler, one
-  naming no task id or itself; a ledger with no record of the old id (it keeps a week or 128 launches), or the old
+  naming no task id or itself; a ledger with no record of the old id (it keeps a week past the session's last listing, or 128 launches), or the old
   launch still in flight; a later launch noting the same worktree ("Two notes on one path", below; the message names
   its task); a note with no path, or with no session id ("resume it by hand": no `--continue` fallback, since that is
   what missed the conversation); a noted repo that is not the clone `repo` resolved to; a noted path that is not
@@ -5607,7 +5653,9 @@ work that is not finished. Three paths: the outside one (the PWA, `seance pass`,
     `spec.repo` (by `<o>/<r>` whatever the host, `prInRepo`: an SSH host alias keys a clone `github-work/<o>/<r>`)
     keeps the PR head cross-check (D14a) unchanged; every other **open** one must be covered by a carried branch of its
     repo, its head read by the leader's `readPrHead` under the same rules. A merged or closed PR in another repo is
-    left out (that part is done); in the task's own repo it is still `pr_not_open`. Branches without a PR come only
+    left out (that part is done); in the task's own repo it is still `pr_not_open`, unless the record flags it
+    merged while a PR elsewhere is still open (`TaskPr.merged`, "Settled once none is open"): then the task has no own
+    PR to check against and passes on the open ones. Branches without a PR come only
     from the session: `pass_to_successor`'s `branches: [{ repo, branch }]`, `repo` a scan-set name or an origin
     resolved in the daemon's own scan set on the task's exclave (never a clone of the task's own origin, never a path,
     never a clone whose origin is no `host/path` key of at most `CARRIED_REPO_MAX` units; two clones of one origin
@@ -5657,8 +5705,9 @@ work that is not finished. Three paths: the outside one (the PWA, `seance pass`,
     into the existing PR, and list the branch in `branches` if it passes on. Without its own remote branch the
     preamble says to start from the default branch. The bounds are re-derived for four carried branches at their
     limits; the record is cut first, as before.
-  - **Not here.** A task settles `done` by `merged` on its primary PR alone, so a task with two open PRs finishes when
-    one merges. That is true of every multi-PR task, carried or not, and is its own item.
+  - **Settling.** A task with an open PR in another repo settles `done` by `merged` only once none of its PRs is open
+    (PR status, "Several PRs", "Settled once none is open"), as every multi-PR task does, carried or not: a merge in
+    one repo no longer finishes it while the other's PR is still open.
 - **Rejected.** A capability gate or route filter for `inheritedPr` (the preamble is built at pass time, before
   placement, so a capability cannot make its wording exact, and routing successors only to new daemons would hold work
   off older machines for a convenience); refusing a non-scheduler `inheritedPr` (a new spawn error code with words in
@@ -5974,9 +6023,13 @@ wins, as for title, model and effort) and is audited as `fields=notBefore`, neve
   three times; a lost answer is never re-sent, since it may have landed. A successor takes `append` only
   (`append_only`): its prompt is the leader's preamble around the predecessor's record, and a replace would drop the
   branch reset.
-- **An effort the task's agent refuses** ("Codex tasks"). Effort `max` on a Codex task would leave a record routing
-  places nowhere, so it is refused before any write, twice: `sendAmend` answers `agent_unsupported` unsent, and the
-  leader's `amendSpec` refuses it again for a bare relay client, as `invalid_request` with that wording. Decided over a
+- **An effort the task's agent refuses** ("Codex tasks"). Effort `max` on a Codex model that does not name it would
+  leave a record routing places nowhere, so it is refused before any write, twice: `sendAmend` answers
+  `agent_unsupported` unsent, and the leader's `amendSpec` refuses it again for a bare relay client, as
+  `invalid_request` with that wording. A model change alone is sent unread and only the leader refuses one that leaves
+  a stored `max` on such a model: one store read per model amend was not worth a rare case the leader catches. An
+  older leader of the Codex build refuses every Codex `max` amend the same way, so an amend needs no `codexMax` gate
+  of its own. Decided over a
   new wire code because only a client that skipped the check meets it, and such a client predates any new code too.
 - **Bounds.** The amended prompt meets a create's bounds (`amendedPromptFits`), else `prompt_too_long` with nothing
   written; a store `too_large` reads as the same code. The transport's own `too_large` is not reused: it means "may have
@@ -8310,9 +8363,10 @@ whole ancestor chain every 2 s was rejected for a failure that needs both a `kil
 **Resolution, same machine.** `to` is a task id. The daemon delivers only to a live pane whose `@seance-task` is that
 task and whose task this machine's launch ledger holds a launch of; anything else answers `unknown` (or, from a client
 that asked to route, `remote`: "Cross-machine"). A launched task with no pane yet is `held` (nothing kept: the sender
-may retry) within the listener grace, `ended` after it. The ledger evicts by count and age, so a task whose session
-still runs can fall out of it: sends to it answer `unknown` ("no launch record"), and its own sends are an untasked
-session's, the same rule as the `done` report and the hand-off, accepted. The window name is the title in the wrapper
+may retry) within the listener grace, `ended` after it. The ledger keeps a launch while a listing still shows its
+session ("Session events": `keepLive`), so a long-lived task stays reachable; one whose launch aged out before that
+(a ledger from an older daemon) answers `unknown`, which the receipt words as either end's refusal, since the leader
+answers the same code for a task it does not hold. The window name is the title in the wrapper
 (`displayTitle`), display-only: nothing routes on it.
 
 **The inbox in the daemon** is memory only, per pane, with its caps (`.claude/rules/messages.md`): past either the
@@ -9835,7 +9889,15 @@ reply codes are `SESSION_EVENT_REPLY_CODES` (`daemon/src/session-event-frame.ts`
   to the scheduler waits for any launch in flight, counted per id, so a failed duplicate never retracts the one that
   ran. And the ledger is bounded with `since` moving past each entry it drops: at most 128 entries (eviction comes
   only from this machine's own launches, while the task awaiting proof is one whose machine was away) and a week of
-  age. Only the scheduler's reply waits, and only it gets the two fields: a spawn can run for a minute, and other
+  age. Age counts from the later of the launch and the last `sessions` listing, by any caller, that showed a live pane
+  carrying the task (`LaunchLedger.keepLive`, kept as `seen` in the file and rewritten at most hourly), and past the
+  count the stalest by that time goes: a session still running after a week keeps its launch, so its messages, owner
+  replies, `done`, hand-off and pass still bind to it, where before they all answered `unknown` or `unrecorded` once
+  its launch aged out (an orchestrator's results, sent as notes, were lost that way on 2026-12-20). An entry may then
+  predate `since`, which only ever adds to the proof. What it widens: a pane that set `@seance-task` to an id the
+  ledger still holds could already act for that task; it can now keep doing so while it stays listed instead of for at
+  most a week. The borrowing itself is unchanged (only an id the ledger holds), and a pane is the owner's uid anyway.
+  Only the scheduler's reply waits, and only it gets the two fields: a spawn can run for a minute, and other
   callers queued behind one timed out for fields they never read. So they go only to a request whose AAD-bound sealer
   is `scheduler` or to the leader's in-process `createLocalOps`; any PSK holder can seal `from: "scheduler"`, and all
   it buys is the wait and task ids it could already read. A fresh or corrupt ledger starts `since` at its creation,

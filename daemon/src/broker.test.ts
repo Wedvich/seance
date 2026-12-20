@@ -656,6 +656,24 @@ describe("the broker's scheduler actions", () => {
       broker.stop();
     });
 
+    test("at effort max, only to a leader advertising codexMax", async () => {
+      const older = rig(undefined, { scheduler: LEADING, capabilities: [CAPABILITIES.codex] });
+      expect(failed(await older.broker.handle(enqueue({ ...spec, effort: "max" })))).toMatchObject({
+        code: "invalid_request",
+        message: expect.stringContaining("runs no Codex task at effort max"),
+      });
+      expect(older.fakes[0]?.creates ?? []).toEqual([]);
+      older.broker.stop();
+
+      const { broker, fakes } = rig(undefined, {
+        scheduler: LEADING,
+        capabilities: [CAPABILITIES.codex, CAPABILITIES.codexMax],
+      });
+      expect(await broker.handle(enqueue({ ...spec, effort: "max" }))).toMatchObject({ ok: true, data: { ok: true } });
+      expect(fakes[0]?.creates[0]?.spec).toMatchObject({ ...spec, effort: "max" });
+      broker.stop();
+    });
+
     test("with files, only to a leader advertising codexAttachments", async () => {
       const attachments = [
         {
@@ -696,7 +714,11 @@ describe("the broker's scheduler actions", () => {
     test("is refused beside a field V1 does not run, even to a leader that takes codex", async () => {
       const capabilities = [CAPABILITIES.codex, CAPABILITIES.codexCheckpoint];
       const { broker, fakes } = rig(undefined, { scheduler: LEADING, capabilities });
-      for (const fields of [{ effort: "max" }, { autonomy: "steer" }, { autonomy: undefined, plan: true }]) {
+      for (const fields of [
+        { effort: "max", model: "gpt-5-codex" },
+        { autonomy: "steer" },
+        { autonomy: undefined, plan: true },
+      ]) {
         // oxlint-disable-next-line no-await-in-loop -- sequential: each is its own broker reply
         expect(failed(await broker.handle(enqueue({ ...spec, ...fields })))).toMatchObject({
           code: "invalid_request",

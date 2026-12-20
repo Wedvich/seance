@@ -1,4 +1,4 @@
-import { primaryPr, prInRepo, prRepoKey, taskPrs, type Task } from "@seance/shared";
+import { isOpenPr, primaryPr, prInRepo, prRepoKey, taskPrs, type Task } from "@seance/shared";
 
 /** An open PR of the task in another repo, as its record holds it: the repo's origin key and the URL. */
 export interface OtherPr {
@@ -9,7 +9,7 @@ export interface OtherPr {
 /**
  * A task's PRs split by repo (DESIGN.md, "Carried branches"): `own`, the PR the task's own branch is checked against
  * (the primary among those in `spec.repo`, or any URL that names no GitHub repo, as before), and `others`, the PRs in
- * other repos not read closed, and a successor's `spec.carried` PRs, each needing a carried branch. A task with no PR elsewhere keeps `prUrl` as its own, so
+ * other repos still open (`isOpenPr`), and a successor's `spec.carried` PRs, each needing a carried branch. A task with no PR elsewhere keeps `prUrl` as its own, so
  * a single-repo pass reads exactly what it did.
  */
 export function splitPrs(task: Pick<Task, "prUrl" | "prs" | "spec">): {
@@ -21,7 +21,7 @@ export function splitPrs(task: Pick<Task, "prUrl" | "prs" | "spec">): {
   const own = prs.filter((pr) => {
     const repo = prRepoKey(pr.url);
     if (repo === null || prInRepo(repo, task.spec.repo)) return true;
-    if (pr.closed !== true) others.push({ repo, url: pr.url });
+    if (isOpenPr(pr)) others.push({ repo, url: pr.url });
     return false;
   });
   // A successor's carried PRs are its predecessor's: still to cover, though its own session never reported them.
@@ -32,7 +32,8 @@ export function splitPrs(task: Pick<Task, "prUrl" | "prs" | "spec">): {
     if (repo !== null && !prInRepo(repo, task.spec.repo)) others.push({ repo, url });
   }
   if (others.length === 0 && own.length === prs.length) return { own: task.prUrl, others };
-  return { own: primaryPr(own), others };
+  // A merged own PR is that part landed while another repo's is still open: no own PR to check against.
+  return { own: primaryPr(own.filter((pr) => pr.merged !== true)), others };
 }
 
 /**

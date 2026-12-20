@@ -552,7 +552,7 @@ function reportedHint(until: TaskUntil, offered: boolean): string {
   }
   return until === "reported"
     ? "A merge alone won't settle it. The session is told to report when it is finished; it needs the seance MCP server"
-    : "Settles when its PR merges or its session ends";
+    : "Settles when its PRs merge or its session ends";
 }
 
 /**

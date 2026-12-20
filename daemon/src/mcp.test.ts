@@ -1635,19 +1635,18 @@ function taggingMachines(): Machine[] {
   return [machine({ ...leader, capabilities: [CAPABILITIES.reportedDone, CAPABILITIES.taskTags] }), ...rest];
 }
 
-/** A leader that reports, takes task tags and runs Codex tasks. */
-function codexMachines(checkpoint = false): Machine[] {
+/** A leader that reports, takes task tags and runs Codex tasks; at `checkpoint` and at `max` too, as asked. */
+function codexMachines(checkpoint = false, max = false): Machine[] {
   const [leader, ...rest] = autoMachines();
   const capabilities = [
     CAPABILITIES.reportedDone,
     CAPABILITIES.taskTags,
     CAPABILITIES.codex,
     CAPABILITIES.codexFamilies,
+    ...(checkpoint ? [CAPABILITIES.codexCheckpoint] : []),
+    ...(max ? [CAPABILITIES.codexMax] : []),
   ];
-  return [
-    machine({ ...leader, capabilities: checkpoint ? [...capabilities, CAPABILITIES.codexCheckpoint] : capabilities }),
-    ...rest,
-  ];
+  return [machine({ ...leader, capabilities }), ...rest];
 }
 
 async function callTool(
@@ -1717,6 +1716,22 @@ describe("spawn_session on auto, authoring fields", () => {
     expect(fake.creates).toHaveLength(2);
   });
 
+  test("a refused ref names only the field at fault and shows the shape to retry with", async () => {
+    const fake = leaderRelay([], taggingMachines());
+    // The two refusals a caller hit in practice: a URL alone, then a label for a ref.
+    const orphan = await callAuto(fake, { ref_url: "https://github.com/o/r/pull/7" });
+    const label = await callAuto(fake, { ref: "PR #7", ref_url: "https://github.com/o/r/pull/7" });
+    for (const answer of [orphan, label]) {
+      expect(answer.error).toBe(true);
+      expect(answer.text).toContain('"github:owner/repo#12"');
+      expect(answer.text).not.toContain("https: URL");
+    }
+    expect((await callAuto(fake, { ref: "github:o/r#7", ref_url: "https://github.com/o/r/pull/7" })).error).toBe(false);
+    expect(fake.creates.map((create) => create.spec.tags)).toEqual([
+      { "creator.ref": "github:o/r#7", "creator.ref-url": "https://github.com/o/r/pull/7" },
+    ]);
+  });
+
   test("a leader that does not take task tags refuses a ref, by field, and a spawn with none still queues", async () => {
     const fake = leaderRelay([], reportingMachines());
     const refused = await callAuto(fake, { ref: "linear:ENG-1" });
@@ -1760,9 +1775,22 @@ describe("spawn_session on auto, authoring fields", () => {
     expect(fake.creates[0]?.spec).toMatchObject({ agent: "codex", autonomy: "checkpoint" });
   });
 
+  test("effort max on a model that takes it goes only to a leader advertising codexMax", async () => {
+    const older = leaderRelay([], codexMachines());
+    const refused = await callAuto(older, { agent: "codex", autonomy: "auto", effort: "max" });
+    expect(refused.error).toBe(true);
+    expect(refused.text).toContain("runs no Codex task at effort max yet");
+    expect(refused.text).toContain("retry with effort xhigh");
+    expect(older.creates).toEqual([]);
+
+    const fake = leaderRelay([], codexMachines(false, true));
+    expect((await callAuto(fake, { agent: "codex", autonomy: "auto", effort: "max" })).error).toBe(false);
+    expect(fake.creates[0]?.spec).toMatchObject({ agent: "codex", effort: "max" });
+  });
+
   test.each([
     [{ autonomy: "steer" }, "a Codex task runs only at autonomy auto or checkpoint for now, not steer"],
-    [{ autonomy: "auto", effort: "max" }, "a Codex task can't run with effort max yet"],
+    [{ autonomy: "auto", effort: "max", model: "gpt-5-codex" }, codexRefusalText("effort max")],
   ])("a Codex spawn V1 refuses (%o) is refused before the relay is dialled", async (fields, text) => {
     const fake = leaderRelay([], codexMachines());
     const refused = await callAuto(fake, { agent: "codex", ...fields });
@@ -1778,7 +1806,7 @@ describe("spawn_session on auto, authoring fields", () => {
       [{ after: Array.from({ length: 17 }, () => ({ task: PRED })) }, "expected array to have <=16 items"],
       [{ ref: "ENG-1" }, "ref must be source:id"],
       [{ ref: "linear:" + "E".repeat(65) }, "ref must be source:id"],
-      [{ ref: "linear:ENG-1", ref_url: "http://linear.app/x" }, "ref_url an https: URL"],
+      [{ ref: "linear:ENG-1", ref_url: "http://linear.app/x" }, "ref_url must be an https: URL"],
       [{ ref_url: "https://linear.app/x" }, "ref_url needs ref"],
       [{ until: "reported", prompt: "" }, 'until "reported" needs a prompt'],
     ];
@@ -2851,6 +2879,10 @@ describe("queue_batch", () => {
       [[member(), member({ until: "reported", prompt: "" })], 'task 2: until "reported" needs a prompt'],
       [
         [member(), member({ external_ref: "linear:ENG-1", external_ref_url: "http://x" })],
+        "task 2: external_ref_url must be an https: URL",
+      ],
+      [
+        [member(), member({ external_ref: "PR #1", external_ref_url: "https://x.example/1" })],
         "task 2: external_ref must be source:id",
       ],
       [[member(), member({ external_ref_url: "https://x.example/1" })], "task 2: external_ref_url needs external_ref"],
@@ -4303,7 +4335,11 @@ describe("get_queue, not before", () => {
 
 describe("amend_task", () => {
   const waiting = task({ id: "t-1", state: "queued", spec: { repo: ORIGIN, mode: "worktree", prompt: "fix it" } });
-  const codexWaiting = task({ ...waiting, spec: { ...waiting.spec, agent: "codex", autonomy: "auto" } });
+  // On a model `CODEX_MODEL_EFFORTS` does not name, so `max` is refused there.
+  const codexWaiting = task({
+    ...waiting,
+    spec: { ...waiting.spec, agent: "codex", autonomy: "auto", model: "gpt-5-codex" },
+  });
 
   function amendMachines(leader = true, deps = true): Machine[] {
     const [first, ...rest] = autoMachines();

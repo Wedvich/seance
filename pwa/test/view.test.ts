@@ -1134,7 +1134,7 @@ describe("deriveReportedAvailability", () => {
   });
 
   test("the footer hint follows the setting and whether the leader takes it", () => {
-    const merges = "Settles when its PR merges or its session ends";
+    const merges = "Settles when its PRs merge or its session ends";
     const alone =
       "A merge alone won't settle it. The session is told to report when it is finished; it needs the seance MCP server";
     const refused = "The scheduler's leader doesn't take this yet — update seanced on its machine";

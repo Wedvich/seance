@@ -251,7 +251,9 @@ describe("receiptNote", () => {
     expect(receiptNote({ ...base, outcome: "ended", reason: "nolistener" })).toContain("no inbox listener");
     expect(receiptNote({ ...base, outcome: "offline" })).toContain("offline");
     expect(receiptNote({ ...base, outcome: "unsupported" })).toContain("seance update");
+    // Either end may have refused it, so the note must not pin it on the scheduler alone.
     expect(receiptNote({ ...base, outcome: "unknown" })).toContain("no such task");
+    expect(receiptNote({ ...base, outcome: "unknown" })).toContain("no longer has a record of launching it");
     expect(receiptNote({ ...base, outcome: "sent" })).toContain("waiting for its session's inbox listener");
     for (const outcome of ["delivered", "sent", "held", "ended", "unknown", "unsupported", "offline"] as const) {
       const note = receiptNote({ ...base, outcome });

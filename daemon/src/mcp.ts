@@ -20,6 +20,7 @@ import {
   traitHealthByMachine,
   AGENT_LOGIN_KINDS,
   AUTONOMY_LEVELS,
+  CODEX_MAX_MODELS,
   CODEX_MODELS,
   codexNeedsCheckpointLeader,
   DEFAULT_CODEX_MODEL,
@@ -33,6 +34,8 @@ import {
   type OfferContext,
   DEP_AFTER,
   knownAccounts,
+  landedSeveral,
+  openPrCount,
   taskPrBlock,
   type KnownAccount,
   failureReasonText,
@@ -883,9 +886,10 @@ const AMEND_EDGE = z.strictObject({
   when: AFTER_WHEN,
 });
 
-const REF_DESCRIPTION =
-  'What this task is for, as source:id — e.g. "linear:ENG-123" or "github:owner/repo#12" (a lowercase source of letters, digits and hyphens, then a colon, then an id of at most 64 letters, digits and ._#/-). Informational: the scheduler stores and shows it (get_queue lists it as tags["creator.ref"]), and reads nothing from the tracker. It replaces the retired `linear: { issue, url }` field: pass "linear:ENG-123" here and the URL as the ref URL';
-const REF_URL_DESCRIPTION = "The ref's https: URL, shown beside it in the app; only with the ref";
+const REF_EXAMPLES = '"github:owner/repo#12" for a pull request or issue, "linear:ENG-123" for a Linear issue';
+const REF_DESCRIPTION = `What this task is for, as source:id: ${REF_EXAMPLES} (a lowercase source of letters, digits and hyphens, a colon, then an id of at most 64 letters, digits and ._#/-, no spaces). Informational: the scheduler stores and shows it (get_queue lists it as tags["creator.ref"]), and reads nothing from the tracker`;
+const REF_URL_DESCRIPTION =
+  "Optional https: URL of what the ref names, shown beside it in the app. Never alone: a URL with no ref is refused";
 
 const AUTONOMY_FIELD = z
   .enum(AUTONOMY_LEVELS)
@@ -898,14 +902,14 @@ const AGENT_FIELD = z
   .enum(AGENT_LOGIN_KINDS)
   .optional()
   .describe(
-    `The agent that runs the task. Omitted: Claude Code. "codex": OpenAI's Codex, on a machine's ChatGPT sign-in — only when the user asks for Codex; select a family (${CODEX_MODELS.join(", ")}) for its latest advertised model or give an exact model ID (omitted, ${DEFAULT_CODEX_MODEL}). A model name never chooses the agent. A Codex task takes no effort max or steer for now, and is refused unless the scheduler's leader runs Codex tasks (at checkpoint, unless it runs them there: then retry with autonomy auto)`,
+    `The agent that runs the task. Omitted: Claude Code. "codex": OpenAI's Codex, on a machine's ChatGPT sign-in — only when the user asks for Codex; select a family (${CODEX_MODELS.join(", ")}) for its latest advertised model or give an exact model ID (omitted, ${DEFAULT_CODEX_MODEL}). A model name never chooses the agent. A Codex task takes effort max only on an exact model ID that runs it (${CODEX_MAX_MODELS.join(", ")}), never on a family, and no steer for now, and is refused unless the scheduler's leader runs Codex tasks (at checkpoint, unless it runs them there: then retry with autonomy auto)`,
   );
 
 const UNTIL_FIELD = z
   .enum(TASK_UNTIL)
   .optional()
   .describe(
-    `What settles the task. "merged" (default): its PR merging, or its session ending — the first merge settles it even while its session keeps working, after which it can no longer be passed to a successor. "reported": a merge settles nothing; the session settles it by calling ${REPORT_DONE_TOOL} when it is truly finished (a deploy watched, a follow-up PR, evals run after the merge, say), which lets dependents wait for that. It needs a prompt, to which the instruction to report is appended, and the session needs the seance MCP server installed in its exclave`,
+    `What settles the task. "merged" (default): its PRs merging, or its session ending — the merge that leaves none of its PRs open (each merged, or closed unmerged) settles it even while its session keeps working, after which it can no longer be passed to a successor. "reported": a merge settles nothing; the session settles it by calling ${REPORT_DONE_TOOL} when it is truly finished (a deploy watched, a follow-up PR, evals run after the merge, say), which lets dependents wait for that. It needs a prompt, to which the instruction to report is appended, and the session needs the seance MCP server installed in its exclave`,
   );
 
 const PIN_FIELD = z
@@ -998,15 +1002,19 @@ function refInput(
   names: { readonly ref: string; readonly url: string },
 ): Pick<AutoSpec, "tags"> | { readonly error: string } {
   const bare = url === undefined || url.trim() === "" ? undefined : url;
+  // Each refusal says what to send instead: an agent retries from the error text, not the schema.
   if (ref === undefined || ref.trim() === "") {
-    return bare === undefined ? {} : { error: `${names.url} needs ${names.ref}` };
+    return bare === undefined
+      ? {}
+      : { error: `${names.url} needs ${names.ref} beside it, as source:id: ${REF_EXAMPLES}` };
   }
-  const written = creatorTaskTags(refTags(ref.trim(), bare));
-  if (!written.ok) {
+  if (!creatorTaskTags(refTags(ref.trim())).ok) {
     return {
-      error: `${names.ref} must be source:id (a lowercase source, a colon, then an id of at most 64 letters, digits and ._#/-) and ${names.url} an https: URL`,
+      error: `${names.ref} must be source:id, such as ${REF_EXAMPLES} (a lowercase source, a colon, then an id of at most 64 letters, digits and ._#/-, no spaces)`,
     };
   }
+  const written = creatorTaskTags(refTags(ref.trim(), bare));
+  if (!written.ok) return { error: `${names.url} must be an https: URL` };
   return { tags: written.tags };
 }
 
@@ -1122,6 +1130,8 @@ function describeTask(
       : {}),
     // Never `prBlocked` on the task: an `until: "reported"` task does not wait on its merge.
     ...(blocked === null ? {} : { prBlocked: blocked }),
+    // An unfinished task settles by `merged` only once none of its PRs is open: say what it still waits on.
+    ...(TASK_PHASES[task.state] !== "finished" && openPrCount(task) > 1 ? { openPrs: openPrCount(task) } : {}),
   };
 }
 
@@ -1283,7 +1293,7 @@ export function buildMcpServer(
     "get_queue",
     {
       title: "List the scheduler's queue",
-      description: `List the scheduler's queue — the tasks spawn_session and queue_batch queued, and other clients' (the app, the CLI), and what holds dispatch (a paused queue, or an account named as a pin names it) — with each one's state, its pin (whichever of machine and account it pins: the machine by name where known, plus its deviceId; the account by its alias where one is set (none on a machine whose daemon brokers for it), else the email a machine reports, else a short id, plus its accountId; an email or short id two accounts share, case aside, gains a tag telling them apart: the org's short id, or more of it where that still collides; pinned and held accounts no machine reports count as accounts too), the machines it avoids, its autonomy level where it is not the default checkpoint, its agent where it is not Claude Code (codex), where it was placed, and why the latest routing decision chose or rejected each machine. At most ${QUEUE_MAX_TASKS} tasks, unfinished first (a task waiting on a person leads); an awaiting-merge task whose open PR is stuck carries \`prBlocked\` — \`checks\` (a required check failed), \`conflict\`, \`behind\` (its branch is behind its base) or \`unarmed\` (its required checks passed but nothing will merge it: no auto-merge, no review requested); a task that ran stacked carries \`stackedOn\` — the task whose work its worktree started from (after any pass, the successor holding it) and \`base\`: \`branch\` (that task's pushed branch), \`merged\` (the default branch, since that task's PR had merged) or \`nothing\` (the default branch, since that task finished with nothing pushed); prompts are cut to a preview, and a finished task's is not kept (a task that ran has its transcript on its machine; one that never ran has no copy). A task marked away (its machine not connected) holds no concurrency slot once its machine has been gone about 2 minutes, and one marked idle (its session idle at its prompt 10+ minutes) holds none either; both count again when they resume, so the fleet can sit briefly over its cap. ${AUTO_LIMITS}`,
+      description: `List the scheduler's queue — the tasks spawn_session and queue_batch queued, and other clients' (the app, the CLI), and what holds dispatch (a paused queue, or an account named as a pin names it) — with each one's state, its pin (whichever of machine and account it pins: the machine by name where known, plus its deviceId; the account by its alias where one is set (none on a machine whose daemon brokers for it), else the email a machine reports, else a short id, plus its accountId; an email or short id two accounts share, case aside, gains a tag telling them apart: the org's short id, or more of it where that still collides; pinned and held accounts no machine reports count as accounts too), the machines it avoids, its autonomy level where it is not the default checkpoint, its agent where it is not Claude Code (codex), where it was placed, and why the latest routing decision chose or rejected each machine. At most ${QUEUE_MAX_TASKS} tasks, unfinished first (a task waiting on a person leads); an unfinished task with more than one pull request still open carries \`openPrs\`, their count: it settles by merge only once each has merged or been closed, one at least merged; an awaiting-merge task whose open PR is stuck carries \`prBlocked\` — \`checks\` (a required check failed), \`conflict\`, \`behind\` (its branch is behind its base) or \`unarmed\` (its required checks passed but nothing will merge it: no auto-merge, no review requested); a task that ran stacked carries \`stackedOn\` — the task whose work its worktree started from (after any pass, the successor holding it) and \`base\`: \`branch\` (that task's pushed branch), \`merged\` (the default branch, since that task's PR had merged) or \`nothing\` (the default branch, since that task finished with nothing pushed); prompts are cut to a preview, and a finished task's is not kept (a task that ran has its transcript on its machine; one that never ran has no copy). A task marked away (its machine not connected) holds no concurrency slot once its machine has been gone about 2 minutes, and one marked idle (its session idle at its prompt 10+ minutes) holds none either; both count again when they resume, so the fleet can sit briefly over its cap. ${AUTO_LIMITS}`,
       inputSchema: NO_INPUT,
       annotations: { readOnlyHint: true },
     },
@@ -2055,7 +2065,7 @@ export function buildMcpServer(
     PASS_SELF_TOOL,
     {
       title: "Pass this session's task to a successor session",
-      description: `Pass this scheduler task to a successor session when this one is running out of usage, or the owner asks. Commit everything first: the daemon pushes this worktree's branch to its upstream and refuses a dirty tree (nothing is pushed then). \`record\` is the whole of what the successor knows besides the branch and the PR it reads itself: what is done, what is left, decisions taken and why, how to verify; at most ${SUCCESSOR_RECORD_MAX} characters. Call it last and end the turn with one line: this session is closed when the turn ends, and nothing done after the push is carried. To pass your own task use this; \`pass_task\` is for other tasks and closes the target session at once. Not \`hand_off_task\`, which leaves a finished PR to the scheduler. Needs a scheduler leader that takes session passes; the call is refused before anything is pushed when there is none. If the task has a PR whose branch this worktree does not track, it is refused and tells you what to push first. A task the scheduler already counts finished (its PR merged under until "merged", even while this session kept working) takes no successor: refused, nothing pushed, and it says what to do instead. The answer says whether the scheduler recorded the successor or refused the pass, and why; only a recorded pass closes this session. Worked in other repos too (a sibling clone, through ..)? List each such branch in \`branches\`, committed, at most ${CARRIED_BRANCHES_MAX}: the daemon pushes each to its own repo's origin with this one, refuses a dirty checkout before anything is pushed, and the successor is told to take them up. A task with an open pull request in another repo is refused unless that repo's branch is listed. When this worktree holds nothing of its own beside them, it is not pushed.`,
+      description: `Pass this scheduler task to a successor session when this one is running out of usage, or the owner asks. Commit everything first: the daemon pushes this worktree's branch to its upstream and refuses a dirty tree (nothing is pushed then). \`record\` is the whole of what the successor knows besides the branch and the PR it reads itself: what is done, what is left, decisions taken and why, how to verify; at most ${SUCCESSOR_RECORD_MAX} characters. Call it last and end the turn with one line: this session is closed when the turn ends, and nothing done after the push is carried. To pass your own task use this; \`pass_task\` is for other tasks and closes the target session at once. Not \`hand_off_task\`, which leaves a finished PR to the scheduler. Needs a scheduler leader that takes session passes; the call is refused before anything is pushed when there is none. If the task has a PR whose branch this worktree does not track, it is refused and tells you what to push first. A task the scheduler already counts finished (its last open PR merged under until "merged", even while this session kept working) takes no successor: refused, nothing pushed, and it says what to do instead. The answer says whether the scheduler recorded the successor or refused the pass, and why; only a recorded pass closes this session. Worked in other repos too (a sibling clone, through ..)? List each such branch in \`branches\`, committed, at most ${CARRIED_BRANCHES_MAX}: the daemon pushes each to its own repo's origin with this one, refuses a dirty checkout before anything is pushed, and the successor is told to take them up. A task with an open pull request in another repo is refused unless that repo's branch is listed. When this worktree holds nothing of its own beside them, it is not pushed.`,
       inputSchema: z.strictObject({
         record: z.string().min(1).describe("What the successor needs: done, left, decisions, how to verify"),
         branches: z
@@ -2369,7 +2379,8 @@ function settledOf(mine: readonly Task[]): Task | null {
 /** Why a finished task takes no successor, in the session's terms. */
 function settledText(task: Task): string {
   if (task.state === "done" && task.doneBy === "merged") {
-    const pr = task.prUrl === undefined ? "its pull request" : `its pull request ${task.prUrl}`;
+    const named = task.prUrl === undefined ? "its pull request" : `its pull request ${task.prUrl}`;
+    const pr = landedSeveral(task) ? `${named}, the last of its pull requests still open,` : named;
     return `Task ${task.id} is already done: ${pr} merged, and a task queued with until "merged" (the default) is settled by that merge even while its session keeps working, so the scheduler counts its work finished and has released what waited on it.`;
   }
   const by = task.state === "done" && task.doneBy !== undefined ? ` (by ${task.doneBy})` : "";

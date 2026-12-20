@@ -4,7 +4,9 @@ import {
   fleetTraits,
   formatNotBefore,
   knownAccounts,
+  landedSeveral,
   lastHeardAt,
+  openPrCount,
   reasonText,
   sessionExit,
   taskFailureText,
@@ -540,13 +542,18 @@ function headlineOf(
       // A leader since 2026-11-30 settles this `done` by `merged`; an older one leaves it waiting on a report its
       // ended session can no longer send, which only mark-done ends.
       if (task.merged === true) return timed`Merged${place} — its session ended without reporting done.`;
+      // A task with several PRs settles once none is open (DESIGN.md, "Several PRs").
+      if (openPrCount(task) > 1) {
+        return timed`Its session ended${place} — waiting for its ${String(openPrCount(task))} PRs to merge.`;
+      }
       return timed`Its session ended${place} — waiting for the PR to merge.`;
     case "done":
       // `leftRunning` is "marked by hand" only for `manual`: the leader settles a merged PR whose session it never stopped.
       if (task.doneBy === "merged") {
+        const merged = landedSeveral(task) ? "Its PRs merged" : "Its PR merged";
         return task.leftRunning === true
-          ? timed`Its PR merged — its session may still be running${place}.`
-          : timed`Its PR merged${place}.`;
+          ? timed`${merged} — its session may still be running${place}.`
+          : timed`${merged}${place}.`;
       }
       if (task.leftRunning === true) return timed`Marked done — its session may still be running${place}.`;
       // Marked by hand: nothing saw it finish, so "finished" would claim too much.

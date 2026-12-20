@@ -1786,9 +1786,14 @@ describe("a Codex task", () => {
     const older = codexMachine({ capabilities: [CAPABILITIES.metrics, CAPABILITIES.taskId] });
     expect(codes(only(decide([older], { task: codexTask() })))).toEqual(["agent_unsupported"]);
     // `plan` alone reads `steer`, which a Codex task never runs.
-    const refused: Partial<TaskSpec>[] = [{ autonomy: "auto", effort: "max" }, { autonomy: "steer" }, { plan: true }];
+    const refused: Partial<TaskSpec>[] = [
+      { autonomy: "auto", effort: "max", model: "gpt-5-codex" },
+      { autonomy: "steer" },
+      { plan: true },
+    ];
     for (const fields of refused) {
-      const decision = decide([codexMachine({ capabilities: [...CODEX_CAPS, CAPABILITIES.attachments] })], {
+      const caps = [...CODEX_CAPS, CAPABILITIES.attachments, CAPABILITIES.codexMax];
+      const decision = decide([codexMachine({ capabilities: caps })], {
         task: task({ spec: spec({ agent: "codex", ...fields }) }),
       });
       expect(decision.chosen).toBeNull();
@@ -1825,6 +1830,23 @@ describe("a Codex task", () => {
     expect(decide(current, { task: codexTask(), attachments: true }).chosen).toEqual(target);
     // Without files the capability is not asked for.
     expect(decide([codexMachine()], { task: codexTask() }).chosen).toEqual(target);
+  });
+
+  test("effort max goes only to a machine advertising codexMax whose login names it: an older one would refuse or ignore it", () => {
+    const max = codexTask({ effort: "max" });
+    const older = decide([codexMachine()], { task: max });
+    expect(older.chosen).toBeNull();
+    expect(codes(only(older))).toEqual(["agent_unsupported"]);
+
+    const caps = [...CODEX_CAPS, CAPABILITIES.codexMax];
+    const current = codexMachine({ capabilities: caps, logins: [login({ version: "0.172.0" })] });
+    expect(decide([current], { task: max }).chosen).toEqual(target);
+    // Below the version `CODEX_MODEL_EFFORTS` was read from a model may lack `max`; any other effort keeps 0.170.0's floor.
+    const old = codexMachine({ capabilities: caps, logins: [login({ version: "0.171.0" })] });
+    expect(codes(only(decide([old], { task: max })))).toEqual(["login_outdated"]);
+    expect(decide([old], { task: codexTask({ effort: "xhigh" }) }).chosen).toEqual(target);
+    // Without `max` the capability is not asked for.
+    expect(decide([codexMachine()], { task: codexTask({ effort: "xhigh" }) }).chosen).toEqual(target);
   });
 
   test("a Codex continuation goes only to a target advertising codexContinue: an older one would refuse it", () => {

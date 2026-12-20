@@ -40,7 +40,7 @@ import {
 } from "./handlers.ts";
 import { termFleet } from "./leader-adapters.ts";
 import { UsageStore } from "./usage-store.ts";
-import { LaunchLedger } from "./launch-ledger.ts";
+import { LaunchLedger, LEDGER_MAX_AGE_MS } from "./launch-ledger.ts";
 import { MetricsStore, type Sample } from "./metrics-store.ts";
 import { EndedTasks, LaunchesClosed } from "./session-events.ts";
 import { availabilityChange, closedOf, type CloseMode, type State } from "./state.ts";
@@ -386,6 +386,28 @@ describe("a task's launch is recorded before it runs", () => {
     live.length = 0;
     reply = await sessionsOf(handle);
     expect(reply.ended).toEqual(["t-1"]);
+  });
+
+  test("a session still listed past the ledger's week stays launched here; once gone it ages out from its last listing", async () => {
+    const clock = { now: 1_000 };
+    const ledger = LaunchLedger.memory(() => clock.now);
+    const tasks = new EndedTasks(ledger);
+    const { backend, live } = taskBackend(() => Promise.resolve());
+    const handle = createHandler({ ...ctx, backend, tasks });
+    await handle(spawnTask("long"));
+
+    // Any caller's listing counts, an app's refresh as much as the scheduler's sweep.
+    clock.now += LEDGER_MAX_AGE_MS - 1;
+    await sessionsOf(handle, null);
+    clock.now += LEDGER_MAX_AGE_MS - 1;
+    await sessionsOf(handle);
+    expect(tasks.launched("long")).toBe(true);
+    expect(tasks.launchedAt("long")).toBe(1_000);
+
+    live.length = 0;
+    expect((await sessionsOf(handle)).ended).toEqual(["long"]);
+    clock.now += LEDGER_MAX_AGE_MS + 1;
+    expect(tasks.launched("long")).toBe(false);
   });
 
   test("a refusal leaves the ledger; task_running and a crash keep it, and the note of the launch they left", async () => {

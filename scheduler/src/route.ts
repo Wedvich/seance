@@ -1,5 +1,8 @@
 import {
   CAPABILITIES,
+  CODEX_MAX_VERSION,
+  CODEX_MIN_VERSION,
+  codexNeedsMaxLeader,
   codexSpecRefusal,
   isCodexFamily,
   DEFAULT_CODEX_MODEL,
@@ -351,8 +354,9 @@ function modelOf(spec: Pick<TaskSpec, "model" | "agent">): string {
 /**
  * A task carrying `agent`, judged per machine (docs/codex.md, "Routing a Codex task"): what V1 refuses beside it, or a
  * daemon that does not launch it (or, for a successor, does not pass one: `codexPass`; or its files:
- * `codexAttachments`, `attached` as `attachmentsFilter` reads it), is `agent_unsupported` (so a record carrying a refused field stays readable and is
- * placed nowhere); then the login's presence, version floor and health, one auth code per candidate as for Claude.
+ * `codexAttachments`, `attached` as `attachmentsFilter` reads it; or effort `max`: `codexMax`), is `agent_unsupported`
+ * (so a record carrying a refused field stays readable and is placed nowhere); then the login's presence, version floor
+ * (`CODEX_MAX_VERSION` for `max`) and health, one auth code per candidate as for Claude.
  * `unknown` health (no probe yet, a stale status) still routes, as an exclave's does. A Claude task: nothing.
  */
 function agentFilter(task: Task, machine: Machine, now: number, attached: boolean): Reason[] {
@@ -368,6 +372,11 @@ function agentFilter(task: Task, machine: Machine, now: number, attached: boolea
   if (attached && machine.capabilities?.includes(CAPABILITIES.codexAttachments) !== true) {
     return [{ code: "agent_unsupported" }];
   }
+  // Effort `max` only where the launch takes it: an older Codex daemon refuses the spawn.
+  const max = codexNeedsMaxLeader(task.spec);
+  if (max && machine.capabilities?.includes(CAPABILITIES.codexMax) !== true) {
+    return [{ code: "agent_unsupported" }];
+  }
   // A Codex successor only where a pass of it can follow (docs/codex.md, item 11): a daemon of the Codex build before
   // it would run the session but refuse its own pass and the drain's ask.
   if (task.spec.succeeds !== undefined && machine.capabilities?.includes(CAPABILITIES.codexPass) !== true) {
@@ -376,7 +385,9 @@ function agentFilter(task: Task, machine: Machine, now: number, attached: boolea
   const found = loginOf(machine, agent);
   if (found === undefined) return [{ code: "login_absent" }];
   const reasons: Reason[] = [];
-  if (found.login.version === undefined || !versionAtLeast(found.login.version))
+  // Below the version `CODEX_MODEL_EFFORTS` was read from, a model may lack `max`, and the server would take it silently.
+  const floor = max ? CODEX_MAX_VERSION : CODEX_MIN_VERSION;
+  if (found.login.version === undefined || !versionAtLeast(found.login.version, floor))
     reasons.push({ code: "login_outdated" });
   const health = loginHealth(machine, found.index, now);
   if (health === "signed_out" || health === "unidentified") reasons.push({ code: "auth_missing" });

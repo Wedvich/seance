@@ -86,7 +86,9 @@ export function receiptNote(r: {
             r.to === undefined ? "the session it answers has ended, or no longer waits" : "the task has no live session"
           }.`;
     case "unknown":
-      return `${head} was not delivered: the scheduler holds no such task.`;
+      // Either end answers `unknown`: the leader holding no such task, or the target machine's launch ledger holding
+      // no launch of it (a session older than the ledger keeps). The receipt cannot tell which, so it names both.
+      return `${head} was not delivered: the scheduler holds no such task, or the machine running it no longer has a record of launching it.`;
     case "unsupported":
       return `${head} was not delivered: the target machine's daemon cannot receive messages (it needs \`seance update\`).`;
     case "offline":

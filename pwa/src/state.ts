@@ -108,8 +108,9 @@ export function modelPickOf(agent: unknown, model: unknown): ModelPick | null {
 }
 
 /**
- * Efforts offered per agent. Both are `OFFERED_EFFORTS` today: the picker offers no `max` to anyone, and a Codex task
- * refuses it (`codexSpecRefusal`), so `max` must never be added to Codex's list while that refusal stands.
+ * Efforts offered per agent. Both are `OFFERED_EFFORTS` today: the picker offers no `max` to anyone (owner, 2026-12-20:
+ * a Codex task takes `max` on the wire only, as a Claude one does), and where a Codex model does not take it
+ * (`codexSpecRefusal`) it must never be offered.
  */
 export const OFFERED_EFFORTS_BY_AGENT: Record<FormAgent, readonly OfferedEffort[]> = {
   claude: OFFERED_EFFORTS,
