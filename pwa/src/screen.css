@@ -4712,17 +4712,6 @@
   line-height: 1.4;
 }
 
-/* Said before the press: the reply waits behind the dialog, it does not answer it. */
-.reply-waiting {
-  margin: 0;
-  padding: 10px 12px;
-  border-left: 3px solid var(--warn);
-  border-radius: 8px;
-  background: var(--sur2);
-  font-size: 0.8125rem;
-  color: var(--fg);
-}
-
 .reply-outcome {
   margin: 0;
   font-size: 0.8125rem;

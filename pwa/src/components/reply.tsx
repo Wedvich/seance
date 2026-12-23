@@ -2,12 +2,9 @@ import { MESSAGE_PUSH_MAX, REPLAY_RETAIN_MS } from "@seance/shared";
 import type { JSX } from "preact";
 import { useEffect, useId, useRef, useState } from "preact/hooks";
 import { clearReplyDraft, readReplyDraft, writeReplyDraft } from "../reply-draft.ts";
-import { replyBytes, replyFits, waitingSentence, type ReplyOutcome, type ReplyTarget } from "../reply-view.ts";
+import { replyBytes, replyFits, type ReplyOutcome, type ReplyTarget } from "../reply-view.ts";
 import { Sheet } from "./sheet.tsx";
-import { TimedText } from "./timed.tsx";
 
-/** What a reply carries: said under the field, since the session reads it as the owner typing (Q1). */
-const AUTHORITY_HINT = "Read as you typing it, with your full authority, approvals included.";
 const OFFLINE_HINT = "Not connected: the draft is kept here until you can send it.";
 
 interface Unanswered {
@@ -30,14 +27,13 @@ function holdUnanswered(key: string, press: Unanswered): void {
 }
 
 /**
- * The owner's reply to one live session (docs/pwa-reply.md, "PWA surfaces"): a composer, the session's machine and
- * account, and before the press the dialog a reply would wait behind. The text is kept as a draft per target until it
- * lands; Send is always a press while connected, never automatic. A session that ended offers the task carrying its
+ * The owner's reply to one live session (docs/pwa-reply.md, "PWA surfaces"): a composer under the session's name. The
+ * text is kept as a draft per target until it lands; Send is always a press while connected, never automatic. A session that ended offers the task carrying its
  * work, which the owner picks and sends to with another press.
  */
 export function ReplySheet(props: ReplyComposerProps & { onClose: () => void }): JSX.Element {
   return (
-    <Sheet title="Reply" variant="dialog" onClose={props.onClose}>
+    <Sheet title={props.target.name} variant="dialog" onClose={props.onClose}>
       <ReplyComposer {...props} focus />
     </Sheet>
   );
@@ -59,7 +55,7 @@ export interface ReplyComposerProps {
 
 /**
  * The composer itself, in the Reply sheet or the live view's footer (docs/session-view.md D7): the same draft, send and
- * outcomes either way.
+ * outcomes either way. Only the field, its limits and outcomes: the sheet's title or the view's head names the session.
  */
 export function ReplyComposer(props: ReplyComposerProps): JSX.Element {
   const { target, onSend, onClose } = props;
@@ -118,16 +114,6 @@ export function ReplyComposer(props: ReplyComposerProps): JSX.Element {
         send();
       }}
     >
-      <p className="rename-account">
-        {target.name} · {target.machine}
-        {target.account !== null && (
-          <>
-            {" · "}
-            <TimedText line={[target.account]} />
-          </>
-        )}
-      </p>
-      {target.waiting !== null && <p className="reply-waiting">{waitingSentence(target, target.waiting)}</p>}
       <label className="rename-label" htmlFor={inputId}>
         Your reply
       </label>
@@ -147,7 +133,7 @@ export function ReplyComposer(props: ReplyComposerProps): JSX.Element {
           {tooLong
             ? `Too long: at most ${MESSAGE_PUSH_MAX / 1024} KiB, which non-ASCII characters use up faster.`
             : target.sendable
-              ? AUTHORITY_HINT
+              ? null
               : OFFLINE_HINT}
         </span>
         <span className="rename-count">

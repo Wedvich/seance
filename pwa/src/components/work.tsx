@@ -1466,7 +1466,7 @@ function ContinueIcon(): JSX.Element {
   );
 }
 
-/** A speech bubble: the owner's reply into the session. */
+/** An eye: the session's live view. */
 function WatchIcon(): JSX.Element {
   return (
     <MenuGlyph>
@@ -1476,6 +1476,7 @@ function WatchIcon(): JSX.Element {
   );
 }
 
+/** A speech bubble: the owner's reply into the session. */
 function ReplyIcon(): JSX.Element {
   return (
     <MenuGlyph>
