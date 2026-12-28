@@ -8,11 +8,13 @@ import {
   WATCH_COMMENT_READ_MAX,
   WATCH_EVENT_JSON_MAX,
   WATCH_FLEET_PRS,
+  WATCH_FLEET_REPOS,
   WATCH_FLEET_RUNS,
   WATCH_PASSING_CONCLUSIONS,
   WATCH_REVIEW_STATES,
   WATCH_SET_MAX,
   type GithubPr,
+  type GithubRepo,
   type GithubRun,
   type ParsedWatch,
   type ParsedWatchSet,
@@ -23,10 +25,13 @@ import {
   type WatchEventResponse,
   type WatchFailing,
   type WatchGeneration,
+  type WatchKind,
   type WatchRefusal,
+  type WatchRepoCursor,
   type WatchReviewState,
   type WatchSuspendReason,
 } from "@seance/shared";
+import { quietUntil, repoDue, type RepoReading, type RepoSnapshot } from "./watch-repo.ts";
 
 /**
  * The leader's watch registry (docs/gh-watch.md W9; DESIGN.md, Scheduler, "PR status"): soft state per term, one set per
@@ -103,15 +108,26 @@ export interface WatchedRun {
   readonly run: GithubRun;
 }
 
+export interface WatchedRepo {
+  readonly key: string;
+  readonly repo: GithubRepo;
+}
+
 /** What the poller sees of the registry. */
 export interface PollerWatches {
-  readonly wanted: (now: number) => { readonly prs: readonly WatchedPr[]; readonly runs: readonly WatchedRun[] };
+  readonly wanted: (now: number) => {
+    readonly prs: readonly WatchedPr[];
+    readonly runs: readonly WatchedRun[];
+    readonly repos: readonly WatchedRepo[];
+  };
   readonly read: (
     readings: {
       readonly prs: ReadonlyMap<string, PrReading>;
       readonly runs: ReadonlyMap<string, RunReading>;
       /** Review activity by PR key, only for an open PR the same poll read and a run that answered. */
       readonly comments?: ReadonlyMap<string, CommentReading>;
+      /** Only a repository whose answer was whole. */
+      readonly repos?: ReadonlyMap<string, RepoReading>;
     },
     now: number,
   ) => void;
@@ -160,6 +176,17 @@ interface WatchState {
   nullStreak: number;
   lastReadAt: number;
   suspension: Suspension | null;
+  /** A repository's, null on any other target. */
+  repo: RepoState | null;
+}
+
+interface RepoState {
+  /** The daemon's word in its last set, or the cursor of the event it has taken since. */
+  cursor: WatchRepoCursor;
+  /** The poll before the last one, which a moved commit is settled against. */
+  before: RepoSnapshot | null;
+  last: RepoSnapshot | null;
+  quietAt: number;
 }
 
 interface Refusal {
@@ -198,6 +225,7 @@ export function createWatchRegistry(deps: WatchRegistryDeps): WatchRegistry {
   const prReadings = new Map<string, Held<PrReading>>();
   const runReadings = new Map<string, Held<RunReading>>();
   const commentReadings = new Map<string, Held<CommentReading>>();
+  const repoReadings = new Map<string, Held<RepoReading>>();
 
   function expire(now: number): void {
     for (const [id, device] of devices) {
@@ -226,6 +254,7 @@ export function createWatchRegistry(deps: WatchRegistryDeps): WatchRegistry {
       nullStreak: 0,
       lastReadAt: now,
       suspension: null,
+      repo: watch.cursor === undefined ? null : { cursor: watch.cursor, before: null, last: null, quietAt: 0 },
     };
   }
 
@@ -235,6 +264,7 @@ export function createWatchRegistry(deps: WatchRegistryDeps): WatchRegistry {
     for (const key of prReadings.keys()) if (!live.has(key)) prReadings.delete(key);
     for (const key of runReadings.keys()) if (!live.has(key)) runReadings.delete(key);
     for (const key of commentReadings.keys()) if (!live.has(key)) commentReadings.delete(key);
+    for (const key of repoReadings.keys()) if (!live.has(key)) repoReadings.delete(key);
   }
 
   /** Item 2: the refusals and the entries kept, in set order. */
@@ -252,7 +282,8 @@ export function createWatchRegistry(deps: WatchRegistryDeps): WatchRegistry {
       if (otherId === deviceId) continue;
       for (const w of other.watches.values()) counted.add(w.targetKey);
     }
-    const count = (kind: "pr" | "run"): number => [...counted].filter((k) => k.startsWith(`${kind}:`)).length;
+    const caps: Record<WatchKind, number> = { pr: WATCH_FLEET_PRS, run: WATCH_FLEET_RUNS, repo: WATCH_FLEET_REPOS };
+    const count = (kind: WatchKind): number => [...counted].filter((k) => k.startsWith(`${kind}:`)).length;
     const held = new Set(previous === undefined ? [] : [...previous.watches.values()].map((w) => w.targetKey));
     const taken = new Set<string>();
     const fleetFull = new Set<string>();
@@ -261,7 +292,7 @@ export function createWatchRegistry(deps: WatchRegistryDeps): WatchRegistry {
       const key = watchTargetKey(watch.target);
       if (!counted.has(key)) {
         const kind = watch.target.kind;
-        if (count(kind) >= (kind === "pr" ? WATCH_FLEET_PRS : WATCH_FLEET_RUNS)) {
+        if (count(kind) >= caps[kind]) {
           fleetFull.add(watch.id);
           return;
         }
@@ -286,6 +317,9 @@ export function createWatchRegistry(deps: WatchRegistryDeps): WatchRegistry {
       if (old !== undefined && old.targetKey === watchTargetKey(watch.target) && old.setHead === headOf) {
         for (const key of watch.seen) old.seen.add(key);
         old.comments = watch.comments ?? null;
+        // The daemon's word even where it is behind an event it took: it refuses an event that is not its next one and
+        // restates, so a set that crossed one costs a poll and never a change.
+        if (old.repo !== null && watch.cursor !== undefined) old.repo.cursor = watch.cursor;
         next.set(watch.id, old);
       } else {
         next.set(watch.id, fresh(watch, now));
@@ -312,9 +346,14 @@ export function createWatchRegistry(deps: WatchRegistryDeps): WatchRegistry {
       if (watch.comments !== null && activity !== undefined && activity.at === watch.lastReadAt) {
         commentsDue(watch, watch.comments.since, activity.reading, bodies);
       }
-    } else {
+    } else if (watch.target.kind === "run") {
       const held = runReadings.get(watch.targetKey);
       if (held !== undefined && held.at === watch.lastReadAt) runDue(watch, held.reading, bodies);
+    } else {
+      const held = repoReadings.get(watch.targetKey);
+      if (held?.reading.kind === "unreadable" && watch.nullStreak >= 2) bodies.push({ kind: "unreadable" });
+      const due = watch.repo === null ? null : repoDueFor(watch.repo, watch.lastReadAt);
+      if (due !== null) bodies.push(due);
     }
     const s = watch.suspension;
     if (s !== null) {
@@ -326,6 +365,18 @@ export function createWatchRegistry(deps: WatchRegistryDeps): WatchRegistry {
       });
     }
     return bodies.filter((b) => !watch.seen.has(watchKeyOf(b)) && !watch.acked.includes(watchKeyOf(b)));
+  }
+
+  function repoDueFor(state: RepoState, clock: number): Extract<WatchEventBody, { readonly kind: "repo" }> | null {
+    const { cursor, before, last, quietAt } = state;
+    return last === null ? null : repoDue({ cursor, now: last, before, quietAt, clock });
+  }
+
+  function trackRepo(state: RepoState, reading: RepoReading, now: number): void {
+    if (reading.kind !== "read") return;
+    state.before = state.last;
+    state.last = reading;
+    if (repoDueFor(state, now) === null) state.quietAt = quietUntil(reading, now);
   }
 
   function prDue(watch: WatchState, r: PrReading, out: WatchEventBody[]): void {
@@ -494,7 +545,9 @@ export function createWatchRegistry(deps: WatchRegistryDeps): WatchRegistry {
       if (!delivered.has(event.id)) continue;
       const watch = device.watches.get(event.id);
       if (watch === undefined) continue;
-      ack(watch, event.key);
+      const { event: body } = event;
+      if (body.kind !== "repo") ack(watch, event.key);
+      else if (watch.repo !== null && watch.repo.cursor.n + 1 === body.cursor.n) watch.repo.cursor = body.cursor;
     }
     // A set accepted while this send was in flight waits for its own frame, not for the next read or tick.
     if (device.setAnswerDue) sendPass();
@@ -545,6 +598,7 @@ export function createWatchRegistry(deps: WatchRegistryDeps): WatchRegistry {
       expire(now);
       const prs = new Map<string, WatchedPr>();
       const runs = new Map<string, WatchedRun>();
+      const repos = new Map<string, WatchedRepo>();
       for (const device of devices.values()) {
         for (const w of device.watches.values()) {
           if (isDone(w)) continue;
@@ -555,12 +609,14 @@ export function createWatchRegistry(deps: WatchRegistryDeps): WatchRegistry {
               pr: w.target.pr,
               ...(comments ? { comments: true as const } : {}),
             });
+          } else if (w.target.kind === "repo") {
+            repos.set(w.targetKey, { key: w.targetKey, repo: w.target.repo });
           } else if (!runs.has(w.targetKey)) {
             runs.set(w.targetKey, { key: w.targetKey, run: w.target.run });
           }
         }
       }
-      return { prs: [...prs.values()], runs: [...runs.values()] };
+      return { prs: [...prs.values()], runs: [...runs.values()], repos: [...repos.values()] };
     },
 
     read(readings, now) {
@@ -568,15 +624,19 @@ export function createWatchRegistry(deps: WatchRegistryDeps): WatchRegistry {
       for (const [key, reading] of readings.prs) prReadings.set(key, { reading, at: now });
       for (const [key, reading] of readings.runs) runReadings.set(key, { reading, at: now });
       for (const [key, reading] of readings.comments ?? []) commentReadings.set(key, { reading, at: now });
+      for (const [key, reading] of readings.repos ?? []) repoReadings.set(key, { reading, at: now });
+      const heldFor = { pr: prReadings, run: runReadings, repo: repoReadings } as const;
       for (const device of devices.values()) {
         for (const w of device.watches.values()) {
-          const held = w.target.kind === "pr" ? prReadings.get(w.targetKey) : runReadings.get(w.targetKey);
+          const held = heldFor[w.target.kind].get(w.targetKey);
           if (held === undefined || held.at !== now) continue;
           w.lastReadAt = now;
           w.suspension = null;
           w.nullStreak = held.reading.kind === "unreadable" ? w.nullStreak + 1 : 0;
           const pr = w.target.kind === "pr" ? prReadings.get(w.targetKey) : undefined;
           if (pr !== undefined) trackHead(w, pr.reading);
+          const repo = repoReadings.get(w.targetKey);
+          if (w.repo !== null && repo !== undefined) trackRepo(w.repo, repo.reading, now);
         }
       }
       prune();

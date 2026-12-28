@@ -37,6 +37,21 @@ describe("parseWatchFrame", () => {
     expect(parseWatchFrame({ ...add, url: `${RUN}/attempts/2` })).toEqual({ op: "add", target });
   });
 
+  test("takes a repository", () => {
+    expect(parseWatchFrame({ ...add, url: "https://github.com/octo/widgets" })).toEqual({
+      op: "add",
+      target: { kind: "repo", repo: { owner: "octo", repo: "widgets" } },
+    });
+  });
+
+  test("takes a declaration, its writes parsed", () => {
+    const declare = { v: 1, kind: "watch", op: "declare", id: ID, writes: [{ number: 3, changes: ["title"] }] };
+    expect(parseWatchFrame(declare)).toEqual({ op: "declare", id: ID, writes: [{ number: 3, changes: ["title"] }] });
+    for (const extra of [{ writes: [] }, { writes: undefined }, { id: "x" }, { url: PR }, { pane: "%1" }]) {
+      expect(parseWatchFrame({ ...declare, ...extra })).toBeNull();
+    }
+  });
+
   test("takes a remove", () => {
     expect(parseWatchFrame({ v: 1, kind: "watch", op: "remove", id: ID })).toEqual({ op: "remove", id: ID });
   });
@@ -58,6 +73,9 @@ describe("parseWatchFrame", () => {
       { v: 1, kind: "watch", op: "remove", id: ID, comments: true },
       { ...add, url: "https://gitlab.com/octo/widgets/pull/42" },
       { ...add, url: `${PR}/files` },
+      { ...add, url: "https://github.com/octo/widgets", head: HEAD },
+      { ...add, url: "https://github.com/octo/widgets", comments: true },
+      { ...add, url: "https://github.com/octo/widgets/issues" },
       { ...add, url: 7 },
       { v: 1, kind: "watch", op: "add" },
       { v: 1, kind: "watch", op: "remove" },

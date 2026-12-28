@@ -150,6 +150,24 @@ describe("takesComments", () => {
   });
 });
 
+describe("takesRepos", () => {
+  test("is its own capability: a leader that reads review activity but no repositories does not take them", async () => {
+    const watches = [CAPABILITIES.watches, CAPABILITIES.watchComments];
+    const fake = fakeRelay([machine({ deviceId: "leader-1", capabilities: watches })]);
+    fake.setState({ scheduler: ready });
+    const h = harness({ fake: () => fake });
+    expect(await h.leader.check()).toBe("ready");
+    expect([h.leader.takesComments(), h.leader.takesRepos()]).toEqual([true, false]);
+    fake.setState({
+      machines: [machine({ deviceId: "leader-1", capabilities: [...watches, CAPABILITIES.watchRepos] })],
+      scheduler: ready,
+    });
+    expect(await h.leader.check()).toBe("ready");
+    expect(h.leader.takesRepos()).toBe(true);
+    h.leader.stop();
+  });
+});
+
 describe("hold", () => {
   test("calls onNominee once per new verified nominee, not for the baseline or a repeated state push", async () => {
     const fake = fakeRelay([LEADER]);

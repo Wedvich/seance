@@ -143,4 +143,24 @@ describe("watches.json", () => {
     );
     expect(await readSavedWatches(path, warn)).toEqual([pr]);
   });
+
+  test("a repository's cursor and declared writes round-trip; one with no cursor drops, one bad declaration does not", async () => {
+    const path = join(dir, "watches.json");
+    const repo: SavedWatch = {
+      ...runNoHead,
+      kind: "repo",
+      url: "https://github.com/octo/widgets",
+      cursor: { n: 3, at: 5_000, branch: "0".repeat(12), heads: [[7, "a".repeat(12)]] },
+      declared: [
+        { number: 48, at: 6_000, what: "body" },
+        { number: null, at: 6_000, from: HEAD, to: "b".repeat(40) },
+      ],
+    };
+    await writeSavedWatches(path, [repo]);
+    expect(await readSavedWatches(path, warn)).toEqual([repo]);
+    const { cursor: _cursor, ...bare } = repo;
+    const odd = { ...repo, declared: [{ number: 48, at: 6_000, what: "comment" }, ...(repo.declared ?? [])] };
+    await writeFile(path, JSON.stringify({ v: 1, watches: [bare, { ...repo, head: HEAD }, odd] }));
+    expect(await readSavedWatches(path, warn)).toEqual([repo]);
+  });
 });

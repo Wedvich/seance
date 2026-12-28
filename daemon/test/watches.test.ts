@@ -11,6 +11,8 @@ import {
   type WatchEventBody,
   type WatchEventResponse,
   type WatchRefusal,
+  type WatchRepoCursor,
+  type WatchRepoItem,
   type WatchSet,
 } from "@seance/shared";
 import { watchAudit } from "../src/audit.ts";
@@ -47,7 +49,7 @@ const BOOT = "11111111-1111-4111-8111-111111111111";
 const HEAD = "a".repeat(40);
 const INBOX = { v: 1, kind: "inbox" };
 const AUDIT_LINE =
-  /^audit watch origin=watch op=(?:add|remove|event|end) kind=(?:pr|run|-) event=[a-z_-]+ reason=[a-z_-]+ outcome=[a-z_-]+$/u;
+  /^audit watch origin=watch op=(?:add|remove|declare|event|end) kind=(?:pr|run|repo|-) event=[a-z_-]+ reason=[a-z_-]+ outcome=[a-z_-]+$/u;
 
 let base: string;
 let privateTmux: PrivateTmux | undefined;
@@ -141,6 +143,8 @@ interface FakeLeader extends WatchLeader {
   verdict: LeaderVerdict;
   /** What `takesComments` answers: whether the leader advertises `watchComments`. */
   comments: boolean;
+  /** What `takesRepos` answers: whether the leader advertises `watchRepos`. */
+  repos: boolean;
   /** What `send` returns: false stands for no leader term in process or a leg that is down. */
   accept: boolean;
   /** Answers every accepted set at once, as the leader does. */
@@ -167,6 +171,7 @@ function fakeLeader(): FakeLeader {
     sets: [],
     verdict: "ready",
     comments: true,
+    repos: true,
     accept: true,
     answer: true,
     refuse: null,
@@ -183,6 +188,7 @@ function fakeLeader(): FakeLeader {
       return leader.verdict;
     },
     takesComments: () => leader.comments,
+    takesRepos: () => leader.repos,
     hold: () => {
       leader.holds += 1;
     },
@@ -1246,3 +1252,198 @@ describe("a Codex session (docs/codex.md item 12): its listener is the daemon's 
 
 /** Kept for the type: a pane as the table reads it. */
 export type { BoundPane };
+
+describe("a repository watch", () => {
+  const REPO = "https://github.com/octo/widgets";
+  const GAP_MS = 5 * 60_000;
+  const cursorOf = (r: Rig): WatchRepoCursor => {
+    const cursor = r.latest().watches[0]?.cursor;
+    if (cursor === undefined) throw new Error("no cursor in the set");
+    return cursor;
+  };
+  const changed = (id: string, n: number, items: readonly WatchRepoItem[], extra: object = {}): WatchEvent =>
+    event(id, `repo:${n}`, { kind: "repo", cursor: { n, at: clock.now, heads: [] }, items, ...extra });
+  const edited = (number: number, ...at: readonly number[]): WatchRepoItem => ({
+    type: "issue",
+    number,
+    changes: at.map((each) => ({ what: "body", at: each })),
+  });
+  const declare = (id: string, writes: readonly object[]): object => ({
+    v: 1,
+    kind: "watch",
+    op: "declare",
+    id,
+    writes,
+  });
+  const took = async (r: Rig, id: string, each: WatchEvent): Promise<boolean> => {
+    const answer = await r.watches.onEvent({ events: [each] });
+    return answer.ok && answer.delivered.includes(id);
+  };
+
+  test("states a cursor from the moment it was made, and is told of changes by any account", async () => {
+    const r = rig();
+    const target = await listening(r, "repo-any");
+    const id = await added(r, target, REPO);
+    expect(r.latest().watches).toEqual([{ id, kind: "repo", url: REPO, seen: [], cursor: { n: 0, at: clock.now } }]);
+    // The event names no account: nothing in it could mark the change as the fleet's own user's.
+    expect(await took(r, id, changed(id, 1, [edited(48, clock.now)]))).toBe(true);
+    const [note] = notes(target.listener);
+    expect(note?.wake).toBe(true);
+    expect(note?.push).toContain("- issue #48: body edited");
+    expect(lineCount(r, "op=event kind=repo event=repo reason=- outcome=delivered")).toBe(1);
+    expect(r.watches.holds(target.id)).toBe(true);
+  });
+
+  test("a silent baseline moves the cursor with no note", async () => {
+    const r = rig();
+    const target = await listening(r, "repo-base");
+    const id = await added(r, target, REPO);
+    expect(await took(r, id, changed(id, 1, []))).toBe(true);
+    expect(notes(target.listener)).toEqual([]);
+    await pollUntil(async () => {
+      const cursor = (await savedEntry(r.path))?.["cursor"];
+      return isRecord(cursor) && cursor["n"] === 1;
+    }, "the cursor to be saved");
+  });
+
+  test("a declared write wakes nothing, and another session's edit of the same issue at that moment still does", async () => {
+    const r = rig();
+    const target = await listening(r, "repo-own");
+    const id = await added(r, target, REPO);
+    const own = clock.now;
+    const write = declare(id, [{ number: 48, changes: ["body"] }]);
+    expect(await r.watches.handle(write, target.pid)).toEqual({ ok: true });
+    expect(await took(r, id, changed(id, 1, [edited(48, own)]))).toBe(true);
+    expect(notes(target.listener)).toEqual([]);
+
+    expect(await r.watches.handle(write, target.pid)).toEqual({ ok: true });
+    expect(await took(r, id, changed(id, 2, [edited(48, own, own + 1_000)]))).toBe(true);
+    expect(notes(target.listener)).toHaveLength(1);
+    expect(notes(target.listener)[0]?.push).toContain("- issue #48: body edited\n");
+  });
+
+  test("answering another session's edit with the same kind of edit spends the declaration on one's own", async () => {
+    const r = rig();
+    const target = await listening(r, "repo-answer");
+    const id = await added(r, target, REPO);
+    const foreign = clock.now;
+    clock.now += 60_000;
+    expect(await took(r, id, changed(id, 1, [edited(48, foreign)]))).toBe(true);
+    const own = clock.now + 20_000;
+    clock.now = own + 5_000;
+    expect(await r.watches.handle(declare(id, [{ number: 48, changes: ["body"] }]), target.pid)).toEqual({ ok: true });
+    clock.now += GAP_MS;
+    expect(await took(r, id, changed(id, 2, [edited(48, own)]))).toBe(true);
+    expect(notes(target.listener)).toHaveLength(1);
+  });
+
+  test("a declaration that comes after its note never hides another session's next edit", async () => {
+    const r = rig();
+    const target = await listening(r, "repo-late");
+    const id = await added(r, target, REPO);
+    const own = clock.now;
+    clock.now += 60_000;
+    expect(await took(r, id, changed(id, 1, [edited(48, own)]))).toBe(true);
+    expect(await r.watches.handle(declare(id, [{ number: 48, changes: ["body"] }]), target.pid)).toEqual({ ok: true });
+    const foreign = clock.now + 30_000;
+    clock.now += GAP_MS;
+    expect(await took(r, id, changed(id, 2, [edited(48, foreign)]))).toBe(true);
+    expect(notes(target.listener)).toHaveLength(2);
+  });
+
+  test("changes soon after a note are refused until five minutes are up, then come as one", async () => {
+    const r = rig();
+    const target = await listening(r, "repo-burst");
+    const id = await added(r, target, REPO);
+    expect(await took(r, id, changed(id, 1, [edited(1, clock.now)]))).toBe(true);
+    clock.now += GAP_MS - 1;
+    expect(await took(r, id, changed(id, 2, [edited(2, clock.now)]))).toBe(false);
+    // The session's own write alone is taken meanwhile: it wakes nothing.
+    await r.watches.handle(declare(id, [{ number: 2, changes: ["body"] }]), target.pid);
+    expect(await took(r, id, changed(id, 2, [edited(2, clock.now)]))).toBe(true);
+    clock.now += 1;
+    expect(await took(r, id, changed(id, 3, [edited(3, clock.now), edited(4, clock.now)]))).toBe(true);
+    expect(notes(target.listener).map((note) => note.push.match(/#\d+/gu))).toEqual([["#1"], ["#3", "#4"]]);
+  });
+
+  test("an event that is not the next after its cursor is refused, and the set restated", async () => {
+    const r = rig();
+    const target = await listening(r, "repo-stale");
+    const id = await added(r, target, REPO);
+    await took(r, id, changed(id, 1, [edited(1, clock.now)]));
+    const sets = r.leader.sets.length;
+    clock.now += GAP_MS;
+    expect(await took(r, id, changed(id, 1, [edited(1, clock.now)]))).toBe(false);
+    expect(await took(r, id, changed(id, 3, [edited(1, clock.now)]))).toBe(false);
+    expect(notes(target.listener)).toHaveLength(1);
+    await pollUntil(() => r.leader.sets.length > sets, "the set to be restated");
+    expect(cursorOf(r).n).toBe(1);
+  });
+
+  test("calling again keeps the cursor and the unused declarations under the new id", async () => {
+    const r = rig();
+    const target = await listening(r, "repo-again");
+    const first = await added(r, target, REPO);
+    await took(r, first, changed(first, 1, []));
+    await r.watches.handle(declare(first, [{ number: 5, changes: ["body"] }]), target.pid);
+    const id = await added(r, target, REPO);
+    expect(id).not.toBe(first);
+    expect(cursorOf(r).n).toBe(1);
+    expect(await took(r, id, changed(id, 2, [edited(5, clock.now)]))).toBe(true);
+    expect(notes(target.listener)).toEqual([]);
+  });
+
+  test("a restart keeps the cursor and the declarations", async () => {
+    const first = rig();
+    const target = await listening(first, "repo-restart");
+    const id = await added(first, target, REPO);
+    await took(first, id, changed(id, 1, []));
+    await first.watches.handle(declare(id, [{ number: 5, changes: ["body"] }]), target.pid);
+    await first.watches.stop();
+    const second = rig({ path: first.path, boot: "22222222-2222-4222-8222-222222222222" });
+    await second.watches.start();
+    expect(cursorOf(second).n).toBe(1);
+    // No listener is bound here: only an event with nothing left to tell is taken.
+    expect(await took(second, id, changed(id, 2, [edited(5, clock.now)]))).toBe(true);
+  });
+
+  test("only the session that made a repository watch declares on it, and past the cap it is refused", async () => {
+    const r = rig();
+    const target = await listening(r, "repo-decl");
+    const other = await listening(r, "repo-other");
+    const id = await added(r, target, REPO);
+    const onPr = await added(r, target, pr(1));
+    const write = [{ number: 1, changes: ["body"] }];
+    expect(await r.watches.handle(declare(id, write), other.pid)).toEqual({ ok: false, code: "unknown" });
+    expect(await r.watches.handle(declare(id, write), null)).toEqual({ ok: false, code: "unbound" });
+    expect(await r.watches.handle(declare(onPr, write), target.pid)).toEqual({ ok: false, code: "invalid" });
+    const full = Array.from({ length: 5 }, () => ({ number: 1, changes: Array.from({ length: 20 }, () => "labels") }));
+    expect(await r.watches.handle(declare(id, full), target.pid)).toEqual({ ok: true });
+    expect(await r.watches.handle(declare(id, write), target.pid)).toEqual({ ok: false, code: "too_many" });
+    expect(lineCount(r, "op=declare kind=repo event=- reason=- outcome=ok")).toBe(1);
+    expect(r.audit.every((line) => AUDIT_LINE.test(line))).toBe(true);
+  });
+
+  test("a leader that reads no repositories is never sent one; its PR watches go on and the repository's waits", async () => {
+    const r = rig();
+    await r.watches.start();
+    const target = await listening(r, "repo-mixed");
+    const id = await added(r, target, REPO);
+    const onPr = await added(r, target, pr(1));
+    r.leader.repos = false;
+    expect(await r.watches.handle(addFrame("https://github.com/octo/other"), target.pid)).toEqual({
+      ok: false,
+      code: "unsupported",
+    });
+    r.watches.resend();
+    await pollUntil(() => idsOf(r.latest()).length === 1, "a set without the repository");
+    expect(idsOf(r.latest())).toEqual([onPr]);
+    clock.now += 11 * 60_000;
+    // The jump leaves the PR's watch unanswered as long, so its own note may come too.
+    const unread = "No séance leader that reads repository watches";
+    await pollUntil(() => notes(target.listener).some((note) => note.push.includes(unread)), "the note that it waits");
+    r.leader.repos = true;
+    await pollUntil(() => idsOf(r.latest()).includes(id), "the repository stated again");
+    expect(cursorOf(r).n).toBe(0);
+  });
+});

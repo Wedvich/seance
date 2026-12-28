@@ -543,12 +543,14 @@ describe("watchAudit", () => {
     await audit({ op: "remove", outcome: "unknown" });
     await audit({ op: "event", kind: "run", event: "completed", outcome: "delivered" });
     await audit({ op: "end", kind: "pr", reason: "terminal" });
+    await audit({ op: "declare", kind: "repo", outcome: "ok" });
     expect(collected).toEqual([
       "audit watch origin=watch op=add kind=pr event=- reason=- outcome=ok",
       "audit watch origin=watch op=add kind=- event=- reason=- outcome=too_many",
       "audit watch origin=watch op=remove kind=- event=- reason=- outcome=unknown",
       "audit watch origin=watch op=event kind=run event=completed reason=- outcome=delivered",
       "audit watch origin=watch op=end kind=pr event=- reason=terminal outcome=-",
+      "audit watch origin=watch op=declare kind=repo event=- reason=- outcome=ok",
     ]);
   });
 });

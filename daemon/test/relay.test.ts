@@ -901,6 +901,7 @@ describe("daemon ↔ relay integration", () => {
         "messageRoute",
         "watches",
         "watchComments",
+        "watchRepos",
         "queueRemote",
         "taskTags",
         "messages",

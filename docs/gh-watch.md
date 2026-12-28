@@ -17,7 +17,7 @@ this repo.
 - S3 (the rate-limit shapes, from `gh`'s source and GitHub's docs, not a live spent budget): beside the `limited` class
   in "PR status".
 - The daemon's side (the `watch` frame, the table, `watches.json`, notes, the custodian hold, audit): "Watches".
-- MCP's `watch_github` and `unwatch_github` and their gate: "MCP server".
+- MCP's `watch_github`, `declare_github_write` and `unwatch_github` and their gate: "MCP server".
 - The threat-model invariants: Threat model, "A watch's target reaches GitHub only
   through the leader's poller…" and "A daemon's watch table binds a watch to its session's `claude`
   process…"; `.claude/rules/watches.md` carries the daemon's side, `.claude/rules/github.md` the leader's.
@@ -26,6 +26,9 @@ this repo.
   mute, built 2026-12-11) in "Watches", "Review activity, the daemon's half"; `watch_github`'s `comments` and its gate
   in "MCP server"; `CAPABILITIES.watchComments` in the capability list; the threat-model addition under "A watch's
   target reaches GitHub only through the leader's poller…".
+- A whole repository (2026-12-28): the leader's read, cursor and events in "PR status", "Watched repositories"; the
+  daemon's half (own writes, bursts, mixed versions) in "Watches", "Repository watches"; `declare_github_write` in "MCP
+  server"; `CAPABILITIES.watchRepos` in the capability list; the threat-model addition beside review activity's.
 - The budget gauge (open question 3): #547, `MachineStatus.gh` and the leader's `github` alert, "GitHub rate limits".
   A live-watch count on the machine card is not built, by decision.
 
@@ -44,4 +47,4 @@ Proposed to the owner, not applied: both live outside this repo (the PR-shipping
   `gh pr checks --watch -i 30` and `gh-run-wait` only when it refuses. The 30-second floor stays for everything else.
   Both tools need `mcp__seance__watch_github` and `mcp__seance__unwatch_github` allowed in the exclave.
 - **What it does not replace**: a session watching a non-GitHub forge, a run on GitHub Enterprise, or anything not a
-  PR or a run (a deploy's health URL, a release). Those keep their own waits under the owner's rules.
+  PR, a run or a repository's issues, PRs and default branch (a deploy's health URL, a release). Those keep their own waits under the owner's rules.

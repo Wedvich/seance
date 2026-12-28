@@ -1,4 +1,4 @@
-import { CAPABILITIES, parseWatchSet, type ParsedWatchSet, type WatchSet } from "@seance/shared";
+import { CAPABILITIES, parseWatchSet, type Capability, type ParsedWatchSet, type WatchSet } from "@seance/shared";
 import type { AppRelay, LazyRelay } from "./app-relay.ts";
 import { advertises } from "./auto.ts";
 
@@ -27,6 +27,8 @@ export interface WatchLeader {
    * costs only the review reads until the next set, and `seen` keeps anything already told from repeating.
    */
   readonly takesComments: () => boolean;
+  /** Whether it takes a `repo` entry (`CAPABILITIES.watchRepos`), read and defaulted as `takesComments` is. */
+  readonly takesRepos: () => boolean;
   /** Keeps the app-role leg open and watches for a new nominee; idempotent, and retried at each call after a failure. */
   readonly hold: () => void;
   /** Lets the leg close: the table is empty. */
@@ -58,8 +60,9 @@ export function createWatchLeader(deps: WatchLeaderDeps): WatchLeader {
   let acquiring = false;
   /** `<device id>:<term>` of the last verified nominee seen on the held leg. */
   let lastNominee: string | null = null;
-  /** What the last `check` that found a ready leader read of its `watchComments`. */
+  /** What the last `check` that found a ready leader read of its optional capabilities. */
   let checkedComments = false;
+  let checkedRepos = false;
 
   const nomineeOf = (client: AppRelay): string | null => {
     const { scheduler } = client.getState();
@@ -104,6 +107,7 @@ export function createWatchLeader(deps: WatchLeaderDeps): WatchLeader {
       const state = client.getState();
       if (state.scheduler.kind !== "ready") return "none";
       checkedComments = advertises(state.machines, state.scheduler, CAPABILITIES.watchComments);
+      checkedRepos = advertises(state.machines, state.scheduler, CAPABILITIES.watchRepos);
       return advertises(state.machines, state.scheduler, CAPABILITIES.watches) ? "ready" : "unsupported";
     } finally {
       // Balanced with the acquire above: a held leg has its own.
@@ -148,17 +152,17 @@ export function createWatchLeader(deps: WatchLeaderDeps): WatchLeader {
       });
   };
 
-  const takesComments: WatchLeader["takesComments"] = () => {
+  const takes = (capability: Capability, checked: boolean): boolean => {
     if (deps.selfLeads()) return true;
-    if (held === null) return checkedComments;
+    if (held === null) return checked;
     const state = held.getState();
-    if (state.scheduler.kind !== "ready") return false;
-    return advertises(state.machines, state.scheduler, CAPABILITIES.watchComments);
+    return state.scheduler.kind === "ready" && advertises(state.machines, state.scheduler, capability);
   };
 
   return {
     check,
-    takesComments,
+    takesComments: () => takes(CAPABILITIES.watchComments, checkedComments),
+    takesRepos: () => takes(CAPABILITIES.watchRepos, checkedRepos),
     hold,
     release: () => {
       wanted = false;

@@ -3678,6 +3678,13 @@ describe("watch_github and unwatch_github", () => {
       expect(watch?.description).toContain("After 10 notes in a row");
       expect(watch?.inputSchema.required).toEqual(["url"]);
       expect(Object.keys(watch?.inputSchema.properties ?? {})).toEqual(["url", "head", "comments"]);
+      // A whole repository: every account counts, so a session says which writes are its own.
+      expect(watch?.description).toContain("Or a whole repository (https://github.com/<owner>/<repo>)");
+      expect(watch?.description).toContain("your own GitHub user included");
+      expect(watch?.description).toContain("at most every 5 minutes");
+      const declare = tools.find((t) => t.name === "declare_github_write");
+      expect(declare?.inputSchema.required).toEqual(["id", "writes"]);
+      expect(declare?.description).toContain("exactly one change of that kind");
       expect(tools.find((t) => t.name === "unwatch_github")?.inputSchema.required).toEqual(["id"]);
     } finally {
       lazy.stop();
@@ -3688,6 +3695,7 @@ describe("watch_github and unwatch_github", () => {
     const adds: unknown[] = [];
     const gates: WatchGate[] = [];
     const removes: string[] = [];
+    const declares: unknown[] = [];
     const client: WatchClient = {
       add: (request, gate) => {
         adds.push(request);
@@ -3699,6 +3707,10 @@ describe("watch_github and unwatch_github", () => {
       remove: (id) => {
         removes.push(id);
         return Promise.resolve({ ok: false, text: "no such watch" });
+      },
+      declare: (request) => {
+        declares.push(request);
+        return Promise.resolve(declares.length === 1 ? { ok: true, text: "declared" } : { ok: false, text: "no" });
       },
     };
     const lazy = new LazyRelay({ create: () => fakeRelay([]) });
@@ -3724,11 +3736,23 @@ describe("watch_github and unwatch_github", () => {
       await c.callTool({ name: "watch_github", arguments: { url: PR, comments: false } });
       expect(adds).toEqual([{ url: PR, head: "a".repeat(40) }, { url: PR, comments: true }, { url: PR }]);
       // With no daemon state here the tool's gate refuses before it opens the fleet.
-      const gated = await gates[0]?.({ comments: false });
+      const gated = await gates[0]?.({ comments: false, repo: false });
       expect(gated?.ok).toBe(false);
       const removed = await c.callTool({ name: "unwatch_github", arguments: { id: ID } });
       expect(removed.isError).toBe(true);
       expect(removes).toEqual([ID]);
+      const writes = [
+        { number: 48, changes: ["body"] },
+        { from: "a".repeat(40), to: "b".repeat(40) },
+      ];
+      const declared = await c.callTool({ name: "declare_github_write", arguments: { id: ID, writes } });
+      expect(toolText(declared)).toBe("declared");
+      expect(declares).toEqual([{ id: ID, writes }]);
+      const undeclared = await c.callTool({ name: "declare_github_write", arguments: { id: ID, writes } });
+      expect(undeclared.isError).toBe(true);
+      const unknownChange = [{ number: 48, changes: ["comment"] }];
+      await c.callTool({ name: "declare_github_write", arguments: { id: ID, writes: unknownChange } });
+      expect(declares).toHaveLength(2);
       const extra = await c.callTool({ name: "watch_github", arguments: { url: PR, pane: "%1" } });
       expect(extra.isError).toBe(true);
       expect(toolText(extra)).toContain("Unrecognized key");
@@ -3743,12 +3767,13 @@ describe("watch_github and unwatch_github", () => {
       leading: boolean,
       local: LocalMachine | null = fakeLocal(undefined, { deviceId: "device-2" }),
       comments = false,
+      repo = false,
     ): Promise<Awaited<ReturnType<WatchGate>>> {
       const fake = fakeRelay(machines, () => new Error("unexpected op"));
       if (leading) fake.setState({ scheduler: LEADING });
       const lazy = new LazyRelay({ create: () => fake });
       try {
-        return await watchGate(relayFleet(lazy), local)({ comments });
+        return await watchGate(relayFleet(lazy), local)({ comments, repo });
       } finally {
         lazy.stop();
       }
@@ -3796,13 +3821,37 @@ describe("watch_github and unwatch_github", () => {
       expect(await gate(commentsFleet(false, false), true, local, false)).toEqual({ ok: true });
     });
 
+    test("a repository needs `watchRepos` from this machine's daemon and the verified leader alike", async () => {
+      const local = fakeLocal(undefined, { deviceId: "device-2" });
+      const [leader, box] = autoMachines();
+      const caps = (repos: boolean): string[] => [
+        CAPABILITIES.watches,
+        CAPABILITIES.watchComments,
+        ...(repos ? [CAPABILITIES.watchRepos] : []),
+      ];
+      const fleet = (leads: boolean, own: boolean): Machine[] => [
+        machine({ ...leader, capabilities: caps(leads) }),
+        machine({ ...box, capabilities: caps(own) }),
+      ];
+      expect(await gate(fleet(true, true), true, local, false, true)).toEqual({ ok: true });
+      await refusedWith(
+        gate(fleet(true, false), true, local, false, true),
+        "this machine's daemon does not watch whole repositories",
+      );
+      await refusedWith(
+        gate(fleet(false, true), true, local, false, true),
+        "the scheduler's leader does not watch whole repositories",
+      );
+      expect(await gate(fleet(false, false), true, local)).toEqual({ ok: true });
+    });
+
     test("an unverified nominee is refused though its registry entry advertises watches", async () => {
       const fake = fakeRelay(fleetOf(true, true), () => new Error("unexpected op"));
       fake.setState({ scheduler: { kind: "unverified", deviceId: "device-1", term: 3 } });
       const lazy = new LazyRelay({ create: () => fake });
       try {
         await refusedWith(
-          watchGate(relayFleet(lazy), fakeLocal(undefined, { deviceId: "device-2" }))({ comments: false }),
+          watchGate(relayFleet(lazy), fakeLocal(undefined, { deviceId: "device-2" }))({ comments: false, repo: false }),
           "no verified scheduler is leading",
         );
       } finally {
@@ -3828,7 +3877,7 @@ describe("watch_github and unwatch_github", () => {
 
     test("no daemon state here refuses without opening the fleet", async () => {
       const fleet: FleetConnection = { open: () => Promise.reject(new Error("opened")), stop: () => {} };
-      await refusedWith(watchGate(fleet, null)({ comments: false }), "no daemon state");
+      await refusedWith(watchGate(fleet, null)({ comments: false, repo: false }), "no daemon state");
     });
 
     test("a lease with no scheduler leg (a broker daemon that could not say) cannot confirm a leader", async () => {
@@ -3843,7 +3892,7 @@ describe("watch_github and unwatch_github", () => {
         stop: () => {},
       };
       await refusedWith(
-        watchGate(fleet, fakeLocal(undefined, { deviceId: "device-2" }))({ comments: false }),
+        watchGate(fleet, fakeLocal(undefined, { deviceId: "device-2" }))({ comments: false, repo: false }),
         "can't confirm",
       );
     });

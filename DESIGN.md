@@ -843,7 +843,7 @@ Codex (docs/codex.md, "Threat model changes", points to each bullet below):
   only in a sealed record, so the worst case is a session settling its own task early by naming a merged PR.
 - **A watch's target reaches GitHub only through the leader's poller, and its frames bind nothing** (Scheduler, "PR
   status"; mechanics: `.claude/rules/watches.md`, `.claude/rules/github.md`). A target is a URL `parseWatchSet` holds to
-  the PR or run pattern, and reaches `gh` only as GraphQL variables in an argv array, read-only. A `watch-set` is
+  the PR, run or repository pattern, and reaches `gh` only as GraphQL variables in an argv array, read-only. A `watch-set` is
   honoured only sealed from a registered machine's own device id advertising `CAPABILITIES.watches` (never `from:
   "app"`, never the archivist); a `watch-event` only sealed from the scheduler. Neither names a pane, task or session; a
   watch never changes a task's record. The caps and reserve are the leader's, never a frame's, and no URL, head, check
@@ -856,11 +856,20 @@ Codex (docs/codex.md, "Threat model changes", points to each bullet below):
   a fixed note, only for a session that opted in, and the daemon mutes a watch after `WATCH_COMMENT_RUN_MAX` (10) notes
   in a row woken by activity alone. Sent only to a leader advertising `CAPABILITIES.watchComments`. Activity by the
   fleet's own GitHub user never counts, so agent-to-agent review goes by `send_message`.
+  **A watched repository** ("PR status", "Watched repositories"; "Watches", "Repository watches"): the query selects no
+  title, body, label, login or branch name, and what leaves the poller is numbers, change enums, times and commits. It
+  widens who can wake a session to anyone who can open, edit or close an issue or PR there (on a public repository,
+  anyone), at once and by design: every account counts, since the fleet and its owner are one GitHub user. What bounds
+  it: only a session that asked is woken, by a fixed note, at most every 5 minutes (`WATCH_REPO_GAP_MS`) and for 24 h.
+  There is no mute as for review activity: one would leave a coordinating session asleep in a busy repository.
+  `watch`'s `declare` lets a session say what it wrote itself; it is a claim about its own watch alone, bound like a
+  `remove`, never sent on and never an act on GitHub, and a false one silences only the session that made it. Sent only
+  to a leader advertising `CAPABILITIES.watchRepos`.
 - **A daemon's watch table binds a watch to its session's `claude` process and notes it only through messaging's local
   delivery** ("Watches"). A watch is made only by the local socket's `watch` frame, bound by peer pid to the pane, its
   process and the innermost `claude` (`bindPeer`); the frame names no pane, task or session. Only the session that made
-  a watch removes it; caps refuse at the add, never evict. A `watch-event` is delivered only to the pane, pid, task and
-  process its entry names, as a note rendered by `watchNote` from enums, hex, rebuilt URLs and bounded check names,
+  a watch removes it or declares writes on it; caps refuse at the add, never evict. A `watch-event` is delivered only to the pane, pid, task and
+  process its entry names, as a note rendered by `watchNote` from enums, numbers, hex, rebuilt URLs and bounded check names,
   never `asUser`, `$.prompt.fill` or tmux keys. `watches.json` is 0600 and reloads an entry only while its process
   still runs with the saved start time. The set goes to the leader only sealed from this daemon's own id. A live watch
   holds its pane from the custodian's `close` and nothing else. The `watch` origin carries closed enums only.
@@ -1766,6 +1775,9 @@ No relay change and no rollout order unless a line says so. Per field:
   frame or its `comments` field existed, so a client gates a surface on the string _and_ the frame's own answer:
   `watch_github` reads a closed or refused `watch` reply as `unsupported` or as an update to make. A daemon states
   `comments` only to a verified leader advertising `watchComments`.
+- `CAPABILITIES.watchRepos`: a daemon takes a repository in a `watch` add and the `declare` op, and, leading, reads
+  repositories. Both halves shipped in one build, so the string alone is enough. A daemon refuses such an add
+  `unsupported`, and leaves its repository entries out of every set, unless the verified leader advertises it.
 
 Repos are **pushed, not pulled**: they ride the encrypted register blob, so the PWA's repo picker renders from the
 machine registry alone and works for offline machines. Rejected: one combined poll op returning repos + sessions
@@ -3567,7 +3579,8 @@ one that holds no merged reading and has not been read this term, that matches
   run answers a `null` alias with no `errors` entry and exit 0, unlike a PR's `NOT_FOUND`. `resource(url:)` is reliable,
   so no REST and ETag fallback; a failed run read is no poll failure.
 - **What a watch's events are**. One key per event (`watchKeyOf`, `shared/src/watch.ts`): `checks:<head>:<pass|fail>`,
-  `conflict:<head>`, `completed:<attempt>`, `comments:<at>`, `suspended:<reason>`, `merged`, `closed`, `unreadable`.
+  `conflict:<head>`, `completed:<attempt>`, `comments:<at>`, `suspended:<reason>`, `merged`, `closed`, `unreadable`, and
+  for a repository `repo:<n>`, which is judged by a cursor and not by `seen` ("Watched repositories").
   Each is level-triggered: due whenever the latest reading says so and its key is in neither the watch's `seen` nor its
   acknowledged keys, so a lost answer is sent again at the next poll and nothing is recorded before the daemon's `ok:
   true`. A reading counts for a watch only if it was read in that same poll.
@@ -3636,6 +3649,49 @@ one that holds no merged reading and has not been read this term, that matches
   - **Failures:** a failed or limited run, an answer with no usable `viewer` and a null alias give no reading this poll;
     `limited` ends the poll as anywhere, and nothing else changes a class, suspends a watch or logs. A reading counts
     only beside the PR's reading from the same poll. The viewer's login stays inside the run (.claude/rules/github.md).
+- **Watched repositories** (`daemon/src/watch-repo.ts`, the leader's half; the daemon's is "Watches", "Repository
+  watches"). A coordinating session waits on a whole repository: issues and PRs opened (drafts too), closed, reopened or
+  merged, an issue's title, body, labels and assignees, a new head on an open PR, and the default branch moving. Not
+  events, since nobody asked for them: comments and reviews, checks, a PR's title, body, labels or draft state, pushes
+  to branches with no open PR.
+  - **The query** (`REPO_QUERY`): constant text, owner and name its variables, one repository a query, last in the poll
+    and not under the reserve. The 50 most recently updated issues with their last 20 timeline events and last 10 body
+    edits, the 50 most recently updated PRs with their last 20 close, reopen and merge events, the 100 most recently
+    updated open PRs' heads, and the default branch's commit. It costs 2 points and takes 2 to 4 s (measured
+    2026-12-28 on three repositories, one very busy), so it is not batched: a slow or failing one costs no other.
+    A failed, partial or refused answer is no reading: nothing is told, no class changes and nothing is logged.
+  - **What it costs.** 2 points a minute, 120 an hour, for a repository however many sessions watch it. The fleet cap is
+    5 repositories (`WATCH_FLEET_REPOS`), so at most 600 points an hour, 12% of the shared 5000, no REST. A PR watch per
+    PR would cost less per PR and miss the ones not yet opened.
+  - **The cursor.** A watch's memory is not `seen` but `{n, at, branch, heads}`: the last event's number, the time of
+    the newest change told, the default branch's commit and each open PR's head as told (12 hex). The **daemon** holds
+    it and states it in every set, so the leader stays soft state (W9): after a leader change, or hours without one, the
+    next poll compares GitHub with what the session was last told, and a gap is neither lost nor told twice. `at` is
+    always a time GitHub wrote, never a clock's. A `repo` event carries the cursor to hold once it is told, and the
+    daemon takes only `n + 1`.
+  - **What is due** (`repoDue`) is recomputed from the cursor at every poll until the daemon has taken it, so a burst,
+    or what piled up while no note could land, is one event. An issue's or PR's changes are GitHub's own dated records
+    later than `at`, one entry each and never merged, which is what lets a session's own writes be counted off. A merge
+    is one change: the `ClosedEvent` GitHub writes with it is dropped. A commit has no such record, so heads and the
+    branch are compared with the cursor's.
+  - **Settling.** A change is told once it is 60 s old (`REPO_SETTLE_MS`), a moved head or branch once two polls in a
+    row show it. That gives a session time to declare its own write, joins a burst, and lets GitHub show a record late
+    (label events were seen 1 to 2 s behind) before the cursor passes it. Cost: a note comes 1 to 3 minutes after the
+    change, accepted for coordination.
+  - **The first reading** sets heads and branch and is taken without a note. What may have moved between the call and
+    that reading is told as "may have moved": an open PR updated since, and the branch if anything was pushed since.
+    The tool says to watch first and read after, so nothing falls between.
+  - **More than it can say.** `more: true` tells the session to list the repository itself: when a full page no longer
+    reaches back to the last look, an item's own history does not reach the cursor, or the event passes its caps (40
+    items, 30 changes each, 400 in all, so the largest event fits one frame and its note one push). A leader's first
+    poll after a change may say it needlessly in a repository with 50 commented issues since the last note.
+  - **Accepted limits:** a push to an open PR beyond the 100 most recently updated is seen only once that PR is among
+    them; a PR reopened with a new head is told `reopened`, not the head; a push straight before the merge is told as
+    the merge alone.
+  - **Rejected.** _GitHub's events API_ (REST, documented as delayed by up to hours, no issue edits, no assignee or
+    label detail). _A fingerprint of each issue's state_: large to hold in every set, and two edits between polls are
+    one difference, so another session's edit could hide behind one's own. _`updatedAt` alone_: any comment moves it and
+    it says nothing of what changed.
 - **What writes.** `Scheduler.onPrStatus` → `prChange` (`scheduler/src/done.ts`) through `#update`, so the write has the
   per-task serial chain, the term fence and the version floor of every other, and apps are nudged. A reading for a URL
   that is none of the task's PRs writes nothing, one for a PR other than its primary writes only its `closed` or
@@ -8052,8 +8108,9 @@ and receives registry pushes. Zero relay/DO changes; every channel property
   not "never leaves the machine". No list tool: `get_queue` names every task by id, title, machine and state.
   `read_messages` lives on the inbox mod, not here: the mod holds what was pushed, and a second reader in another
   process would need its own binding and cursor. Needs `mcp__seance__send_message` allowed where an agent calls it.
-- **`watch_github { url, head?, comments? }` and `unwatch_github { id }`** ("Watches", docs/gh-watch.md W10). One tool
-  for both targets, since the URL says which. `watch_github` checks the URL (`parseGithubPr`, `parseGithubRun`) and
+- **`watch_github { url, head?, comments? }`, `declare_github_write { id, writes }` and `unwatch_github { id }`**
+  ("Watches", docs/gh-watch.md W10). One tool for a PR, a run and a repository, since the URL says which.
+  `watch_github` checks the URL (`parseGithubPr`, `parseGithubRun`, `parseGithubRepo`) and
   `head` (a PR only) before anything is asked, then the gate (`watchGate`, `mcp.ts`): this machine has daemon state,
   the lease has a scheduler leg, and this machine's own registry entry and the **verified** leader both advertise
   `CAPABILITIES.watches`; never the daemon's word alone, and a refused gate sends nothing. Then one `watch` add frame
@@ -8069,8 +8126,13 @@ and receives registry pushes. Zero relay/DO changes; every channel property
   `CAPABILITIES.watchComments` from this machine's own entry and the verified leader, each refusal saying to call
   again without it. The description says to set it only where the session will answer review, that the note carries
   counts and review states and never the text, that the fleet's own GitHub user's activity never counts (so review
-  between agents goes by `send_message`), and that `WATCH_COMMENT_RUN_MAX` comment-only notes in a row mute it. Both
-  tools need allowing in the exclave.
+  between agents goes by `send_message`), and that `WATCH_COMMENT_RUN_MAX` comment-only notes in a row mute it.
+  **A repository** needs `CAPABILITIES.watchRepos` from both, takes neither `head` nor `comments`, and answers with the
+  two things its session must do: read the repository now, and declare its own writes. `declare_github_write` says what
+  the session just wrote ("Watches", "Own writes"): `writes` is up to 10 of `{ number, changes }`, `{ number, from, to }`
+  for a push to a PR, `{ number, changes: ["opened"], to }` for a PR it opened and `{ from, to }` for the default
+  branch. Not gated, like `unwatch_github`: the daemon's own table takes it with no leader. A tool of its own, not a
+  `watch_github` field, since it is called after every write. All three need allowing in the exclave.
 - **`continue_task { taskId, prompt?, not_before? }`** (Daemon, "Continuing a session"). Enqueues a continuation of a
   `session_failed` or cancelled (after placement) task, the newest in a chain: the session's conversation is resumed in
   its worktree, on the same machine and clone, as a new task (the old one stays as it was). It finds the task in the
@@ -8795,7 +8857,7 @@ came to say; the forged-approval risk is accepted in the Threat model.
 ### Watches (`daemon/src/watches.ts`, `watch-leader.ts`, `watch-frame.ts`, `watches-store.ts`)
 
 The daemon's side of fleet GitHub watches (docs/gh-watch.md; the leader's side is "PR status", "The registry"). A
-session asks its own daemon, over the local socket, to watch a PR or an Actions run; the daemon owns the watch, states
+session asks its own daemon, over the local socket, to watch a PR, an Actions run or a repository; the daemon owns the watch, states
 the whole table to the leader, and turns each `watch-event` into one note in that session's inbox. The frame, the
 binding, the caps, the ends, the set's sealing, `watches.json` and the audit are `.claude/rules/watches.md`'s; what
 follows are the decisions and their reasons.
@@ -8862,7 +8924,8 @@ follows are the decisions and their reasons.
   still runs with the saved start time, its pane process has the saved start time and the table is under its cap; the
   others end `reason=restart`. **One write chain per path per process**, which `stop()` returns and `start()` and
   shutdown await, so a restart over the same path reads the last write.
-- **Audit** (`watchAudit`): one closed-enum `watch` line per add, remove, event placed and end, never a target.
+- **Audit** (`watchAudit`): one closed-enum `watch` line per add, remove, declaration, event placed and end, never a
+  target.
 - **The custodian.** A live watch holds its pane from the custodian's `close` (`busy`) and the seat's due check
   (`paneHolds`, `pane-holds.ts`, one composition for both). Hand-off, pass and drain are the session's or the owner's
   own acts and do not wait on it. `holds` matches pane id and task, not the pane process, so a respawned pane stays
@@ -8893,6 +8956,40 @@ follows are the decisions and their reasons.
     rollback ends opted-in watches at restart without a note.
   - **Rejected: a separate `comments_muted` note after the tenth.** Two wakes for one event, and the second could be
     held or lost apart from the first.
+- **Repository watches, the daemon's half** (the leader's is "PR status", "Watched repositories"). An add of
+  `https://github.com/<owner>/<repo>` makes a watch with a cursor of `{n: 0, at: now}`, counted in the same caps. It has
+  no terminal event but `unreadable`: it lasts its 24 h, and calling again from the same session keeps the cursor and
+  the unused declarations, so renewing loses nothing.
+  - **Every account counts.** Every session and the owner write as one GitHub user, so the rule for review activity (the
+    fleet's own user never counts) would hide everything a coordinator waits for. The event names no account at all.
+  - **Own writes** (`watch-declare.ts`). After writing, the session declares what it wrote (`declare`). One declared
+    change takes away exactly one event of that kind on that number, dated by GitHub from 45 s before the declaration
+    (`DECLARED_BEFORE_MS`) to 10 s after it. If another session edited the same issue in the same second there are two events and
+    one is left, so the note comes. A push or a merge is taken only as the exact move `from` → `to`, in steps if there
+    were several: another's commit between makes a different move, so it is told. The 45 s are
+    shorter than the 60 s a change settles before it is told, so nothing already told can match a declaration: a session
+    woken by another's edit may answer with the same kind of edit and declare it, and only its own is taken. Unused ones
+    go when the cursor passes them or after 2 h; at most 100 wait on a watch, and more are refused, not evicted. They
+    are in `watches.json` and never leave the machine.
+  - **Its error is a needless wake, but for one case.** An undeclared, late or wrong declaration costs a note.
+    **Accepted:** a session that declares a write GitHub recorded no event for (an edit that changed nothing) while
+    another makes the same kind of change to the same issue in those 55 s is not told of that one. The tool says to
+    declare only what was done.
+  - **Rejected, for own writes.** _By author_: one user for all. _A quiet window after a write_: it hides whatever
+    another session does in it. _Taking the state after the write as the new baseline_: it swallows a change made
+    between the session's last read and its write. _"Read through this time"_: the same, for a change the session did
+    not notice. _Writing through Séance_, which would know its own writes exactly: a new authority on GitHub for every
+    session, against one read-only poller. _A marker in the text written_: labels, state and assignees have no text, and
+    reading bodies to find it breaks W5.
+  - **Bursts.** After a note the next waits 5 minutes (`WATCH_REPO_GAP_MS`): the event is answered not delivered, and
+    the leader sends it again at each poll with what has joined it. 12 wakes an hour at most, however busy. An event
+    that declarations empty is taken without a note even then, so own writes never pile up behind the gap.
+  - **A stale event.** One that is not the next after the cursor (a set and an event crossed, or a former leader) is
+    answered not delivered and the set restated. A repeat costs a frame, never a note.
+  - **Mixed versions.** A leader without `watchRepos` would refuse the entry `invalid` and end the watch, so it is left
+    out of the set while such a leader leads, and stated again within a tick of one that reads it, its cursor intact.
+    `no_leader` for it counts answers of leaders that read it. **Accepted:** a daemon rolled back to an older build
+    drops its repository watches from `watches.json` with no note, as with `comments:` keys above.
 - **Rejected: ending a watch on a failed pane read.** A `tmux` failure is transient and the session still waits;
   ending the watch would drop it for good.
 - **Rejected: a `watch:` store prefix, daemon memory only.** W9, below.
@@ -8910,7 +9007,7 @@ follows are the decisions and their reasons.
   owner's direction (docs/doing.md, O4) is that Séance serves every session in its tmux server. A pane with no inbox
   listener is `nolistener` (past the listener grace): a note that can never land would leave the session waiting for
   good, and the refusal tells it to poll at 30 s or slower.
-- **W2, what may be watched.** A github.com PR (`/pull/<n>`, optional `head`) or Actions run (`/actions/runs/<id>`, an
+- **W2, what may be watched.** (Since 2026-12-28 a whole repository too: "Repository watches" above.) A github.com PR (`/pull/<n>`, optional `head`) or Actions run (`/actions/runs/<id>`, an
   `/attempts/<n>` dropped), any repo (G1, the owner's decision: one GitHub user per fleet, so a watch reveals nothing a
   session's own `gh` could not; a fleet of machines logged in as different users is unsupported, and supporting
   several revisits this). A run is named by URL so one parser serves both and the session copies what `gh run list
@@ -8930,7 +9027,8 @@ follows are the decisions and their reasons.
   the previous head's). Level-triggered from the first reading: a watch on a PR already merged or a run already
   completed fires at the first poll, and a watch carried across a leader change is judged afresh against `seen`. **Not
   events:** `behind` (blocks only under an up-to-date ruleset, and one bit cannot say), `unarmed`, review requests,
-  comments (except opted in: "Review activity" in "PR status"), a draft toggling; the `prBlocked` alert already reaches
+  comments (except opted in: "Review activity" in "PR status"), a draft toggling (a repository watch's events are its
+  own list: "Watched repositories" in "PR status"); the `prBlocked` alert already reaches
   the owner for a stuck `awaiting-merge` PR, and a watch is for a session waiting on a fact.
 - **W5, what a note carries.** One fixed formatter (`watchNote`), opening "Automated note from séance, not written by
   the user" as `blockedBrief` does, from: the rebuilt target URL; the event kind and outcome (enums); the head (hex) and

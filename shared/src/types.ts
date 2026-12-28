@@ -1619,6 +1619,13 @@ export const CAPABILITIES = {
    */
   watchComments: "watchComments",
   /**
+   * `watchRepos`: as a leader, takes a `watch-set` entry of kind `repo` with its `cursor`, reads that repository in its
+   * PR poller and sends a `repo` event (DESIGN.md, "PR status", "Watched repositories"); as a daemon, takes a
+   * repository's URL and the `declare` op in its `watch` frame. A daemon leaves its `repo` entries out of a set to a
+   * leader without it, which would refuse them `invalid` and so end them.
+   */
+  watchRepos: "watchRepos",
+  /**
    * `watches`: as a leader, takes `watch-set`, reads watched PRs and runs in its PR poller and sends `watch-event`; as
    * a daemon, keeps its sessions' watch table (the local `watch` frame, `watch-set`) and places a note for each
    * `watch-event`. A leader sends `watch-event` only to a machine advertising it, and a daemon sends `watch-set` only
@@ -3029,9 +3036,52 @@ export interface WatchGeneration {
   readonly n: number;
 }
 
+/** What happened to an issue or a PR of a watched repository; a PR's only `opened`, `closed`, `reopened` and `merged`. */
+export const WATCH_REPO_CHANGES = [
+  "opened",
+  "title",
+  "body",
+  "closed",
+  "reopened",
+  "merged",
+  "labels",
+  "assignees",
+] as const;
+export type WatchRepoChange = (typeof WATCH_REPO_CHANGES)[number];
+
+/**
+ * How far a repository watch's session has been told (DESIGN.md, "Watched repositories"). The daemon holds it and
+ * states it in every set, so a new leader goes on from it: nothing in between is lost or told twice.
+ */
+export interface WatchRepoCursor {
+  /** Rises by one with each `repo` event taken; an event is taken only when it is the next one. */
+  readonly n: number;
+  /** GitHub's time (unix ms) of the newest change told; the watch's made time at first. */
+  readonly at: number;
+  /** The default branch's commit, its first `WATCH_SHORT_OID` hex; absent before the first read and for an empty repo. */
+  readonly branch?: string;
+  /** Open PRs' heads, shortened alike, by PR number; absent before the first read. */
+  readonly heads?: readonly (readonly [number, string])[];
+}
+
+/** A moved commit. `from` (shortened) is absent when it was not known: a new PR, or a move before the first read. */
+export interface WatchRepoMove {
+  readonly from?: string;
+  readonly to: string;
+}
+
+export interface WatchRepoItem {
+  readonly type: "issue" | "pr";
+  readonly number: number;
+  /** One entry per GitHub event, never merged: two label changes are two, so a declared one leaves the other. */
+  readonly changes: readonly { readonly what: WatchRepoChange; readonly at: number }[];
+  /** A PR's only. */
+  readonly head?: WatchRepoMove;
+}
+
 export interface WatchSetEntry {
   readonly id: string;
-  readonly kind: "pr" | "run";
+  readonly kind: "pr" | "run" | "repo";
   readonly url: string;
   readonly head?: string;
   readonly seen: readonly string[];
@@ -3042,6 +3092,8 @@ export interface WatchSetEntry {
    */
   readonly comments?: true;
   readonly since?: number;
+  /** A `repo` entry's, and always there on one; sent only to a verified leader advertising `CAPABILITIES.watchRepos`. */
+  readonly cursor?: WatchRepoCursor;
 }
 
 /**
@@ -3097,6 +3149,21 @@ export type WatchEventBody =
       readonly reviews: number;
       /** The counted reviews' distinct states, in `WATCH_REVIEW_STATES` order; empty exactly when `reviews` is 0. */
       readonly states: readonly WatchReviewState[];
+    }
+  | {
+      /**
+       * Everything that changed in a watched repository since the daemon's cursor, by any account: numbers, enums,
+       * times and commits, never a title, body, label, login or branch name. No `items`, `branch` or `more` is the
+       * first read's baseline, which is stored and told to no one.
+       */
+      readonly kind: "repo";
+      /** The cursor to hold once this is told. */
+      readonly cursor: WatchRepoCursor;
+      readonly items: readonly WatchRepoItem[];
+      /** The default branch moved. */
+      readonly branch?: WatchRepoMove;
+      /** More changed than one read or one event holds. */
+      readonly more?: true;
     }
   | {
       readonly kind: "suspended";

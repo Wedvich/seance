@@ -2,10 +2,11 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } fr
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { parseGithubPr, parseWatchSet, quote, type PrStatus, type WatchEvent } from "@seance/shared";
+import { parseGithubPr, parseWatchSet, quote, type PrStatus, type WatchEvent, type WatchKind } from "@seance/shared";
 import type { Task } from "../src/leader.ts";
 import { LIMIT_JITTER_MS, limitedDelay, readPrHead, startPrPoller, type PrPollerOpts } from "../src/pr-status.ts";
 import { createWatchRegistry, type PollerWatches } from "../src/watch-registry.ts";
+import { REPO_QUERY } from "../src/watch-repo.ts";
 import { makeGhStub, pollUntil, type GhRun, type GhStub } from "./fixtures.ts";
 
 let base: string;
@@ -1400,7 +1401,7 @@ describe("watched targets", () => {
   interface Entry {
     readonly id: number;
     readonly url: string;
-    readonly kind?: "pr" | "run";
+    readonly kind?: WatchKind;
     readonly head?: string;
     /** Opts into review activity from this time (unix ms). */
     readonly since?: number;
@@ -1427,6 +1428,7 @@ describe("watched targets", () => {
         seen: [],
         ...(e.head === undefined ? {} : { head: e.head }),
         ...(e.since === undefined ? {} : { comments: true, since: e.since }),
+        ...(e.kind === "repo" ? { cursor: { n: 0, at: 0 } } : {}),
       })),
     });
     if (set === null) throw new Error("test set did not parse");
@@ -1658,13 +1660,72 @@ describe("watched targets", () => {
     expect(logs.info.some((line) => line.includes("recovered"))).toBe(false);
   });
 
+  const REPO = "https://github.com/octo-org/widgets";
+  const HOUR_AGO = new Date(Date.now() - 3_600_000).toISOString();
+  /** One issue, opened an hour ago by no named account, as the fake `gh` answers the repository query. */
+  const repoReply = (remaining = 5_000): string => {
+    const none = { nodes: [] };
+    const issue = { number: 48, createdAt: HOUR_AGO, updatedAt: HOUR_AGO, userContentEdits: none, timelineItems: none };
+    const g = {
+      pushedAt: HOUR_AGO,
+      defaultBranchRef: { target: { oid: HEAD } },
+      issues: { nodes: [issue] },
+      prs: none,
+      open: none,
+    };
+    const rateLimit = { cost: 2, remaining, resetAt: new Date(Date.now() + 600_000).toISOString() };
+    return JSON.stringify({ data: { g, rateLimit } });
+  };
+
+  test("a watched repository is one query of its own, owner and name as variables, and what it reads is an event", async () => {
+    await gh.setReply(repoReply(), 0);
+    const { registry, events } = watching([{ id: 1, kind: "repo", url: REPO }], 3_600_000, Date.now());
+    const { seen, logs } = start([], { watches: registry, now: () => Date.now() });
+    await pollUntil(() => events().length > 0, "the repository event");
+    expect(events()[0]?.event).toMatchObject({
+      kind: "repo",
+      cursor: { n: 1, branch: HEAD.slice(0, 12), heads: [] },
+      items: [{ type: "issue", number: 48, changes: [{ what: "opened" }] }],
+    });
+    const argv = await gh.argv();
+    expect(argv).toContain("o=octo-org");
+    expect(argv).toContain("r=widgets");
+    expect(argv.filter((arg) => arg.includes("query("))).toEqual([`query=${REPO_QUERY}`]);
+    expect(seen).toEqual([]);
+    expect([...logs.info, ...logs.warn]).toEqual([]);
+  });
+
+  test("a repository read that fails or comes back partial tells nothing, and the next whole one does", async () => {
+    await gh.setReply(JSON.stringify({ data: { g: { issues: { nodes: [] } } } }), 0);
+    const { registry, events } = watching([{ id: 1, kind: "repo", url: REPO }], 3_600_000, Date.now());
+    const { logs } = start([], { watches: registry, now: () => Date.now() });
+    await pollUntil(async () => (await gh.calls()) >= 3, "the third poll");
+    expect(events()).toEqual([]);
+    await gh.setReply(repoReply(), 0);
+    await pollUntil(() => events().length > 0, "the repository event");
+    expect(logs.warn).toEqual([]);
+  });
+
+  test("under the reserve no repository is read, and its watch says so", async () => {
+    await gh.setReply(repoReply(100), 0);
+    const { registry, events } = watching([{ id: 1, kind: "repo", url: REPO }], 60_000, Date.now());
+    let now = Date.now();
+    const { logs } = start([], { watches: registry, now: () => now });
+    await pollUntil(() => events().length > 0 && logs.warn.length === 1, "the first read, then the reserve");
+    const calls = await gh.calls();
+    now += 3 * 60_000;
+    await pollUntil(() => events().some((e) => e.event.kind === "suspended"), "the suspension");
+    expect(events().at(-1)?.event).toMatchObject({ kind: "suspended", reason: "reserve" });
+    expect(await gh.calls()).toBe(calls);
+  });
+
   test("the poller's clock says whether a poll is in flight, so a slow poll suspends nothing", async () => {
     await gh.setReply(reply({ state: "OPEN" }), 0, 1);
     const target = parseGithubPr(prUrl(5));
     if (target === null) throw new Error("test PR did not parse");
     const ticks: (boolean | undefined)[] = [];
     const watches: PollerWatches = {
-      wanted: () => ({ prs: [{ key: "pr:octo-org/widgets#5", pr: target }], runs: [] }),
+      wanted: () => ({ prs: [{ key: "pr:octo-org/widgets#5", pr: target }], runs: [], repos: [] }),
       read: () => undefined,
       tick: (_now, _reason, _resetAt, polling) => void ticks.push(polling),
     };
