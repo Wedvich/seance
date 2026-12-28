@@ -453,6 +453,8 @@ export async function startDaemon(opts: RunOpts = {}): Promise<DaemonHandle> {
         // comment-only notes (docs/watch-comments.md, steps 2 and 3). A step 2 daemon advertised it too with no frame
         // field, and refuses such an add `invalid`, which `watch_github` words as an update to make.
         CAPABILITIES.watchComments,
+        // Both halves in one build: its poller reads repositories, its table takes a repository's URL and `declare`.
+        CAPABILITIES.watchRepos,
         // Unconditional, a leader's half only: this build's `queue` takes `QueueRequest.remote`.
         CAPABILITIES.queueRemote,
         // Unconditional: any daemon may lead, and any takes `SpawnRequest.ref` (display text, noted in its ledger).

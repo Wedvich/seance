@@ -85,6 +85,7 @@ import {
   lastHeardAt,
   sleepingMachine,
   WATCH_COMMENT_RUN_MAX,
+  WATCH_REPO_CHANGES,
 } from "@seance/shared";
 import { appRelayClient, importAppKeys, LazyRelay, type AppKeys } from "./app-relay.ts";
 import { cliSink, traitRefusalAudit, type AuditSink } from "./audit.ts";
@@ -139,9 +140,10 @@ import { localRequest, localSocketReachable, LocalUnavailable } from "./local-cl
 import { handOff, passToSuccessor, reportDone } from "./report-done.ts";
 import type { PassAck } from "./session-event-frame.ts";
 import { sendMessage, type RouteGate } from "./send-message.ts";
-import { WATCH_TTL_MS } from "./watch-frame.ts";
+import { DECLARE_WRITES_MAX, DECLARED_BEFORE_MS } from "./watch-declare.ts";
+import { WATCH_REPO_GAP_MS, WATCH_TTL_MS } from "./watch-frame.ts";
 import { keepSessionOpen } from "./keep-session-open.ts";
-import { unwatchGithub, watchGithub, type WatchGate } from "./watch-github.ts";
+import { declareGithubWrite, unwatchGithub, watchGithub, type WatchGate } from "./watch-github.ts";
 import { readState } from "./state.ts";
 
 /**
@@ -254,6 +256,7 @@ const PASS_SELF_TOOL = "pass_to_successor";
 const SEND_MESSAGE_TOOL = "send_message";
 const WATCH_TOOL = "watch_github";
 const UNWATCH_TOOL = "unwatch_github";
+const DECLARE_WRITE_TOOL = "declare_github_write";
 const KEEP_OPEN_TOOL = "keep_session_open";
 
 /**
@@ -620,11 +623,11 @@ export function messageRouteGate(fleet: FleetConnection): RouteGate {
 
 /**
  * `watch_github`'s gate, run before the add is sent: this machine's daemon and the verified leader must both advertise
- * `watches` (docs/gh-watch.md W10), and for `comments` both `watchComments` too (docs/watch-comments.md), never the
+ * `watches` (docs/gh-watch.md W10), and for `comments` both `watchComments` too (docs/watch-comments.md) or for a repository `watchRepos`, never the
  * daemon's word alone. Its own lease, as `messageRouteGate`'s. Exported for its tests.
  */
 export function watchGate(fleet: FleetConnection, local: LocalMachine | null): WatchGate {
-  return async ({ comments }) => {
+  return async ({ comments, repo }) => {
     if (local === null) return { ok: false, text: "this machine has no daemon state, so no daemon can watch for it" };
     let lease: FleetLease;
     try {
@@ -647,6 +650,12 @@ export function watchGate(fleet: FleetConnection, local: LocalMachine | null): W
           text: "this machine's daemon does not read review activity yet — it needs `seance update`; call again without `comments`",
         };
       }
+      if (repo && own.capabilities?.includes(CAPABILITIES.watchRepos) !== true) {
+        return {
+          ok: false,
+          text: "this machine's daemon does not watch whole repositories yet — it needs `seance update`",
+        };
+      }
       const availability = lease.scheduler.availability();
       if (!advertises(lease.machines, availability, CAPABILITIES.watches)) {
         return {
@@ -663,6 +672,12 @@ export function watchGate(fleet: FleetConnection, local: LocalMachine | null): W
           text: "the scheduler's leader does not read review activity yet — its daemon needs `seance update`; call again without `comments`",
         };
       }
+      if (repo && !advertises(lease.machines, availability, CAPABILITIES.watchRepos)) {
+        return {
+          ok: false,
+          text: "the scheduler's leader does not watch whole repositories yet — its daemon needs `seance update`",
+        };
+      }
       return { ok: true };
     } finally {
       lease.release();
@@ -670,13 +685,14 @@ export function watchGate(fleet: FleetConnection, local: LocalMachine | null): W
   };
 }
 
-/** `watch_github`'s and `unwatch_github`'s frame client; `seance mcp` sends the `watch` frame, tests drive a double. */
+/** `watch_github`'s, `declare_github_write`'s and `unwatch_github`'s frame client; `seance mcp` sends the `watch` frame, tests drive a double. */
 export interface WatchClient {
   readonly add: typeof watchGithub;
   readonly remove: typeof unwatchGithub;
+  readonly declare: typeof declareGithubWrite;
 }
 
-const WATCH_CLIENT: WatchClient = { add: watchGithub, remove: unwatchGithub };
+const WATCH_CLIENT: WatchClient = { add: watchGithub, remove: unwatchGithub, declare: declareGithubWrite };
 
 /**
  * `machine: "auto"`: no machine pin, the scheduler places the spawn. Matched in
@@ -2470,9 +2486,13 @@ export function buildMcpServer(
   server.registerTool(
     WATCH_TOOL,
     {
-      title: "Wait on a GitHub PR or Actions run",
+      title: "Wait on a GitHub PR, Actions run or repository",
       description: [
         `Instead of polling GitHub, have the fleet watch a pull request or Actions run (its github.com URL) and wake this session with a note in its inbox when something happens: a PR's checks pass or fail, a conflict, its merge or close; a run's completion.`,
+        `Or a whole repository (https://github.com/<owner>/<repo>), for a session that coordinates work in it: issues and PRs opened (drafts too), closed, reopened or merged, an issue's title, body, labels or assignees changed, new commits on an open PR, and the default branch moving.`,
+        `Comments, checks, a PR's own edits and pushes to other branches are not told; watch the PR itself for its checks.`,
+        `A repository watch counts changes by every account, your own GitHub user included, so declare your own writes with declare_github_write; changes are read each minute and told a minute or two later, joined into one note at most every ${WATCH_REPO_GAP_MS / 60_000} minutes.`,
+        `Watch a repository first and read it after, so nothing falls between.`,
         `After a successful call, end your turn: the note wakes you.`,
         `Do not poll the same target meanwhile.`,
         `\`head\` (a PR only) is the commit you pushed, so a result for an older head is not taken for yours.`,
@@ -2480,13 +2500,17 @@ export function buildMcpServer(
         `The note gives counts and review states, never the text; read it yourself with \`gh\`.`,
         `Activity by the fleet's own GitHub user never counts, since every session posts as it (and so may your user): review between agents goes by \`send_message\`, not PR comments.`,
         `After ${WATCH_COMMENT_RUN_MAX} notes in a row of review activity alone, with no other event between, the watch stops reading it and says so.`,
-        `Calling again with the same URL replaces its watch (a new \`head\` after a fix push).`,
+        `Calling again with the same URL replaces its watch (a new \`head\` after a fix push; a repository's goes on from where it was, for another ${WATCH_TTL_MS / 3_600_000} h).`,
         `A watch ends with this session, when its PR is merged or closed or its run completes, or after ${WATCH_TTL_MS / 3_600_000} h.`,
         `A refusal says how to wait yourself instead.`,
         `Needs the inbox mod in this session's Claude account.`,
       ].join(" "),
       inputSchema: z.strictObject({
-        url: z.string().describe("https://github.com/<owner>/<repo>/pull/<n> or …/actions/runs/<id>"),
+        url: z
+          .string()
+          .describe(
+            "https://github.com/<owner>/<repo>/pull/<n>, …/actions/runs/<id>, or https://github.com/<owner>/<repo>",
+          ),
         head: z.string().optional().describe("PR only: the full sha of the commit you pushed"),
         comments: z
           .boolean()
@@ -2500,6 +2524,41 @@ export function buildMcpServer(
         { url, ...(head === undefined ? {} : { head }), ...(comments === true ? { comments } : {}) },
         watchGate(fleet, local),
       );
+      return result.ok ? textResult(result.text) : errorResult(result.text);
+    },
+  );
+
+  server.registerTool(
+    DECLARE_WRITE_TOOL,
+    {
+      title: "Declare your own GitHub write",
+      description: [
+        "After you write to a repository this session watches with watch_github, say what you wrote, so that your own write does not wake you.",
+        `Call it right after each write, within ${DECLARED_BEFORE_MS / 1_000} seconds and in the same turn: a change dated earlier is taken for someone else's.`,
+        "Each entry takes away exactly one change of that kind on that issue or PR, or one exact move of a branch, so what another session changed at the same moment still wakes you.",
+        "So declare exactly what you did and nothing you only tried: one `labels` for each label added or removed and one `assignees` for each person, those given when opening included; `opened` for an issue or PR you opened, with a PR's `to` its head sha.",
+        "A push to a PR is its `number` with `from` and `to`, the shas `git push` printed.",
+        "Merging a PR is `merged` on it, `closed` on each issue it closes, and an entry with no `number` for the default branch, `from` the merge commit's first parent `to` the merge commit.",
+        "What you leave out only costs you a note.",
+      ].join(" "),
+      inputSchema: z.strictObject({
+        id: z.string().describe("the repository watch's id, from watch_github"),
+        writes: z
+          .array(
+            z.strictObject({
+              number: z.number().int().optional().describe("the issue or PR; leave out for the default branch"),
+              changes: z.array(z.enum(WATCH_REPO_CHANGES)).optional().describe("one entry per change made"),
+              from: z.string().optional().describe("the commit the branch was at before your push or merge"),
+              to: z.string().optional().describe("the commit it is at after"),
+            }),
+          )
+          .min(1)
+          .max(DECLARE_WRITES_MAX),
+      }),
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
+    },
+    async ({ id, writes }) => {
+      const result = await watchClient.declare({ id, writes });
       return result.ok ? textResult(result.text) : errorResult(result.text);
     },
   );

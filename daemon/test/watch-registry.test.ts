@@ -4,9 +4,11 @@ import {
   watchJsonBytes,
   WATCH_EVENT_JSON_MAX,
   WATCH_FLEET_PRS,
+  WATCH_FLEET_REPOS,
   type ParsedWatchSet,
   type WatchEventRequest,
   type WatchEventResponse,
+  type WatchRepoCursor,
 } from "@seance/shared";
 import {
   createWatchRegistry,
@@ -17,6 +19,7 @@ import {
   type RunReading,
   type WatchRegistry,
 } from "../src/watch-registry.ts";
+import type { RepoReading, RepoSnapshot } from "../src/watch-repo.ts";
 
 const uuid = (n: number): string => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const BOOT = uuid(9000);
@@ -969,5 +972,165 @@ describe("review activity (docs/watch-comments.md P1)", () => {
     f.registry.read(withComments(1, open(HEAD_A), [{ at: T + 3000 }]), 30);
     await settle();
     expect(eventsOf(f).map((e) => e.event.kind)).toEqual(["conflict", "comments", "merged"]);
+  });
+});
+
+describe("a watched repository", () => {
+  const MIN = 60_000;
+  const T0 = 1_800_000_000_000;
+  const short = (oid: string): string => oid.slice(0, 12);
+  const KEY = "repo:o/r";
+
+  function repoSet(n: number, cursors: readonly WatchRepoCursor[], url = "https://github.com/o/r"): ParsedWatchSet {
+    const parsed = parseWatchSet({
+      gen: { boot: BOOT, n },
+      watches: cursors.map((cursor, i) => ({ id: uuid(i + 1), kind: "repo", url, seen: [], cursor })),
+    });
+    if (parsed === null || parsed.invalid.length > 0) throw new Error("test set did not parse");
+    return parsed;
+  }
+
+  interface State {
+    readonly opened?: readonly (readonly [number, number])[];
+    readonly heads?: readonly (readonly [number, string])[];
+    readonly branch?: string;
+  }
+  /** A reading of issues opened at a time, open PRs older than any cursor here, and the default branch. */
+  const reading = ({ opened = [], heads = [], branch = HEAD_A }: State = {}): RepoSnapshot => ({
+    kind: "read",
+    branch,
+    pushedAt: 0,
+    items: opened.map(([number, at]) => ({
+      type: "issue",
+      number,
+      changes: [{ what: "opened", at }],
+      cutAt: null,
+    })),
+    open: heads.map(([number, head]) => ({ number, head, createdAt: 0, updatedAt: 0 })),
+    newest: Math.max(0, ...opened.map(([, at]) => at)),
+    cutAt: null,
+  });
+  const read = (f: Fixture, now: number, value: RepoReading): Promise<void> => {
+    f.registry.read({ prs: new Map(), runs: new Map(), repos: new Map([[KEY, value]]) }, now);
+    return settle();
+  };
+  /** Accepts a set and lets its answer land, so the next read's events are not held behind it. */
+  const accept = (f: Fixture, set: ParsedWatchSet, now: number): Promise<void> => {
+    f.registry.accept("a", set, now);
+    return settle();
+  };
+  const bodies = (f: Fixture) => eventsOf(f).flatMap((e) => (e.event.kind === "repo" ? [e.event] : []));
+  const numbers = (f: Fixture): (readonly number[])[] => bodies(f).map((b) => b.items.map((item) => item.number));
+  const base: WatchRepoCursor = { n: 1, at: T0, branch: short(HEAD_A), heads: [] };
+
+  test("one target is read once for every watch on it, and each is told once", async () => {
+    const f = fixture(MIN);
+    await accept(f, repoSet(1, [base, { ...base, n: 7 }]), T0);
+    expect(f.registry.wanted(T0).repos).toEqual([{ key: KEY, repo: { owner: "o", repo: "r" } }]);
+    await read(f, T0 + 5 * MIN, reading({ opened: [[3, T0 + MIN]] }));
+    await read(f, T0 + 6 * MIN, reading({ opened: [[3, T0 + MIN]] }));
+    expect(eventsOf(f).map((e) => [e.id, e.key])).toEqual([
+      [uuid(1), "repo:2"],
+      [uuid(2), "repo:8"],
+    ]);
+  });
+
+  test("what the daemon would not take yet is sent again as one event with what joined it", async () => {
+    const f = fixture(MIN);
+    await accept(f, repoSet(1, [base]), T0);
+    await settle();
+    f.answer = deliverNone;
+    await read(f, T0 + 5 * MIN, reading({ opened: [[3, T0 + MIN]] }));
+    const both = reading({
+      opened: [
+        [3, T0 + MIN],
+        [4, T0 + 5 * MIN],
+      ],
+    });
+    f.answer = deliverAll;
+    await read(f, T0 + 7 * MIN, both);
+    await read(f, T0 + 8 * MIN, both);
+    expect(numbers(f)).toEqual([[3], [3, 4]]);
+    expect(bodies(f).map((b) => b.cursor.n)).toEqual([2, 2]);
+  });
+
+  test("a new leader tells exactly what the old one had not, from the cursor in the daemon's set", async () => {
+    const old = fixture(MIN);
+    await accept(old, repoSet(1, [base]), T0);
+    await read(old, T0 + 5 * MIN, reading({ opened: [[3, T0 + MIN]], heads: [[9, HEAD_A]] }));
+    const cursor = bodies(old)[0]?.cursor;
+    if (cursor === undefined) throw new Error("nothing told");
+
+    // Hours with no leader: an issue opened, a push to #9 and the default branch moved meanwhile.
+    const next = fixture(MIN);
+    const later = T0 + 180 * MIN;
+    await accept(next, repoSet(2, [cursor]), later);
+    const now = reading({
+      opened: [
+        [3, T0 + MIN],
+        [4, T0 + 90 * MIN],
+      ],
+      heads: [[9, HEAD_B]],
+      branch: HEAD_C,
+    });
+    await read(next, later, now);
+    await read(next, later + MIN, now);
+    await read(next, later + 2 * MIN, now);
+    expect(numbers(next)).toEqual([[4], [9]]);
+    expect(bodies(next)[1]).toMatchObject({
+      items: [{ head: { from: short(HEAD_A), to: HEAD_B } }],
+      branch: { from: short(HEAD_A), to: HEAD_C },
+      cursor: { n: 4 },
+    });
+  });
+
+  test("a missed poll loses nothing: a failed read is no reading, and the next one tells", async () => {
+    const f = fixture(MIN);
+    await accept(f, repoSet(1, [base]), T0);
+    await read(f, T0 + MIN, reading());
+    f.registry.read({ prs: new Map(), runs: new Map(), repos: new Map() }, T0 + 2 * MIN);
+    await settle();
+    expect(bodies(f)).toEqual([]);
+    await read(f, T0 + 5 * MIN, reading({ opened: [[3, T0 + 90_000]] }));
+    expect(numbers(f)).toEqual([[3]]);
+  });
+
+  test("a set behind an event it crossed only repeats the event, for the daemon to refuse", async () => {
+    const f = fixture(MIN);
+    await accept(f, repoSet(1, [base]), T0);
+    await read(f, T0 + 5 * MIN, reading({ opened: [[3, T0 + MIN]] }));
+    await accept(f, repoSet(2, [base]), T0 + 5 * MIN);
+    await settle();
+    expect(bodies(f).map((b) => b.cursor.n)).toEqual([2, 2]);
+    const told = bodies(f)[0]?.cursor;
+    if (told === undefined) throw new Error("nothing told");
+    await accept(f, repoSet(3, [told]), T0 + 5 * MIN);
+    await read(f, T0 + 6 * MIN, reading({ opened: [[3, T0 + MIN]] }));
+    expect(bodies(f)).toHaveLength(2);
+  });
+
+  test("two unreadable polls end it; one does not", async () => {
+    const f = fixture(MIN);
+    await accept(f, repoSet(1, [base]), T0);
+    await read(f, T0 + MIN, { kind: "unreadable" });
+    expect(eventsOf(f)).toEqual([]);
+    await read(f, T0 + 2 * MIN, { kind: "unreadable" });
+    expect(eventsOf(f).map((e) => e.key)).toEqual(["unreadable"]);
+    expect(f.registry.wanted(T0 + 2 * MIN).repos).toEqual([]);
+  });
+
+  test("the fleet cap counts repositories alone, and one already watched takes no room", async () => {
+    const f = fixture(MIN);
+    for (let i = 0; i < WATCH_FLEET_REPOS; i += 1) {
+      f.registry.accept(`m${i}`, repoSet(1, [base], `https://github.com/o/r${i}`), T0);
+    }
+    f.registry.accept("same", repoSet(1, [base], "https://github.com/o/r0"), T0);
+    f.registry.accept("over", repoSet(1, [base], "https://github.com/o/one-more"), T0);
+    f.registry.accept("pr", setOf(1, [{ id: 1, pr: 1 }]), T0);
+    await settle();
+    const refused = (to: string): unknown => f.sent.find((s) => s.to === to)?.request.set?.refused;
+    expect(refused("same")).toEqual([]);
+    expect(refused("over")).toEqual([{ id: uuid(1), code: "fleet_full" }]);
+    expect(refused("pr")).toEqual([]);
   });
 });

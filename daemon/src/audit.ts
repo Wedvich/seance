@@ -22,6 +22,7 @@ import {
   type SpawnRequest,
   type SuccessorTrigger,
   type UpdateOutcome,
+  type WatchKind,
   type WatchNoteBody,
 } from "@seance/shared";
 import type { DespawnResult, SpawnOutcome } from "./backend.ts";
@@ -1264,8 +1265,8 @@ export type WatchEndReason =
   | "restart";
 
 export interface WatchAuditLine {
-  readonly op: "add" | "remove" | "event" | "end";
-  readonly kind?: "pr" | "run";
+  readonly op: "add" | "remove" | "declare" | "event" | "end";
+  readonly kind?: WatchKind;
   /** A note's kind: a `watch-event` body's, or `no_leader`, `expired`, `invalid`, `fleet_full`, `comments_muted`. */
   readonly event?: WatchNoteBody["kind"];
   readonly reason?: WatchEndReason;

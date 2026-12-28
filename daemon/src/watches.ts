@@ -2,19 +2,19 @@ import {
   commentsToldAt,
   isQuietNote,
   isTerminalKey,
-  parseGithubPr,
-  parseGithubRun,
-  prUrlOf,
-  runUrlOf,
+  parseWatchTarget,
   WATCH_COMMENT_RUN_MAX,
   WATCH_SEEN_MAX,
   watchNote,
   watchTargetKey,
+  watchTargetUrl,
   type WatchEvent,
   type WatchEventRequest,
   type WatchEventResponse,
+  type WatchKind,
   type WatchNoteBody,
   type WatchRefusal,
+  type WatchRepoCursor,
   type WatchSet,
   type WatchTarget,
 } from "@seance/shared";
@@ -24,9 +24,11 @@ import { processStart, peerPidSupported } from "./peer.ts";
 import { sessionAlive, type SessionKey } from "./claude-process.ts";
 import { bindPeer, type Messages } from "./messages.ts";
 import type { BoundPane } from "./session-events.ts";
+import { DECLARED_MAX, declaredOf, liveDeclared, withoutOwn, type Declared } from "./watch-declare.ts";
 import {
   parseWatchFrame,
   WATCH_MACHINE_MAX,
+  WATCH_REPO_GAP_MS,
   WATCH_SESSION_MAX,
   WATCH_TTL_MS,
   type WatchFrame,
@@ -65,6 +67,7 @@ export interface WatchesDeps {
   readonly noLeaderMs?: number;
   readonly ttlMs?: number;
   readonly addAnswerMs?: number;
+  readonly repoGapMs?: number;
   readonly hostNamesPeers?: () => boolean;
   readonly processStart?: (pid: number) => string | null;
   readonly sessionAlive?: (session: SessionKey) => boolean;
@@ -93,7 +96,7 @@ export interface Watches {
 
 interface Entry {
   readonly id: string;
-  readonly kind: "pr" | "run";
+  readonly kind: WatchKind;
   readonly url: string;
   readonly head?: string;
   readonly target: WatchTarget;
@@ -111,6 +114,19 @@ interface Entry {
   comments: boolean;
   /** Placed notes in a row that review activity alone woke (docs/watch-comments.md P2). */
   commentRun: number;
+  /** A repository watch's own state, null on any other. */
+  repo: RepoEntry | null;
+}
+
+interface RepoEntry {
+  cursor: WatchRepoCursor;
+  declared: readonly Declared[];
+  /** Memory only: a restart costs one early note. */
+  notedAt: number | null;
+  /** When a leader that reads repositories last answered a set. */
+  answeredAt: number;
+  /** A note is on its way: a second leader's event for the same cursor must not become a second one. */
+  placing: boolean;
 }
 
 /**
@@ -157,20 +173,19 @@ interface Waiter {
  */
 const writeChains = new Map<string, Promise<void>>();
 
-function targetOf(kind: "pr" | "run", url: string): WatchTarget | null {
-  if (kind === "pr") {
-    const pr = parseGithubPr(url);
-    return pr === null ? null : { kind, pr };
-  }
-  const run = parseGithubRun(url);
-  return run === null ? null : { kind, run };
-}
-
-const urlOf = (target: WatchTarget): string => (target.kind === "pr" ? prUrlOf(target.pr) : runUrlOf(target.run));
+const repoEntry = (cursor: WatchRepoCursor, declared: readonly Declared[] = []): RepoEntry => ({
+  cursor,
+  declared,
+  notedAt: null,
+  answeredAt: 0,
+  placing: false,
+});
 
 function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
+
+type RepoEvent = Extract<WatchEvent["event"], { readonly kind: "repo" }>;
 
 type NoteOutcome = "delivered" | "sent" | "nolistener" | "gone" | "unreadable";
 
@@ -181,6 +196,7 @@ export function createWatches(deps: WatchesDeps): Watches {
   const noLeaderMs = deps.noLeaderMs ?? NO_LEADER_MS;
   const ttlMs = deps.ttlMs ?? WATCH_TTL_MS;
   const addAnswerMs = deps.addAnswerMs ?? ADD_ANSWER_MS;
+  const repoGapMs = deps.repoGapMs ?? WATCH_REPO_GAP_MS;
   const hostNamesPeers = deps.hostNamesPeers ?? peerPidSupported;
   const startOf = deps.processStart ?? processStart;
   const alive = deps.sessionAlive ?? sessionAlive;
@@ -201,6 +217,8 @@ export function createWatches(deps: WatchesDeps): Watches {
   let lastAnsweredAt: number | null = null;
   let lastSentAt = 0;
   let lastSendOk = true;
+  /** The last set left the repository watches out: its leader does not read them, or none was known to. */
+  let reposLeftOut = false;
 
   /** Sends wanted while a frame or a tick is still working are made once, at its end. */
   let batch = 0;
@@ -231,6 +249,8 @@ export function createWatches(deps: WatchesDeps): Watches {
     fleetFullTold: entry.fleetFullTold,
     ...(entry.comments ? { comments: true as const } : {}),
     ...(entry.commentRun === 0 ? {} : { commentRun: entry.commentRun }),
+    ...(entry.repo === null ? {} : { cursor: entry.repo.cursor }),
+    ...(entry.repo === null || entry.repo.declared.length === 0 ? {} : { declared: entry.repo.declared }),
   });
 
   /** Nothing is written once stopped: a restart's table may already have read the file, and a late write would undo it. */
@@ -256,6 +276,7 @@ export function createWatches(deps: WatchesDeps): Watches {
     ...(entry.head === undefined ? {} : { head: entry.head }),
     seen: [...entry.seen],
     ...(comments && entry.comments ? { comments: true as const, since: entry.madeAt } : {}),
+    ...(entry.repo === null ? {} : { cursor: entry.repo.cursor }),
   });
 
   /** Sends the whole table. Resolves false when the set was not handed on (no leader, a leg that is down). */
@@ -264,9 +285,13 @@ export function createWatches(deps: WatchesDeps): Watches {
     n += 1;
     const sent = n;
     const comments = leader.takesComments();
+    const repos = leader.takesRepos();
+    // Left out for a leader that would refuse them `invalid`: they keep their cursor for one that reads them.
+    const stated = [...entries.values()].filter((entry) => repos || entry.repo === null);
+    reposLeftOut = stated.length < entries.size;
     const set: WatchSet = {
       gen: { boot: deps.boot, n: sent },
-      watches: [...entries.values()].map((entry) => watchOf(entry, comments)),
+      watches: stated.map((entry) => watchOf(entry, comments)),
     };
     lastSentAt = now();
     // The leader's hold follows the table: an empty set is sent once and the leg is let go.
@@ -416,7 +441,7 @@ export function createWatches(deps: WatchesDeps): Watches {
     entry.panePid === bound.pane.pid &&
     entry.task === bound.pane.taskId;
 
-  const refuse = async (op: "add" | "remove", code: WatchReplyCode): Promise<WatchReply> => {
+  const refuse = async (op: "add" | "remove" | "declare", code: WatchReplyCode): Promise<WatchReply> => {
     await say({ op, outcome: code });
     return { ok: false, code };
   };
@@ -461,6 +486,7 @@ export function createWatches(deps: WatchesDeps): Watches {
     if (verdict === "unsupported") return refuse("add", "unsupported");
     // Never sent to a leader that would refuse the entry `invalid` and so end the watch.
     if (frame.comments === true && !leader.takesComments()) return refuse("add", "unsupported");
+    if (frame.target.kind === "repo" && !leader.takesRepos()) return refuse("add", "unsupported");
     // Adds of other sessions can race through the check: the table is read again where it is written.
     if (stopped) return refuse("add", "stopping");
     const replaced = replacing();
@@ -470,7 +496,7 @@ export function createWatches(deps: WatchesDeps): Watches {
     const entry: Entry = {
       id: mintId(),
       kind: target.kind,
-      url: urlOf(target),
+      url: watchTargetUrl(target),
       ...(frame.head === undefined ? {} : { head: frame.head }),
       target,
       seen: [],
@@ -485,6 +511,8 @@ export function createWatches(deps: WatchesDeps): Watches {
       fleetFullTold: false,
       comments: frame.comments === true,
       commentRun: 0,
+      // A renewed watch goes on where the old one was: starting over would lose what changed since its last note.
+      repo: target.kind === "repo" ? (replaced?.repo ?? repoEntry({ n: 0, at: now() })) : null,
     };
     // The old watch leaves the table for the new one's set, and comes back if the add fails: a refused add costs the
     // session nothing. Its end is audited once the add has succeeded.
@@ -564,15 +592,41 @@ export function createWatches(deps: WatchesDeps): Watches {
     });
   };
 
+  const declare = async (
+    frame: Extract<WatchFrame, { readonly op: "declare" }>,
+    peer: number | null,
+  ): Promise<WatchReply> => {
+    if (stopped) return refuse("declare", "stopping");
+    // Taken before the bind's process walk: the time a change's own is held against.
+    const at = now();
+    const bound = await bind(peer);
+    if (typeof bound === "string") return refuse("declare", bound);
+    return serialised(bound.session, async () => {
+      if (stopped) return refuse("declare", "stopping");
+      const entry = entries.get(frame.id);
+      if (entry === undefined || !sameSession(entry, bound)) return refuse("declare", "unknown");
+      const { repo } = entry;
+      if (repo === null) return refuse("declare", "invalid");
+      const declared = [...liveDeclared(repo.declared, repo.cursor.at, at), ...declaredOf(frame.writes, at)];
+      if (declared.length > DECLARED_MAX) return refuse("declare", "too_many");
+      repo.declared = declared;
+      persist();
+      await say({ op: "declare", kind: entry.kind, outcome: "ok" });
+      return { ok: true };
+    });
+  };
+
   const handle: Watches["handle"] = async (raw, peer) => {
     const frame = parseWatchFrame(raw);
     if (frame === null) return { ok: false, code: "invalid" };
-    return frame.op === "add" ? add(frame, peer) : remove(frame.id, peer);
+    if (frame.op === "add") return add(frame, peer);
+    return frame.op === "declare" ? declare(frame, peer) : remove(frame.id, peer);
   };
 
   /** The leader's answer to a set: refusals for the latest one only, since an older one's were superseded by it. */
   const onSetAnswer = async (set: NonNullable<WatchEventRequest["set"]>): Promise<void> => {
     lastAnsweredAt = now();
+    if (!reposLeftOut) for (const entry of entries.values()) if (entry.repo !== null) entry.repo.answeredAt = now();
     answeredGen = Math.max(answeredGen, set.gen.n);
     const waited = new Set<string>();
     for (const [id, waiter] of [...waiters]) {
@@ -654,6 +708,50 @@ export function createWatches(deps: WatchesDeps): Watches {
     return true;
   };
 
+  /**
+   * A `repo` event without the session's own writes, told unless nothing is left of it. False, so the leader sends it
+   * again: not the next after the cursor (the set is restated), too soon after the last note, or not placed.
+   */
+  const placeRepo = async (entry: Entry, repo: RepoEntry, event: RepoEvent): Promise<boolean> => {
+    // Ended by what came beside it in the frame.
+    if (entries.get(entry.id) !== entry) return true;
+    if (repo.placing) return false;
+    if (event.cursor.n !== repo.cursor.n + 1) {
+      scheduleSend();
+      return false;
+    }
+    const own = withoutOwn(event, repo.declared);
+    const { items, branch, more } = own.event;
+    const tells = items.length > 0 || branch !== undefined || more === true;
+    if (tells) {
+      if (repo.notedAt !== null && now() - repo.notedAt < repoGapMs) return false;
+      repo.placing = true;
+      let outcome: NoteOutcome;
+      try {
+        outcome = await note(entry, [own.event]);
+      } finally {
+        repo.placing = false;
+      }
+      if (!placed(outcome)) {
+        await failed(entry, outcome);
+        return false;
+      }
+      await say({ op: "event", kind: entry.kind, event: "repo", outcome });
+    }
+    if (stopped) return false;
+    const t = now();
+    if (tells) repo.notedAt = t;
+    repo.cursor = event.cursor;
+    // The table's declarations as they are now, not before the note: one may have come while it was on its way.
+    repo.declared = liveDeclared(
+      repo.declared.filter((each) => !own.used.has(each)),
+      event.cursor.at,
+      t,
+    );
+    persist();
+    return true;
+  };
+
   const onEvent: Watches["onEvent"] = (request) =>
     inBatch(async () => {
       if (stopped) return { ok: true, delivered: [] };
@@ -669,8 +767,14 @@ export function createWatches(deps: WatchesDeps): Watches {
           stale = true;
           continue;
         }
+        // A suspension or an end beside it is its own note: the two are judged apart, and a frame is answered whole.
+        const changed = events.flatMap((each) => (each.event.kind === "repo" ? [each.event] : []))[0];
+        const rest = events.filter((each) => each.event.kind !== "repo");
         // oxlint-disable-next-line no-await-in-loop -- one note per watch, in frame order
-        if (await place(entry, events)) delivered.push(id);
+        if (rest.length > 0 && !(await place(entry, rest))) continue;
+        // oxlint-disable-next-line no-await-in-loop -- as above
+        if (changed !== undefined && entry.repo !== null && !(await placeRepo(entry, entry.repo, changed))) continue;
+        delivered.push(id);
       }
       if (stale) scheduleSend();
       return { ok: true, delivered };
@@ -741,7 +845,9 @@ export function createWatches(deps: WatchesDeps): Watches {
           continue;
         }
         // "Once" for the watch's life, and answers of any watch count: a leader that answers is a leader.
-        const since = Math.max(lastAnsweredAt ?? 0, entry.madeAt, bootAt);
+        // A repository watch counts only one that reads it.
+        const answered = entry.repo === null ? (lastAnsweredAt ?? 0) : entry.repo.answeredAt;
+        const since = Math.max(answered, entry.madeAt, bootAt);
         if (entry.noLeaderTold || t - since < noLeaderMs) continue;
         // oxlint-disable-next-line no-await-in-loop -- one note per watch
         const outcome = await tell(entry, { kind: "no_leader" });
@@ -757,7 +863,9 @@ export function createWatches(deps: WatchesDeps): Watches {
       leader.hold();
       // A set the leader never answered is restated: a relay-leg set is fire and forget, and the leader drops one while
       // it has no running term yet. `n` still rises, which is what the registry orders by.
-      if (answeredGen < n || !lastSendOk || t - lastSentAt >= heartbeatMs) scheduleSend();
+      // As is one that left repositories out, once its leader is known to take them.
+      const owed = answeredGen < n || !lastSendOk || (reposLeftOut && leader.takesRepos());
+      if (owed || t - lastSentAt >= heartbeatMs) scheduleSend();
     }).finally(() => {
       ticking = false;
     });
@@ -771,7 +879,7 @@ export function createWatches(deps: WatchesDeps): Watches {
     const t = now();
     let dropped = 0;
     for (const each of saved) {
-      const target = targetOf(each.kind, each.url);
+      const target = parseWatchTarget(each.kind, each.url);
       const keep =
         target !== null &&
         entries.size < WATCH_MACHINE_MAX &&
@@ -802,6 +910,7 @@ export function createWatches(deps: WatchesDeps): Watches {
         fleetFullTold: each.fleetFullTold,
         comments: each.comments === true,
         commentRun: each.commentRun ?? 0,
+        repo: each.cursor === undefined ? null : repoEntry(each.cursor, each.declared),
       });
     }
     if (dropped > 0) persist();

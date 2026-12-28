@@ -33,8 +33,10 @@ import type {
   PrReading,
   RunReading,
   WatchedPr,
+  WatchedRepo,
   WatchedRun,
 } from "./watch-registry.ts";
+import { REPO_QUERY, repoReadingOf, type RepoReading } from "./watch-repo.ts";
 
 /**
  * Live PR status from the scheduler leader (DESIGN.md, "PR status"): one
@@ -1061,6 +1063,26 @@ async function readRuns(
 }
 
 /**
+ * The watched repositories, one query each, last in the poll. As `readRuns`: `limited` stops the rest, and any other
+ * failure or an answer that is not whole leaves that repository unread, changes no class and logs nothing.
+ */
+async function readRepos(
+  deps: PollDeps,
+  repos: readonly WatchedRepo[],
+  readings: Map<string, RepoReading>,
+): Promise<"ok" | "limited"> {
+  for (const { key, repo } of repos) {
+    // oxlint-disable-next-line no-await-in-loop -- one after another, never overlapping
+    const answer = await ask(deps, REPO_QUERY, ["-f", `o=${repo.owner}`, "-f", `r=${repo.repo}`]);
+    if (answer.kind === "limited") return "limited";
+    if (answer.kind !== "ok") continue;
+    const reading = repoReadingOf(answer.data["g"]);
+    if (reading !== null) readings.set(key, reading);
+  }
+  return "ok";
+}
+
+/**
  * Polls on a timer chain — one poll at a time — starting now. A failing poll
  * (no `gh`, not logged in, a timeout, garbage) writes nothing, warns once on
  * entering that class, and backs the next poll off from `intervalMs` toward
@@ -1302,20 +1324,21 @@ export function startPrPoller(deps: PrPollerDeps): { readonly stop: () => void }
     const reserve =
       deps.watches !== undefined && budget !== null && budget.remaining < WATCH_RESERVE_POINTS && now < budget.resetAt;
     noteReserve(reserve);
-    const wantedWatches = deps.watches?.wanted(now) ?? { prs: [], runs: [] };
+    const wantedWatches = deps.watches?.wanted(now) ?? { prs: [], runs: [], repos: [] };
     // Under the reserve a watch on a PR a task reads takes that merge reading, and nothing else is asked for it.
-    const watched = reserve ? { prs: wantedWatches.prs, runs: [] } : wantedWatches;
+    const watched = reserve ? { prs: wantedWatches.prs, runs: [], repos: [] } : wantedWatches;
     const { tasks: wanted, watchOnly: allWatchOnly } = withWatches(
       targets(deps.tasks(), unreadable, readThisTerm),
       watched.prs,
       reserve,
     );
     const watchOnly = reserve ? [] : allWatchOnly;
-    if (wanted.length === 0 && watchOnly.length === 0 && watched.runs.length === 0) return null;
+    if (wanted.length + watchOnly.length + watched.runs.length + watched.repos.length === 0) return null;
     const owing: Owing[] = [];
     const prReadings = new Map<string, PrReading>();
     const runReadings = new Map<string, RunReading>();
     const commentReadings = new Map<string, CommentReading>();
+    const repoReadings = new Map<string, RepoReading>();
     try {
       const outcome = await readAll(wanted, owing, prReadings);
       if (outcome !== "ok") return outcome;
@@ -1338,6 +1361,11 @@ export function startPrPoller(deps: PrPollerDeps): { readonly stop: () => void }
         if (stopped) return null;
         if (read === "limited" || limited) return "limited";
       }
+      if (watched.repos.length > 0) {
+        const read = await readRepos(pollDeps, watched.repos, repoReadings);
+        if (stopped) return null;
+        if (read === "limited" || limited) return "limited";
+      }
       return "ok";
     } finally {
       // A later chunk's failure or a rejected write must not take an earlier chunk's open readings with it: they go
@@ -1345,7 +1373,10 @@ export function startPrPoller(deps: PrPollerDeps): { readonly stop: () => void }
       if (!stopped) await Promise.allSettled(owing.flatMap((entry) => owed(entry, undefined)));
       // Whatever was read, a partial poll's included: a watch is judged on its own readings.
       if (!stopped) {
-        deps.watches?.read({ prs: prReadings, runs: runReadings, comments: commentReadings }, deps.now());
+        deps.watches?.read(
+          { prs: prReadings, runs: runReadings, comments: commentReadings, repos: repoReadings },
+          deps.now(),
+        );
       }
     }
   }

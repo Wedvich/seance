@@ -5,12 +5,15 @@ import {
   isRecord,
   isWatchHead,
   isWatchKey,
-  parseGithubPr,
-  parseGithubRun,
+  parseRepoCursor,
+  parseWatchTarget,
   WATCH_COMMENT_RUN_MAX,
   WATCH_SEEN_MAX,
+  type WatchKind,
+  type WatchRepoCursor,
 } from "@seance/shared";
 import { writeAtomic } from "./state.ts";
+import { DECLARED_MAX, parseDeclared, type Declared } from "./watch-declare.ts";
 
 /**
  * The daemon's watch table as the last process left it (`stateDir()/watches.json`, 0600; DESIGN.md, "Watches"), so a
@@ -21,7 +24,7 @@ import { writeAtomic } from "./state.ts";
  */
 export interface SavedWatch {
   readonly id: string;
-  readonly kind: "pr" | "run";
+  readonly kind: WatchKind;
   readonly url: string;
   readonly head?: string;
   /** The event keys the daemon placed, so a new leader does not repeat them. Never a local note marker. */
@@ -42,6 +45,10 @@ export interface SavedWatch {
   readonly comments?: true;
   /** Placed notes in a row that review activity alone woke; absent is 0, as an older daemon's file reads. */
   readonly commentRun?: number;
+  /** A repository watch's, always there on one: what its session has been told. */
+  readonly cursor?: WatchRepoCursor;
+  /** The session's own writes no event has used up yet; absent is none. */
+  readonly declared?: readonly Declared[];
 }
 
 const VERSION = 1;
@@ -57,8 +64,8 @@ function savedEntry(raw: unknown): SavedWatch | null {
   const { id, kind, url, head, seen, pane, panePid, paneStart, session, task, madeAt, expiresAt } = raw;
   if (!isMessageId(id) || typeof url !== "string") return null;
   // The URL is re-parsed, never trusted: a hand-edited file must not put a string the poller would not accept in a set.
-  if (kind !== "pr" && kind !== "run") return null;
-  if ((kind === "pr" ? parseGithubPr(url) : parseGithubRun(url)) === null) return null;
+  if (kind !== "pr" && kind !== "run" && kind !== "repo") return null;
+  if (parseWatchTarget(kind, url) === null) return null;
   if (head !== undefined && (kind !== "pr" || !isWatchHead(head))) return null;
   if (!Array.isArray(seen) || seen.length > WATCH_SEEN_MAX) return null;
   const keys: string[] = [];
@@ -84,6 +91,11 @@ function savedEntry(raw: unknown): SavedWatch | null {
   ) {
     return null;
   }
+  const cursor = kind === "repo" ? parseRepoCursor(raw["cursor"]) : undefined;
+  const rawDeclared = raw["declared"] ?? [];
+  if (cursor === null || !Array.isArray(rawDeclared) || rawDeclared.length > DECLARED_MAX) return null;
+  // One this build cannot read costs a wake, never the watch.
+  const declared = kind === "repo" ? rawDeclared.flatMap((each: unknown) => parseDeclared(each) ?? []) : [];
   return {
     id,
     kind,
@@ -101,6 +113,8 @@ function savedEntry(raw: unknown): SavedWatch | null {
     fleetFullTold,
     ...(comments === true ? { comments } : {}),
     ...(commentRun === undefined || commentRun === 0 ? {} : { commentRun }),
+    ...(cursor === undefined ? {} : { cursor }),
+    ...(declared.length === 0 ? {} : { declared }),
   };
 }
 

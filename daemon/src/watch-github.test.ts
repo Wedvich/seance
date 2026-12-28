@@ -3,13 +3,14 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { WATCH_REPLY_CODES } from "./watch-frame.ts";
-import { unwatchGithub, watchGithub, type WatchGate } from "./watch-github.ts";
+import { declareGithubWrite, unwatchGithub, watchGithub, type WatchGate } from "./watch-github.ts";
 
 const dir = await mkdtemp(join(tmpdir(), "seance-watchgh-"));
 afterAll(() => rm(dir, { recursive: true, force: true }));
 
 const PR = "https://github.com/acme/widgets/pull/42";
 const RUN = "https://github.com/acme/widgets/actions/runs/123456789";
+const REPO = "https://github.com/acme/widgets";
 const HEAD = "0123456789abcdef0123456789abcdef01234567";
 const ID = "5f0c1c1e-8a5f-4d3a-9d6e-0a3f4a2b7c11";
 
@@ -77,7 +78,7 @@ describe("watchGithub", () => {
   });
 
   test("`comments` asks the gate for review activity, goes in the frame, and is named in the answer", async () => {
-    const needs: { readonly comments: boolean }[] = [];
+    const needs: unknown[] = [];
     const gate: WatchGate = (need) => {
       needs.push(need);
       return Promise.resolve({ ok: true });
@@ -88,12 +89,38 @@ describe("watchGithub", () => {
       expect(made.text).toContain("with review activity from others");
       const plain = await watchGithub({ url: PR, comments: false }, gate, { path: fake.path });
       expect(plain.text).not.toContain("review activity");
-      expect(needs).toEqual([{ comments: true }, { comments: false }]);
+      expect(needs).toEqual([
+        { comments: true, repo: false },
+        { comments: false, repo: false },
+      ]);
       expect(fake.frames).toEqual([
         { v: 1, kind: "watch", op: "add", url: PR, head: HEAD, comments: true },
         { v: 1, kind: "watch", op: "add", url: PR },
       ]);
     });
+  });
+
+  test("a repository asks the gate for it, takes no head or comments, and says to read it after and declare writes", async () => {
+    await withDaemon("repo.sock", JSON.stringify({ ok: true, id: ID, kind: "repo" }), async (fake) => {
+      const needs: unknown[] = [];
+      const gate: WatchGate = (need) => {
+        needs.push(need);
+        return Promise.resolve({ ok: true });
+      };
+      const made = await watchGithub({ url: REPO }, gate, { path: fake.path });
+      expect(made).toMatchObject({ ok: true, id: ID, kind: "repo" });
+      expect(made.text).toContain("Read the repository's state now");
+      expect(made.text).toContain("declare_github_write");
+      expect(made.text).toContain("end your turn");
+      expect((await watchGithub({ url: REPO, head: HEAD }, gate, { path: fake.path })).ok).toBe(false);
+      expect((await watchGithub({ url: REPO, comments: true }, gate, { path: fake.path })).ok).toBe(false);
+      expect(needs).toEqual([{ comments: false, repo: true }]);
+      expect(fake.frames).toEqual([{ v: 1, kind: "watch", op: "add", url: REPO }]);
+    });
+    const closed: WatchGate = () => Promise.resolve({ ok: false, text: "no leader" });
+    const refused = await watchGithub({ url: REPO }, closed);
+    expect(refused.text).toContain("gh api 'repos/acme/widgets/issues?state=all&sort=updated&per_page=30'");
+    expect(refused.text).not.toContain("--watch");
   });
 
   test("a daemon that refuses `comments` as invalid is told apart, with the way to watch without it", async () => {
@@ -190,6 +217,39 @@ describe("watchGithub", () => {
     expect(silent.ok).toBe(false);
     expect(silent.text).toContain("may or may not have been made");
     expect(silent.text).toContain("replaces it");
+  });
+});
+
+describe("declareGithubWrite", () => {
+  const writes = [{ number: 48, changes: ["body"] }];
+
+  test("sends exactly the declare frame, ungated, and says what still wakes", async () => {
+    await withDaemon("declare.sock", JSON.stringify({ ok: true }), async (fake) => {
+      const declared = await declareGithubWrite({ id: ID, writes }, { path: fake.path });
+      expect(declared.ok).toBe(true);
+      expect(declared.text).toContain("Anything else that changed");
+      expect(fake.frames).toEqual([{ v: 1, kind: "watch", op: "declare", id: ID, writes }]);
+    });
+  });
+
+  test("a bad id or write sends nothing, and every refusal has its words", async () => {
+    await withDaemon("declare-bad.sock", JSON.stringify({ ok: true }), async (fake) => {
+      expect((await declareGithubWrite({ id: "w-1", writes }, { path: fake.path })).text).toContain("not a watch id");
+      const bad = await declareGithubWrite({ id: ID, writes: [{ number: 48 }] }, { path: fake.path });
+      expect(bad.ok).toBe(false);
+      expect(bad.text).toContain("not readable");
+      expect(fake.frames).toEqual([]);
+    });
+    for (const code of WATCH_REPLY_CODES) {
+      // oxlint-disable-next-line no-await-in-loop -- one double per code, in turn
+      const refused = await withDaemon(`declare-${code}.sock`, refusal(code), (fake) =>
+        declareGithubWrite({ id: ID, writes }, { path: fake.path }),
+      );
+      expect(refused.ok).toBe(false);
+      expect(refused.text).toStartWith("not declared: ");
+    }
+    const none = await declareGithubWrite({ id: ID, writes }, { path: join(dir, "absent.sock") });
+    expect(none.text).toContain("expect a note for this write");
   });
 });
 

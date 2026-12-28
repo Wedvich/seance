@@ -41,9 +41,9 @@ record; docs/gh-watch.md indexes the watch decisions. The daemon's own watch tab
 - A PR status is read only by the leader's own `gh`, bound to a PR URL the record holds (`taskPrs`), its
   values passed as GraphQL variables, and no frame carries one.
 - A watched target is read only by the leader's own poller (`daemon/src/pr-status.ts`), as a URL
-  `parseWatchSet` (`shared/src/watch.ts`) holds to the PR or run pattern and the poller rebuilds from its
-  parsed owner, repo and number or id, passed as GraphQL variables with the query text built from alias
-  indices alone, never a session's string, read-only through `askGithub`.
+  `parseWatchSet` (`shared/src/watch.ts`) holds to the PR, run or repository pattern and the poller rebuilds from its
+  parsed owner, repo and number or id, passed as GraphQL variables with the query text constant or built from
+  alias indices alone, never a session's string, read-only through `askGithub`.
 - A `watch-set` is honoured only sealed from a registered machine's own device id advertising
   `CAPABILITIES.watches` (never `from: "app"`, never the archivist) or in process, parsed fresh and past
   the one `schedulerGuard`. A `watch-event` is acted on only sealed from the scheduler or in process,
@@ -53,11 +53,15 @@ record; docs/gh-watch.md indexes the watch decisions. The daemon's own watch tab
   leader's own `viewer{ login }` included, are compared in memory within the run and never logged, stored or sent;
   a `comments` event carries only counts, the review-state enum and a time. A failed run, or one with no usable
   `viewer`, gives no reading and changes nothing else.
+- A watched repository (`REPO_QUERY`, `daemon/src/watch-repo.ts`) is read last in the poll, one query each and
+  never under the reserve, selecting no title, body, label, login or branch name. Only a whole answer is a
+  reading; a failed one but `limited` changes no class and logs nothing. An event carries numbers, change
+  enums, times and commits, one entry per GitHub record, never merged (the daemon counts own writes off).
 - A watch never changes a task's `PrStatus` or record nor a poller class (`daemon/src/watch-registry.ts`
   imports no scheduler and no `log.ts`).
-- The fleet caps (100 PRs, 100 runs), the per-device cap (64) and the reserve for tasks' reads (under 500
-  points of `remaining`) are the leader's, never a frame's, and no URL, head, check name or watch id is
-  logged.
+- The fleet caps (100 PRs, 100 runs, 5 repositories), the per-device cap (64) and the reserve for tasks'
+  reads (under 500 points of `remaining`) are the leader's, never a frame's, and no URL, head, check name
+  or watch id is logged.
 
 ## A daemon's reads
 
