@@ -1374,6 +1374,8 @@ export const CAPABILITIES = {
    * task. A client offers a Codex task's pass only to a verified leader and a task machine advertising it.
    */
   codexPass: "codexPass",
+  /** The daemon verifies that report-settled Codex tasks can call the Séance MCP done tool before their first turn. */
+  codexReportTool: "codexReportTool",
   /**
    * `codexSteer`: a Codex task runs at autonomy `steer` (docs/codex.md, "Plan mode"). As a daemon, opens a `steer`
    * launch's first turn in Codex's plan mode, over a connection that opts into the app-server's experimental API; as a
@@ -2369,6 +2371,8 @@ export interface SpawnRequest {
    * `CAPABILITIES.taskId` says which don't.
    */
   readonly taskId?: string;
+  /** Set by the scheduler for Codex tasks that settle on their session's own report. */
+  readonly requireReportTool?: true;
   /**
    * Start the worktree from this branch instead of the default (M4, stacking).
    * A branch name by `isBranchName` (git's `check-ref-format` rules), refused as

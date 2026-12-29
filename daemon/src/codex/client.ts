@@ -27,6 +27,7 @@ export const CODEX_REQUEST_TIMEOUT_MS = 30_000;
 export type CodexMethod =
   | "initialize"
   | "model/list"
+  | "mcpServerStatus/list"
   | "thread/start"
   | "turn/start"
   | "turn/steer"
@@ -56,10 +57,14 @@ export interface CodexNotification {
   readonly params: unknown;
 }
 
-/** An answer reduced to what a caller may keep: a result's value, or an error's code. Never an error's message. */
+/** An answer reduced to what a caller may keep. Error details are allowlisted; the message never leaves the parser. */
 export type CodexAnswer =
   | { readonly kind: "result"; readonly value: unknown }
-  | { readonly kind: "error"; readonly code: number | null }
+  | {
+      readonly kind: "error";
+      readonly code: number | null;
+      readonly reason?: "threadNotFound" | "modelProviderMismatch";
+    }
   | { readonly kind: "closed" }
   | { readonly kind: "timeout" };
 
@@ -267,7 +272,7 @@ export async function connectCodex(
 
 /**
  * A response to one of the daemon's requests, else null: a notification, a server request (an approval, which the
- * daemon never answers) or anything malformed. An error keeps only its code: its message may quote a backend's body.
+ * daemon never answers) or anything malformed. Raw error text may quote a backend's body.
  */
 export function parseMessage(text: string): { readonly id: number; readonly answer: CodexAnswer } | null {
   return answerOf(parseJson(text));
@@ -287,7 +292,20 @@ function answerOf(message: unknown): { readonly id: number; readonly answer: Cod
   if (typeof id !== "number" || !Number.isSafeInteger(id)) return null;
   if ("error" in message) {
     const { error } = message;
-    const code = isRecord(error) && typeof error["code"] === "number" ? error["code"] : null;
+    if (!isRecord(error)) return { id, answer: { kind: "error", code: null } };
+    const code = typeof error["code"] === "number" ? error["code"] : null;
+    const data = error["data"];
+    const detail = error["message"];
+    if (code === -32_600 && isRecord(data) && data["type"] === "modelProviderMismatch") {
+      return { id, answer: { kind: "error", code, reason: "modelProviderMismatch" } };
+    }
+    if (
+      code === -32_600 &&
+      typeof detail === "string" &&
+      /^no rollout found for thread id [\da-f-]{36}$/iu.test(detail)
+    ) {
+      return { id, answer: { kind: "error", code, reason: "threadNotFound" } };
+    }
     return { id, answer: { kind: "error", code } };
   }
   if (!("result" in message)) return null;

@@ -135,22 +135,26 @@ describe("dispatch", () => {
   describe("a Codex task", () => {
     const codex = spec({ agent: "codex", autonomy: "auto" });
 
-    test("is spawned carrying its agent, on the machine's Codex login", async () => {
-      const capable = machine("a", {
-        capabilities: [CAPABILITIES.metrics, CAPABILITIES.taskId, CAPABILITIES.codex],
-        logins: [{ agent: "codex", accountId: "codex:ws:user", authOk: true, version: "0.171.0" }],
-        status: status({ quota: [obs(0)], lq: [obs(0)] }),
-      });
-      const { fleet, scheduler, store } = setup(new FakeFleet([capable]));
-      const task = await enqueue(store, scheduler, codex);
-      await pass(scheduler);
-      expect(fleet.spawns).toEqual([
-        {
-          deviceId: "a",
-          request: expect.objectContaining({ agent: "codex", autonomy: "auto", taskId: task.id }),
-        },
-      ]);
-    });
+    test.each([false, true])(
+      "dispatches on a Codex login and carries the done-tool requirement (%s)",
+      async (reported) => {
+        const capable = machine("a", {
+          capabilities: [CAPABILITIES.metrics, CAPABILITIES.taskId, CAPABILITIES.codex, CAPABILITIES.codexReportTool],
+          logins: [{ agent: "codex", accountId: "codex:ws:user", authOk: true, version: "0.171.0" }],
+          status: status({ quota: [obs(0)], lq: [obs(0)] }),
+        });
+        const { fleet, scheduler, store } = setup(new FakeFleet([capable]));
+        const task = await enqueue(store, scheduler, reported ? { ...codex, until: "reported" } : codex);
+        await pass(scheduler);
+        expect(fleet.spawns).toEqual([
+          {
+            deviceId: "a",
+            request: expect.objectContaining({ agent: "codex", autonomy: "auto", taskId: task.id }),
+          },
+        ]);
+        expect(fleet.spawns[0]?.request.requireReportTool).toBe(reported ? true : undefined);
+      },
+    );
 
     test("waits on a fleet whose daemons don't advertise codex, and is never spawned there", async () => {
       const { fleet, scheduler, store } = setup();

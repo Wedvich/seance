@@ -75,8 +75,11 @@ describe("the answers' parsers", () => {
     expect(limits?.ordinaryUsageAllowed).toBe(true);
   });
 
-  test("refuse an answer missing a field they keep; display fields that cannot be shown are dropped, not fatal", () => {
-    expect(parseAccountRead({ account: null })).toBeNull();
+  test("accepts omitted optional fields and rejects invalid field types", () => {
+    expect(parseAccountRead({ account: null, requiresOpenaiAuth: true })).toEqual({ userId: null });
+    const minimal = parseRateLimits({ rateLimits: { primary: { usedPercent: 3, windowDurationMins: 300 } } });
+    if (minimal === null) throw new Error("unparsed");
+    expect(quotaReadingOf(minimal, 1)).toEqual({ s: "cache", at: 1, h: 3 });
     expect(parseAccountRead({ userId: 7, account: null })).toBeNull();
     expect(parseAccountRead({ userId: null, account: "x" })).toBeNull();
     // An API-key login has no display fields; the user half is still read.
@@ -159,6 +162,16 @@ describe("quota and credits", () => {
     expect(creditView(none)).toEqual({ credits: false });
     expect(withCredits({})).toEqual({ credits: true, c: 0 });
     expect(withCredits({ spendControlReached: true })).toEqual({ credits: true, c: 100 });
+    expect(withCredits({ spendControlReached: true, individualLimit: { remainingPercent: 35 } })).toEqual({
+      credits: true,
+      c: 100,
+    });
+    expect(
+      withCredits({
+        rateLimitReachedType: "workspace_owner_usage_limit_reached",
+        individualLimit: { remainingPercent: 35 },
+      }),
+    ).toEqual({ credits: true, c: 100 });
     expect(withCredits({ rateLimitReachedType: "workspace_member_credits_depleted" })).toEqual({
       credits: true,
       c: 100,
@@ -193,16 +206,27 @@ describe("login health", () => {
     });
   });
 
-  test("a failed account read leaves the login unidentified, never unknown", () => {
+  test("a quota answer alone does not replace the last known account", () => {
     const failed: RpcAnswer = { kind: "error", code: -32_603, unauthorized: false };
-    const read = probeResultOf("0.170.0", failed, result(RATE_LIMITS), 1);
-    expect(read.health).toBe("ok");
-    expect(read.health === "ok" ? read.accountId : "").toBeNull();
+    expect(probeResultOf("0.170.0", failed, result(RATE_LIMITS), 1)).toMatchObject({
+      health: "unknown",
+      failure: "refused",
+    });
+    for (const reason of ["timeout", "exited"] as const) {
+      expect(probeResultOf("0.170.0", { kind: "unavailable", reason }, result(RATE_LIMITS), 1)).toMatchObject({
+        health: "unknown",
+        failure: reason,
+      });
+    }
   });
 
-  test("-32600 is signed out, -32603 quoting 401 Unauthorized is expired, anything else unknown", () => {
+  test("recognizes explicit auth errors and keeps login health separate from other quota failures", () => {
     const error = (code: number | null, unauthorized = false): RpcAnswer => ({ kind: "error", code, unauthorized });
-    expect(probeResultOf("0.170.0", result(ACCOUNT), error(-32_600), 1)).toEqual({
+    expect(probeResultOf("0.170.0", result({ account: null }), error(-32_600), 1)).toEqual({
+      health: "signed_out",
+      version: "0.170.0",
+    });
+    expect(probeResultOf("0.170.0", result({ account: { type: "apiKey" } }), error(-32_603), 1)).toEqual({
       health: "signed_out",
       version: "0.170.0",
     });
@@ -210,17 +234,26 @@ describe("login health", () => {
       health: "expired",
       version: "0.170.0",
     });
-    for (const other of [error(-32_603), error(-32_600 + 1, true), error(null)]) {
+    for (const other of [error(-32_600), error(-32_603), error(-32_600 + 1, true), error(null)]) {
       expect(probeResultOf("0.170.0", result(ACCOUNT), other, 1)).toEqual({
-        health: "unknown",
+        health: "ok",
         version: "0.170.0",
-        failure: "refused",
+        accountId: null,
+        userId: "user-1",
+        display: { email: "a@example.com", plan: "team", workspace: "Acme" },
+        quota: null,
+        quotaFailure: "refused",
       });
     }
-    expect(probeResultOf("0.170.0", result(ACCOUNT), result({}), 1)).toEqual({
+    expect(probeResultOf("0.170.0", result(ACCOUNT), result({}), 1)).toMatchObject({
+      health: "ok",
+      quota: null,
+      quotaFailure: "malformed",
+    });
+    expect(probeResultOf("0.170.0", error(-32_603), result({}), 1)).toEqual({
       health: "unknown",
       version: "0.170.0",
-      failure: "malformed",
+      failure: "refused",
     });
   });
 });

@@ -3,11 +3,13 @@ import { join } from "node:path";
 import {
   autonomyOf,
   CODEX_STANDING_INSTRUCTION,
+  codexFamilyVersion,
   codexSpecRefusal,
   DEFAULT_CODEX_MODEL,
   isAgentSessionId,
   isCodexFamily,
   isRecord,
+  REPORT_DONE_TOOL,
   type SpawnRequest,
 } from "@seance/shared";
 import { SpawnFailure } from "../backend.ts";
@@ -22,7 +24,7 @@ import {
   type CodexConnection,
 } from "../codex/client.ts";
 import { codexSessions, LEVEL_FILE } from "../codex/sessions.ts";
-import { codexBin } from "../codex/home.ts";
+import { CODEX_MCP_SERVER, codexBin, mcpLaunch } from "../codex/home.ts";
 import type { CodexConfig } from "../config.ts";
 import { githubOfClone, type GithubRepo } from "../reap-git.ts";
 import { shq } from "../shq.ts";
@@ -293,11 +295,13 @@ async function converse(connection: CodexConnection, args: StartArgs): Promise<s
     approvalPolicy: args.config.approvalPolicy,
     sandbox: args.config.sandbox,
     approvalsReviewer: args.config.approvalsReviewer,
+    ...(request.requireReportTool === true ? { config: await requiredReportMcp() } : {}),
   };
   const thread =
     resume === undefined
       ? await newThread(connection, settings, await developerInstructions(args.spec))
       : await resumedThread(connection, resume, settings);
+  if (request.requireReportTool === true) await verifyReportMcp(connection, thread);
   const first = { threadId: thread, input: [{ type: "text", text: args.seed, text_elements: [] }] };
   const turn =
     autonomyOf(request) === "steer"
@@ -314,7 +318,6 @@ async function converse(connection: CodexConnection, args: StartArgs): Promise<s
 /** Explicit IDs pass through. Family picks use only visible entries from this server's paginated catalog. */
 export async function resolveCodexModel(connection: Pick<CodexConnection, "request">, pick: string): Promise<string> {
   if (!isCodexFamily(pick)) return pick;
-  const version = new RegExp(`^gpt-([0-9]+(?:\\.[0-9]+)*)-${pick}$`, "u");
   const seen = new Set<string>();
   let cursor: string | undefined;
   let latestVersion: string | undefined;
@@ -327,7 +330,7 @@ export async function resolveCodexModel(connection: Pick<CodexConnection, "reque
     for (const entry of entries) {
       const model = field(entry, "model");
       if (field(entry, "hidden") === true || typeof model !== "string") continue;
-      const number = version.exec(model)?.[1];
+      const number = codexFamilyVersion(model, pick);
       if (
         number !== undefined &&
         (latestVersion === undefined || number.localeCompare(latestVersion, "en", { numeric: true }) > 0)
@@ -413,6 +416,31 @@ interface ThreadSettings {
   readonly approvalPolicy: CodexConfig["approvalPolicy"];
   readonly sandbox: CodexConfig["sandbox"];
   readonly approvalsReviewer: CodexConfig["approvalsReviewer"];
+  readonly config?: Readonly<Record<string, unknown>>;
+}
+
+async function requiredReportMcp(): Promise<Readonly<Record<string, unknown>>> {
+  const launch = await mcpLaunch();
+  if (launch === null)
+    throw new SpawnFailure("launch_error", "this Codex task needs the Séance MCP server; bun is not on PATH");
+  const entry = `mcp_servers.${CODEX_MCP_SERVER}`;
+  return {
+    [`${entry}.command`]: launch.command,
+    [`${entry}.args`]: launch.args,
+    [`${entry}.enabled`]: true,
+    [`${entry}.required`]: true,
+  };
+}
+
+async function verifyReportMcp(connection: CodexConnection, threadId: string): Promise<void> {
+  const answer = await connection.request("mcpServerStatus/list", { threadId, serverName: CODEX_MCP_SERVER });
+  const entries = field(resultOf(answer, "mcpServerStatus/list"), "data");
+  const server = Array.isArray(entries)
+    ? entries.find((entry) => field(entry, "name") === CODEX_MCP_SERVER)
+    : undefined;
+  if (!isRecord(field(field(server, "tools"), REPORT_DONE_TOOL))) {
+    throw new SpawnFailure("launch_error", "Codex could not discover the Séance report_task_done tool");
+  }
 }
 
 async function newThread(
@@ -432,18 +460,18 @@ async function newThread(
 
 /**
  * `thread/resume` of the noted thread from the home's store, its turns left out (the TUI shows them; the daemon keeps
- * none). An error answer (a store that lost the thread) is `not_continuable`, which settles the continuation, since no
- * retry on the same thread gets past it. The answer must name the thread asked for.
+ * none). Only a missing rollout is `not_continuable`. Other failures can be fixed without replacing the thread.
  */
 async function resumedThread(connection: CodexConnection, thread: string, settings: ThreadSettings): Promise<string> {
   const resumed = await connection.request("thread/resume", { threadId: thread, ...settings, excludeTurns: true });
-  if (resumed.kind === "error") {
-    throw new SpawnFailure(
-      "not_continuable",
-      `Codex could not resume its thread (error ${resumed.code ?? "without a code"}): its session store may have lost it`,
-    );
+  if (resumed.kind === "error" && resumed.reason === "threadNotFound") {
+    throw new SpawnFailure("not_continuable", "Codex's session store no longer holds this thread");
   }
-  if (field(field(resultOf(resumed, "thread/resume"), "thread"), "id") !== thread) {
+  if (resumed.kind === "error" && resumed.reason === "modelProviderMismatch") {
+    throw new SpawnFailure("launch_error", "restore the Codex thread's original model provider before continuing it");
+  }
+  const result = resultOf(resumed, "thread/resume");
+  if (field(field(result, "thread"), "id") !== thread) {
     throw new SpawnFailure("launch_error", "Codex answered thread/resume for another thread");
   }
   return thread;

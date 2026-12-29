@@ -51,7 +51,13 @@ const CREDITS_BLOCKED = new Set([
 /** One JSON-RPC answer, an error reduced to its code and the one fact the health test needs. */
 export type RpcAnswer =
   | { readonly kind: "result"; readonly value: unknown }
-  | { readonly kind: "error"; readonly code: number | null; readonly unauthorized: boolean };
+  | {
+      readonly kind: "error";
+      readonly code: number | null;
+      readonly unauthorized: boolean;
+      readonly authRequired?: true;
+    }
+  | { readonly kind: "unavailable"; readonly reason: "timeout" | "exited" };
 
 export type AppServerOutcome =
   | { readonly kind: "answered"; readonly account: RpcAnswer; readonly rateLimits: RpcAnswer }
@@ -75,7 +81,14 @@ function answerOf(message: Record<string, unknown>): RpcAnswer {
   if (isRecord(error)) {
     const code = typeof error["code"] === "number" ? error["code"] : null;
     const text = typeof error["message"] === "string" ? error["message"] : "";
-    return { kind: "error", code, unauthorized: text.includes(UNAUTHORIZED_TEXT) };
+    return {
+      kind: "error",
+      code,
+      unauthorized: text.includes(UNAUTHORIZED_TEXT),
+      ...(/^(?:codex account|chatgpt) authentication required to read rate limits$/u.test(text)
+        ? { authRequired: true }
+        : {}),
+    };
   }
   return { kind: "result", value: message["result"] };
 }
@@ -204,8 +217,12 @@ export async function converseAppServer(opts: AppServerOpts): Promise<AppServerO
   clearTimeout(timer);
   clearTimeout(killTimer);
   if (oversized) return { kind: "failed", reason: "oversized" };
-  if (account !== undefined && rateLimits !== undefined) return { kind: "answered", account, rateLimits };
-  return { kind: "failed", reason: timedOut ? "timeout" : "exited" };
+  const reason = timedOut ? "timeout" : "exited";
+  if (account !== undefined || rateLimits !== undefined) {
+    const unavailable = { kind: "unavailable", reason } as const;
+    return { kind: "answered", account: account ?? unavailable, rateLimits: rateLimits ?? unavailable };
+  }
+  return { kind: "failed", reason };
 }
 
 export type VersionReading =
@@ -253,16 +270,16 @@ function displayText(value: unknown): string | undefined {
   return /[\p{Cc}\p{Cf}\p{Cs}\u2028\u2029]/u.test(value) ? undefined : value;
 }
 
-function isNullableString(value: unknown): value is string | null {
-  return value === null || typeof value === "string";
+function isOptionalString(value: unknown): value is string | null | undefined {
+  return value === undefined || value === null || typeof value === "string";
 }
 
 /** Null when the answer lacks a field it must carry; any field this does not keep is ignored. */
 export function parseAccountRead(value: unknown): AccountRead | null {
-  if (!isRecord(value) || !isNullableString(value["userId"])) return null;
-  const account = value["account"];
+  if (!isRecord(value) || !isOptionalString(value["userId"])) return null;
+  const account = value["account"] ?? null;
   if (account !== null && !isRecord(account)) return null;
-  const userId = value["userId"];
+  const userId = value["userId"] ?? null;
   if (account === null || account["type"] !== "chatgpt") return { userId };
   const email = displayText(account["email"]);
   const plan = displayText(account["planType"]);
@@ -304,9 +321,10 @@ function isFinite(value: unknown): value is number {
 }
 
 function parseWindow(value: unknown): Window | null | undefined {
-  if (value === null) return undefined;
+  if (value === null || value === undefined) return undefined;
   if (!isRecord(value) || !isFinite(value["usedPercent"])) return null;
-  const { windowDurationMins, resetsAt } = value;
+  const windowDurationMins = value["windowDurationMins"] ?? null;
+  const resetsAt = value["resetsAt"] ?? null;
   if (windowDurationMins !== null && !isFinite(windowDurationMins)) return null;
   if (resetsAt !== null && !isFinite(resetsAt)) return null;
   return { usedPercent: value["usedPercent"], windowDurationMins, resetsAt };
@@ -314,8 +332,11 @@ function parseWindow(value: unknown): Window | null | undefined {
 
 function parseSnapshot(value: unknown): Snapshot | null {
   if (!isRecord(value)) return null;
-  const { normalModelSlug, credits, individualLimit, spendControlReached, rateLimitReachedType } = value;
-  if (!isNullableString(normalModelSlug) || !isNullableString(rateLimitReachedType)) return null;
+  const { normalModelSlug, rateLimitReachedType } = value;
+  const credits = value["credits"] ?? null;
+  const individualLimit = value["individualLimit"] ?? null;
+  const spendControlReached = value["spendControlReached"] ?? null;
+  if (!isOptionalString(normalModelSlug) || !isOptionalString(rateLimitReachedType)) return null;
   if (spendControlReached !== null && typeof spendControlReached !== "boolean") return null;
   const windows: Window[] = [];
   for (const key of ["primary", "secondary"]) {
@@ -336,19 +357,20 @@ function parseSnapshot(value: unknown): Snapshot | null {
     memberRemainingPercent = individualLimit["remainingPercent"];
   }
   return {
-    normalModelSlug,
+    normalModelSlug: normalModelSlug ?? null,
     windows,
     credits: parsedCredits,
     memberRemainingPercent,
     spendControlReached: spendControlReached === true,
-    reachedType: rateLimitReachedType,
+    reachedType: rateLimitReachedType ?? null,
   };
 }
 
 export function parseRateLimits(value: unknown): RateLimitsRead | null {
   if (!isRecord(value)) return null;
-  const { accountId, ordinaryUsageAllowed, rateLimitsByLimitId } = value;
-  if (!isNullableString(accountId)) return null;
+  const { accountId, rateLimitsByLimitId } = value;
+  const ordinaryUsageAllowed = value["ordinaryUsageAllowed"] ?? null;
+  if (!isOptionalString(accountId)) return null;
   if (ordinaryUsageAllowed !== null && typeof ordinaryUsageAllowed !== "boolean") return null;
   const main = parseSnapshot(value["rateLimits"]);
   if (main === null) return null;
@@ -361,7 +383,7 @@ export function parseRateLimits(value: unknown): RateLimitsRead | null {
       buckets.push(snapshot);
     }
   }
-  return { accountId, ordinaryUsageAllowed, main, buckets };
+  return { accountId: accountId ?? null, ordinaryUsageAllowed, main, buckets };
 }
 
 /** `codex:<account>:<user>`, or null when either half is missing or the whole would not pass `isAccountId`. */
@@ -385,9 +407,9 @@ export interface CreditView {
 export function creditView(read: RateLimitsRead): CreditView {
   const { credits, memberRemainingPercent, spendControlReached, reachedType } = read.main;
   if (credits === null || !(credits.hasCredits || credits.unlimited)) return { credits: false };
-  if (memberRemainingPercent !== null) return { credits: true, c: percent(100 - memberRemainingPercent) };
   const blocked = spendControlReached || (reachedType !== null && CREDITS_BLOCKED.has(reachedType));
-  return { credits: true, c: blocked ? 100 : 0 };
+  if (blocked) return { credits: true, c: 100 };
+  return { credits: true, c: memberRemainingPercent === null ? 0 : percent(100 - memberRemainingPercent) };
 }
 
 /** The quota reading, mapped by window length, never position; any other length is dropped. */
@@ -449,6 +471,16 @@ export type ProbeResult =
       readonly credits: boolean;
       readonly blocked: boolean;
     }
+  | {
+      readonly health: "ok";
+      readonly version: string;
+      readonly accountId: null;
+      readonly userId: string | null;
+      readonly workspaceAccountId?: string;
+      readonly display: Omit<AccountRead, "userId">;
+      readonly quota: null;
+      readonly quotaFailure: ProbeFailure;
+    }
   | { readonly health: "signed_out"; readonly version: string }
   | { readonly health: "expired"; readonly version: string }
   | { readonly health: "unknown"; readonly version: string | null; readonly failure: ProbeFailure };
@@ -460,16 +492,43 @@ export function probeResultOf(
   rateLimits: RpcAnswer,
   atSeconds: number,
 ): ProbeResult {
+  const accountResult = account.kind === "result" && isRecord(account.value) ? account.value : null;
+  const identity = accountResult?.["account"];
+  // An API key is a valid Codex login, but it cannot back a Séance ChatGPT subscription route.
+  if (isRecord(identity) && identity["type"] === "apiKey") return { health: "signed_out", version };
   if (rateLimits.kind === "error") {
-    if (rateLimits.code === SIGNED_OUT_CODE) return { health: "signed_out", version };
+    if (rateLimits.code === SIGNED_OUT_CODE && (rateLimits.authRequired === true || identity === null)) {
+      return { health: "signed_out", version };
+    }
     if (rateLimits.code === INTERNAL_ERROR_CODE && rateLimits.unauthorized) return { health: "expired", version };
-    return { health: "unknown", version, failure: "refused" };
   }
-  const limits = parseRateLimits(rateLimits.value);
-  if (limits === null) return { health: "unknown", version, failure: "malformed" };
-  // The login works; a failed or odd `account/read` leaves it unidentified, never unknown ("Identity").
-  const read = account.kind === "result" ? parseAccountRead(account.value) : null;
+  // A successful quota read alone cannot identify the current user. Keep the
+  // daemon's last complete observation on account RPC failures.
+  if (account.kind !== "result") {
+    return { health: "unknown", version, failure: account.kind === "unavailable" ? account.reason : "refused" };
+  }
+  const read = parseAccountRead(account.value);
   const { userId, ...display } = read ?? { userId: null };
+  const limits = rateLimits.kind === "result" ? parseRateLimits(rateLimits.value) : null;
+  if (limits === null) {
+    const failure =
+      rateLimits.kind === "unavailable" ? rateLimits.reason : rateLimits.kind === "error" ? "refused" : "malformed";
+    if (read !== null && isRecord(identity) && identity["type"] === "chatgpt") {
+      const routing = accountResult?.["workspaceRouting"];
+      const workspaceAccountId = isRecord(routing) ? displayText(routing["chatgptAccountId"]) : undefined;
+      return {
+        health: "ok",
+        version,
+        accountId: null,
+        userId,
+        ...(workspaceAccountId === undefined ? {} : { workspaceAccountId }),
+        display,
+        quota: null,
+        quotaFailure: failure,
+      };
+    }
+    return { health: "unknown", version, failure };
+  }
   return {
     health: "ok",
     version,

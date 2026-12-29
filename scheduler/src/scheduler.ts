@@ -2691,6 +2691,7 @@ export class Scheduler {
       ...(ref === undefined ? {} : { ref }),
       // Routing placed it only on a machine advertising `codex` (`agent_unsupported`): an older daemon would start Claude.
       ...(spec.agent === undefined ? {} : { agent: spec.agent }),
+      ...(spec.agent === "codex" && spec.until === "reported" ? { requireReportTool: true } : {}),
       client: SCHEDULER_CLIENT,
       // This leader routes a `machine_closed` refusal again; an older one would fail the task.
       routesClosed: true,
