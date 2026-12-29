@@ -207,6 +207,7 @@ stateDir()/codex/              0700, the daemon's own
   `normalModelSlug` with a 10080-minute window joins `w` under that slug, so `windowAppliesTo` holds it to tasks on that
   model; the Business login in S6 had only the `codex` bucket, with no slug. For a model-family selection, routing
   checks scopes for any matching version because the chosen login's model list resolves the exact ID at launch.
+  For running family tasks, only all-model windows can trigger quota exhaustion until the scheduler knows the exact ID.
   Any other duration is dropped.
   `usedPercent` is an integer and `resetsAt` unix seconds (S6).
 - **`s` stays `"cache"`.** _Decided, because_ a new `QuotaSource` would reach the fleet quota record, whose strict
@@ -250,7 +251,9 @@ stateDir()/codex/              0700, the daemon's own
 - **States, read from both answers.** `account/read` answers `account: null` both signed out and with a login the
   backend refuses (S4), while a ChatGPT identity can confirm sign-in even if quota is unavailable:
   - **`ok`**: quota answers or `account/read` identifies a ChatGPT login. Without both ID halves, it is unidentified.
-    A quota failure keeps the last complete reading only for the same user and credential file.
+    A quota failure keeps the last complete reading for the same user and workspace across token refreshes.
+    The probe uses Codex's workspace routing ID when available, otherwise the displayed workspace or unchanged
+    credentials to identify the same workspace. An account RPC failure leaves health unknown and keeps the last reading.
   - **Signed out** (`authOk: false`): JSON-RPC error `-32600`, "authentication required", answered with no network
     call. A home with no `auth.json` and one Codex cannot parse answer alike (S4); `seance codex login` fixes both.
     While signed out, the daemon `lstat`s the owner's `~/.codex/auth.json` and sets `ownerHome` when it exists, so the

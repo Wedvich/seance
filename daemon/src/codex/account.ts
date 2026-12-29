@@ -3,6 +3,7 @@ import { lstat } from "node:fs/promises";
 import { join } from "node:path";
 import { codexBin, codexEnv, ownerCodexAuth, prepareCodexHome } from "./home.ts";
 import {
+  codexAccountId,
   creditView,
   parseRateLimits,
   probeCodex,
@@ -154,13 +155,18 @@ export function createCodexAccount(deps: CodexAccountDeps): CodexAccount {
     // `unknown` keeps it with everything else it knew.
     if (result.health !== "unknown") ownerHome = result.health === "signed_out" && owner;
     if (result.health === "ok") {
-      // An account read without a quota response does not carry the workspace ID.
-      // Keep the last complete observation only for the same user and credential file.
-      const sameLogin =
-        "quotaFailure" in result &&
-        sameCredential &&
-        result.userId !== null &&
-        identity.accountId?.endsWith(`:${result.userId}`) === true;
+      // Codex rewrites auth.json on token refresh as well as account changes. Compare
+      // the workspace routing ID if available, or the user and named workspace.
+      let sameLogin = false;
+      if ("quotaFailure" in result && result.userId !== null && identity.accountId !== null) {
+        const workspace = result.display.workspace;
+        sameLogin =
+          result.workspaceAccountId !== undefined
+            ? codexAccountId(result.workspaceAccountId, result.userId) === identity.accountId
+            : identity.accountId.endsWith(`:${result.userId}`) &&
+              identity.workspace === workspace &&
+              (workspace !== undefined || sameCredential);
+      }
       identity = { accountId: sameLogin ? identity.accountId : result.accountId, ...result.display };
       authOk = true;
       if (!sameLogin) {

@@ -1,5 +1,6 @@
 import {
   CAPABILITIES,
+  codexFamilyVersion,
   codexNeedsMaxLeader,
   codexNeedsSteerLeader,
   codexSpecRefusal,
@@ -414,7 +415,15 @@ function judgeAccount(
 ): AccountJudgement {
   const account = pass.quotaOf(accountId);
   if (!account.known) return { reason: { code: "quota_unknown", why: account.why }, pressure: 0 };
-  const windows = account.windows.filter((w) => windowAppliesTo(w, modelOf(pass.task.spec)));
+  const { spec } = pass.task;
+  const model = modelOf(spec);
+  // Placement can account for every possible version. Exhaustion cannot use
+  // that approximation to close a session whose exact model is unknown.
+  const windows = account.windows.filter(
+    (w) =>
+      windowAppliesTo(w, model) ||
+      (spec.agent === "codex" && w.model !== undefined && codexFamilyVersion(w.model, model) !== undefined),
+  );
   // Only another model's weekly was read: nothing says how full this task's windows are.
   if (windows.length === 0) return { reason: { code: "quota_unknown", why: "unobserved" }, pressure: 0 };
   const { observation, deviceId } = account.newest;

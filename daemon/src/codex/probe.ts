@@ -85,7 +85,9 @@ function answerOf(message: Record<string, unknown>): RpcAnswer {
       kind: "error",
       code,
       unauthorized: text.includes(UNAUTHORIZED_TEXT),
-      ...(text === "codex account authentication required to read rate limits" ? { authRequired: true } : {}),
+      ...(/^(?:codex account|chatgpt) authentication required to read rate limits$/u.test(text)
+        ? { authRequired: true }
+        : {}),
     };
   }
   return { kind: "result", value: message["result"] };
@@ -474,6 +476,7 @@ export type ProbeResult =
       readonly version: string;
       readonly accountId: null;
       readonly userId: string | null;
+      readonly workspaceAccountId?: string;
       readonly display: Omit<AccountRead, "userId">;
       readonly quota: null;
       readonly quotaFailure: ProbeFailure;
@@ -489,22 +492,40 @@ export function probeResultOf(
   rateLimits: RpcAnswer,
   atSeconds: number,
 ): ProbeResult {
-  const identity = account.kind === "result" && isRecord(account.value) ? account.value["account"] : undefined;
+  const accountResult = account.kind === "result" && isRecord(account.value) ? account.value : null;
+  const identity = accountResult?.["account"];
+  // An API key is a valid Codex login, but it cannot back a Séance ChatGPT subscription route.
+  if (isRecord(identity) && identity["type"] === "apiKey") return { health: "signed_out", version };
   if (rateLimits.kind === "error") {
     if (rateLimits.code === SIGNED_OUT_CODE && (rateLimits.authRequired === true || identity === null)) {
       return { health: "signed_out", version };
     }
     if (rateLimits.code === INTERNAL_ERROR_CODE && rateLimits.unauthorized) return { health: "expired", version };
   }
-  // The login works; a failed or odd `account/read` leaves it unidentified, never unknown ("Identity").
-  const read = account.kind === "result" ? parseAccountRead(account.value) : null;
+  // A successful quota read alone cannot identify the current user. Keep the
+  // daemon's last complete observation on account RPC failures.
+  if (account.kind !== "result") {
+    return { health: "unknown", version, failure: account.kind === "unavailable" ? account.reason : "refused" };
+  }
+  const read = parseAccountRead(account.value);
   const { userId, ...display } = read ?? { userId: null };
   const limits = rateLimits.kind === "result" ? parseRateLimits(rateLimits.value) : null;
   if (limits === null) {
     const failure =
       rateLimits.kind === "unavailable" ? rateLimits.reason : rateLimits.kind === "error" ? "refused" : "malformed";
     if (read !== null && isRecord(identity) && identity["type"] === "chatgpt") {
-      return { health: "ok", version, accountId: null, userId, display, quota: null, quotaFailure: failure };
+      const routing = accountResult?.["workspaceRouting"];
+      const workspaceAccountId = isRecord(routing) ? displayText(routing["chatgptAccountId"]) : undefined;
+      return {
+        health: "ok",
+        version,
+        accountId: null,
+        userId,
+        ...(workspaceAccountId === undefined ? {} : { workspaceAccountId }),
+        display,
+        quota: null,
+        quotaFailure: failure,
+      };
     }
     return { health: "unknown", version, failure };
   }

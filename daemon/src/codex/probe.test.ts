@@ -206,16 +206,27 @@ describe("login health", () => {
     });
   });
 
-  test("a failed account read leaves the login unidentified, never unknown", () => {
+  test("a quota answer alone does not replace the last known account", () => {
     const failed: RpcAnswer = { kind: "error", code: -32_603, unauthorized: false };
-    const read = probeResultOf("0.170.0", failed, result(RATE_LIMITS), 1);
-    expect(read.health).toBe("ok");
-    expect(read.health === "ok" ? read.accountId : "").toBeNull();
+    expect(probeResultOf("0.170.0", failed, result(RATE_LIMITS), 1)).toMatchObject({
+      health: "unknown",
+      failure: "refused",
+    });
+    for (const reason of ["timeout", "exited"] as const) {
+      expect(probeResultOf("0.170.0", { kind: "unavailable", reason }, result(RATE_LIMITS), 1)).toMatchObject({
+        health: "unknown",
+        failure: reason,
+      });
+    }
   });
 
   test("recognizes explicit auth errors and keeps login health separate from other quota failures", () => {
     const error = (code: number | null, unauthorized = false): RpcAnswer => ({ kind: "error", code, unauthorized });
     expect(probeResultOf("0.170.0", result({ account: null }), error(-32_600), 1)).toEqual({
+      health: "signed_out",
+      version: "0.170.0",
+    });
+    expect(probeResultOf("0.170.0", result({ account: { type: "apiKey" } }), error(-32_603), 1)).toEqual({
       health: "signed_out",
       version: "0.170.0",
     });
@@ -242,7 +253,7 @@ describe("login health", () => {
     expect(probeResultOf("0.170.0", error(-32_603), result({}), 1)).toEqual({
       health: "unknown",
       version: "0.170.0",
-      failure: "malformed",
+      failure: "refused",
     });
   });
 });

@@ -240,6 +240,49 @@ describe("the account", () => {
     account?.stop();
   });
 
+  test("a failed quota read after token refresh keeps the same workspace's routing observation", async () => {
+    const home = await freshHome();
+    const auth = join(home, "auth.json");
+    await writeFile(auth, "{}");
+    await stub.scenario(SIGNED_IN);
+    await start(home);
+    const quota = account?.view().quota;
+    const rateLimits = { error: { code: -32603, message: "backend unavailable" } };
+    await stub.scenario({ ...SIGNED_IN, rateLimits });
+    await writeFile(auth, '{"refresh":1}');
+    await pollUntil(async () => (await stub.calls()).length >= 4, "the refresh probe");
+    await account?.idle();
+    expect(account?.login()).toMatchObject({ authOk: true, accountId: "codex:acct-1:user-1", credits: true });
+    expect(account?.view().quota).toEqual(quota);
+
+    await stub.scenario({
+      rateLimits,
+      account: { result: { ...ACCOUNT, workspaceRouting: { chatgptAccountId: "different-workspace" } } },
+    });
+    await writeFile(auth, '{"switch":2}');
+    await pollUntil(() => account?.login().accountId === null, "the workspace switch");
+    expect(account?.view().quota).toBeNull();
+    account?.stop();
+  });
+
+  test("switching from ChatGPT to API key auth clears the old routing observation", async () => {
+    const home = await freshHome();
+    await stub.scenario(SIGNED_IN);
+    await start(home);
+    await stub.scenario({
+      account: { result: { account: { type: "apiKey" } } },
+      rateLimits: { error: { code: -32600, message: "chatgpt authentication required to read rate limits" } },
+    });
+    await writeFile(join(home, "auth.json"), "{}");
+    await pollUntil(
+      () => account?.view().health === "signed_out",
+      "the API key login recognized as unavailable to Séance",
+    );
+    expect(account?.login()).toMatchObject({ authOk: false, accountId: null });
+    expect(account?.view().quota).toBeNull();
+    account?.stop();
+  });
+
   test("remote.json, read on the tick, sets the login's paired and offers the slot; a probe is not run for it", async () => {
     const home = await freshHome();
     await stub.scenario(SIGNED_IN);
