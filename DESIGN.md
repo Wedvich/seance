@@ -10169,7 +10169,8 @@ reply codes are `SESSION_EVENT_REPLY_CODES` (`daemon/src/session-event-frame.ts`
   to the scheduler waits for any launch in flight, counted per id, so a failed duplicate never retracts the one that
   ran. And the ledger is bounded with `since` moving past each entry it drops: at most 128 entries (eviction comes
   only from this machine's own launches, while the task awaiting proof is one whose machine was away) and a week of
-  age. Age counts from the later of the launch and the last `sessions` listing, by any caller, that showed a live pane
+  age. Age counts from the later of the launch and the last `sessions` listing, by any caller or the daemon's own hourly
+  one (`ledgerAging`: nobody else lists an idle machine, whose old tasks would never age out), that showed a live pane
   carrying the task (`LaunchLedger.keepLive`, kept as `seen` in the file and rewritten at most hourly), and past the
   count the stalest by that time goes: a session still running after a week keeps its launch, so its messages, owner
   replies, `done`, hand-off and pass still bind to it, where before they all answered `unknown` or `unrecorded` once

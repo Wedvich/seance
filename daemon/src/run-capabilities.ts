@@ -1097,6 +1097,35 @@ const branchStates: DaemonCapability = (ctx) =>
     ...ctx.branchState,
   });
 
+/** How often the daemon lists for the launch ledger itself: its age is a week, so an hour late costs nothing. */
+const LEDGER_AGE_INTERVAL_MS = 3_600_000;
+
+/**
+ * One listing for the ledger alone: stamps what still runs, then drops what is past its age (`LaunchLedger.keepLive`).
+ * A failed read ages nothing, since it cannot say what runs. Never rejects.
+ */
+export async function ageLaunchLedger(
+  sessions: () => Promise<readonly { readonly taskId?: string }[]>,
+  tasks: Pick<EndedTasks, "keepLive">,
+): Promise<void> {
+  try {
+    tasks.keepLive(new Set((await sessions()).flatMap((session) => session.taskId ?? [])));
+  } catch (err) {
+    log.warn(`launch ledger: could not list sessions to age it (${err instanceof Error ? err.name : "error"})`);
+  }
+}
+
+/**
+ * Nobody asks an idle machine for `sessions` (the leader asks only where it has a task to settle), and only a listing
+ * ages the ledger: without this one, branch-state would keep fetching for a task long past its week.
+ */
+const ledgerAging: DaemonCapability = (ctx) => {
+  const age = (): void => void ageLaunchLedger(() => ctx.backend.sessions(ctx.repos()), ctx.endedTasks);
+  age();
+  const timer = setInterval(age, LEDGER_AGE_INTERVAL_MS);
+  return { stop: (): void => clearInterval(timer) };
+};
+
 /** Cached repos registered at once; refresh in the background now, then hourly. Explicit rescans arrive as ops. */
 const rescanSchedule: DaemonCapability = (ctx) => {
   void ctx.rescan();
@@ -1195,6 +1224,7 @@ export const DAEMON_CAPABILITIES: readonly DaemonCapability[] = [
   traitProbes,
   usageRefresh,
   branchStates,
+  ledgerAging,
   rescanSchedule,
   reapSchedule,
   leftoverSweep,

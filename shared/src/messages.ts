@@ -104,10 +104,11 @@ export function receiptNote(r: {
           }.`;
     case "unknown":
       // The leader names the task it resolved (`taskId`), so its absence is the leader's own refusal; else it is the
-      // target machine's, whose launch ledger lost the launch and which found no live pane to adopt it at.
+      // target machine's, whose launch ledger lost the launch. Never "no live session": a daemon that predates adoption
+      // answers `unknown` without looking for one, and a failed tmux read answers it too.
       return r.taskId === undefined
         ? `${head} was not delivered: the scheduler holds no such task.`
-        : `${head} was not delivered: the scheduler holds the task, but its machine has no record of launching it and no live session of it.`;
+        : `${head} was not delivered: the scheduler holds the task, but its machine has no record of launching it; its session may still be running.`;
     case "unverified":
       return `${head} was not delivered: ${SESSION_ID_UNVERIFIED}.`;
     case "ambiguous":

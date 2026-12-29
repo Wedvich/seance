@@ -1302,6 +1302,21 @@ describe("a message the leader routed here", () => {
     });
   });
 
+  test("a message that adopts a lost launch does not wait for the ledger's write", async () => {
+    const messages = setup({
+      panes: async () => (await listPanePids()).map((p) => Object.assign({}, p, { ours: true })),
+      adopt: (taskId) => {
+        void ended.adopt(taskId);
+        return new Promise<void>(() => {});
+      },
+    });
+    const lost = `task-lost-${crypto.randomUUID()}`;
+    const target = await pane("routedslow-target", lost);
+    const listener = sinkDouble();
+    await messages.listen(INBOX, target.pid, listener.sink);
+    expect(await messages.deliverRouted(request(lost))).toEqual({ ok: true, outcome: "delivered" });
+  });
+
   test("a lost launch is not adopted at a pane séance did not start", async () => {
     const lost = `task-lost-${crypto.randomUUID()}`;
     await pane("routedforeign-target", lost);

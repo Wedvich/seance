@@ -303,6 +303,8 @@ describe("receiptNote", () => {
     const unrecorded = receiptNote({ ...base, outcome: "unknown", taskId: TO });
     expect(unrecorded).toContain("the scheduler holds the task");
     expect(unrecorded).toContain("no record of launching it");
+    // An older daemon answers `unknown` without looking for a pane, so the note must not say there is none.
+    expect(unrecorded).not.toContain("no live session");
     expect(receiptNote({ ...base, outcome: "sent" })).toContain("waiting for its session's inbox listener");
     for (const outcome of ["delivered", "sent", "held", "ended", "unknown", "unsupported", "offline"] as const) {
       const note = receiptNote({ ...base, outcome });
