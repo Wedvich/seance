@@ -93,9 +93,10 @@ DESIGN.md, "Session messages", "A Codex session"; docs/codex.md item 12.
 ## A session with no task
 
 **It is reached only as a reply, by the id of a message it sent, by an adapter on its own machine
-through a subscription the session made by messaging it, keyed by its verified conversation id, or by
-the owner's reply at its pane and verified conversation id (below)** (DESIGN.md "Replies by handle",
-"Adapters" and "The owner's reply"; docs/messaging.md D3, amended; "Tags and session identity").
+through a subscription the session made by messaging it, keyed by its verified conversation id, by
+the owner's reply at its pane and verified conversation id (below), or by its own id (next section)**
+(DESIGN.md "Replies by handle", "Adapters", "The owner's reply" and "By the session's own id";
+docs/messaging.md D3, amended; "Tags and session identity").
 
 - The subscription is kept at rest in `conversations.json`, refused when two live processes claim the
   id, usable only over that adapter's stdin.
@@ -131,6 +132,24 @@ the owner's reply at its pane and verified conversation id (below)** (DESIGN.md 
   or request that this pane's session sent (never from a frame), and only on that session's listener, or
   when an adapter's `deliver` carried `wake: true` (the adapter's own frame, on stdin, never a
   session's); the mod then submits even a note.
+
+## By the session's own id (`toSession`)
+
+DESIGN.md, "Session messages", "By the session's own id". For any live session, tasked or not.
+
+- `toSession` is a whole conversation id or remote session id (`isSessionAddressId`), a field of its own in
+  the `message` frame, `session-message` and `deliver-message`, never beside `to`, `replyTo` or `taskId`. Never
+  a prefix, a window name, a pane or a `cshk_` key.
+- The daemon holding the session decides, at the act, through `Conversations.addressed` alone, never the
+  sender's lookup, a tag or a report: a conversation id by `atAct`, a remote session id by `bridgeSessionId`
+  in the live process's own file. No holder is `ended` or `unverified`, two are `ambiguous`; it never guesses
+  and never follows a successor chain.
+- It is placed for that one `claude` process (`only`) on a listener connected at that moment (`now`), never
+  held and never `sent`.
+- The leader resolves and keeps nothing for it, and forwards it to `toSession.deviceId` only while that
+  machine advertises `CAPABILITIES.messageSession` (`unsupported` otherwise).
+- It counts in the sender's one bucket, with every kind and size limit a task address has. No audit line,
+  log line, warn or receipt carries the id: the audit names the recipient as the constant `session`.
 
 ## Cross-machine: the leader routes and keeps nothing
 

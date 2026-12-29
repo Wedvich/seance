@@ -1,4 +1,5 @@
 import {
+  isRemoteSessionId,
   writeTags,
   type AgentKind,
   type SessionDigestClaim,
@@ -240,6 +241,14 @@ export interface Conversations {
    * one live process it may be placed for. Throws when the pane listing fails.
    */
   readonly untaskedAt: (pane: string, id: string) => Promise<UntaskedCheck>;
+  /**
+   * The one live process a session message addressed by `id` may reach (`isSessionAddressId`; DESIGN.md, "Session
+   * messages", "By the session's own id"), tasked or not, checked now with the pane listing read afresh. A conversation
+   * id is `atAct`'s. A remote session id is decided by the `bridgeSessionId` in each process's own file and never by the
+   * `agent.remote` it reported: a session can inherit another's from its environment, and one disconnected from Remote
+   * Control reports nothing new. Throws when the pane listing fails.
+   */
+  readonly addressed: (id: string) => Promise<ActCheck>;
   /** Whether the process reported `ended` here lately: it is leaving, so no reader should list it as a session again. */
   readonly ended: (key: SessionKey) => boolean;
   readonly stop: () => void;
@@ -573,6 +582,25 @@ export function createConversations(deps: ConversationsDeps): Conversations {
     return at;
   };
 
+  /** The live process whose own file names `remote` as its bridge, read now. */
+  const atRemote = async (remote: string): Promise<ActCheck> => {
+    const live = [...processes.values()].filter((entry) => !entry.fallback && alive(entry));
+    const dirs = deps.configDirs();
+    const reads = await Promise.all(
+      live.map(async (entry) => ({ entry, file: await read(entry.pid, entry.start, dirs) })),
+    );
+    const holders = reads.filter(
+      ({ entry, file }) =>
+        file.kind === "found" && file.bridge === remote && processes.get(entry.key) === entry && alive(entry),
+    );
+    const [only] = holders;
+    if (only === undefined) {
+      return { ok: false, code: live.some((entry) => entry.remote?.value === remote) ? "unverified" : "ended" };
+    }
+    if (holders.length > 1) return { ok: false, code: "ambiguous" };
+    return { ok: true, pane: only.entry.pane, pid: only.entry.pid, key: only.entry.key };
+  };
+
   const adapterTagsOf = (bucket: string): Record<string, SessionTag> => {
     const out: Record<string, SessionTag> = {};
     for (const [adapter, mine] of adapterTags) {
@@ -646,6 +674,11 @@ export function createConversations(deps: ConversationsDeps): Conversations {
       return { ok: true };
     },
     untaskedAt: async (pane, id) => (stopped ? { ok: false, code: "ended" } : untaskedAt(pane, id)),
+    addressed: async (id): Promise<ActCheck> => {
+      if (stopped) return { ok: false, code: "ended" };
+      await sweep();
+      return isRemoteSessionId(id) ? atRemote(id) : atAct(id);
+    },
     verifiedFor: async (key): Promise<string | null> => {
       const entry = processes.get(key);
       if (entry === undefined || entry.fallback || entry.claim?.verdict !== "verified") return null;

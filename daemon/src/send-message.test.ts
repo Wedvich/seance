@@ -114,6 +114,8 @@ describe("sendMessage", () => {
       remote: "cannot route through the scheduler",
       no_leader: "could not reach a scheduler leader",
       refused: "does not serve this session's repository",
+      unverified: "own record of it does not confirm it now",
+      ambiguous: "more than one live session holds that id",
     } as const;
     expect(Object.keys(wording).toSorted()).toEqual([...MESSAGE_REPLY_CODES].toSorted());
     for (const [code, text] of Object.entries(wording)) {

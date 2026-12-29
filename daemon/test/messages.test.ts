@@ -864,7 +864,7 @@ describe("a sender that claims a task", () => {
       ok: true,
       outcome: "delivered",
     });
-    expect(lineOf(listener.lines[1]).push).toContain("an untasked session on `testbox`");
+    expect(lineOf(listener.lines[1]).push).toContain('an untasked session "Sender" on `testbox`');
     expect(audits.at(-1)).toMatchObject({ dir: "in", from: null });
     expect(lines.at(-1)).toContain("from=untasked");
     expect(lineOf(listener.lines[1]).push).not.toContain(victim);
@@ -1152,7 +1152,7 @@ describe("routing a message for a task that is not on this machine", () => {
     });
   });
 
-  test("an untasked sender is routed with no fromTask, and a receipt is promised as for any sender", async () => {
+  test("an untasked sender is routed with its window name and no fromTask, and a receipt is promised as for any sender", async () => {
     const seen: SessionMessage[] = [];
     const messages = setup({
       route: (m) => {
@@ -1166,7 +1166,7 @@ describe("routing a message for a task that is not on this machine", () => {
       outcome: "routed",
     });
     expect(seen[0]).not.toHaveProperty("fromTask");
-    expect(seen[0]).not.toHaveProperty("fromTitle");
+    expect(seen[0]).toMatchObject({ fromTitle: "Sender" });
   });
 
   test("a text within the hard cap that is over the route budget once escaped is too_long with reason route", async () => {

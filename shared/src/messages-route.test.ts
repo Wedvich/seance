@@ -101,6 +101,51 @@ describe("parseSessionMessage, by reply handle", () => {
   });
 });
 
+describe("a session named by its own id", () => {
+  const CONVERSATION = "0b3f5e0a-1c2d-4e5f-8a9b-0c1d2e3f4a5b";
+  const REMOTE = "session_01MU7dw9PQHZ96pN87JEQ3Yf";
+  const { to: _to, ...message } = sessionMessage;
+  const { taskId: _task, addressed: _addressed, ...forward } = deliver;
+
+  test("session-message takes either id with a machine, and no other address beside it", () => {
+    for (const id of [CONVERSATION, REMOTE]) {
+      const addressed = { ...message, toSession: { id, deviceId: "dev-1" } };
+      expect(parseSessionMessage({ ...addressed, extra: 1 })).toEqual(addressed);
+      expect(parseSessionMessage({ ...addressed, to: TO })).toBeNull();
+      expect(parseSessionMessage({ ...addressed, replyTo: { id: REPLY, deviceId: "dev-1" } })).toBeNull();
+    }
+  });
+
+  test("a part of an id, a share key, a pane and a missing machine are refused", () => {
+    for (const id of [CONVERSATION.slice(0, 8), CONVERSATION.toUpperCase(), "session_", "cshk_01abc", "%0", "", 4]) {
+      expect(parseSessionMessage({ ...message, toSession: { id, deviceId: "dev-1" } })).toBeNull();
+      expect(parseDeliverMessageRequest({ ...forward, toSession: id })).toBeNull();
+    }
+    for (const toSession of [REMOTE, { id: REMOTE }, { id: REMOTE, deviceId: "" }]) {
+      expect(parseSessionMessage({ ...message, toSession })).toBeNull();
+    }
+  });
+
+  test("deliver-message takes it alone", () => {
+    const request = { ...forward, toSession: REMOTE };
+    expect(parseDeliverMessageRequest({ ...request, settled: true })).toEqual(request);
+    expect(parseDeliverMessageRequest({ ...request, taskId: TO, addressed: TO })).toBeNull();
+    expect(parseDeliverMessageRequest({ ...request, replyTo: REPLY })).toBeNull();
+  });
+
+  test("a receipt marks it without repeating the id, and each refusal says why", () => {
+    const receipt = { id: ID, kind: "note", outcome: "ambiguous", session: true } as const;
+    expect(parseMessageReceiptRequest({ ...receipt, extra: 1 })).toEqual(receipt);
+    expect(parseMessageReceiptRequest({ ...receipt, to: TO })).toBeNull();
+    expect(parseMessageReceiptRequest({ ...receipt, session: "yes" })).toBeNull();
+    expect(receiptNote(receipt)).toBe(
+      `Séance receipt: your message \`${ID}\` to a session by its own id was not delivered: more than one live session holds that id, so it names none of them.`,
+    );
+    expect(receiptNote({ ...receipt, outcome: "ended" })).toContain("left by /clear and /resume, a link by a restart");
+    expect(receiptNote({ ...receipt, outcome: "unverified" })).toContain("does not confirm it now");
+  });
+});
+
 describe("parseDeliverMessageRequest, by reply handle", () => {
   const { taskId: _task, addressed: _addressed, ...base } = deliver;
   const reply = { ...base, replyTo: REPLY };
