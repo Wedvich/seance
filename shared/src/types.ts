@@ -1354,6 +1354,8 @@ export const CAPABILITIES = {
    * the family through the selected login’s app-server before starting or resuming the thread.
    */
   codexFamilies: "codexFamilies",
+  /** The daemon verifies that report-settled Codex tasks can call the Séance MCP done tool before their first turn. */
+  codexReportTool: "codexReportTool",
   /**
    * `codexMax`: a Codex task runs at effort `max` on a model whose `model/list` takes it (`CODEX_MODEL_EFFORTS`;
    * DESIGN.md, Scheduler, "Codex tasks"). As a daemon, launches a Codex spawn at `max`; as a leader, places a Codex
@@ -2369,6 +2371,8 @@ export interface SpawnRequest {
    * `CAPABILITIES.taskId` says which don't.
    */
   readonly taskId?: string;
+  /** Set by the scheduler for Codex tasks that settle on their session's own report. */
+  readonly requireReportTool?: true;
   /**
    * Start the worktree from this branch instead of the default (M4, stacking).
    * A branch name by `isBranchName` (git's `check-ref-format` rules), refused as

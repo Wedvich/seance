@@ -1,5 +1,12 @@
 import { autonomyOf } from "./autonomy.ts";
-import { CODEX_MODEL_EFFORTS, DEFAULT_CODEX_MODEL, type TaskSpec } from "./types.ts";
+import { CODEX_MODEL_EFFORTS, DEFAULT_CODEX_MODEL, isCodexFamily, type TaskSpec } from "./types.ts";
+
+/** The version of a catalog model belonging to a Séance Codex family, if any. */
+export function codexFamilyVersion(model: string, family: string): string | undefined {
+  if (!isCodexFamily(family)) return undefined;
+  const match = /^gpt-([0-9]+(?:\.[0-9]+)*)-([a-z]+)$/u.exec(model);
+  return match?.[2] === family ? match[1] : undefined;
+}
 
 /**
  * What every reader of a Codex task or login holds it to (DESIGN.md, Scheduler, "Codex tasks"; Daemon, "Codex login"):

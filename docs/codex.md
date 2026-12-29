@@ -205,7 +205,9 @@ stateDir()/codex/              0700, the daemon's own
   the 5-hour figure moved from 2% to 3% after the spike's own turns). Its windows map by `windowDurationMins`, not by
   position: 300 to `h`/`hr`, 10080 to `d`/`dr` (both seen in S6). A `rateLimitsByLimitId` bucket naming a
   `normalModelSlug` with a 10080-minute window joins `w` under that slug, so `windowAppliesTo` holds it to tasks on that
-  model; the Business login in S6 had only the `codex` bucket, with no slug. Any other duration is dropped.
+  model; the Business login in S6 had only the `codex` bucket, with no slug. For a model-family selection, routing
+  checks scopes for any matching version because the chosen login's model list resolves the exact ID at launch.
+  Any other duration is dropped.
   `usedPercent` is an integer and `resetsAt` unix seconds (S6).
 - **`s` stays `"cache"`.** _Decided, because_ a new `QuotaSource` would reach the fleet quota record, whose strict
   parser in an older daemon would then read the whole record as unreadable. The value means "the agent's own reading",
@@ -220,9 +222,8 @@ stateDir()/codex/              0700, the daemon's own
 - **The probe** is a `codex app-server` child on stdio in the home: argv array, `exec.ts`'s bare `childEnv` plus
   `CODEX_HOME`, its own process group, `initialize`, `account/read` (`refreshToken: false`), `account/rateLimits/read`,
   then stdin closed — driven line by line on its own `Bun.spawn` rather than through `exec`, since the app-server
-  exits at EOF without answering what is pending (checked at build, 0.170.0), and `exec` closes stdin up front; killed by group at 30 s, output capped at 64 KiB. Every answer goes through a parser that requires
-  the fields it keeps (the two id halves, email, plan, workspace name, percents, reset times, the credit fields) and
-  ignores any other: 0.170.0 already answers fields its own schema lacks (`workspaceRouting`, `rateLimitResetCredits`,
+  exits at EOF without answering what is pending (checked at build, 0.170.0), and `exec` closes stdin up front; killed by group at 30 s, output capped at 64 KiB. The parser accepts omitted optional fields and validates fields that do
+  arrive. Unknown fields are ignored: 0.170.0 already answers fields its own schema lacks (`workspaceRouting`, `rateLimitResetCredits`,
   `rateLimitUpsell`). Nothing it writes reaches a log; a failure warns once per streak with no excerpt (unlike the usage
   refresh, its output may carry account data).
 
@@ -234,8 +235,8 @@ stateDir()/codex/              0700, the daemon's own
   at 0% remaining, a `rateLimitReachedType` of `workspace_owner_credits_depleted`, `workspace_member_credits_depleted`,
   `workspace_owner_usage_limit_reached` or `workspace_member_usage_limit_reached`. `AgentLogin.credits` is set when
   `hasCredits` or `unlimited` is (the `extraUsageEnabled` of a login) and re-registers on change.
-- **On the wire, `c` and never `cu`/`cl`.** `c` is `100 − individualLimit.remainingPercent` when a member limit is
-  reported, else `0` while the account can spend and `100` once it cannot, so routing's `creditsSpent` reads it
+- **On the wire, `c` and never `cu`/`cl`.** `c` is `100` when Codex explicitly blocks spending. Otherwise it is
+  `100 − individualLimit.remainingPercent` when a member limit is reported, or `0` without one, so routing's `creditsSpent` reads it
   unchanged. `cu` and `cl` are USD cents; Codex's `balance`, `used` and `limit` are strings in a unit no response states.
   _Decided: no amount shown, because_ O2 leaves the unit to the first real spill: the account card's Credits bar notes
   available, a percent of the member limit, or spent. The Business login in S6 reported `hasCredits: false`, so it
@@ -246,9 +247,10 @@ stateDir()/codex/              0700, the daemon's own
 - **From the same probe, never from the home's files.** The daemon opens no credential file, not even through
   a child: strictly less than Claude's auth health, which has to. `refreshToken` is never set, so Codex refreshes under
   its own rules (within 5 minutes of expiry, or 8 days after the last).
-- **States, read from `account/rateLimits/read`'s answer**, since `account/read` answers `account: null` both signed
-  out and with a login the backend refuses (S4):
-  - **`ok`**: it answers, and both id halves are present (one missing is unidentified: "Identity").
+- **States, read from both answers.** `account/read` answers `account: null` both signed out and with a login the
+  backend refuses (S4), while a ChatGPT identity can confirm sign-in even if quota is unavailable:
+  - **`ok`**: quota answers or `account/read` identifies a ChatGPT login. Without both ID halves, it is unidentified.
+    A quota failure keeps the last complete reading only for the same user and credential file.
   - **Signed out** (`authOk: false`): JSON-RPC error `-32600`, "authentication required", answered with no network
     call. A home with no `auth.json` and one Codex cannot parse answer alike (S4); `seance codex login` fixes both.
     While signed out, the daemon `lstat`s the owner's `~/.codex/auth.json` and sets `ownerHome` when it exists, so the
@@ -519,6 +521,10 @@ agent: for a Codex pane, the innermost `codex`, which is the pane's server. Watc
 session's is the daemon's own while its server's connection is held (item 12), so `watch_github` works there and its
 notes arrive as messages do.
 
+For Codex tasks with `until: "reported"`, the scheduler places the task only on daemons that verify the done tool.
+The daemon requires the Séance MCP server in the thread's config and checks that `report_task_done` appears in its
+tool inventory before submitting the first turn. The check also applies to continued tasks with that settlement rule.
+
 ### Close, despawn and the rest
 
 - **Graceful close** is the driver's: `turn/interrupt` over the connection while a turn runs, then the window is
@@ -695,8 +701,9 @@ and decide nothing.
     approvalPolicy, sandbox, approvalsReviewer, excludeTurns: true }`, the id only from the note and only once
     `isAgentSessionId` passed it (`not_continuable` otherwise, before any pane), the settings exactly as `thread/start`'s
     (a resumed thread would otherwise keep what it was started with), `excludeTurns` because the daemon reads no history
-    from the answer. An error answer (the home's store lost the thread) is `not_continuable`, the window closed and the
-    write-ahead retracted; an answer naming another thread is `launch_error`. The seed, worded for Codex ("only codex
+    from the answer. A confirmed missing rollout is `not_continuable`. A provider mismatch or other RPC failure is
+    `launch_error`; a provider mismatch tells the owner to restore the original provider. A refused launch closes
+    the window and retracts the write-ahead. The seed, worded for Codex ("only codex
     itself was killed"), is the first turn, the TUI joins by `resume --remote … -- <thread>`, and the new launch notes
     the same thread id and `agent: "codex"`, so a continuation of the continuation resumes it again. _Left:_
     `codex-spawn.test.ts`'s `runDirs()` diffs the machine's whole `/tmp`, so a Codex launch by another suite running at

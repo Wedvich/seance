@@ -306,6 +306,11 @@ export function isSpawnRequest(payload: unknown): payload is SpawnRequest {
   // sends it only to a daemon advertising `CAPABILITIES.codex` (docs/codex.md, "Phase 2"); the spawn path refuses it
   // on a machine with no `codex` block, and the driver what V1 cannot run (`codexRequestRefusal`).
   if (obj["agent"] !== undefined && obj["agent"] !== "codex") return false;
+  if (
+    obj["requireReportTool"] !== undefined &&
+    (obj["requireReportTool"] !== true || obj["agent"] !== "codex" || obj["taskId"] === undefined)
+  )
+    return false;
   // The rules a well-formed continuation can still break (the scheduler's client, a task id, not itself)
   // are `continuationRefusal`'s: a malformed request answers `internal_error`, a transport code that
   // leaves the leader's task reserved, where `not_continuable` settles it.
@@ -587,6 +592,10 @@ async function handleSpawn(
   }
   await audit.request(payload);
   // `from` says who sealed the request; `client` is free text anyone can write, so it is not the gate.
+  if (payload.requireReportTool === true && !scheduler) {
+    await audit.rejected("only the scheduler can require a task's done tool");
+    return { ok: false, code: "internal_error", message: "only the scheduler can require a task's done tool" };
+  }
   if (payload.mode === "continue") {
     const refusal = continuationRefusal(payload, scheduler);
     if (refusal !== null) {

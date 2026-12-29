@@ -65,8 +65,9 @@ interface Scenario {
   readonly threadStartError?: number;
   /** `thread/start` answers this thread id instead of a fresh UUIDv7. */
   readonly threadId?: string;
-  /** `thread/resume` answers this error code. */
-  readonly resumeError?: number;
+  /** `thread/resume` answers this error. */
+  readonly resumeError?: { readonly code: number; readonly message: string; readonly data?: unknown };
+  readonly reportTool?: boolean;
   /** `--listen` exits at once, binding nothing. */
   readonly listenExit?: number;
   /** How the first turn runs on the listening server; absent, it announces nothing. */
@@ -350,6 +351,9 @@ async function listen(url: string): Promise<void> {
               ? { result: { thread: { id: thread } } }
               : { error: { code: scenario.threadStartError, message: "stub refused" } },
           );
+        } else if (message.method === "mcpServerStatus/list") {
+          const tools = scenario.reportTool === true ? { report_task_done: { name: "report_task_done" } } : {};
+          reply({ result: { data: [{ name: "seance", tools }], nextCursor: null } });
         } else if (message.method === "turn/start") {
           reply({ result: { turn: { id: "turn-1", status: "inProgress" } } });
           runTurn();
@@ -365,7 +369,7 @@ async function listen(url: string): Promise<void> {
           reply({ result: {} });
         } else if (message.method === "thread/resume") {
           if (scenario.resumeError !== undefined) {
-            reply({ error: { code: scenario.resumeError, message: "stub refused" } });
+            reply({ error: scenario.resumeError });
             return;
           }
           if (thread === "") thread = String(message.params?.threadId);

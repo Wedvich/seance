@@ -1,4 +1,5 @@
 import type { Machine } from "./app-client.ts";
+import { codexFamilyVersion } from "./codex.ts";
 import type { FleetQuotaEntry, QuotaObservation, QuotaReading } from "./types.ts";
 
 /**
@@ -178,6 +179,9 @@ export function quotaWindows(o: QuotaReading): QuotaWindow[] {
  */
 export function windowAppliesTo(window: QuotaWindow, model: string): boolean {
   if (window.model === undefined) return true;
+  // Placement only knows the family. Observe each matching version's cap until
+  // the chosen login resolves an exact model from its own catalog at launch.
+  if (codexFamilyVersion(window.model, model) !== undefined) return true;
   const family = window.model.trim().split(/\s+/u)[0]?.toLowerCase() ?? "";
   return family !== "" && model.toLowerCase().includes(family);
 }

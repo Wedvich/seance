@@ -126,6 +126,36 @@ async function refusal(run: Promise<unknown>): Promise<SpawnFailure> {
 }
 
 describe("a Codex spawn (real tmux, real git, stub codex)", () => {
+  test("a report-settled task needs the done tool before sending its first turn", async () => {
+    const request = codex("Codex Report", { taskId: "cx-report", requireReportTool: true });
+    const missing = await refusal(spawnSession(request, repos, opts));
+    expect(missing.code).toBe("launch_error");
+    expect(missing.message).toContain("report_task_done");
+    expect((await stub.rpc()).map((call) => call.method)).toEqual([
+      "initialize",
+      "thread/start",
+      "mcpServerStatus/list",
+    ]);
+
+    await stub.reset();
+    await stub.scenario({ reportTool: true });
+    const outcome = await spawnSession(
+      { ...request, title: "Codex Report Ready", taskId: "cx-report-ready" },
+      repos,
+      opts,
+    );
+    const calls = await stub.rpc();
+    expect(calls.map((call) => call.method)).toEqual([
+      "initialize",
+      "thread/start",
+      "mcpServerStatus/list",
+      "turn/start",
+    ]);
+    expect(calls[1]?.params).toMatchObject({ config: { "mcp_servers.seance.required": true } });
+    expect(calls[2]?.params).toEqual({ threadId: outcome.session, serverName: "seance" });
+    await despawnSession(await paneOf(outcome), { force: true });
+  });
+
   test("starts the thread itself, seeds its first turn over the socket, and the TUI joins it", async () => {
     await fixture.advanceOrigin();
     const outcome = await spawnSession(codex("Codex Hello"), repos, opts);
@@ -732,11 +762,22 @@ describe("a Codex continuation (docs/codex.md item 10)", () => {
 
   test("a thread the home's store no longer holds is not_continuable, and the window goes", async () => {
     const first = await ended("Codex Lost");
-    await stub.scenario({ resumeError: -32600 });
+    await stub.scenario({ resumeError: { code: -32600, message: `no rollout found for thread id ${first.thread}` } });
     const err = await refusal(continuing(first.thread, first.path, { title: "Codex Lost Cont" }));
     expect(err.code).toBe("not_continuable");
     expect((await stub.rpc()).map((call) => call.method)).toEqual(["initialize", "thread/resume"]);
     expect(await windowNames()).not.toContain("Codex Lost Cont");
+  });
+
+  test("a provider mismatch tells the user how to resume the existing thread", async () => {
+    const first = await ended("Codex Provider");
+    await stub.scenario({
+      resumeError: { code: -32600, message: "private response", data: { type: "modelProviderMismatch" } },
+    });
+    const err = await refusal(continuing(first.thread, first.path));
+    expect(err.code).toBe("launch_error");
+    expect(err.message).toContain("original model provider");
+    expect(err.message).not.toContain("private response");
   });
 
   test("a noted id that is no thread id is refused before any pane", async () => {

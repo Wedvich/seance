@@ -145,7 +145,7 @@ export function createCodexAccount(deps: CodexAccountDeps): CodexAccount {
   const view = (): LoginView => ({ health, quota, blocked });
 
   /** `owner`: `ownerCodexAuth`'s answer, asked only for a signed-out result. */
-  const apply = (result: ProbeResult, owner: boolean): void => {
+  const apply = (result: ProbeResult, owner: boolean, sameCredential: boolean): void => {
     const infoBefore = JSON.stringify(login());
     const viewBefore = JSON.stringify(view());
     const healthBefore = health;
@@ -154,11 +154,20 @@ export function createCodexAccount(deps: CodexAccountDeps): CodexAccount {
     // `unknown` keeps it with everything else it knew.
     if (result.health !== "unknown") ownerHome = result.health === "signed_out" && owner;
     if (result.health === "ok") {
-      identity = { accountId: result.accountId, ...result.display };
+      // An account read without a quota response does not carry the workspace ID.
+      // Keep the last complete observation only for the same user and credential file.
+      const sameLogin =
+        "quotaFailure" in result &&
+        sameCredential &&
+        result.userId !== null &&
+        identity.accountId?.endsWith(`:${result.userId}`) === true;
+      identity = { accountId: sameLogin ? identity.accountId : result.accountId, ...result.display };
       authOk = true;
-      credits = result.credits;
-      quota = result.quota;
-      blocked = result.blocked;
+      if (!sameLogin) {
+        credits = "credits" in result && result.credits;
+        quota = result.quota;
+        blocked = "blocked" in result && result.blocked;
+      }
     } else if (result.health === "signed_out") {
       identity = { accountId: null };
       authOk = false;
@@ -173,9 +182,15 @@ export function createCodexAccount(deps: CodexAccountDeps): CodexAccount {
     }
     // `unknown` keeps everything it last knew: one failed read is not a sign-out.
 
-    if (result.health === "unknown") {
-      if (failure !== result.failure) log.warn(`codex login: probe failed (${FAILURE_TEXT[result.failure]})`);
-      failure = result.failure;
+    const probeFailure = result.health === "unknown" ? result.failure : null;
+    const quotaFailure = "quotaFailure" in result ? result.quotaFailure : null;
+    const problem = probeFailure ?? quotaFailure;
+    if (problem !== null) {
+      if (failure !== problem) {
+        const area = quotaFailure === null ? "probe" : "quota read";
+        log.warn(`codex login: ${area} failed (${FAILURE_TEXT[problem]})`);
+      }
+      failure = problem;
     } else {
       if (failure !== null) log.info("codex login: probe answered again");
       failure = null;
@@ -189,6 +204,7 @@ export function createCodexAccount(deps: CodexAccountDeps): CodexAccount {
     if (stopped) return;
     const startedAt = now();
     attemptedAt = startedAt;
+    const before = signature;
     signature = await authSignature(deps.home);
     if (stopped) return;
     const result = await probeCodex({
@@ -211,7 +227,7 @@ export function createCodexAccount(deps: CodexAccountDeps): CodexAccount {
     if (stopped) return;
     const owner = result.health === "signed_out" && (await ownerCodexAuth(deps.userHome));
     if (stopped) return;
-    apply(result, owner);
+    apply(result, owner, signature !== "none" && before === signature);
   };
 
   const due = async (): Promise<boolean> => {

@@ -151,6 +151,10 @@ async function status(): Promise<void> {
   const { email, plan, workspace } = result.display;
   const who = [email, plan, workspace].filter((part) => part !== undefined).map((part) => printable(part, 80));
   if (who.length > 0) console.log(`          ${who.join(" · ")}`);
+  if (result.quota === null) {
+    console.log("quota     unavailable");
+    return;
+  }
   const { h, d } = result.quota;
   console.log(`quota     5h ${h === undefined ? "—" : `${h}%`} · 7d ${d === undefined ? "—" : `${d}%`}`);
   console.log(`credits   ${result.credits ? "available" : "none"}${result.blocked ? " · included usage blocked" : ""}`);

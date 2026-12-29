@@ -368,6 +368,9 @@ function agentFilter(task: Task, machine: Machine, now: number, attached: boolea
   if (isCodexFamily(task.spec.model) && !machine.capabilities?.includes(CAPABILITIES.codexFamilies)) {
     return [{ code: "agent_unsupported" }];
   }
+  if (task.spec.until === "reported" && !machine.capabilities?.includes(CAPABILITIES.codexReportTool)) {
+    return [{ code: "agent_unsupported" }];
+  }
   // Files only where the launch takes them (docs/codex.md, item 13): an older Codex daemon refuses the spawn.
   if (attached && machine.capabilities?.includes(CAPABILITIES.codexAttachments) !== true) {
     return [{ code: "agent_unsupported" }];

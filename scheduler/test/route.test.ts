@@ -1814,6 +1814,22 @@ describe("a Codex task", () => {
     expect(decide([codexMachine()], { task: codexTask({ model: "gpt-6.2-astra" }) }).chosen).toEqual(target);
   });
 
+  test("a family counts scoped quota for versions its login could resolve", () => {
+    const current = codexMachine({
+      capabilities: [...CODEX_CAPS, CAPABILITIES.codexFamilies],
+      status: status({ lq: [obs(0, { h: 10, w: [{ m: "gpt-6.2-sol", p: 100 }] })] }),
+    });
+    expect(codes(only(decide([current], { task: codexTask({ model: "sol" }) })))).toContain("quota_over_line");
+    expect(decide([current], { task: codexTask({ model: "astra" }) }).chosen).toEqual(target);
+  });
+
+  test("report-settled Codex tasks require a daemon that verifies the done tool", () => {
+    const reported = codexTask({ until: "reported" });
+    expect(codes(only(decide([codexMachine()], { task: reported })))).toEqual(["agent_unsupported"]);
+    const current = codexMachine({ capabilities: [...CODEX_CAPS, CAPABILITIES.codexReportTool] });
+    expect(decide([current], { task: reported }).chosen).toEqual(target);
+  });
+
   test("files go only to a machine advertising codexAttachments: an older Codex daemon would refuse the spawn", () => {
     const fetches = [...CODEX_CAPS, CAPABILITIES.attachments];
     const attached = codexTask({ attachments: [attachment(1)] });

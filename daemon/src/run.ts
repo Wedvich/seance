@@ -481,6 +481,7 @@ export async function startDaemon(opts: RunOpts = {}): Promise<DaemonHandle> {
         // (docs/codex.md, build order item 9). Whether a machine runs Codex at all is `codex` below.
         CAPABILITIES.codexCheckpoint,
         CAPABILITIES.codexFamilies,
+        CAPABILITIES.codexReportTool,
         // A Codex session's states, close and tools are this build's (docs/codex.md, build order item 7): offered
         // while the login could run one, so the scheduler routes none to a machine signed out or below the floor.
         ...(codexAccount !== null && codexRunnable(codexAccount.login()) ? [CAPABILITIES.codex] : []),

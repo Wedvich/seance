@@ -168,7 +168,13 @@ describe("the probe", () => {
   test("a server that never answers is ended at the timeout; one that floods is cut at the cap", async () => {
     const home = await freshHome();
     await stub.scenario({ ...SIGNED_IN, hang: true });
-    expect(await probe(home, 1_500)).toEqual({ health: "unknown", version: "0.170.0", failure: "timeout" });
+    expect(await probe(home, 1_500)).toMatchObject({
+      health: "ok",
+      version: "0.170.0",
+      accountId: null,
+      quota: null,
+      quotaFailure: "timeout",
+    });
     await stub.scenario({ ...SIGNED_IN, flood: 80_000 });
     expect(await probe(home)).toEqual({ health: "unknown", version: "0.170.0", failure: "oversized" });
   });
@@ -218,6 +224,19 @@ describe("the account", () => {
     // Fresh: the minute timer probes nothing until the reading is stale.
     await Bun.sleep(300);
     expect((await stub.calls()).length).toBe(2);
+    account?.stop();
+  });
+
+  test("a failed quota read leaves sign-in visible without inventing an account ID", async () => {
+    const home = await freshHome();
+    await stub.scenario({ ...SIGNED_IN, rateLimits: { error: { code: -32603, message: "backend unavailable" } } });
+    await start(home);
+    expect(account?.login()).toMatchObject({ authOk: true, accountId: null, email: "a@example.com" });
+    expect(account?.view()).toEqual({ health: "ok", quota: null, blocked: false });
+    await stub.scenario(SIGNED_IN);
+    await writeFile(join(home, "auth.json"), "{}");
+    await pollUntil(() => account?.login().accountId === "codex:acct-1:user-1", "the first complete login reading");
+    expect(account?.view().quota?.h).toBe(3);
     account?.stop();
   });
 
