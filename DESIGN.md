@@ -8272,6 +8272,11 @@ and receives registry pushes. Zero relay/DO changes; every channel property
   argv needs `seance mcp install` run again by hand; `install` therefore clears the name before adding it, since `claude
   mcp add` fails with "already exists" and the machines needing a repoint are exactly the registered ones. Rejected:
   telling the user to run `mcp uninstall` first (an extra step per machine, for a command that should be idempotent).
+- **CLI pair for standalone Codex**: `seance mcp install --codex` and `seance mcp uninstall --codex` delegate to
+  `codex mcp add/remove` in the shell's active `CODEX_HOME` (default `~/.codex`). Install uses the same Bun and
+  entry-point resolution as the generated home for Séance-managed Codex sessions. Codex's `add` replaces the named
+  entry in one operation. When Codex is on PATH, `doctor` uses `codex mcp get seance --json` to check that the active
+  registration is enabled and points at this checkout.
 
 **Spawn attribution.** A spawn from the MCP server reaches the target daemon as an ordinary relay spawn, and the audit
 tag exists precisely to separate "me at my desk" from "something else drove my machines", so the spawn payload carries

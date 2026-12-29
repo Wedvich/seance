@@ -84,8 +84,8 @@ exit 0
     readonly argv: readonly string[];
   }
 
-  const run = async (sub: string): Promise<Run> => {
-    const proc = Bun.spawn([process.execPath, mainPath, "mcp", sub], { env, stdout: "pipe", stderr: "pipe" });
+  const run = async (...args: string[]): Promise<Run> => {
+    const proc = Bun.spawn([process.execPath, mainPath, "mcp", ...args], { env, stdout: "pipe", stderr: "pipe" });
     const out = await new Response(proc.stdout).text();
     const code = await proc.exited;
     const argv = await readFile(recorded, "utf8").catch(() => "");
@@ -121,5 +121,42 @@ exit 0
     expect(code).toBe(0);
     expect(argv).toEqual([]);
     expect(out).toContain(`skipped default — ${join(root, ".claude")} does not exist yet`);
+  });
+
+  test("Codex install replaces the entry with one add in the active Codex home", async () => {
+    const codex = join(bin, "codex");
+    const codexHome = join(root, "custom Codex home");
+    env["CODEX_HOME"] = codexHome;
+    env["SEANCE_CODEX_BIN"] = codex;
+    await Bun.write(codex, `#!/bin/sh\nprintf '%s\\n' "$CODEX_HOME" "$@" >> "${recorded}"\n`);
+    await chmod(codex, 0o755);
+
+    const { code, argv } = await run("install", "--codex");
+    expect(code).toBe(0);
+    expect(argv).toEqual([codexHome, "mcp", "add", "seance", "--", join(bin, "bun"), await realpath(mainPath), "mcp"]);
+  });
+
+  test("Codex uninstall accepts an already absent entry", async () => {
+    const codex = join(bin, "codex");
+    env["SEANCE_CODEX_BIN"] = codex;
+    await Bun.write(
+      codex,
+      `#!/bin/sh
+printf '%s\\n' "$@" >> "${recorded}"
+echo "No MCP server named 'seance' found." >&2
+exit 1
+`,
+    );
+    await chmod(codex, 0o755);
+
+    const { code, argv } = await run("uninstall", "--codex");
+    expect(code).toBe(0);
+    expect(argv).toEqual(["mcp", "remove", "seance"]);
+  });
+
+  test("unexpected arguments leave both configs alone", async () => {
+    const { code, argv } = await run("install", "--code");
+    expect(code).not.toBe(0);
+    expect(argv).toEqual([]);
   });
 });

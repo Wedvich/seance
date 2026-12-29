@@ -45,6 +45,7 @@ import { DespawnFailure, SpawnFailure } from "./backend.ts";
 import { configSkeleton, loadConfig, loadPsk, REAP_DEFAULTS, type Config } from "./config.ts";
 import { bearerTokenWarnings, pskFingerprint, runnableProblems } from "./config-checks.ts";
 import type { Check } from "./check.ts";
+import { codexMcpCheck, configureCodexMcp } from "./codex/mcp-config.ts";
 import { custodianChecks } from "./custodian-checks.ts";
 import { CLI_NAME, LEGACY_CLI_NAME, usageLine } from "./commands.ts";
 import { cliOnPath, createLink, removeLinks, resolvedBun, resolvedMain } from "./link.ts";
@@ -1008,9 +1009,16 @@ export async function cmdDoctor(): Promise<void> {
   else ok(`git at ${gitBin}`);
   // Independent, and the claude-CLI probe is a 15s-bounded spawn — no reason
   // for the rest to queue behind it. Rendered in the order they are declared.
-  const [cli, mcp, mods, ray] = await Promise.all([cliOnPath(), mcpChecks(), modChecks(), raycastChecks()]);
+  const [cli, mcp, codexMcp, mods, ray] = await Promise.all([
+    cliOnPath(),
+    mcpChecks(),
+    codexMcpCheck(),
+    modChecks(),
+    raycastChecks(),
+  ]);
   render([cli]);
   render(mcp);
+  if (codexMcp !== null) render([codexMcp]);
   render(mods);
   render(ray);
 
@@ -1369,18 +1377,19 @@ export async function cmdPskImport(): Promise<void> {
 }
 
 /**
- * The registration is delegated to `claude mcp add/remove` rather than editing
+ * Claude registration is delegated to `claude mcp add/remove` rather than editing
  * ~/.claude.json — Claude Code owns that schema. Registered as PATH-resolved bun
  * plus this checkout's main.ts (the same target `link` points at), so it tracks a
  * git pull and a bun upgrade alike, and works whether or not `seanced` is on PATH.
  * Once per exclave (`userScopeTargets`): a user-scope entry reaches one config dir.
  */
 export async function cmdMcp(rest: readonly string[]): Promise<void> {
-  const [sub] = rest;
+  const [sub, flag] = rest;
   if (sub === undefined) return runMcpServer();
-  if (sub !== "install" && sub !== "uninstall") {
-    throw new Error(`unknown mcp subcommand "${sub}" — expected \`seance mcp\`, \`mcp install\` or \`mcp uninstall\``);
+  if ((sub !== "install" && sub !== "uninstall") || rest.length > 2 || (flag !== undefined && flag !== "--codex")) {
+    throw new Error(usageLine("mcp"));
   }
+  if (flag === "--codex") return configureCodexMcp(sub);
   const claude = Bun.which("claude");
   if (claude === null) throw new Error("claude not on PATH — install Claude Code first");
   const { present, missing } = await userScopeTargets();
