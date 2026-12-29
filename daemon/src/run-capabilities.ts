@@ -373,6 +373,7 @@ const sessionEvents: DaemonCapability = (ctx) => {
     configDirs: () => ctx.exclaveScan().exclaves.map((exclave) => exclave.configDir),
     windowName: paneWindowName,
     launchedAt: (taskId) => ctx.endedTasks.launchedAt(taskId),
+    adopt: (taskId) => ctx.endedTasks.adopt(taskId),
     machine: ctx.config.name,
     deviceId: ctx.deviceId,
     audit: messageAudit(daemonSink),

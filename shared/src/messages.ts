@@ -103,9 +103,11 @@ export function receiptNote(r: {
                 : "the task has no live session"
           }.`;
     case "unknown":
-      // Either end answers `unknown`: the leader holding no such task, or the target machine's launch ledger holding
-      // no launch of it (a session older than the ledger keeps). The receipt cannot tell which, so it names both.
-      return `${head} was not delivered: the scheduler holds no such task, or the machine running it no longer has a record of launching it.`;
+      // The leader names the task it resolved (`taskId`), so its absence is the leader's own refusal; else it is the
+      // target machine's, whose launch ledger lost the launch and which found no live pane to adopt it at.
+      return r.taskId === undefined
+        ? `${head} was not delivered: the scheduler holds no such task.`
+        : `${head} was not delivered: the scheduler holds the task, but its machine has no record of launching it and no live session of it.`;
     case "unverified":
       return `${head} was not delivered: ${SESSION_ID_UNVERIFIED}.`;
     case "ambiguous":

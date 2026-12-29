@@ -66,6 +66,7 @@ function boot(opts: { readonly graceMs?: number; readonly panes?: typeof listPan
     panes: opts.panes ?? listPanePids,
     windowName: () => Promise.resolve("Sender"),
     launchedAt: (id) => ended.launchedAt(id),
+    adopt: (id) => ended.adopt(id),
     machine: "box",
     audit: messageAudit((line) => void messageLines.push(line)),
     ownerAudit: ownerReplyAudit((line) => void ownerLines.push(line)),
