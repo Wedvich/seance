@@ -508,12 +508,12 @@ describe("a claude another claude started in the pane", () => {
    */
   async function tree(
     name: string,
-    shape: "own" | "nested" | "wrapped",
+    shape: "own" | "nested" | "wrapped" | "codex",
   ): Promise<{ readonly pane: number; readonly peer: number }> {
     const pidFile = join(base, `${name}.pid`);
     const outerFile = join(base, `${name}.outer`);
     const leaf = `echo $$ > '${pidFile}'; exec sleep 600`;
-    const inner = underClaude(claude, { body: leaf });
+    const inner = underClaude(shape === "codex" ? await bunNamed("codex") : claude, { body: leaf });
     const command = shape === "own" ? inner : underClaude(claude, { body: inner, pidFile: outerFile });
     const child = Bun.spawn(["sh", "-c", command], { detached: true });
     groups.push(child.pid);
@@ -554,6 +554,23 @@ describe("a claude another claude started in the pane", () => {
         code: "nested",
       });
       expect(events.awaitsWake("%9")).toBe(false);
+      expect(forwarded).toEqual([]);
+    } finally {
+      events.stop();
+    }
+  });
+
+  test("a Codex subprocess cannot settle, hand off, or pass the Claude pane's task", async () => {
+    const { pane, peer } = await tree("codex", "codex");
+    const { events, forwarded } = setup(pane);
+    try {
+      for (const claim of [
+        frame({ state: "done" }),
+        frame({ handoff: true }),
+        frame({ pass: true, record: "continue the task" }),
+      ]) {
+        expect(await events.handle(claim, peer)).toEqual({ ok: false, code: "nested" });
+      }
       expect(forwarded).toEqual([]);
     } finally {
       events.stop();

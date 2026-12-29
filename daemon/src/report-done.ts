@@ -75,8 +75,7 @@ type Refusals = Record<Exclude<ReplyCode, PassOnlyCode>, string>;
 
 const COMMON = {
   unbound: "this session is not in a tmux pane this machine's daemon can see",
-  nested:
-    "this session was started by another Claude session in its tmux pane (a `claude -p` run from a tool), so it cannot speak for that pane's task",
+  nested: "this agent was started inside another session in this tmux pane, so it cannot speak for that pane's task",
   unsupported: "this machine's daemon runs no session-event ingest",
 } as const;
 

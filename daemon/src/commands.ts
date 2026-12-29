@@ -118,6 +118,10 @@ const INSTALL_VERBS = (what: string): Readonly<Record<string, VerbSpec>> => ({
   uninstall: { summary: `uninstall ${what}` },
 });
 
+const CODEX_MCP_FLAGS: readonly FlagSpec[] = [
+  { flag: "--codex", help: "use the active Codex home instead of Claude Code's config" },
+];
+
 /**
  * Help and completion are both generated from this table (`USAGE`, `commandHelp`, and `completion.ts`), and the
  * parsers' usage errors take their line from `usageLine`. `commands.test.ts` holds every flag a parser in `cli.ts`
@@ -348,10 +352,12 @@ export const COMMAND_SPECS: Readonly<Record<CommandName, CommandSpec>> = {
     ],
   },
   mcp: {
-    summary: "serve MCP over stdio for a local Claude Code",
-    usage: "[install | uninstall]",
-    details: ["mcp install / mcp uninstall wire it into Claude's config"],
-    verbs: INSTALL_VERBS("the MCP server in Claude's config"),
+    summary: "serve MCP over stdio for a local agent",
+    usage: "[(install | uninstall) [--codex]]",
+    verbs: {
+      install: { summary: "register the MCP server", flags: CODEX_MCP_FLAGS },
+      uninstall: { summary: "remove the MCP registration", flags: CODEX_MCP_FLAGS },
+    },
   },
   mod: {
     summary: "install this checkout's Claude Code mods (claude-mods/) and séance's settings hooks into Claude",

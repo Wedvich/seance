@@ -324,7 +324,9 @@ and in first-run setup enter the relay URL
 (`wss://seance-relay.<subdomain>.workers.dev/app`), the bearer token, and the
 PSK. Machines appear as their daemons register.
 
-### 6. Optional: give a local Claude Code the same reach
+### 6. Optional: give local agents fleet access
+
+#### Claude Code
 
 On any machine that runs `seanced`:
 
@@ -389,6 +391,25 @@ the session says what it wrote itself with `declare_github_write` (`mcp__seance_
 only by the rest. Changes are joined into one note at most every 5 minutes, and calling `watch_github` again before the
 24 h are up carries on from the last note. The fleet watches at most 5 repositories at once, at about 120 of the 5000
 GraphQL points an hour each. Allow all three tools in the exclave the same way.
+
+#### Codex
+
+On a machine running `seanced` with `codex` and `bun` on PATH, register the same MCP server for standalone Codex:
+
+```sh
+seance mcp install --codex
+```
+
+Start a new Codex session and use `/mcp` to confirm the connection. Ask Codex to run `list_machines` to check
+fleet access. `spawn_session` queues Claude Code by default. Pass `agent: "codex"` to queue a Codex session.
+Tools that act on the caller's own task, such as `report_task_done`, require a Séance-managed session.
+
+The installer uses the current standalone `CODEX_HOME` (default `~/.codex`). It records any
+`SEANCE_CONFIG_DIR`, `SEANCE_STATE_DIR`, `XDG_CONFIG_HOME` and `XDG_STATE_HOME` overrides set in your shell.
+`seance doctor` checks the entry against that shell. To repoint or re-enable an existing entry, edit
+`[mcp_servers.seance]` in Codex's `config.toml` so you keep any custom tool approvals, environment and timeouts.
+`seance mcp uninstall --codex` removes the standalone entry. Séance manages its own Codex home and writes its
+MCP entry at daemon startup when Codex is configured and Bun is on PATH.
 
 ### 7. Optional: spawn from Raycast (macOS)
 

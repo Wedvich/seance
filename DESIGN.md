@@ -8272,6 +8272,14 @@ and receives registry pushes. Zero relay/DO changes; every channel property
   argv needs `seance mcp install` run again by hand; `install` therefore clears the name before adding it, since `claude
   mcp add` fails with "already exists" and the machines needing a repoint are exactly the registered ones. Rejected:
   telling the user to run `mcp uninstall` first (an extra step per machine, for a command that should be idempotent).
+- **CLI pair for standalone Codex**: `seance mcp install --codex` and `seance mcp uninstall --codex` delegate to
+  `codex mcp add/remove` in the shell's active `CODEX_HOME` (default `~/.codex`). The installer and `doctor` exclude
+  Séance's generated Codex home, including symlinks to it. Install uses the same Bun and entry-point resolution as the
+  generated home. It passes only the four Séance and XDG config/state directory overrides from the shell as MCP
+  environment settings. Codex's `add` replaces the entire entry, so install only adds an absent entry. An existing
+  current entry is left as-is, and a disabled or stale one is edited by the owner to preserve tool approvals, environment
+  and timeouts. `doctor` checks the active standalone registration's enabled state, checkout and path overrides through
+  `codex mcp get seance --json`.
 
 **Spawn attribution.** A spawn from the MCP server reaches the target daemon as an ordinary relay spawn, and the audit
 tag exists precisely to separate "me at my desk" from "something else drove my machines", so the spawn payload carries
@@ -9618,6 +9626,9 @@ reply codes are `SESSION_EVENT_REPLY_CODES` (`daemon/src/session-event-frame.ts`
   included, and a wrapper script called `claude` never does. Rejected: reading only the names on the chain, which
   also mutes a wrapper whose shell sits between it and the real `claude` (`claude "$@"; claude --continue`). Only on
   a host that names peers. The inbox refuses such a listener too ("Session messages", `inbox`).
+- A standalone Codex launched by Claude can load the owner's Séance MCP entry. For done reports, hand-offs and passes,
+  a `codex` process closer to the peer than the pane's `claude` makes the handler answer `nested` before applying the
+  claim or retaining it under the outer session.
 - **Ingest-only.** The handler stores (the ended-task memory and the ledger notes below) and forwards (to the
   leader). It never runs a command shaped by a frame: its own subprocesses are fixed-argv reads (`tmux list-panes`,
   and on macOS, where the parent walk cannot read a hop itself, `ps -Ao pid=,ppid=`), its one indirect run is a poke
