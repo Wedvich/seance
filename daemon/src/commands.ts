@@ -294,8 +294,8 @@ export const COMMAND_SPECS: Readonly<Record<CommandName, CommandSpec>> = {
     ],
   },
   find: {
-    summary: "which task, or which live session, a claude.ai/code link names",
-    usage: "<claude.ai/code link | session_… | cshk_…>",
+    summary: "which task, or which live session, a link, an id or a window name names",
+    usage: "<claude.ai/code link | session_… | cshk_… | conversation id | task id | window>",
     details: ["acts on nothing: pass, continue or cancel the task id it answers", RELAY_NOTE],
   },
   amend: {

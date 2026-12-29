@@ -3,6 +3,7 @@ import { CAPABILITIES, type Capability, type Machine, type SessionEntry, type Ta
 import { fakeRelay, machine } from "../test/fake-app-relay.ts";
 import { LazyRelay } from "./app-relay.ts";
 import { findAuto } from "./cli-auto.ts";
+import { locateSession } from "./find-session.ts";
 import { relayFleet } from "./fleet.ts";
 
 const LEADING = { kind: "ready", deviceId: "device-1", term: 3 } as const;
@@ -133,6 +134,54 @@ describe("seance find", () => {
     expect(found.text).toContain("not connected: WSL.");
   });
 
+  const CONVERSATION = "0b3f5e0a-1c2d-4e5f-8a9b-0c1d2e3f4a5b";
+  const coordinator = (verified: boolean): SessionEntry => ({
+    ...handStarted(REMOTE),
+    window: "secops-coordinator",
+    tags: {
+      ...handStarted(REMOTE).tags,
+      "agent.session": { value: CONVERSATION, at: 1, scope: "conversation", ...(verified ? { verified } : {}) },
+    },
+  });
+
+  test("a conversation id, bare or as an address, and a window's exact name each find the session, and never its link", async () => {
+    for (const given of [CONVERSATION, `session:${CONVERSATION}`, "secops-coordinator"]) {
+      // oxlint-disable-next-line no-await-in-loop -- one lookup at a time
+      const found = await find(given, { live: { "device-2": [coordinator(true), handStarted("session_01Other")] } });
+      expect(found.text).toStartWith(
+        `live session in window "secops-coordinator" (pane %7) on Linux Box: started by hand, conversation session:${CONVERSATION}\n`,
+      );
+      expect(found.text).not.toContain(REMOTE);
+    }
+  });
+
+  test("a conversation its machine did not verify is found without being offered as an address", async () => {
+    const found = await find("secops-coordinator", { live: { "device-2": [coordinator(false)] } });
+    expect(found.text).toContain("started by hand");
+    expect(found.text).not.toContain(CONVERSATION);
+  });
+
+  test("a part of a window's name or of an id finds nothing", async () => {
+    for (const part of ["secops", "Secops-coordinator", CONVERSATION.slice(0, 13)]) {
+      // oxlint-disable-next-line no-await-in-loop -- one lookup at a time
+      const found = await find(part, { live: { "device-2": [coordinator(true)] } });
+      expect(found.text).toStartWith("no task, and no live session on a connected machine, has that exact window name");
+    }
+  });
+
+  test("a task id finds its task, and two windows of one name are both answered", async () => {
+    const taskId = "11111111-2222-4333-8444-555555555555";
+    const byId = await find(taskId, { tasks: [task(), task({ id: taskId })] });
+    expect(byId.text).toStartWith(`task ${taskId} `);
+    expect(byId.text).not.toContain("t-1");
+    const twice = await find("zsh", {
+      live: { "device-1": [handStarted("session_01A")], "device-2": [handStarted("session_01B")] },
+    });
+    expect(twice.text).toContain("on Leader");
+    expect(twice.text).toContain("on Linux Box");
+    expect(twice.text).toContain("More than one has this window name");
+  });
+
   test("a link that names no session is refused before anything is asked, without echoing it", async () => {
     for (const link of [`https://evil.example/code/${REMOTE}`, `cshk_abc_${SECRET}`]) {
       const found = await find(link);
@@ -141,5 +190,58 @@ describe("seance find", () => {
       expect(found.text).not.toContain(SECRET);
       expect(found.requests).toEqual([]);
     }
+  });
+});
+
+describe("where a session message by its own id goes", () => {
+  const BY_ID = [CAPABILITIES.queueRemote, CAPABILITIES.messageSession];
+  const fleet = (box: readonly Capability[] = BY_ID): Machine[] => [
+    machine({ deviceId: "device-1", name: "Leader", capabilities: [...BY_ID] }),
+    machine({ deviceId: "device-2", name: "Linux Box", capabilities: [...box] }),
+    machine({ deviceId: "device-3", name: "WSL", connected: false }),
+  ];
+
+  async function locate(
+    opts: {
+      readonly machines?: readonly Machine[];
+      readonly tasks?: readonly Task[];
+      readonly live?: Readonly<Record<string, readonly SessionEntry[]>>;
+    } = {},
+  ): Promise<Awaited<ReturnType<typeof locateSession>>> {
+    const fake = fakeRelay(opts.machines ?? fleet(), (op, _payload, deviceId) =>
+      op === "queue" ? { tasks: opts.tasks ?? [], at: 6_000 } : { sessions: opts.live?.[deviceId] ?? [] },
+    );
+    fake.setState({ scheduler: LEADING });
+    const lazy = new LazyRelay({ create: () => fake });
+    const lease = await relayFleet(lazy).open();
+    try {
+      return await locateSession(lease, REMOTE);
+    } finally {
+      lease.release();
+      lazy.stop();
+    }
+  }
+
+  test("to the one machine a live session claims it on, two claims there being that daemon's to settle", async () => {
+    const there = { ok: true, deviceId: "device-2" } as const;
+    expect(await locate({ live: { "device-2": [handStarted(REMOTE)] } })).toEqual(there);
+    expect(await locate({ live: { "device-2": [handStarted(REMOTE), handStarted(REMOTE)] } })).toEqual(there);
+  });
+
+  test("two machines claiming it is refused, and so is a machine that predates it", async () => {
+    const both = await locate({ live: { "device-1": [handStarted(REMOTE)], "device-2": [handStarted(REMOTE)] } });
+    expect(both).toMatchObject({ ok: false, text: expect.stringContaining("more than one live session") });
+    const old = await locate({ machines: fleet([]), live: { "device-2": [handStarted(REMOTE)] } });
+    expect(old).toMatchObject({ ok: false, text: expect.stringContaining("Linux Box's daemon takes no message") });
+  });
+
+  test("none names the machines not searched, and the task to address instead when one held the link", async () => {
+    const none = await locate({ tasks: [task({ state: "done" })] });
+    expect(none.ok).toBe(false);
+    if (none.ok) return;
+    expect(none.text).toStartWith("no live session holds that id now");
+    expect(none.text).toContain("Task t-1 (done) held that link: address it by its task id");
+    expect(none.text).toContain("Not connected, so not searched: WSL");
+    expect(none.text).not.toContain(REMOTE);
   });
 });

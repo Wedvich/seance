@@ -220,11 +220,16 @@ export function sessionTagsFit(keys: readonly string[]): boolean {
 }
 
 /**
- * The keys another agent's context may see (MCP's `get_sessions` and `get_queue`, "Another agent's context"): by writer, and narrow. Never
- * `agent.session` (no reader needs another session's conversation id, and it only helps one claim another's), and
- * never a tag a session or a tool chose (`self.*`, `adapter.*`, an opaque `creator.*` suffix, `creator.ref-url`).
+ * The keys another agent's context may see (MCP's `get_sessions` and `get_queue`, "Another agent's context"): by writer, and narrow.
+ * `agent.session` is one because it is an address (`session:<id>` in `send_message`). Never `agent.remote` (it opens the
+ * session on claude.ai, and whoever needs to name one by its link was given the link), and never a tag a session or a tool chose (`self.*`, `adapter.*`, an opaque `creator.*` suffix, `creator.ref-url`).
  */
-export const AGENT_VISIBLE_TAG_KEYS: ReadonlySet<string> = new Set(["agent.kind", "creator.ref", "owner.label"]);
+export const AGENT_VISIBLE_TAG_KEYS: ReadonlySet<string> = new Set([
+  "agent.kind",
+  "agent.session",
+  "creator.ref",
+  "owner.label",
+]);
 
 /** `tags` cut to `AGENT_VISIBLE_TAG_KEYS`; undefined when nothing is left. */
 export function agentVisibleTags<T extends TagEntry>(

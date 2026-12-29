@@ -357,9 +357,9 @@ describe("the MCP tools, direct and brokered", () => {
     localCalls.length = 0;
     const listed = await brokered("get_sessions", { machine: "Laptop" });
     expect(listed).toContain('"window": "here"');
-    // Another agent's context gets the allowlist (DESIGN.md, "Tags and session identity"): never a conversation or a bridge id.
+    // Another agent's context gets the allowlist (DESIGN.md, "Tags and session identity"): the conversation id, never the bridge's.
     expect(listed).toContain('"agent.kind"');
-    expect(listed).not.toContain("agent.session");
+    expect(listed).toContain('"agent.session"');
     expect(listed).not.toContain("session_01LocalBridge");
     expect(localCalls).toEqual(["sessions"]);
     expect(brokerOpened).toBe(0);

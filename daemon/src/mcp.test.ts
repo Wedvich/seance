@@ -3603,6 +3603,11 @@ describe("send_message", () => {
       // A leader with only messageReply still cannot route a message by task.
       const replyOnly = [machine({ ...leader, capabilities: [CAPABILITIES.messageReply] }), machine({ ...box })];
       expect((await gate(replyOnly, true, "route")).ok).toBe(false);
+      // Nor does either let a leader that predates it take a session's own id.
+      const byId = await gate(both, true, "session");
+      expect(byId).toMatchObject({ ok: false, text: expect.stringContaining("messages by a session's own id") });
+      const newer = [machine({ ...leader, capabilities: [CAPABILITIES.messageSession] }), machine({ ...box })];
+      expect(await gate(newer, true, "session")).toEqual({ ok: true });
     });
 
     test("no verified leader is its own refusal, and a capable machine that is not leading counts for nothing", async () => {
@@ -4146,12 +4151,15 @@ describe("find_session", () => {
     try {
       const found = await client.callTool({
         name: "find_session",
-        arguments: { link: `https://claude.ai/code/${REMOTE}` },
+        arguments: { session: `https://claude.ai/code/${REMOTE}` },
       });
       expect(found.isError).not.toBe(true);
       expect(toolText(found)).toStartWith("task t-1: failed\n");
       expect(toolText(found)).toContain("continue_task once its session ended");
-      const refused = await client.callTool({ name: "find_session", arguments: { link: "https://claude.ai/chat/x" } });
+      const refused = await client.callTool({
+        name: "find_session",
+        arguments: { session: "https://claude.ai/chat/x" },
+      });
       expect(refused.isError).toBe(true);
       expect(toolText(refused)).toStartWith("find_session refused: ");
       const { tools } = await client.listTools();

@@ -148,6 +148,9 @@ DESIGN.md, "Session messages", "By the session's own id". For any live session, 
   held and never `sent`.
 - The leader resolves and keeps nothing for it, and forwards it to `toSession.deviceId` only while that
   machine advertises `CAPABILITIES.messageSession` (`unsupported` otherwise).
+- A client looks the id up first (`locateSession`, whole values only) and sends to one machine: none, or two
+  machines, is refused with nothing sent, and another machine only after the verified-leader gate for
+  `messageSession`. A `cshk_` secret is dropped at the parse (`parseSessionAddressInput`) and echoed nowhere.
 - It counts in the sender's one bucket, with every kind and size limit a task address has. No audit line,
   log line, warn or receipt carries the id: the audit names the recipient as the constant `session`.
 

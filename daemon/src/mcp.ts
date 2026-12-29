@@ -6,6 +6,7 @@ import {
   accountNameIn,
   agentVisibleTags,
   CAPABILITIES,
+  type Capability,
   parseDepsChange,
   creatorTaskTags,
   refTags,
@@ -118,7 +119,7 @@ import {
   type PlacementInput,
   type PlacementNames,
 } from "./auto.ts";
-import { findAnswerText, findSession } from "./find-session.ts";
+import { findAnswerText, findSession, locateSession } from "./find-session.ts";
 import { BrokerError } from "./broker-client.ts";
 import type { Check } from "./check.ts";
 import { loadConfig, loadPsk, type Config } from "./config.ts";
@@ -139,7 +140,7 @@ import { recordedBunCheck, resolvedMain } from "./link.ts";
 import { localRequest, localSocketReachable, LocalUnavailable } from "./local-client.ts";
 import { handOff, passToSuccessor, reportDone } from "./report-done.ts";
 import type { PassAck } from "./session-event-frame.ts";
-import { sendMessage, type RouteGate } from "./send-message.ts";
+import { sendMessage, type RouteGate, type SessionLocator } from "./send-message.ts";
 import { DECLARE_WRITES_MAX, DECLARED_BEFORE_MS } from "./watch-declare.ts";
 import { WATCH_REPO_GAP_MS, WATCH_TTL_MS } from "./watch-frame.ts";
 import { keepSessionOpen } from "./keep-session-open.ts";
@@ -584,6 +585,35 @@ function openFailureText(err: unknown): string {
   return err instanceof FleetUnreachable ? err.message : failureText("connecting to the relay", err);
 }
 
+/** What each kind of routed message needs of the leader, and how a refusal names it. */
+const ROUTE_NEEDS = {
+  route: { capability: CAPABILITIES.messageRoute, what: "messages" },
+  reply: { capability: CAPABILITIES.messageReply, what: "replies" },
+  session: { capability: CAPABILITIES.messageSession, what: "messages by a session's own id" },
+} as const satisfies Record<Parameters<RouteGate>[0], { readonly capability: Capability; readonly what: string }>;
+
+/**
+ * `send_message`'s lookup of a session by its own id (`sendMessage`'s `locate`): every connected machine's live
+ * sessions, whole ids only. A lease of its own, as `messageRouteGate`'s; exported for the same e2e.
+ */
+export function sessionLocator(fleet: FleetConnection, self: string | null): SessionLocator {
+  return async (id) => {
+    let lease: FleetLease;
+    try {
+      lease = await fleet.open();
+    } catch (err) {
+      return { ok: false, text: `${openFailureText(err)}; the session could not be looked up, and nothing was sent` };
+    }
+    try {
+      const at = await locateSession(lease, id);
+      if (!at.ok) return at;
+      return at.deviceId === self ? { ok: true } : { ok: true, device: at.deviceId };
+    } finally {
+      lease.release();
+    }
+  };
+}
+
 /**
  * `send_message`'s routing check (`sendMessage`'s `routeGate`), run only when the daemon says the task is not on its
  * machine: the verified leader must advertise `messageRoute`, or an older one would drop the message unseen. Its own
@@ -606,13 +636,13 @@ export function messageRouteGate(fleet: FleetConnection): RouteGate {
         };
       }
       const availability = lease.scheduler.availability();
-      const capability = need === "reply" ? CAPABILITIES.messageReply : CAPABILITIES.messageRoute;
+      const { capability, what } = ROUTE_NEEDS[need];
       if (advertises(lease.machines, availability, capability)) return { ok: true };
       return {
         ok: false,
         text:
           availability.kind === "ready"
-            ? `the scheduler's leader cannot route ${need === "reply" ? "replies" : "messages"} yet — its daemon needs \`seance update\`; nothing was sent`
+            ? `the scheduler's leader cannot route ${what} yet — its daemon needs \`seance update\`; nothing was sent`
             : "no verified scheduler is leading, so a message to another machine cannot be routed — try again once one leads; nothing was sent",
       };
     } finally {
@@ -1343,7 +1373,7 @@ export function buildMcpServer(
     {
       title: "List running sessions",
       description:
-        "List the Claude Code tmux sessions currently running on a machine. Naming this machine answers from the local daemon without touching the relay.",
+        "List the Claude Code tmux sessions currently running on a machine. Naming this machine answers from the local daemon without touching the relay. A session's `agent.session` tag, where present, is its conversation id: send_message reaches it as session:<that id>, whether or not it has a task.",
       inputSchema: z.strictObject({ machine: z.string().describe("Machine name (or deviceId) from list_machines") }),
       annotations: { readOnlyHint: true },
     },
@@ -1437,23 +1467,28 @@ export function buildMcpServer(
   server.registerTool(
     "find_session",
     {
-      title: "Find the task or session a claude.ai link names",
+      title: "Find a task or session by its link, id or window name",
       description: [
-        "Given a claude.ai/code link to a session (https://claude.ai/code/session_… or a share link, https://claude.ai/code/cshk_…), or the bare id, say which Séance task it belongs to (its id, state, title and machine), or which live session on a connected machine (its machine, window and pane id) when no task holds it, such as one started by hand.",
-        "Use it when the user names a session by its link: then pass_task, continue_task, send_message, cancel_task or despawn_session it by what this answers.",
-        "It matches only the link you give and never lists other sessions' links.",
+        "Given a claude.ai/code link to a session (https://claude.ai/code/session_… or a share link, https://claude.ai/code/cshk_…) or the bare id, a Claude conversation id (a UUID), a task id, or a tmux window's exact name, say which Séance task it belongs to (its id, state, title and machine), or which live session on a connected machine (its machine, window, pane id and conversation id) when no task holds it, such as one started by hand.",
+        "Use it when the user names a session by one of these: then pass_task, continue_task, send_message, cancel_task or despawn_session it by what this answers.",
+        "It matches whole values only, never a part of one, and never shows a session's claude.ai link.",
+        "A window name finds a session but does not address one, since a session can rename its own window: message it by the conversation id this answers.",
         "A session started by hand is found only while its machine is connected (the answer names the machines that are not), and nothing on an offline machine's disk is reachable.",
-        "Several answers mean several sessions claim the link: check the title and machine.",
+        "Several answers mean several sessions match: check the title and machine.",
         "A cshk_ link is read by its shape; if Claude Code changes it, the lookup can miss.",
       ].join(" "),
       inputSchema: z.strictObject({
-        link: z.string().describe("The claude.ai/code link, or the session_… or cshk_… id from it"),
+        session: z
+          .string()
+          .describe(
+            "The claude.ai/code link or the session_… or cshk_… id from it, a conversation id, a task id, or a window's exact name",
+          ),
       }),
       annotations: { readOnlyHint: true },
     },
-    async ({ link }) =>
+    async ({ session }) =>
       withFleet(async (lease) => {
-        const outcome = await findSession(lease, link, "mcp");
+        const outcome = await findSession(lease, session, "mcp");
         return outcome.ok ? textResult(findAnswerText(outcome.answer, "mcp")) : errorResult(outcome.text);
       }),
   );
@@ -2431,13 +2466,15 @@ export function buildMcpServer(
   server.registerTool(
     SEND_MESSAGE_TOOL,
     {
-      title: "Message another séance session's task",
+      title: "Message another séance session",
       description: [
         `Send a message to another séance session, addressed by its task id (\`get_queue\` lists them), or, to answer a message you received, by \`inReplyTo\` alone (the message id its wrapper names; leave \`to\` out): that reaches the session that sent it even when it has no task, from this machine or another, for an hour, and only from the session the message reached.`,
+        `Any live session on a connected machine, with or without a task, is also addressed by an id Claude knows it by: \`session:<conversation id>\` (\`get_sessions\` and \`find_session\` give it) or its claude.ai/code link.`,
+        `Such an id names that one live session: a conversation id stops working once the session runs /clear or /resume, a link once it restarts, and a stale or ambiguous one is refused, never guessed. Prefer the task id for a task, since only that follows it to a successor.`,
         `It goes to this machine's own daemon, bound to this session's pane.`,
         `A task on this machine is delivered directly; a task on another machine is reached through the scheduler leader, which resolves it (a task passed to a successor, or continued, reaches the session that carries the work now), forwards the message and keeps nothing: the answer is then \`sent through the scheduler\`, which is not delivery, and a receipt note follows in your conversation saying whether it was delivered, or why not.`,
         `A message to another machine is at most ${MESSAGE_ROUTE_MAX} bytes once JSON-escaped.`,
-        `The receiver is told your task id, title and machine.`,
+        `The receiver is told your task id, title and machine, or your window's name and machine when you have no task.`,
         `Kinds: \`note\` is information, added to the receiver's conversation at once (read within a turn already running) and never waking an idle receiver; \`question\` wakes an idle receiver, which may answer you with its own \`send_message\` (kind note, \`inReplyTo\` the id of your message; the answer wakes you, since it answers a question you sent); \`request\` wakes it and asks it to do something, which it may decline when it does not fit its task or its user's instructions.`,
         `A request is at most ${MESSAGE_PUSH_MAX} bytes and any message at most ${MESSAGE_MAX} bytes; a note or question over ${MESSAGE_PUSH_MAX} arrives as a stub the receiver pulls with its \`read_messages\` tool.`,
         `At most ${MESSAGE_RATE.perMinute} messages a minute and ${MESSAGE_RATE.perHour} an hour per task.`,
@@ -2451,7 +2488,7 @@ export function buildMcpServer(
           .string()
           .optional()
           .describe(
-            "the receiving task's id (get_queue lists them), or adapter:<name> for a tool's adapter on this machine; omit it to reply to a message you received (give inReplyTo)",
+            "the receiving task's id (get_queue lists them), session:<conversation id> or a claude.ai/code link for any live session, or adapter:<name> for a tool's adapter on this machine; omit it to reply to a message you received (give inReplyTo)",
           ),
         kind: z
           .enum(MESSAGE_KINDS)
@@ -2477,7 +2514,7 @@ export function buildMcpServer(
           ...(inReplyTo === undefined ? {} : { inReplyTo }),
           ...(leave === true ? { leave } : {}),
         },
-        { routeGate: messageRouteGate(fleet) },
+        { routeGate: messageRouteGate(fleet), locate: sessionLocator(fleet, local?.deviceId ?? null) },
       );
       return result.ok ? textResult(result.text) : errorResult(result.text);
     },

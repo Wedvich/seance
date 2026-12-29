@@ -541,14 +541,14 @@ export async function cmdPass(argv: readonly string[]): Promise<void> {
 
 const FIND_USAGE = usageLine("find");
 
-/** Exported for tests. The link is the one argument: a claude.ai/code link or the id from it. */
+/** Exported for tests. The one argument: a claude.ai/code link or its id, a conversation or task id, or a window's name. */
 export function parseFindArgs(argv: readonly string[]): string {
   const [link] = argv;
   if (link === undefined || argv.length !== 1 || link.startsWith("-")) throw new Error(FIND_USAGE);
   return link;
 }
 
-/** Says which task or live session a claude.ai/code link names (`find-session.ts`). */
+/** Says which task or live session a link, an id or a window name names (`find-session.ts`). */
 export async function cmdFind(argv: readonly string[]): Promise<void> {
   return cmdFindAuto(parseFindArgs(argv));
 }
