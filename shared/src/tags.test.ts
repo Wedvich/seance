@@ -202,7 +202,7 @@ describe("parseTags", () => {
 });
 
 describe("agentVisibleTags", () => {
-  test("another agent sees `agent.kind`, never `agent.session` or `agent.remote`", () => {
+  test("another agent sees `agent.kind` and `agent.session`, never `agent.remote`", () => {
     expect(
       agentVisibleTags({
         "agent.kind": { value: "claude", at: 1, scope: "conversation" },
@@ -210,8 +210,11 @@ describe("agentVisibleTags", () => {
         "agent.remote": { value: "session_x", at: 1, scope: "process" },
         "self.doing": { value: "x", at: 1, scope: "process" },
       }),
-    ).toEqual({ "agent.kind": { value: "claude", at: 1, scope: "conversation" } });
-    expect(agentVisibleTags({ "agent.session": { value: UUID, at: 1, scope: "conversation" } })).toBeUndefined();
+    ).toEqual({
+      "agent.kind": { value: "claude", at: 1, scope: "conversation" },
+      "agent.session": { value: UUID, at: 1, scope: "conversation", verified: true },
+    });
+    expect(agentVisibleTags({ "agent.remote": { value: "session_x", at: 1, scope: "process" } })).toBeUndefined();
     expect(agentVisibleTags(undefined)).toBeUndefined();
   });
 

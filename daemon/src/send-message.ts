@@ -7,7 +7,9 @@ import {
   MESSAGE_PUSH_MAX,
   MESSAGE_RATE,
   MESSAGE_ROUTE_MAX,
+  parseSessionAddressInput,
   SESSION_ID_AMBIGUOUS,
+  SESSION_ID_MOVED,
   SESSION_ID_UNVERIFIED,
   type MessageKind,
 } from "@seance/shared";
@@ -17,6 +19,7 @@ import {
   MESSAGE_FRAME_KIND,
   MESSAGE_FRAME_VERSION,
   MESSAGE_REPLY_CODES,
+  type MessageFrame,
   type MessageFrameRoute,
   type MessageReply,
   type MessageReplyCode,
@@ -45,11 +48,20 @@ export interface SendMessageResult {
 
 /**
  * What the caller found out about routing: whether the verified leader can take a message for another machine (`route`)
- * or a reply by handle for one (`reply`: a leader that predates it would drop the reply's `replyTo` unseen).
+ * or a reply by handle for one (`reply`: a leader that predates it would drop the reply's `replyTo` unseen), or one to a
+ * session by its own id (`session`).
  */
 export type RouteGate = (
-  need: "route" | "reply",
+  need: "route" | "reply" | "session",
 ) => Promise<{ readonly ok: true } | { readonly ok: false; readonly text: string }>;
+
+/**
+ * Where the live session holding this id is (`isSessionAddressId`): `device` its machine, absent for this one. A lookup
+ * only; the daemon there decides at the delivery.
+ */
+export type SessionLocator = (
+  id: string,
+) => Promise<{ readonly ok: true; readonly device?: string } | { readonly ok: false; readonly text: string }>;
 
 export interface SendMessageOpts {
   /** The local op socket; this machine's by default. */
@@ -59,6 +71,8 @@ export interface SendMessageOpts {
    * `route: "ask"`; absent, the frame carries no `route` and a task elsewhere is answered as it was before routing.
    */
   readonly routeGate?: RouteGate;
+  /** Asked for a message addressed to a session by its own id; without it, only this machine's sessions are tried. */
+  readonly locate?: SessionLocator;
 }
 
 const GRACE_SECONDS = LISTENER_GRACE_MS / 1_000;
@@ -75,6 +89,13 @@ const REFUSED_REPLY = {
   remote: (id) =>
     `the session that sent message ${id} is on another machine, and this caller cannot route through the scheduler; nothing was sent`,
 } as const satisfies Partial<Record<MessageReplyCode, (id: string) => string>>;
+
+/** The answers that read differently for a session named by its own id. */
+const REFUSED_SESSION: Partial<Record<MessageReplyCode, string>> = {
+  ended: `${SESSION_ID_MOVED}; nothing was sent`,
+  invalid:
+    "this machine's daemon could not read the message; it may predate messages by a session's own id (`seance update`), and nothing was sent",
+};
 
 const REFUSED = {
   unbound: () =>
@@ -165,9 +186,40 @@ function parseReply(raw: unknown): MessageReply | null {
 
 type Exchanged = { readonly reply: MessageReply } | { readonly failed: SendMessageResult };
 
+/** One `message` frame to this machine's daemon and its answer. */
+async function exchangeMessage(fields: Omit<MessageFrame, "leave">, opts: SendMessageOpts): Promise<Exchanged> {
+  let raw: unknown;
+  try {
+    // No restart grace: a re-sent message could be delivered twice.
+    raw = await exchange(
+      { v: MESSAGE_FRAME_VERSION, kind: MESSAGE_FRAME_KIND, ...fields },
+      {
+        path: opts.path ?? socketPath(),
+        timeoutMs: SEND_TIMEOUT_MS,
+        timeoutText: "no answer from this machine's daemon; the message may or may not have been delivered",
+      },
+    );
+  } catch (err) {
+    if (err instanceof LocalTimedOut) return { failed: { ok: false, text: err.message } };
+    // Before `LocalUnavailable`, which it extends: the daemon took the connection and dropped it.
+    if (err instanceof LocalConnectionLost) {
+      return {
+        failed: {
+          ok: false,
+          text: "this machine's daemon closed the connection without answering; it may predate send_message (`seance update`), and the message was not delivered",
+        },
+      };
+    }
+    if (err instanceof LocalUnavailable) return { failed: { ok: false, text: "the local daemon is not running" } };
+    return { failed: { ok: false, text: err instanceof Error ? err.message : String(err) } };
+  }
+  const reply = parseReply(raw);
+  return reply === null ? { failed: { ok: false, text: "the daemon's answer was not a message reply" } } : { reply };
+}
+
 export async function sendMessage(
   message: {
-    /** The receiving task; left out to answer a message you received, by the `inReplyTo` handle alone. */
+    /** The receiving task, or a session by its own id (`parseSessionAddressInput`); left out to answer a message you received, by the `inReplyTo` handle alone. */
     readonly to?: string;
     readonly kind: MessageKind;
     readonly text: string;
@@ -185,6 +237,11 @@ export async function sendMessage(
   if (inReplyTo !== undefined && !isMessageId(inReplyTo)) {
     return { ok: false, text: "`inReplyTo` is not a message id: it is the id a message you received names" };
   }
+  if (message.to !== undefined) {
+    const address = parseSessionAddressInput(message.to);
+    if (address.ok) return sendToSession(address, { kind, text, inReplyTo }, opts);
+    if (address.refused !== undefined) return { ok: false, text: `\`to\` is ${address.refused}` };
+  }
   // A message id given as `to` is the handle again: a model that fills the field with what it was told to answer.
   const to = message.to === inReplyTo ? undefined : message.to;
   if (to === undefined && inReplyTo === undefined) {
@@ -194,7 +251,10 @@ export async function sendMessage(
     };
   }
   if (to !== undefined && !isTaskId(to)) {
-    return { ok: false, text: "`to` is not a task id (get_queue lists them) or an adapter (`adapter:<name>`)" };
+    return {
+      ok: false,
+      text: "`to` is not a task id (get_queue lists them), a session's own id (`session:<conversation id>` or its claude.ai/code link; find_session looks up a window name) or an adapter (`adapter:<name>`)",
+    };
   }
   const who = to === undefined ? `the session that sent message ${inReplyTo}` : `task ${to}`;
   const replyWords: Partial<Record<MessageReplyCode, (id: string) => string>> = REFUSED_REPLY;
@@ -208,43 +268,17 @@ export async function sendMessage(
     return { ok: false, text: REFUSED.too_long() };
   }
 
-  const exchangeFrame = async (route: MessageFrameRoute | undefined): Promise<Exchanged> => {
-    let raw: unknown;
-    try {
-      // No restart grace: a re-sent message could be delivered twice.
-      raw = await exchange(
-        {
-          v: MESSAGE_FRAME_VERSION,
-          kind: MESSAGE_FRAME_KIND,
-          ...(to === undefined ? {} : { to }),
-          messageKind: kind,
-          text,
-          ...(inReplyTo === undefined ? {} : { inReplyTo }),
-          ...(route === undefined ? {} : { route }),
-        },
-        {
-          path: opts.path ?? socketPath(),
-          timeoutMs: SEND_TIMEOUT_MS,
-          timeoutText: "no answer from this machine's daemon; the message may or may not have been delivered",
-        },
-      );
-    } catch (err) {
-      if (err instanceof LocalTimedOut) return { failed: { ok: false, text: err.message } };
-      // Before `LocalUnavailable`, which it extends: the daemon took the connection and dropped it.
-      if (err instanceof LocalConnectionLost) {
-        return {
-          failed: {
-            ok: false,
-            text: "this machine's daemon closed the connection without answering; it may predate send_message (`seance update`), and the message was not delivered",
-          },
-        };
-      }
-      if (err instanceof LocalUnavailable) return { failed: { ok: false, text: "the local daemon is not running" } };
-      return { failed: { ok: false, text: err instanceof Error ? err.message : String(err) } };
-    }
-    const reply = parseReply(raw);
-    return reply === null ? { failed: { ok: false, text: "the daemon's answer was not a message reply" } } : { reply };
-  };
+  const exchangeFrame = (route: MessageFrameRoute | undefined): Promise<Exchanged> =>
+    exchangeMessage(
+      {
+        ...(to === undefined ? {} : { to }),
+        messageKind: kind,
+        text,
+        ...(inReplyTo === undefined ? {} : { inReplyTo }),
+        ...(route === undefined ? {} : { route }),
+      },
+      opts,
+    );
 
   const { routeGate } = opts;
   let first = await exchangeFrame(routeGate === undefined ? undefined : "ask");
@@ -294,6 +328,68 @@ export async function sendMessage(
   }
   const delivered = `delivered to ${who} as message ${reply.id}`;
   return { ok: true, id: reply.id, text: reply.outcome === "delivered" ? delivered : SENT(who, reply.id) };
+}
+
+/**
+ * A message to a session by its own id: looked up first, so the frame names the machine, then sent once. No `ask` frame:
+ * only the lookup can say where a session with no task is.
+ */
+async function sendToSession(
+  address: { readonly id: string; readonly kind: "conversation" | "link" },
+  message: { readonly kind: MessageKind; readonly text: string; readonly inReplyTo?: string },
+  opts: SendMessageOpts,
+): Promise<SendMessageResult> {
+  const { kind, text, inReplyTo } = message;
+  const bytes = Buffer.byteLength(text, "utf8");
+  if (bytes > MESSAGE_MAX || (kind === "request" && bytes > MESSAGE_PUSH_MAX)) {
+    return { ok: false, text: REFUSED.too_long() };
+  }
+  let device: string | undefined;
+  try {
+    const at = opts.locate === undefined ? { ok: true as const } : await opts.locate(address.id);
+    if (!at.ok) return { ok: false, text: at.text };
+    ({ device } = at);
+    if (device !== undefined) {
+      if (opts.routeGate === undefined) {
+        return {
+          ok: false,
+          text: "that session is on another machine, and this caller cannot route through the scheduler; nothing was sent",
+        };
+      }
+      const gate = await opts.routeGate("session");
+      if (!gate.ok) return { ok: false, text: gate.text };
+    }
+  } catch (err) {
+    return { ok: false, text: err instanceof Error ? err.message : String(err) };
+  }
+  const sent = await exchangeMessage(
+    {
+      toSession: address.id,
+      ...(device === undefined ? {} : { device, route: "send" as const }),
+      messageKind: kind,
+      text,
+      ...(inReplyTo === undefined ? {} : { inReplyTo }),
+    },
+    opts,
+  );
+  if ("failed" in sent) return sent.failed;
+  const { reply } = sent;
+  const who = address.kind === "link" ? "the session that link names" : `the session in conversation ${address.id}`;
+  if (!reply.ok) {
+    if (reply.reason === "nolistener") {
+      return { ok: false, text: `${NO_LISTENER(who)}, or its listener is reconnecting; nothing was sent` };
+    }
+    if (reply.reason === "route" && reply.code === "too_long") return { ok: false, text: TOO_LONG_ROUTE };
+    return { ok: false, text: REFUSED_SESSION[reply.code] ?? REFUSED[reply.code](who) };
+  }
+  return {
+    ok: true,
+    id: reply.id,
+    text:
+      reply.outcome === "routed"
+        ? ROUTED(who, reply.id, reply.receipt !== false)
+        : `delivered to ${who} as message ${reply.id}`,
+  };
 }
 
 /** A message to an adapter on this machine: local only, so no route is asked and nothing falls back. */

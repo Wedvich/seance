@@ -1,10 +1,10 @@
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
 import { rename, rm } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { CAPABILITIES, isRecord, type Task } from "@seance/shared";
 import { exec } from "../daemon/src/exec.ts";
 import { PANE_TITLED, tmuxOk } from "../daemon/src/tmux.ts";
-import { bunNamed, pollUntil, underClaude } from "../daemon/test/fixtures.ts";
+import { bunNamed, pollUntil, underClaude, writeAgentSessionFile } from "../daemon/test/fixtures.ts";
 import { REPLY_DELIVERED, REPLY_ENDED, type ReplyTarget } from "../pwa/src/reply-view.ts";
 import type { AppState } from "../pwa/src/view.ts";
 import { deriveWork } from "../pwa/src/work-view.ts";
@@ -220,6 +220,9 @@ async function session(taskId: string, box: "suite" | "box"): Promise<Session> {
  * (the daemon finds a session by that name) with the listener and the sender as its own children, as a hand-started
  * session's `seance inbox` and `seance mcp` are. Bound to the process under the pane's, not the pane's own.
  */
+/** Where an untasked session's `claude` writes its pid, for the file Claude Code would keep for it. */
+const claudePidFile = (label: string): string => join(base, `${label}.claude.pid`);
+
 async function untaskedSession(label: string, box: "suite" | "box"): Promise<Session> {
   const tmuxSession = box === "suite" ? stack.config.tmuxSession : (second?.tmuxSession ?? "");
   return sessionIn(label, null, box, async (command) =>
@@ -236,7 +239,8 @@ async function untaskedSession(label: string, box: "suite" | "box"): Promise<Ses
         label,
         "sh",
         "-c",
-        `${underClaude(claudeBin, { body: command })}; exec sleep 600`,
+        // Job control, as in the interactive shell a person types `claude` in: the pane's current command is `claude`.
+        `set -m; ${underClaude(claudeBin, { body: command, pidFile: claudePidFile(label) })}; exec sleep 600`,
       ])
     ).trim(),
   );
@@ -248,7 +252,10 @@ async function sessionIn(label: string, taskId: string | null, box: "suite" | "b
   const stateDir = stateDirOf(box);
   const socket = join(stateDir, "run", "seanced.sock");
   const cfg = join(dir, "cfg.json");
-  await Bun.write(cfg, JSON.stringify({ dir, socket, url: wsUrl(stack.relay, "/app"), token: TOKEN, psk: PSK }));
+  await Bun.write(
+    cfg,
+    JSON.stringify({ dir, socket, self: machineId(box), url: wsUrl(stack.relay, "/app"), token: TOKEN, psk: PSK }),
+  );
   const script = join(dir, "sender.ts");
   await Bun.write(
     script,
@@ -256,7 +263,7 @@ async function sessionIn(label: string, taskId: string | null, box: "suite" | "b
 import { importPsk, RelayClient } from ${JSON.stringify(SHARED)};
 import { LazyRelay } from ${JSON.stringify(join(DAEMON, "app-relay.ts"))};
 import { relayFleet } from ${JSON.stringify(join(DAEMON, "fleet.ts"))};
-import { messageRouteGate } from ${JSON.stringify(join(DAEMON, "mcp.ts"))};
+import { messageRouteGate, sessionLocator } from ${JSON.stringify(join(DAEMON, "mcp.ts"))};
 import { sendMessage } from ${JSON.stringify(join(DAEMON, "send-message.ts"))};
 const cfg = JSON.parse(await Bun.file(${JSON.stringify(cfg)}).text());
 const key = await importPsk(cfg.psk);
@@ -270,7 +277,12 @@ for (let i = 0; ; i++) {
       createSocket: (url) => new WebSocket(url, { perMessageDeflate: false }),
     }),
   });
-  const result = await sendMessage(message, { path: cfg.socket, routeGate: messageRouteGate(relayFleet(lazy)) });
+  const fleet = relayFleet(lazy);
+  const result = await sendMessage(message, {
+    path: cfg.socket,
+    routeGate: messageRouteGate(fleet),
+    locate: sessionLocator(fleet, cfg.self),
+  });
   lazy.stop();
   await Bun.write(\`\${cfg.dir}/res-\${i}.part\`, JSON.stringify(result));
   await rename(\`\${cfg.dir}/res-\${i}.part\`, \`\${cfg.dir}/res-\${i}.json\`);
@@ -577,6 +589,59 @@ describe("session messages across machines: sender ↔ leader ↔ target daemon 
     } finally {
       if (untasked !== undefined) await tmuxOk(["kill-pane", "-t", untasked.pane]).catch(() => "");
       await cancelTask(client(), target);
+    }
+  }, 150_000);
+
+  test("a task messages a session with no task on another machine by its conversation id and by its link; after /clear the old id is refused", async () => {
+    const CONVERSATION = "0b3f5e0a-1c2d-4e5f-8a9b-0c1d2e3f4a5b";
+    const REMOTE_BODY = "01MU7dw9PQHZ96pN87JEQ3Yf";
+    const sender = await runTask("suite");
+    let coordinator: Session | undefined;
+    try {
+      const s = await session(sender, "suite");
+      coordinator = await untaskedSession("secops-coordinator", "box");
+      const c = coordinator;
+      // Claude Code titles its pane once it is up; a machine's session list holds no pane before that.
+      await tmuxOk(["select-pane", "-t", c.pane, "-T", "claude"]);
+      await titled(c.pane);
+      const pid = Number(await Bun.file(claudePidFile("secops-coordinator")).text());
+      // What Claude Code keeps for the process, in the box's own home: only that machine's daemon can confirm the ids.
+      const configDir = join(dirname(stateDirOf("box")), "home", ".claude");
+      const bridge = { bridgeSessionId: `session_${REMOTE_BODY}` };
+      await writeAgentSessionFile(configDir, pid, CONVERSATION, bridge);
+
+      const byId = await s.send(`session:${CONVERSATION}`, `${SECRET}-by-id`, { kind: "question" });
+      expect(byId.text).toContain("sent through the scheduler to the session in conversation");
+      const share = `https://claude.ai/code/cshk_${REMOTE_BODY}PjUi7LMdgjSDT7NDc98JsR`;
+      const byLink = await s.send(share, `${SECRET}-by-link`);
+      expect(byLink.text).toContain("sent through the scheduler to the session that link names");
+      for (const tail of ["by-id", "by-link"]) {
+        // oxlint-disable-next-line no-await-in-loop -- one arrival at a time
+        await pollUntil(
+          async () => (await received(c, `${SECRET}-${tail}`)) !== undefined,
+          `${tail} to arrive`,
+          20_000,
+        );
+      }
+      expect(await received(c, `${SECRET}-by-id`)).toContain(`task \`${sender}\``);
+
+      // It answers the task by the handle, as any receiver does.
+      const answered = await c.send(undefined, `${SECRET}-taken`, { inReplyTo: byId.id ?? "no id" });
+      expect(answered.ok).toBe(true);
+      await pollUntil(async () => (await received(s, `${SECRET}-taken`)) !== undefined, "the answer", 20_000);
+
+      // `/clear`: the same process and link, another conversation.
+      await writeAgentSessionFile(configDir, pid, crypto.randomUUID(), bridge);
+      await s.send(`session:${CONVERSATION}`, `${SECRET}-stale`);
+      await pollUntil(
+        async () => (await received(s, "does not confirm it now")) !== undefined,
+        "the receipt refusing the old id",
+        20_000,
+      );
+      expect(await received(c, `${SECRET}-stale`)).toBeUndefined();
+    } finally {
+      if (coordinator !== undefined) await tmuxOk(["kill-pane", "-t", coordinator.pane]).catch(() => "");
+      await cancelTask(client(), sender);
     }
   }, 150_000);
 

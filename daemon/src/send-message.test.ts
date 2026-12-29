@@ -350,6 +350,114 @@ describe("sendMessage", () => {
     });
   });
 
+  describe("to a session by its own id", () => {
+    const CONVERSATION = "0b3f5e0a-1c2d-4e5f-8a9b-0c1d2e3f4a5b";
+    const REMOTE = "session_01MU7dw9PQHZ96pN87JEQ3Yf";
+    const SECRET = "PjUi7LMdgjSDT7NDc98JsR";
+    const SHARE_LINK = `https://claude.ai/code/cshk_${REMOTE.slice("session_".length)}${SECRET}`;
+    const message = { kind: "note", text: "take over" } as const;
+    const frame = { v: 1, kind: "message", messageKind: "note", text: "take over" } as const;
+    const delivered = JSON.stringify({ ok: true, id: MESSAGE_ID, outcome: "delivered" });
+
+    test("on this machine it is one frame naming it whole, and a share key's secret reaches neither frame nor answer", async () => {
+      const fake = scripted("own-id.sock", [delivered, delivered]);
+      const asked: string[] = [];
+      const locate = (id: string): Promise<{ readonly ok: true }> => {
+        asked.push(id);
+        return Promise.resolve({ ok: true });
+      };
+      try {
+        const byId = await sendMessage({ ...message, to: `session:${CONVERSATION}` }, { path: fake.path, locate });
+        expect(byId.text).toBe(`delivered to the session in conversation ${CONVERSATION} as message ${MESSAGE_ID}`);
+        const byLink = await sendMessage({ ...message, to: SHARE_LINK }, { path: fake.path, locate });
+        expect(byLink.text).toBe(`delivered to the session that link names as message ${MESSAGE_ID}`);
+        expect(asked).toEqual([CONVERSATION, REMOTE]);
+        expect(fake.frames).toEqual([
+          { ...frame, toSession: CONVERSATION },
+          { ...frame, toSession: REMOTE },
+        ]);
+      } finally {
+        fake.stop();
+      }
+    });
+
+    test("on another machine the leader is checked for it first, and the frame names the machine", async () => {
+      const fake = scripted("own-id-routed.sock", [JSON.stringify({ ok: true, id: MESSAGE_ID, outcome: "routed" })]);
+      const needs: string[] = [];
+      const opts = {
+        path: fake.path,
+        locate: () => Promise.resolve({ ok: true as const, device: "d-wsl" }),
+      };
+      try {
+        const refused = await sendMessage(
+          { ...message, to: REMOTE },
+          { ...opts, routeGate: () => Promise.resolve({ ok: false, text: "the leader is too old" }) },
+        );
+        expect(refused).toEqual({ ok: false, text: "the leader is too old" });
+        expect(fake.frames).toEqual([]);
+        const sent = await sendMessage(
+          { ...message, to: REMOTE },
+          {
+            ...opts,
+            routeGate: (need) => {
+              needs.push(need);
+              return Promise.resolve({ ok: true });
+            },
+          },
+        );
+        expect(sent.text).toContain("sent through the scheduler to the session that link names");
+        expect(needs).toEqual(["session"]);
+        expect(fake.frames).toEqual([{ ...frame, toSession: REMOTE, device: "d-wsl", route: "send" }]);
+      } finally {
+        fake.stop();
+      }
+    });
+
+    test("a lookup that finds none, and an address of no whole id, send nothing and echo no secret", async () => {
+      const fake = scripted("own-id-none.sock", []);
+      const locate = (): Promise<{ readonly ok: false; readonly text: string }> =>
+        Promise.resolve({ ok: false, text: "no live session holds that id now" });
+      try {
+        expect((await sendMessage({ ...message, to: REMOTE }, { path: fake.path, locate })).text).toBe(
+          "no live session holds that id now",
+        );
+        for (const to of [
+          `session:${CONVERSATION.slice(0, 8)}`,
+          `cshk_x_${SECRET}`,
+          `https://claude.ai/chat/${SECRET}`,
+        ]) {
+          // oxlint-disable-next-line no-await-in-loop -- one refusal at a time
+          const result = await sendMessage({ ...message, to }, { path: fake.path, locate });
+          expect(result.ok).toBe(false);
+          expect(result.text).not.toContain(SECRET);
+        }
+        expect(fake.frames).toEqual([]);
+      } finally {
+        fake.stop();
+      }
+    });
+
+    test("the daemon's refusals say what became of the id, and an older daemon that it needs an update", async () => {
+      for (const [code, words] of [
+        ["ended", "left by /clear and /resume, a link by a restart"],
+        ["unverified", "does not confirm it now"],
+        ["ambiguous", "more than one live session holds that id"],
+        ["invalid", "`seance update`"],
+      ] as const) {
+        const fake = scripted(`own-id-${code}.sock`, [JSON.stringify({ ok: false, code })]);
+        try {
+          // oxlint-disable-next-line no-await-in-loop -- one daemon at a time
+          const result = await sendMessage({ ...message, to: REMOTE }, { path: fake.path });
+          expect(result.ok).toBe(false);
+          expect(result.text).toContain(words);
+          expect(result.text).toContain("nothing was sent");
+        } finally {
+          fake.stop();
+        }
+      }
+    });
+  });
+
   describe("routing across machines", () => {
     const remote = JSON.stringify({ ok: false, code: "remote" });
     const routed = JSON.stringify({ ok: true, id: MESSAGE_ID, outcome: "routed" });

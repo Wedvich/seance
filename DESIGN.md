@@ -6019,9 +6019,11 @@ from a machine advertising `CAPABILITIES.sessionAccount`, and only an id that ma
 Display-only, an id the app already sees: it decides nothing and reaches no log, audit line, argv or push.
 
 **Another agent's context: by writer, not by reader, and narrow.** `AGENT_VISIBLE_TAG_KEYS` is `agent.kind`,
-`creator.ref` and `owner.label`. Not `creator.ref-url` or an opaque `creator.*` key (when a session enqueued, those are
-session-chosen text), not `agent.session` (no reader needs another session's conversation id, and handing it out only
-helps one claim another's), and never a tag a session or a tool chose (`self.*`, `adapter.*`), for any caller: such
+`agent.session`, `creator.ref` and `owner.label`. `agent.session` since 2026-12-29 (the owner's decision): it is what
+`send_message` takes as `session:<id>` ("Session messages", "By the session's own id"), so a reader needs it, and
+claiming another's id gains nothing, since the daemon checks the claim against the process's own file. Not
+`agent.remote`, which opens the session on claude.ai: whoever names one by its link was given the link. Not `creator.ref-url` or an opaque `creator.*` key (when a session enqueued, those are
+session-chosen text), and never a tag a session or a tool chose (`self.*`, `adapter.*`), for any caller: such
 text reaches another session only inside Séance's fixed wrappers. **Rejected:** an orchestrator role that sees more.
 MCP cannot tell an orchestrator from any other session (both are `seance mcp` sealing `from: "app"`), so a role would
 be a claim.
@@ -6037,17 +6039,23 @@ map; the custodian round's link is unchanged. Codex supplies its own `agent.remo
 
 - **What `cshk_` is.** Claude Code parses it as a remote session id's body (`01` and 22 base58 characters) followed by
   a 22-character secret it masks as a credential: a share key. Séance maps it to `session_<body>`. **Inferred, not
-  documented by Anthropic**: checked against the shape and time-ordered prefixes of the fleet's live ids, not against
-  the session that prompted it. A wrong mapping costs a miss, never another session's match; a tagged body
+  documented by Anthropic**: checked against the shape and time-ordered prefixes of the fleet's live ids, and on
+  2026-12-29 against one real link, which found the live session it was copied from. A wrong mapping costs a miss, never another session's match; a tagged body
   (`<tag>_01…`) is refused `unknown_form`.
 - **The secret is never kept.** `parseClaudeLink` captures the body alone; the secret reaches no field, request, reply,
   log or audit line, and every refusal is a fixed text, so a refused link is never echoed. Nothing new is recorded:
   the body is the bridge id `Task.remoteSession` and `agent.remote` already hold.
-- **One read, not a link in every acting tool.** The acts (`pass_task`, `continue_task`, `send_message`, `cancel_task`,
-  `seance pass`) keep taking an exact task id: a link resolves through a session's claim, and resolving it inside the
+- **One read, not a link in every acting tool.** The acts (`pass_task`, `continue_task`, `cancel_task`,
+  `seance pass`) keep taking an exact task id (`send_message` alone also takes a link, from 2026-12-29, because the
+  daemon holding the session checks it again at the delivery: "Session messages", "By the session's own id"): a link resolves through a session's claim, and resolving it inside the
   act would act on that claim unseen. The lookup answers id, state, title and machine; the caller acts by id through
   the act's own checks.
 - **It hands out no bridge id** ("Another agent's context"): it matches and echoes only the id the caller gives.
+- **Other ids, since 2026-12-29.** `session:<conversation id>`, a bare UUID (read as a conversation id and as a task
+  id, since nothing in it says which) and a window's exact name are looked up the same way, whole values only. The
+  answer carries a live session's conversation id where its machine verified it, ready for `send_message`. A window
+  name finds and never addresses. Anything holding `cshk_` or a URL is read as a link or refused, never as a name, so
+  no secret is echoed.
 - **T1 holds: a claim is looked up, never trusted.** A same-uid process can make its task answer another session's
   link, which buys a task id the caller could already read in `get_queue`. Every claimant is answered, with a warning
   when there are several.
@@ -8110,7 +8118,13 @@ and receives registry pushes. Zero relay/DO changes; every channel property
     `spawn_session`'s and `queue_batch`'s descriptions say so too. It needs the seance MCP server installed in the
     session's exclave (`seance mcp install`) and `mcp__seance__report_task_done` allowed there: a call stopped at a
     permission prompt is no report, and the task then waits for `mark-done`, its exit, or `merge_expired`.
-- **`send_message { to, kind, text, inReplyTo? }`** ("Session messages"). Messages another Séance session's task, on
+- **`send_message { to, kind, text, inReplyTo? }`** ("Session messages"). `to` is a task id, a session's own id
+  (`session:<conversation id>`, or a claude.ai/code link or its bare id: "By the session's own id") or
+  `adapter:<name>`. A session's own id is looked up first over every connected machine's `sessions` (`locateSession`):
+  none is refused naming the machines not searched, and the task to address instead when one held the link; two
+  machines are refused as ambiguous; one sends a single frame, with the machine and `route: "send"` when it is another,
+  after the gate for `messageSession` (`messageRouteGate("session")`). The lookup needs the relay even for a session on
+  this machine, which a task id does not. Messages another Séance session's task, on
   this machine or, through the scheduler leader, on any machine in the fleet ("Cross-machine"): `kind` is `note`
   (information), `question` (may be answered) or `request` (act on it if it fits). It is the local socket's `message`
   frame, bound by the peer pid of `seance mcp` (a child of `claude` in the pane) exactly as `report_task_done` is,

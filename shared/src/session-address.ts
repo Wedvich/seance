@@ -1,3 +1,4 @@
+import { CLAUDE_LINK_REFUSALS, parseClaudeLink } from "./claude-link.ts";
 import { isRemoteSessionId } from "./parse.ts";
 import { isAgentSessionId } from "./tags.ts";
 
@@ -10,4 +11,35 @@ import { isAgentSessionId } from "./tags.ts";
  */
 export function isSessionAddressId(value: unknown): value is string {
   return isAgentSessionId(value) || isRemoteSessionId(value);
+}
+
+/** What names a conversation where a task id is also taken: both are UUIDs, so the conversation says so. */
+export const CONVERSATION_PREFIX = "session:";
+
+export type SessionAddressInput =
+  | { readonly ok: true; readonly id: string; readonly kind: "conversation" | "link" }
+  /** Not of either form: a task id, a window name, or nothing Séance knows. */
+  | { readonly ok: false; readonly refused?: undefined }
+  /** Meant as one and unreadable. A fixed text: the input may hold a share key's secret. */
+  | { readonly ok: false; readonly refused: string };
+
+/**
+ * A session's own id as a person or a session writes it: `session:<conversation id>`, or a claude.ai/code link or its
+ * bare `session_…` or `cshk_…` id. A share key's secret is dropped here (`parseClaudeLink`), so it reaches nothing.
+ */
+export function parseSessionAddressInput(input: string): SessionAddressInput {
+  const given = input.trim();
+  if (given.startsWith(CONVERSATION_PREFIX)) {
+    const id = given.slice(CONVERSATION_PREFIX.length);
+    return isAgentSessionId(id)
+      ? { ok: true, id, kind: "conversation" }
+      : { ok: false, refused: `\`${CONVERSATION_PREFIX}\` takes a whole conversation id (a UUID)` };
+  }
+  const link = parseClaudeLink(given);
+  if (link.ok) return { ok: true, id: link.remote, kind: "link" };
+  // A share key anywhere in it, or any URL, was meant as a link: refused as one, never read as a name.
+  if (link.code === "unknown_form" || given.includes("cshk_") || given.includes("://")) {
+    return { ok: false, refused: CLAUDE_LINK_REFUSALS[link.code] };
+  }
+  return { ok: false };
 }
