@@ -70,6 +70,7 @@ function boot(name = "box", route?: Parameters<typeof createMessages>[0]["route"
     panes: listPanePids,
     windowName: (pane) => Promise.resolve(names.get(pane) ?? null),
     launchedAt: (id) => ended.launchedAt(id),
+    adopt: (id) => ended.adopt(id),
     machine: name,
     deviceId: `d-${name}`,
     audit: messageAudit((line) => void audits.push(line)),
