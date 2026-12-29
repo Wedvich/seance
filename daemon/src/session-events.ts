@@ -33,7 +33,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AdapterTaskEvent, AgentLoginKind } from "@seance/shared";
-import { claudeProcessOf, nestedClaude, type ClaudeProcess } from "./claude-process.ts";
+import { claudeProcessOf, codexInsideClaude, nestedClaude, type ClaudeProcess } from "./claude-process.ts";
 import type { AgentClaim, Conversations } from "./conversations.ts";
 import { exclaveOf, type Exclave } from "./exclaves.ts";
 import { harvestExits, sampleOomPanes, type HarvestOom, type HarvestPanes } from "./exit-status.ts";
@@ -1654,6 +1654,13 @@ export function createSessionEvents(deps: SessionEventDeps): SessionEvents {
           exclaveOf(pane.path, deps.exclaves()),
           now(),
         );
+      }
+      if (
+        bound.below !== null &&
+        (frame.state === "done" || frame.handoff === true || frame.pass === true) &&
+        (await codexInsideClaude([...bound.below, pane.pid]))
+      ) {
+        return { ok: false, code: "nested" };
       }
       // A `claude -p` a tool ran in this pane reports its own start, turns and exit: the outer task read idle mid-turn,
       // and settled `done` when the inner one exited. Its claims are still retained, under its own process.

@@ -1,10 +1,12 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { chmod, mkdir, mkdtemp, readFile, realpath, rm } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, realpath, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { renderCodexConfig } from "../src/codex/home.ts";
 
 const mainPath = fileURLToPath(new URL("../src/main.ts", import.meta.url));
+const codexMcpPath = fileURLToPath(new URL("../src/codex/mcp-config.ts", import.meta.url));
 
 // `mcp install` through the real CLI, as a subprocess: the argv handed to
 // `claude mcp add` is this command's entire product, and nothing below the
@@ -72,6 +74,8 @@ exit 0
     // An inherited one is an extra, ambient target — a developer's shell would
     // register into it where CI wouldn't.
     delete env["CLAUDE_CONFIG_DIR"];
+    delete env["CODEX_HOME"];
+    for (const key of ["XDG_CONFIG_HOME", "XDG_STATE_HOME", "SEANCE_CONFIG_DIR", "SEANCE_STATE_DIR"]) delete env[key];
   });
 
   afterEach(async () => {
@@ -80,16 +84,20 @@ exit 0
 
   interface Run {
     readonly out: string;
+    readonly err: string;
     readonly code: number | null;
     readonly argv: readonly string[];
   }
 
   const run = async (...args: string[]): Promise<Run> => {
     const proc = Bun.spawn([process.execPath, mainPath, "mcp", ...args], { env, stdout: "pipe", stderr: "pipe" });
-    const out = await new Response(proc.stdout).text();
-    const code = await proc.exited;
+    const [out, err, code] = await Promise.all([
+      new Response(proc.stdout).text(),
+      new Response(proc.stderr).text(),
+      proc.exited,
+    ]);
     const argv = await readFile(recorded, "utf8").catch(() => "");
-    return { out, code, argv: argv.split("\n").filter((line) => line !== "") };
+    return { out, err, code, argv: argv.split("\n").filter((line) => line !== "") };
   };
 
   test("install registers PATH's bun, never the running binary", async () => {
@@ -123,17 +131,101 @@ exit 0
     expect(out).toContain(`skipped default — ${join(root, ".claude")} does not exist yet`);
   });
 
-  test("Codex install replaces the entry with one add in the active Codex home", async () => {
+  async function codexStub(body: string): Promise<void> {
     const codex = join(bin, "codex");
+    env["SEANCE_CODEX_BIN"] = codex;
+    await Bun.write(codex, `#!/bin/sh\nprintf '%s\\n' "$@" >> "${recorded}"\n${body}\n`);
+    await chmod(codex, 0o755);
+  }
+
+  async function doctorCodex(): Promise<{ readonly level: string; readonly message: string }> {
+    const probe = `import { codexMcpCheck } from ${JSON.stringify(codexMcpPath)}; console.log(JSON.stringify(await codexMcpCheck()));`;
+    const proc = Bun.spawn([process.execPath, "-e", probe], { env, stdout: "pipe", stderr: "inherit" });
+    const [output, code] = await Promise.all([new Response(proc.stdout).text(), proc.exited]);
+    expect(code).toBe(0);
+    return JSON.parse(output);
+  }
+
+  test("Codex install adds an absent entry, forwarding only directory overrides", async () => {
     const codexHome = join(root, "custom Codex home");
     env["CODEX_HOME"] = codexHome;
-    env["SEANCE_CODEX_BIN"] = codex;
-    await Bun.write(codex, `#!/bin/sh\nprintf '%s\\n' "$CODEX_HOME" "$@" >> "${recorded}"\n`);
-    await chmod(codex, 0o755);
+    env["SEANCE_CONFIG_DIR"] = join(root, "relocated config");
+    env["XDG_STATE_HOME"] = join(root, "relocated state");
+    env["OPENAI_API_KEY"] = "fixture-secret";
+    await codexStub(`
+if [ "$2" = get ]; then
+  echo "Error: No MCP server named 'seance' found." >&2
+  exit 1
+fi
+printf '%s\\n' "$CODEX_HOME" >> "${recorded}"`);
 
     const { code, argv } = await run("install", "--codex");
     expect(code).toBe(0);
-    expect(argv).toEqual([codexHome, "mcp", "add", "seance", "--", join(bin, "bun"), await realpath(mainPath), "mcp"]);
+    expect(argv).toEqual([
+      "mcp",
+      "get",
+      "seance",
+      "--json",
+      "mcp",
+      "add",
+      "seance",
+      "--env",
+      `XDG_STATE_HOME=${env["XDG_STATE_HOME"]}`,
+      "--env",
+      `SEANCE_CONFIG_DIR=${env["SEANCE_CONFIG_DIR"]}`,
+      "--",
+      join(bin, "bun"),
+      await realpath(mainPath),
+      "mcp",
+      codexHome,
+    ]);
+  });
+
+  test("an existing Codex entry keeps its approvals and timeouts on install", async () => {
+    await codexStub(`echo "$FIXTURE_MCP_ENTRY"`);
+    env["FIXTURE_MCP_ENTRY"] = JSON.stringify({
+      enabled: true,
+      transport: { type: "stdio", command: join(bin, "bun"), args: [await realpath(mainPath), "mcp"], env: null },
+      tools: { spawn_session: { approval_mode: "prompt" } },
+      startup_timeout_sec: 14,
+    });
+    const current = await run("install", "--codex");
+    expect(current.code).toBe(0);
+    expect(current.out).toContain("already registered");
+    expect(current.argv).toEqual(["mcp", "get", "seance", "--json"]);
+
+    env["SEANCE_CONFIG_DIR"] = join(root, "new config");
+    const stale = await run("install", "--codex");
+    expect(stale.code).not.toBe(0);
+    expect(stale.err).toContain("discard any custom approvals");
+    expect(stale.argv).not.toContain("add");
+    expect(await doctorCodex()).toMatchObject({ level: "warn", message: expect.stringContaining("SEANCE_CONFIG_DIR") });
+  });
+
+  test("install, uninstall and doctor recognize a symlink to the generated Codex home", async () => {
+    const state = join(root, "state");
+    const managed = join(state, "codex", "home");
+    const alias = join(root, "linked Codex home");
+    await mkdir(managed, { recursive: true });
+    await symlink(managed, alias);
+    env["SEANCE_STATE_DIR"] = state;
+    env["CODEX_HOME"] = alias;
+    await codexStub("exit 0");
+
+    for (const command of ["install", "uninstall"]) {
+      // oxlint-disable-next-line no-await-in-loop -- each invocation is checked before the next
+      const result = await run(command, "--codex");
+      expect(result.code).not.toBe(0);
+      expect(result.err).toContain("generated by Séance");
+      expect(result.argv).toEqual([]);
+    }
+    expect(await doctorCodex()).toMatchObject({ level: "warn", message: expect.stringContaining("standalone Codex") });
+    await Bun.write(join(managed, "config.toml"), renderCodexConfig(null));
+    delete env["SEANCE_STATE_DIR"];
+    const relocated = await run("uninstall", "--codex");
+    expect(relocated.err).toContain("generated by Séance");
+    expect(await readFile(join(managed, "config.toml"), "utf8")).toBe(renderCodexConfig(null));
+    expect(await readFile(recorded, "utf8").catch(() => "")).toBe("");
   });
 
   test("Codex uninstall accepts an already absent entry", async () => {

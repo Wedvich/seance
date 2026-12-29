@@ -404,9 +404,12 @@ Start a new Codex session and use `/mcp` to confirm the connection. Ask Codex to
 fleet access. `spawn_session` queues Claude Code by default. Pass `agent: "codex"` to queue a Codex session.
 Tools that act on the caller's own task, such as `report_task_done`, require a Séance-managed session.
 
-The installer uses the current `CODEX_HOME` (default `~/.codex`). `seance doctor` checks that registration
-when Codex is available, and `seance mcp uninstall --codex` removes it. Séance writes the MCP entry for its
-managed Codex sessions automatically when the daemon starts with Codex configured and Bun on PATH.
+The installer uses the current standalone `CODEX_HOME` (default `~/.codex`). It records any
+`SEANCE_CONFIG_DIR`, `SEANCE_STATE_DIR`, `XDG_CONFIG_HOME` and `XDG_STATE_HOME` overrides set in your shell.
+`seance doctor` checks the entry against that shell. To repoint or re-enable an existing entry, edit
+`[mcp_servers.seance]` in Codex's `config.toml` so you keep any custom tool approvals, environment and timeouts.
+`seance mcp uninstall --codex` removes the standalone entry. Séance manages its own Codex home and writes its
+MCP entry at daemon startup when Codex is configured and Bun is on PATH.
 
 ### 7. Optional: spawn from Raycast (macOS)
 

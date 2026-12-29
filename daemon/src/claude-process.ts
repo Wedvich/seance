@@ -1,5 +1,5 @@
 import type { AgentKind } from "@seance/shared";
-import { CLAUDE_PANES, panesOf } from "./agents/panes.ts";
+import { CLAUDE_PANES, CODEX_PANES, panesOf } from "./agents/panes.ts";
 import { readAgentSession } from "./agent-session-file.ts";
 import { processNames, processStart } from "./peer.ts";
 
@@ -56,6 +56,18 @@ export async function sessionProcessOf(chain: readonly number[], agent: AgentKin
     return start === null ? null : { pid, start, key: sessionKey(pid, start) };
   }
   return null;
+}
+
+/** A standalone Codex between the peer and the nearest Claude process cannot speak for the Claude pane. */
+export async function codexInsideClaude(chain: readonly number[]): Promise<boolean> {
+  let sawCodex = false;
+  for (const pid of chain) {
+    // oxlint-disable-next-line no-await-in-loop -- process ancestry is ordered from the peer outward
+    const names = await processNames(pid);
+    if (names.some((name) => CLAUDE_PANES.process.test(name))) return sawCodex;
+    if (names.some((name) => CODEX_PANES.process.test(name))) sawCodex = true;
+  }
+  return false;
 }
 
 /**
