@@ -109,6 +109,10 @@ and Séance gives them none (DESIGN.md, "Cross-machine").
   at its pane and verified conversation id", re-checked at the act as `session-tag` is. The owner's reply is the
   owner's sealed act, not a session's frame, so it adds no handle and no address a session can use. Built: DESIGN.md,
   "Session messages", "The owner's reply".
+  **Amended a fourth time 2026-12-29 (decided by the owner):** "… or by its own id": any session may address a live one,
+  tasked or not, by its conversation id or its claude.ai link's id, checked by the daemon that holds it at the act and
+  refused when stale or ambiguous. A window name finds a session and never addresses one. Built: DESIGN.md, "Session
+  messages", "By the session's own id".
   **Rejected**, each in DESIGN.md, "Replies by handle": machine + pane id as a general address; a synthetic task id or queue entry for a
   hand-started session; a leader-held reply table; the Claude session id **for replies** (narrowed 2026-11-17: the reason, a claim taken from a frame, stands for a claim and falls for an id the daemon verified itself, which may name three acts, the owner's `session-tag`, adapter delivery through a subscription and, from 2026-12-08, the owner's reply; a reply is still by message id); replies on one machine only.
 - **D4. Wake by kind.** A question or request wakes an idle session; a note does not. Built: a note is a
@@ -142,7 +146,7 @@ The adapter seam's (DESIGN.md, "Adapters"), all decided by the owner on 2026-11-
    them. Revisit when a tool needs it.
 7. **Addressing an untasked session beyond a reply** (D3)? **Decided 2026-11-17 by the subscription**
    (DESIGN.md, "Adapters", "The subscription"; D3 amended): a session that messages `adapter:<name>` is reachable by that adapter for its
-   conversation's life. Still no general address: only that adapter, only that machine.
+   conversation's life. **Answered in general 2026-12-29**: by its own id (D3, amended a fourth time).
 8. **Session-to-session message metadata out** (who messaged whom, when)? **Decided 2026-11-17: no, not even
    counts.** It is the mailbox-shaped record D3 rejected keeping at the leader, handed to a third party instead.
 9. **`request` from an adapter by default?** **Decided 2026-11-17: off**, opt-in per adapter in `kinds` (DESIGN.md, "Adapters", "Trust"),

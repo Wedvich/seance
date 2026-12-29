@@ -63,6 +63,19 @@ one chain: `{ v: 1, adapters, conversations }`, each conversation
 
 ## Spikes
 
+**S4 (2026-12-29, macOS, Claude Code 2.1.358): what moves the bridge id.** Read from `sessions/<pid>.json` of a throwaway
+session in a private tmux server; the messages' use of it is DESIGN.md, "Session messages", "By the session's own id".
+
+| Act                                      | `sessionId`       | `bridgeSessionId`  |
+| ---------------------------------------- | ----------------- | ------------------ |
+| a turn, `/compact`                       | same              | same               |
+| `/clear`                                 | new               | same               |
+| `/resume <first>` in the session         | back to the first | same               |
+| a new process, `claude --resume <first>` | same              | new                |
+| Remote Control disconnected              | same              | gone from the file |
+
+Not tried: reconnecting Remote Control in the same process, and Linux.
+
 - **S1.** Does `<configDir>/sessions/<pid>.json`'s `sessionId` follow `/clear` and `/resume`, and how soon after the
   mod's `session.start`? On macOS and Linux, the current Claude Code.
 - **S2.** Is the file written for every interactive `claude` (not only `--remote-control` ones, which is all the

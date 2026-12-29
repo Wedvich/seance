@@ -31,6 +31,7 @@ import {
   type OwnerReplyRequest,
   type OwnerReplyWaiting,
   type ReplyHandle,
+  type SessionAddress,
   type SessionMessage,
 } from "@seance/shared";
 import {
@@ -66,7 +67,10 @@ import type { BoundPane } from "./session-events.ts";
  * machine's launch ledger must hold a launch of), or held for a listener that has not connected yet, and is
  * never at rest on disk. No log line here carries message text, a title or a message id.
  *
- * A session with no task is addressed only as a reply, by the id of a message it sent (its handle). Two tables,
+ * A session is also addressed by an id Claude knows it by, tasked or not (`toSession`; "By the session's own id"): only the
+ * one live `claude` the conversation table confirms under that id now, only through a listener connected now.
+ *
+ * A session with no task is otherwise addressed only as a reply, by the id of a message it sent (its handle). Two tables,
  * both memory only, 1 h and 256 entries each, bind a handle to who it reached: `sent` (the ids this daemon minted
  * for a session, so an answer finds its asker) and `received` (the ids placed in a session's pane, so only that
  * session can answer them). Every entry is bound to the `claude` process (`session`: its pid and start time), not the
@@ -92,6 +96,8 @@ export const OWNER_REPLAY_MAX = 256;
 
 /** What a reply's audit lines and held items name as the recipient: a constant, never the message id (a bearer handle). */
 const REPLY_LABEL = "reply";
+/** The same for a message to a session by its own id, which names a conversation or a claude.ai link. */
+const SESSION_LABEL = "session";
 
 export interface ListenerSink {
   /** One JSON line. False when the connection is gone or its unread output passed `LISTENER_OUTBOUND_MAX` (it is then closed). */
@@ -125,7 +131,7 @@ export interface MessagesDeps {
    */
   readonly route?: (message: SessionMessage) => Promise<boolean>;
   /** Session identity: what subscribes a sender to an adapter, and what a `toSession` delivery resolves through. */
-  readonly conversations?: Pick<Conversations, "verifiedFor" | "atAct" | "untaskedAt" | "process">;
+  readonly conversations?: Pick<Conversations, "verifiedFor" | "atAct" | "untaskedAt" | "addressed" | "process">;
   /** The owner's reply's one line per reply (`deliverAsOwner`); absent, none is written. */
   readonly ownerAudit?: OwnerReplyAudit;
   /** Every exclave's config dir, where a `claude` process's `sessions/<pid>.json` says it is a session (`nestedClaude`). */
@@ -401,7 +407,7 @@ interface ReceivedHandle {
 
 interface Held {
   readonly id: string;
-  /** What its audit lines name as the recipient: a task id, or `reply`. */
+  /** What its audit lines name as the recipient: a task id, `reply` or `session`. */
   readonly to: string;
   readonly messageKind: MessageKind;
   readonly push: string;
@@ -410,6 +416,11 @@ interface Held {
   readonly origin?: string | null;
   /** Only this session may be written it: the reply's addressee, never the next `claude` in the same pane. */
   readonly only?: SessionKey;
+  /**
+   * Placed on a listener connected now or not at all: a message addressed by a conversation id must not wait out a
+   * reconnect during which `/clear` or `/resume` moves the session off that conversation.
+   */
+  readonly now?: true;
   /** The line carries `wake` only on a listener of this session: the one that asked. */
   readonly wakeSession?: SessionKey;
   /** The sender's task, null when untasked, or the custodian: for the audit line only. */
@@ -757,6 +768,7 @@ export function createMessages(deps: MessagesDeps): Messages {
         listener.sink.close();
       }
     }
+    if (item.now === true) return "nolistener";
     const t = now();
     const reconnecting = disconnects.get(target.id);
     const reconnected =
@@ -800,6 +812,7 @@ export function createMessages(deps: MessagesDeps): Messages {
     readonly inReplyTo: string | undefined;
     readonly origin: string | null | undefined;
     readonly only?: SessionKey;
+    readonly now?: true;
     readonly wakeSession: SessionKey | undefined;
   }): Held => {
     const full = renderMessage({
@@ -821,6 +834,7 @@ export function createMessages(deps: MessagesDeps): Messages {
       ...(pushed ? {} : { body: full }),
       ...(m.origin === undefined ? {} : { origin: m.origin }),
       ...(m.only === undefined ? {} : { only: m.only }),
+      ...(m.now === undefined ? {} : { now: m.now }),
       ...(m.wakeSession === undefined ? {} : { wakeSession: m.wakeSession }),
       from: m.from.task,
       bytes: m.bytes,
@@ -967,14 +981,14 @@ export function createMessages(deps: MessagesDeps): Messages {
     );
   };
 
-  /** The sender's wrapper title, or null when it has no task. */
+  /** The sender's wrapper title: its window name, which is all that names an untasked one. */
   const titleOf = async (o: Outgoing): Promise<string | null> =>
-    o.from === null ? null : displayTitle((await deps.windowName(o.sender.pane.id)) ?? "");
+    displayTitle((await deps.windowName(o.sender.pane.id)) ?? "");
 
-  /** Hands a message to the leader: to a task it resolves, or to the machine a reply's handle names. */
+  /** Hands a message to the leader: to a task it resolves, or to the machine a reply's handle or a session's address names. */
   const routeOut = async (
     o: Outgoing,
-    target: { readonly to: string } | { readonly replyTo: ReplyHandle },
+    target: { readonly to: string } | { readonly replyTo: ReplyHandle } | { readonly toSession: SessionAddress },
   ): Promise<MessageReply> => {
     if (routeBytes(o.text) > MESSAGE_ROUTE_MAX) {
       o.out("too_long");
@@ -996,9 +1010,7 @@ export function createMessages(deps: MessagesDeps): Messages {
     };
     // Before the hand-off: a leader in this process can have the receipt back before `route` returns.
     rememberSent(id, o);
-    const routed = await deps.route(
-      "to" in target ? { ...common, to: target.to } : { ...common, replyTo: target.replyTo },
-    );
+    const routed = await deps.route({ ...common, ...target });
     if (!routed) {
       sent.delete(id);
       o.out("no_leader");
@@ -1093,6 +1105,68 @@ export function createMessages(deps: MessagesDeps): Messages {
     rememberSent(id, o);
     if (placed === "delivered") auditHeld(item, "delivered");
     return { ok: true, id, outcome: placed };
+  };
+
+  /**
+   * Places a message for the session `id` names here, by the conversation table's word at this moment: that one
+   * `claude`'s own listener, connected now, else nothing is kept. Shared by a local send and a leader's forward.
+   */
+  const placeAddressed = async (
+    id: string,
+    m: Pick<Parameters<typeof itemOf>[0], "id" | "kind" | "text" | "bytes" | "from" | "inReplyTo" | "origin">,
+  ): Promise<"delivered" | "nolistener" | "ended" | "unverified" | "ambiguous"> => {
+    if (deps.conversations === undefined) return "ended";
+    const act = await deps.conversations.addressed(id);
+    if (!act.ok) return act.code;
+    // Listed after the check, never before, as the owner's reply is: an older read could sweep a respawned pane.
+    const panes = await deps.panes();
+    sweep(panes);
+    const target = panes.find((pane) => pane.id === act.pane && !pane.dead);
+    if (target === undefined) return "ended";
+    const item = itemOf({
+      ...m,
+      to: SESSION_LABEL,
+      only: act.key,
+      now: true,
+      wakeSession: wakeFor(m.inReplyTo, target),
+    });
+    const launched = target.taskId === null ? undefined : deps.launchedAt(target.taskId);
+    return place(target, target.taskId, launched, item) === "delivered" ? "delivered" : "nolistener";
+  };
+
+  /** `toSession`: here, or through the leader to the machine the caller's lookup found the session on. */
+  const sendToSession = async (
+    o: Outgoing,
+    address: { readonly id: string; readonly device: string | undefined },
+    bucket: string,
+  ): Promise<MessageReply> => {
+    if (!admit(bucket)) {
+      o.out("rate_limited");
+      return { ok: false, code: "rate_limited" };
+    }
+    if (address.device !== undefined && address.device !== deps.deviceId) {
+      return routeOut(o, { toSession: { id: address.id, deviceId: address.device } });
+    }
+    const id = mintId();
+    const outcome = await placeAddressed(address.id, {
+      id,
+      kind: o.kind,
+      text: o.text,
+      bytes: o.bytes,
+      from: { task: o.from, title: await titleOf(o), machine: deps.machine },
+      inReplyTo: o.inReplyTo,
+      origin: o.sender.session === null ? undefined : null,
+    });
+    o.out(outcome);
+    // As for a task: the receiving line is written once a session was found, not for an id that names none here.
+    if (outcome === "delivered" || outcome === "nolistener") {
+      audit({ dir: "in", from: o.from, to: SESSION_LABEL, kind: o.kind, bytes: o.bytes, outcome });
+    }
+    if (outcome === "delivered") {
+      rememberSent(id, o);
+      return { ok: true, id, outcome };
+    }
+    return outcome === "nolistener" ? { ok: false, code: "ended", reason: "nolistener" } : { ok: false, code: outcome };
   };
 
   /**
@@ -1209,7 +1283,8 @@ export function createMessages(deps: MessagesDeps): Messages {
       frame.inReplyTo !== undefined && (frame.to === undefined || frame.to === frame.inReplyTo)
         ? frame.inReplyTo
         : null;
-    const to = replyTo === null ? frame.to : REPLY_LABEL;
+    const { toSession } = frame;
+    const to = toSession !== undefined ? SESSION_LABEL : replyTo === null ? frame.to : REPLY_LABEL;
     if (to === undefined) return { ok: false, code: "invalid" };
     const bytes = Buffer.byteLength(text, "utf8");
     const panes = await deps.panes();
@@ -1232,6 +1307,7 @@ export function createMessages(deps: MessagesDeps): Messages {
       return { ok: false, code: "too_long" };
     }
     const bucket = from === null ? `pane:${sender.pane.id}` : `task:${from}`;
+    if (toSession !== undefined) return sendToSession(outgoing, { id: toSession, device: frame.device }, bucket);
     if (replyTo !== null) return sendReply(outgoing, replyTo, frame.route, panes, bucket, frame.to !== undefined);
 
     // Local when this machine launched the task and a live pane carries it, or the launch is still inside the grace
@@ -1542,8 +1618,32 @@ export function createMessages(deps: MessagesDeps): Messages {
     return { ok: true, outcome: placed };
   };
 
+  /** A forward addressed to a session by its own id: this daemon's own check decides, never the sender's lookup. */
+  const placeSession = async (
+    request: Extract<DeliverMessageRequest, { readonly toSession: string }>,
+  ): Promise<DeliverMessageResponse> => {
+    const bytes = Buffer.byteLength(request.text, "utf8");
+    const from = request.fromTask ?? null;
+    const outcome = await placeAddressed(request.toSession, {
+      id: request.id,
+      kind: request.kind,
+      text: request.text,
+      bytes,
+      from: {
+        task: from,
+        title: request.fromTitle === undefined ? null : displayTitle(request.fromTitle),
+        machine: request.fromMachine,
+      },
+      inReplyTo: request.inReplyTo,
+      origin: request.origin,
+    });
+    audit({ dir: "in", from, to: SESSION_LABEL, kind: request.kind, bytes, outcome });
+    return outcome === "nolistener" ? { ok: true, outcome: "ended", reason: "nolistener" } : { ok: true, outcome };
+  };
+
   const placeRouted = async (request: DeliverMessageRequest): Promise<DeliverMessageResponse> => {
     if (request.replyTo !== undefined) return placeReply({ ...request, replyTo: request.replyTo });
+    if (request.toSession !== undefined) return placeSession({ ...request, toSession: request.toSession });
     const { taskId: to, kind, id } = request;
     const bytes = Buffer.byteLength(request.text, "utf8");
     const from = request.fromTask ?? null;
@@ -1636,7 +1736,7 @@ export function createMessages(deps: MessagesDeps): Messages {
     const push = receiptNote(request);
     const item: Held = {
       id: mintId(),
-      to: request.to ?? REPLY_LABEL,
+      to: request.to ?? (request.session === true ? SESSION_LABEL : REPLY_LABEL),
       messageKind: "note",
       push,
       from: null,
@@ -1650,7 +1750,7 @@ export function createMessages(deps: MessagesDeps): Messages {
     audit({
       dir: "receipt",
       from: target.taskId !== null && launched !== undefined ? target.taskId : null,
-      to: request.to ?? REPLY_LABEL,
+      to: request.to ?? (request.session === true ? SESSION_LABEL : REPLY_LABEL),
       kind: request.kind,
       outcome: request.outcome,
     });

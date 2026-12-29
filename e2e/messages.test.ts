@@ -538,7 +538,7 @@ describe("session messages across machines: sender ↔ leader ↔ target daemon 
       );
       // The untasked sender is named as such and told to answer by the id alone.
       const push = (await received(t, `${SECRET}-question`)) ?? "";
-      expect(push).toContain("an untasked session on `MsgBox`");
+      expect(push).toContain('an untasked session "e2e-untasked" on `MsgBox`');
       expect(push).toContain(`inReplyTo ${question}, and no \`to\``);
       // Its receipt reaches it too: its own daemon's table finds the pane, there being no task to name.
       await pollUntil(

@@ -466,7 +466,8 @@ export async function startDaemon(opts: RunOpts = {}): Promise<DaemonHandle> {
         ...(peerPidSupported() && (await peerBindingProblem()) === null
           ? // `ownerReply` too (docs/pwa-reply.md): its delivery is the same listener's, Claude's and Codex's alike, and an
             // untasked target's check is the conversation table, which always runs.
-            [CAPABILITIES.messages, CAPABILITIES.messageReply, CAPABILITIES.ownerReply]
+            // `messageSession` as well: the same listener and the same table, for a session named by its own id.
+            [CAPABILITIES.messages, CAPABILITIES.messageReply, CAPABILITIES.messageSession, CAPABILITIES.ownerReply]
           : []),
         // Only where an ask is wired (`sessionEvents` wires none without a despawn): the clients' wording and
         // "Drain now" promise an action.

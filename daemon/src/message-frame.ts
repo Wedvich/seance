@@ -5,9 +5,11 @@ import {
   adapterOfAddress,
   isMessageId,
   isRecord,
+  isSessionAddressId,
   isTaskId,
   LISTENER_GRACE_MS,
   MESSAGE_KINDS,
+  ROUTING_ID_MAX_LENGTH,
   type MessageKind,
 } from "@seance/shared";
 
@@ -46,6 +48,10 @@ export const MESSAGE_REPLY_CODES = [
   "no_leader",
   /** To an adapter: the adapter's `repos` do not include the sender's repo. Not delivered, not subscribed. */
   "refused",
+  /** To a session by its own id: a session claims it, but its process's own record does not confirm it now. */
+  "unverified",
+  /** To a session by its own id: more than one live session here holds it. */
+  "ambiguous",
 ] as const;
 
 export type MessageReplyCode = (typeof MESSAGE_REPLY_CODES)[number];
@@ -126,9 +132,17 @@ export type MessageFrameRoute = (typeof MESSAGE_ROUTES)[number];
 export interface MessageFrame {
   /**
    * A task id, or `adapter:<name>` for an adapter on this machine. Absent for a reply by handle: `inReplyTo` names the
-   * message answered and the daemon's own table says where it goes.
+   * message answered and the daemon's own table says where it goes. Absent too beside `toSession`.
    */
   readonly to?: string;
+  /**
+   * A session by an id Claude knows it by (`isSessionAddressId`), in place of `to`. A field of its own, not a form of
+   * `to`: a remote session id also passes `isTaskId`, and a daemon that predates this refuses the unknown key instead of
+   * reading it as a task.
+   */
+  readonly toSession?: string;
+  /** Beside `toSession` and `route: "send"` only: the machine the caller's lookup found that session on. */
+  readonly device?: string;
   readonly messageKind: MessageKind;
   readonly text: string;
   readonly inReplyTo?: string;
@@ -141,6 +155,8 @@ const MESSAGE_FIELDS: ReadonlySet<string> = new Set([
   "v",
   "kind",
   "to",
+  "toSession",
+  "device",
   "messageKind",
   "text",
   "inReplyTo",
@@ -153,12 +169,20 @@ export function parseMessageFrame(raw: unknown): MessageFrame | null {
   if (!isRecord(raw)) return null;
   if (Object.keys(raw).some((key) => !MESSAGE_FIELDS.has(key))) return null;
   if (raw["v"] !== MESSAGE_FRAME_VERSION || raw["kind"] !== MESSAGE_FRAME_KIND) return null;
-  const { to, messageKind, text, inReplyTo, route: rawRoute, leave } = raw;
+  const { to, toSession, device, messageKind, text, inReplyTo, route: rawRoute, leave } = raw;
   // A handle is an address in its own right, so `to` may be left out only where `inReplyTo` stands in for it.
   const adapter = adapterOfAddress(to);
   const address =
     to === undefined ? undefined : isTaskId(to) || (adapter !== null && typeof to === "string") ? to : null;
-  if (address === null || (address === undefined && inReplyTo === undefined)) return null;
+  if (address === null || (address === undefined && inReplyTo === undefined && toSession === undefined)) return null;
+  if (toSession !== undefined && (address !== undefined || !isSessionAddressId(toSession))) return null;
+  // A session is never asked about (`ask`): the caller's lookup already says which machine, or none for this one.
+  if (toSession !== undefined && (rawRoute === "send") !== (device !== undefined)) return null;
+  if (toSession !== undefined && rawRoute === "ask") return null;
+  if (device !== undefined) {
+    if (toSession === undefined || typeof device !== "string") return null;
+    if (device === "" || device.length > ROUTING_ID_MAX_LENGTH) return null;
+  }
   if (leave !== undefined && (leave !== true || adapter === null)) return null;
   // An adapter is local only: there is nothing to route.
   if (adapter !== null && rawRoute !== undefined) return null;
@@ -170,6 +194,8 @@ export function parseMessageFrame(raw: unknown): MessageFrame | null {
   if (rawRoute !== undefined && route === undefined) return null;
   return {
     ...(address === undefined ? {} : { to: address }),
+    ...(toSession === undefined ? {} : { toSession }),
+    ...(device === undefined ? {} : { device }),
     messageKind: kind,
     text,
     ...(inReplyTo === undefined ? {} : { inReplyTo }),

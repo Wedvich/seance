@@ -1468,6 +1468,13 @@ export const CAPABILITIES = {
    */
   messageRoute: "messageRoute",
   /**
+   * `messageSession`: as a daemon, takes a `message` frame and a `deliver-message` addressed to a session by its
+   * conversation or remote session id (`toSession`) and delivers it to the one live `claude` its own sources show under
+   * that id; as a leader, routes a `session-message` carrying `toSession`. Advertised beside `messages`, as
+   * `messageReply` is. `send_message` checks the verified leader and the target for it, and the leader the target.
+   */
+  messageSession: "messageSession",
+  /**
    * `messages`: as a daemon, binds `inbox` listeners by peer pid and delivers `message` frames to its own tasked panes
    * (docs/messaging.md); advertised only where the host names a socket's peer.
    */
@@ -2951,6 +2958,15 @@ export interface ReplyHandle {
   readonly deviceId: string;
 }
 
+/**
+ * A session named by an id Claude knows it by (`isSessionAddressId`) and the machine the sender's lookup found it on.
+ * The leader forwards it on the sender's word and keeps nothing; that machine's daemon decides what the id names.
+ */
+export interface SessionAddress {
+  readonly id: string;
+  readonly deviceId: string;
+}
+
 interface SessionMessageBase {
   readonly id: string;
   readonly kind: MessageKind;
@@ -2963,13 +2979,19 @@ interface SessionMessageBase {
 /**
  * `op: "session-message"`, a daemon → the scheduler (an event, sealed `from` the sending daemon's own device id, or the
  * leader in process): a session's message to a task that is not deliverable on its machine (DESIGN.md, "Session
- * messages", "Cross-machine"), or, with `replyTo` and no `to`, a reply to a message the sender received (forwarded to
- * the handle's machine, nothing resolved). `fromTask` is the sending pane's task as its own daemon bound it by peer
+ * messages", "Cross-machine"), or, with `replyTo` and no `to`, a reply to a message the sender received, or, with
+ * `toSession` alone, a message to a session by its own id (each forwarded to the machine it names, nothing resolved).
+ * `fromTitle` with no `fromTask` is an untasked sender's window name. `fromTask` is the sending pane's task as its own daemon bound it by peer
  * pid; the leader honours it only for a task placed on the sealer. `text` is the message and is never logged anywhere.
  */
 export type SessionMessage =
-  | (SessionMessageBase & { readonly to: string; readonly replyTo?: undefined })
-  | (SessionMessageBase & { readonly to?: undefined; readonly replyTo: ReplyHandle });
+  | (SessionMessageBase & { readonly to: string; readonly replyTo?: undefined; readonly toSession?: undefined })
+  | (SessionMessageBase & { readonly to?: undefined; readonly replyTo: ReplyHandle; readonly toSession?: undefined })
+  | (SessionMessageBase & {
+      readonly to?: undefined;
+      readonly replyTo?: undefined;
+      readonly toSession: SessionAddress;
+    });
 
 interface DeliverMessageBase {
   readonly id: string;
@@ -2993,7 +3015,7 @@ interface DeliverMessageBase {
  * supersede or a continuation. `settled`: the leader's record of the task is finished, so the daemon's launch grace
  * (a spawn that has not yet shown its pane) does not apply: no pane is `ended`, never `held`. A reply by handle carries
  * `replyTo`, the id of the message it answers (which the daemon's own `sent` table must hold), and none of `taskId`,
- * `addressed` and `settled`.
+ * `addressed` and `settled`; a message to a session by its own id carries `toSession` alone in the same way.
  */
 export type DeliverMessageRequest =
   | (DeliverMessageBase & {
@@ -3001,12 +3023,21 @@ export type DeliverMessageRequest =
       readonly addressed: string;
       readonly settled?: true;
       readonly replyTo?: undefined;
+      readonly toSession?: undefined;
     })
   | (DeliverMessageBase & {
       readonly replyTo: string;
       readonly taskId?: undefined;
       readonly addressed?: undefined;
       readonly settled?: undefined;
+      readonly toSession?: undefined;
+    })
+  | (DeliverMessageBase & {
+      readonly toSession: string;
+      readonly taskId?: undefined;
+      readonly addressed?: undefined;
+      readonly settled?: undefined;
+      readonly replyTo?: undefined;
     });
 
 /** `CheckConclusionState`, lowercased: what a watched run or a PR's checks may end as (`shared/src/watch.ts`). */
@@ -3205,7 +3236,8 @@ export type WatchEventResponse =
   | { readonly ok: true; readonly delivered: readonly string[] }
   | { readonly ok: false; readonly code: WatchEventErrorCode; readonly message: string };
 
-export const DELIVER_OUTCOMES = ["delivered", "sent", "held", "ended", "unknown"] as const;
+/** `unverified` and `ambiguous` answer only a `toSession`: the id is not proven here, or two live sessions hold it. */
+export const DELIVER_OUTCOMES = ["delivered", "sent", "held", "ended", "unknown", "unverified", "ambiguous"] as const;
 
 export type DeliverOutcome = (typeof DELIVER_OUTCOMES)[number];
 
@@ -3227,7 +3259,8 @@ export type ReceiptOutcome = (typeof RECEIPT_OUTCOMES)[number];
  * `op: "message-receipt"`, scheduler → the sealing daemon, sealed `from: SCHEDULER_ID` (or in process): ids, kind and
  * outcome, never text. `id` is the message's own, which the sealing daemon's `sent` table is keyed by: with no `fromTask`
  * (an untasked sender) the receipt goes to the pane that table names, else it is dropped, as a daemon that predates
- * replies always does. `to` is absent for a reply, which names no task.
+ * replies always does. `to` is absent for a reply, which names no task, and for a message to a session by its own id,
+ * which `session` marks: the id itself is never sent back.
  */
 export interface MessageReceiptRequest {
   readonly id: string;
@@ -3237,6 +3270,7 @@ export interface MessageReceiptRequest {
   readonly outcome: ReceiptOutcome;
   readonly reason?: "nolistener";
   readonly fromTask?: string;
+  readonly session?: true;
 }
 
 export type MessageReceiptResponse =

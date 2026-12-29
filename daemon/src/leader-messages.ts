@@ -1,6 +1,7 @@
 import type { MessageRoute } from "@seance/scheduler";
 import {
   CAPABILITIES,
+  type Capability,
   displayTitle,
   quote,
   type DeliverMessageRequest,
@@ -38,12 +39,12 @@ export interface MessageRouter {
   readonly onSessionMessage: (message: SessionMessage, from: string) => boolean;
 }
 
-function advertisesRouting(machine: Machine, reply: boolean): boolean {
+function advertisesRouting(machine: Machine, also: Capability | null): boolean {
   const capabilities = machine.capabilities ?? [];
   return (
     capabilities.includes(CAPABILITIES.messages) &&
     capabilities.includes(CAPABILITIES.messageRoute) &&
-    (!reply || capabilities.includes(CAPABILITIES.messageReply))
+    (also === null || capabilities.includes(also))
   );
 }
 
@@ -65,7 +66,8 @@ export function createMessageRouter(deps: MessageRouterDeps): MessageRouter {
   /** Forwards one `deliver-message` to a machine, or says why not: the receipt's outcome and reason. */
   const forward = async (
     deviceId: string,
-    reply: boolean,
+    /** What the target must advertise beyond routing for this address: replies, or sessions by their own id. */
+    also: Capability | null,
     request: DeliverMessageRequest,
     about: string,
   ): Promise<{ readonly outcome: ReceiptOutcome; readonly reason?: "nolistener" }> => {
@@ -74,8 +76,8 @@ export function createMessageRouter(deps: MessageRouterDeps): MessageRouter {
     if (!self && (target === undefined || !target.connected)) return { outcome: "offline" };
     // Every PR 1 daemon advertises `messages` and none handles `deliver-message`, whose unknown-op branch never
     // replies: forwarding would read as `offline` and invite a retry that can never land. A reply is the same for a
-    // daemon that predates `messageReply`.
-    if (target !== undefined && !advertisesRouting(target, reply)) return { outcome: "unsupported" };
+    // daemon that predates `messageReply`, a session's own id for one that predates `messageSession`.
+    if (target !== undefined && !advertisesRouting(target, also)) return { outcome: "unsupported" };
     const answer = await deps.deliver(deviceId, request);
     if ("outcome" in answer)
       return { outcome: answer.outcome, ...(answer.reason === undefined ? {} : { reason: answer.reason }) };
@@ -104,13 +106,25 @@ export function createMessageRouter(deps: MessageRouterDeps): MessageRouter {
       origin: from,
       ...(message.inReplyTo === undefined ? {} : { inReplyTo: message.inReplyTo }),
       ...(fromTask === undefined ? {} : { fromTask }),
-      ...(fromTask === undefined || message.fromTitle === undefined ? {} : { fromTitle: message.fromTitle }),
+      // An untasked sender's title is its window name; one whose task the leader no longer holds is named by neither.
+      ...(message.fromTitle === undefined || (fromTask === undefined && message.fromTask !== undefined)
+        ? {}
+        : { fromTitle: message.fromTitle }),
     };
     let result: { readonly outcome: ReceiptOutcome; readonly reason?: "nolistener" };
     let resolvedTask: string | undefined;
     if (message.replyTo !== undefined) {
       // A reply names the machine whose daemon holds the asker's handle: nothing is resolved, that daemon decides.
-      result = await forward(message.replyTo.deviceId, true, { ...common, replyTo: message.replyTo.id }, "reply");
+      result = await forward(
+        message.replyTo.deviceId,
+        CAPABILITIES.messageReply,
+        { ...common, replyTo: message.replyTo.id },
+        "reply",
+      );
+    } else if (message.toSession !== undefined) {
+      // The sender's lookup found the machine; what the id names there is that daemon's own check, at the delivery.
+      const { id, deviceId } = message.toSession;
+      result = await forward(deviceId, CAPABILITIES.messageSession, { ...common, toSession: id }, "session");
     } else {
       const resolved = deps.resolve(message.to);
       if (resolved.kind === "unknown") {
@@ -121,7 +135,7 @@ export function createMessageRouter(deps: MessageRouterDeps): MessageRouter {
           resolved.kind === "forward"
             ? await forward(
                 resolved.deviceId,
-                false,
+                null,
                 {
                   ...common,
                   taskId: resolved.taskId,
@@ -140,6 +154,7 @@ export function createMessageRouter(deps: MessageRouterDeps): MessageRouter {
       kind: message.kind,
       outcome: result.outcome,
       ...(message.to === undefined ? {} : { to: message.to }),
+      ...(message.toSession === undefined ? {} : { session: true as const }),
       ...(receiptTask === undefined ? {} : { fromTask: receiptTask }),
       ...(resolvedTask === undefined ? {} : { taskId: resolvedTask }),
       ...(result.reason === undefined ? {} : { reason: result.reason }),

@@ -108,8 +108,10 @@ adapter's `task.ref`, never logged and never used to bind, route or move anythin
   (DESIGN.md, "Finding a session by its link"); a `cshk_` key's secret is never kept, sent or echoed. `agent.session` is verified only against the launch ledger or the `claude` process's own
   `sessions/<pid>.json`, opened as `custodian-remote.ts` opens it (`readSessionFile`), re-read at each
   act (`atAct`), a refuted claim dropped, and is used only to address the owner's `session-tag` (below),
-  adapter delivery through a subscription (`toSession`, DESIGN.md "Adapters", "The subscription") and
-  the owner's reply to an untasked session (`messages.md`, "The owner's reply"), never a reply by handle.
+  adapter delivery through a subscription (`toSession`, DESIGN.md "Adapters", "The subscription"),
+  the owner's reply to an untasked session (`messages.md`, "The owner's reply") and a session's message by
+  its own id (`messages.md`, "By the session's own id"), never a reply by handle. That last act also takes a
+  remote session id, decided by the process's own file and never by the `agent.remote` reported here.
 - `reason`: kept only as a known `NEEDS_INPUT_REASONS` value beside `needs-input` (dropped otherwise,
   never the event). `question` makes the leader alert that needs-input stay at once instead of after its
   debounce (`questionAlert`), only for the task's own machine and once per stay, and, on a closed

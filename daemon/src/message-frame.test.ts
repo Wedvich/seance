@@ -24,6 +24,27 @@ describe("parseMessageFrame", () => {
     expect(parseMessageFrame({ ...bare, inReplyTo: "nope" })).toBeNull();
   });
 
+  test("takes a session's own id in place of `to`, whole, with a machine only when it is sent there", () => {
+    const { to: _to, ...bare } = frame;
+    for (const toSession of ["0b3f5e0a-1c2d-4e5f-8a9b-0c1d2e3f4a5b", "session_01MU7dw9PQHZ96pN87JEQ3Yf"]) {
+      expect(parseMessageFrame({ ...bare, toSession })).toEqual({ toSession, messageKind: "note", text: "hi" });
+      const there = { toSession, device: "d-wsl", route: "send" } as const;
+      expect(parseMessageFrame({ ...bare, ...there })).toEqual({ ...there, messageKind: "note", text: "hi" });
+      for (const bad of [
+        { to: TO },
+        { route: "ask" },
+        { route: "send" },
+        { device: "d-wsl" },
+        { device: "", route: "send" },
+        { leave: true },
+        { toSession: toSession.slice(0, 7) },
+      ]) {
+        expect(parseMessageFrame({ ...bare, toSession, ...bad })).toBeNull();
+      }
+    }
+    expect(parseMessageFrame({ ...frame, device: "d-wsl", route: "send" })).toBeNull();
+  });
+
   test("refuses a `to` that is not a task id, however a handle is given, and a field it does not know", () => {
     for (const bad of [
       { ...frame, to: "../etc" },

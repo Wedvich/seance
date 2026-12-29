@@ -513,6 +513,13 @@ an EDR needs Séance allowlisted deliberately — and once allowlisted, Séance'
    own rate bucket; a cross-machine reply names only a device id the leader forwards to, and the leader keeps no table
    of handles. A session answered without being addressable gets only the answer to what it sent, 1 h at most, and a
    `wake` only for a question it asked.
+   A message to a session by its own id ("By the session's own id"; the owner's decision, 2026-12-29) widens who can be
+   addressed, not who can address: a hand-started session, until then reached only by an answer, now takes a note,
+   question or request from any session the fleet runs, as a task does, with the same labels, sizes and rates. The
+   sender's lookup is a hint; the holding daemon decides at the act, from the `claude` process's own file, and delivers
+   to that one process or to none. The id is no secret and no authority: knowing one lets a session send what it could
+   already send to a task. A same-uid process that writes another's `sessions/<pid>.json` can draw a message to itself,
+   which that uid could already read. No id of either kind is in an audit line, log line, warning or receipt.
    The owner's reply ("The owner's reply"; docs/pwa-reply.md) is the same path from the app, labelled as the user, with
    the user's full authority, approvals included. It adds no reach (a PSK holder can already spawn any prompt as a user
    turn) but lands in a live context as the user: a prompt-injected session that reads the PSK (`seance mcp` on a keyed
@@ -908,8 +915,8 @@ Codex (docs/codex.md, "Threat model changes", points to each bullet below):
   identity, "Session identity", "The owner's label"; "Tags and session identity"). `session-tag` is answered only sealed
   `from: "app"` on the relay leg, parsed by `parseSessionTagRequest`, audited without the label or an id, on none of
   `LOCAL_OPS`, `BROKER_OPS` or MCP, so a session cannot name itself as the owner (residual: a process holding the PSK can
-  seal `from: "app"`). It is one of three things a verified `agent.session` names, beside adapter delivery through a
-  subscription and the owner's reply: re-checked with `atAct` at the act, and binding, routing and authorizing nothing.
+  seal `from: "app"`). It is one of four things a verified `agent.session` names, beside adapter delivery through a
+  subscription, the owner's reply and a session's message by that id: re-checked with `atAct` at the act, and binding, routing and authorizing nothing.
   The label is the one text `conversations.json` holds (0600, under `displayLine` and the title's cap, never logged),
   shown only while its conversation's one claimant is verified. MCP's `get_sessions` prints it through
   `AGENT_VISIBLE_TAG_KEYS`; message wrappers, receipts and the custodian's `sessions` never carry it.
@@ -1620,19 +1627,22 @@ leader"), each `T | SchedulerError` (codes: `SCHEDULER_ERROR_CODES`). A leader t
   fire-and-forget like `session-event`. Every field is the daemon's own but `record`, the session's claim (at most
   `SUCCESSOR_RECORD_MAX` UTF-16 units, never logged). `drain` (`true` only) is set while the sending machine is closed,
   and read only beside a status of that machine carrying `cl` (Daemon, "The drain's session ask").
-- `session-message { id, to | replyTo, kind, text, fromTask?, fromTitle?, inReplyTo? }`, daemon → scheduler,
+- `session-message { id, to | replyTo | toSession, kind, text, fromTask?, fromTitle?, inReplyTo? }`, daemon → scheduler,
   fire-and-forget (Local op socket, "Session messages", "Cross-machine"). `id` is the sending daemon's mint; `text` at
   most `MESSAGE_ROUTE_MAX` of JSON, never logged; `fromTask` the sending pane's task as its daemon bound it, honoured
   only for a task the leader places or reserves on the sealer. Never from `"app"`. `replyTo { id, deviceId }` replaces
   `to` for a reply by handle: the leader resolves no task and forwards it to that device only ("Replies by handle").
-- `deliver-message { id, (taskId, addressed | replyTo), kind, text, inReplyTo?, fromTask?, fromTitle?, fromMachine, settled?, origin? }`
-  → `{ ok: true, outcome, reason? }` (`delivered`, `sent`, `held`, `ended`, `unknown`; `reason: "nolistener"` only
-  beside `ended`), scheduler → daemon, 10 s, sealed `from: "scheduler"` only. `origin` is the sealing daemon's id, set
+  `toSession { id, deviceId }` replaces both for a session named by its own id, forwarded the same way ("By the
+  session's own id"). `fromTitle` without `fromTask` is an untasked sender's window name.
+- `deliver-message { id, (taskId, addressed | replyTo | toSession), kind, text, inReplyTo?, fromTask?, fromTitle?, fromMachine, settled?, origin? }`
+  → `{ ok: true, outcome, reason? }` (`delivered`, `sent`, `held`, `ended`, `unknown`, and for `toSession` alone
+  `unverified` and `ambiguous`; `reason: "nolistener"` only beside `ended`), scheduler → daemon, 10 s, sealed `from: "scheduler"` only. `origin` is the sealing daemon's id, set
   by the leader on a message that came from one, where a reply routes back. Forwarded only to a machine advertising both
   `messages` and `messageRoute`, since a daemon predating the op never replies.
-- `message-receipt { id, to?, taskId?, kind, outcome, reason?, fromTask? }` → `{ ok: true, outcome }`, scheduler →
+- `message-receipt { id, to?, taskId?, kind, outcome, reason?, fromTask?, session? }` → `{ ok: true, outcome }`, scheduler →
   daemon, 10 s, sealed `from: "scheduler"` only, no text. `fromTask` is optional so a receipt for an untasked sender
-  parses on an older daemon and is dropped there; `to` for a reply's receipt.
+  parses on an older daemon and is dropped there; `to` for a reply's receipt. `session: true` marks the receipt of a
+  message sent by a session's own id, which is never sent back.
 - `custodian-event { kind: "flag" | "unflag" | "failing", taskId?, reason?, note?, at }`, daemon → scheduler,
   fire-and-forget. `flag` carries a `taskId`, a `reason` from `FLAG_REASONS` and an optional `note` (`isFlagNote`);
   `unflag` a `taskId`; `failing` only `at`. The note is the round's own words from untrusted pane text: display-only, never logged, audited,
@@ -1771,6 +1781,10 @@ No relay change and no rollout order unless a line says so. Per field:
   may lead, and receiving a forward binds no peer) and, with `messageReply`, replies by handle; a leader routes them.
   Sent only against a verified leader advertising the string, forwarded only to a machine advertising it
   ("Cross-machine", "Replies by handle").
+- `CAPABILITIES.messageSession`: a daemon takes a `message` frame and a `deliver-message` carrying `toSession`, and a
+  leader routes one ("By the session's own id"). Advertised beside `messages`. The leader forwards only to a machine
+  advertising it (`unsupported` otherwise), so the outcomes only `toSession` has never reach an older parser: the sender
+  whose receipt carries one took the frame itself. An older daemon refuses the frame's unknown field `invalid`.
 - `CAPABILITIES.watches`, `watchComments` (docs/watch-comments.md): advertised unconditionally, and before the `watch`
   frame or its `comments` field existed, so a client gates a surface on the string _and_ the frame's own answer:
   `watch_github` reads a closed or refused `watch` reply as `unsupported` or as an update to make. A daemon states
@@ -5877,7 +5891,8 @@ and the one stable identity every agent has, its conversation id, was refused as
   the agent's own mod and hooks, `seance.*` only by the daemon, `self.*` only by the session through MCP (display-only,
   never keyed on), `adapter.<name>.*` only by that adapter over its stdin, `owner.*` only by the owner, sealed `from:
   "app"`. **No tag binds, routes or authorizes anything, with one exception:** a verified `agent.session` may address
-  adapter delivery, and is refused when two live processes claim it. (The owner's `session-tag` and the owner's reply
+  adapter delivery and, from 2026-12-29, a session's message ("Session messages", "By the session's own id"), and is
+  refused when two live processes claim it. (The owner's `session-tag` and the owner's reply
   are the other acts a verified id names; both are the owner's own sealed acts, not a tag deciding anything.)
 - **T2. The owner's label may rename a task's session, display-only, separate from the task's title.** A session's
   name is chosen by precedence **owner label > task title > `self.name` > window**, the source marked whenever it is
@@ -6073,7 +6088,7 @@ conversation for the conversation's life.
   sealer.
 
 **Threat model** (invariants: Threat model item 6, `.claude/rules/adapters.md`). Session- and tool-chosen strings are
-scrubbed, capped, scoped and kept from MCP and pushes; a verified conversation id names three acts, each refused when
+scrubbed, capped, scoped and kept from MCP and pushes; a verified conversation id names four acts, each refused when
 ambiguous and re-verified at the act; a subscription is the session's own act, at rest in one 0600 file, one writer.
 
 ### Task tags
@@ -8585,8 +8600,9 @@ Re-adding it is a small change for an org without that plugin. Rejected: a line 
 absent after `--resume`, and the seed is the prompt `forgetPrompt` and the record's size budget govern).
 
 **What each kind of session gets.** A spawned (tasked) session is addressable by task id, can send and receives. A
-hand-started session in a tmux pane can send (from an untasked session on `<machine>`) and **receives the answers to
-what it sent**, by the id of the message answered, on this machine or another; nothing else reaches it. `claude --bg`
+hand-started session in a tmux pane can send (as an untasked session, by its window name, on `<machine>`), **receives
+the answers to what it sent**, by the id of the message answered, and is addressable by its conversation id or its
+claude.ai link's id while its daemon can confirm it ("By the session's own id"), on this machine or another. `claude --bg`
 has no `TMUX_PANE`, so the mod starts no listener and `send_message` answers `unbound`.
 
 **Rejected** for the listener: a `$.process.run` per check (a Bun start, tmux and ps calls per tick per session);
@@ -8766,7 +8782,8 @@ into `sent` with that adapter's name, so only that adapter's `deliver { inReplyT
 adapter's delivery is placed into `received` with its name, so the session's reply by handle goes back to that adapter,
 never routed. D3, amended: **a session with no task is reached only as a reply, by the id of a message it sent, or by
 an adapter on its own machine through the subscription it made by messaging that adapter** ("Adapters", "The
-subscription"; "Tags and session identity", "The adapter subscription"), or by the owner's reply.
+subscription"; "Tags and session identity", "The adapter subscription"), or by the owner's reply, or by its own id
+("By the session's own id", next).
 
 **Rejected** (docs/messaging.md D3, amended): **machine id plus pane id as a general address** (a pane id outlives the
 session in it and names no session, so it is a guess the daemon cannot check, and a hand-started session's pane is
@@ -8775,9 +8792,54 @@ session Séance never spawned in the leader's record and the Queue screen, with 
 leader-held reply table** (the leader would keep a map of who talked to whom, a mailbox's worth of metadata, to answer a
 question the asker's own daemon can: it keeps the minting table already); **the Claude session id** for replies (a
 claim from a frame, the one thing the peer-pid binding exists to avoid; an id the daemon verified from its own sources
-("Session events", "Session identity") names only three acts, the owner's `session-tag`, adapter delivery through a
-subscription and the owner's reply, and a reply stays by message id); and **replies on this machine only** (a
+("Session events", "Session identity") names only four acts, the owner's `session-tag`, adapter delivery through a
+subscription, the owner's reply and a session's message by that id, and a reply stays by message id); and **replies on this machine only** (a
 cross-machine question is the common case).
+
+#### By the session's own id
+
+**The problem.** A coordinator someone started by hand is a session others need to reach first, not only to answer: on
+2026-12-29 a coordinator on one machine had to hand work to one on another, which had no task id, and could not. What
+people and sessions do hold is an id Claude itself uses: the conversation id, or a claude.ai/code link. Decided by the
+owner (2026-12-29; docs/messaging.md D3, amended a fourth time): **a live session, tasked or not, may be messaged by
+either.**
+
+**Two ids, and what each means.** The `message` frame's `toSession` is one of them, told apart by shape
+(`isSessionAddressId`), whole and never a part:
+
+| Id                                        | Names                | After `/clear` or `/resume` | After a restart with `--resume` | After Remote Control disconnects |
+| ----------------------------------------- | -------------------- | --------------------------- | ------------------------------- | -------------------------------- |
+| conversation id (`agent.session`, a UUID) | the conversation     | refused                     | reaches the new process         | reaches it                       |
+| remote session id (`session_…`, the link) | the `claude` process | reaches it                  | refused                         | refused                          |
+
+Measured on Claude Code 2.1.358 (docs/tags.md, "Spikes", S4). A `cshk_…` share key is the second kind with a secret
+attached, which is dropped where it is parsed and never sent ("Finding a session by its link").
+
+**It names one live session and follows nothing.** Not a pass's chain: a task id is the address for whoever carries the
+work on, this is the address of the one session that holds the id now.
+
+**The holding daemon decides, at the act** (`Conversations.addressed`), whatever the sender's lookup said. It sweeps the
+pane listing, then: a conversation id is `atAct`'s, the check adapter delivery makes. A remote session id is matched
+against `bridgeSessionId` in each live `claude`'s own `sessions/<pid>.json`, read then, and **not** against the
+`agent.remote` it reported: a `claude` started inside a session inherits that id from its environment, and a session
+disconnected from Remote Control keeps the report while its file drops the id. No holder is `ended`, or `unverified` when
+one still claims the id; two are `ambiguous`; neither guesses. The message is then placed for that `claude` process alone
+(`only`), and **only on a listener connected at that moment**: held through a reconnect, it could outlast a `/clear`
+that moves the session off the id it was sent to. So nothing by this address is ever `sent` or `held`.
+
+**Across machines** it takes the reply's road, not the task's: a `session-message` with `toSession { id, deviceId }`, the
+machine the sender's own lookup found. The leader resolves nothing, stores nothing and forwards it only to that machine,
+connected and advertising `CAPABILITIES.messageSession`. A wrong or stale `deviceId` costs a refusal there.
+
+**The sender is named by what it has.** A task by its id, title and machine, as before. A session with no task by its
+window name and machine, in every wrapper and not only here: "an untasked session on WSL" told a receiver nothing when
+two were running. The name is display-only and session-chosen, so it goes through `displayTitle`; where the leader no
+longer holds the sender's task it names neither.
+
+**Rejected.** **The window name as an address**: a session can rename its own window, so a name is a claim that would
+decide a delivery. **A prefix of an id**: it is a guess. **The pane** (above, "Replies by handle"). **Resolving at the
+leader**: it would have to hold every hand-started session's ids, for an answer the holding daemon must check again
+anyway. **Storing the share key or a hash of it**: the `session_…` id it maps to is already held.
 
 #### A Codex session (`daemon/src/codex/delivery.ts`)
 
@@ -9876,8 +9938,10 @@ reply codes are `SESSION_EVENT_REPLY_CODES` (`daemon/src/session-event-frame.ts`
     - **Conflicts.** Two live claimants of one id (verified, unverifiable or still settling).
     - **At each act.** `atAct` re-reads the source before any act a verified id names, demotes the claim on a mismatch
       and answers `ambiguous` on a conflict. Its acts: the owner's `session-tag` (below), adapter delivery through a
-      subscription ("Adapters", "The subscription") and the owner's reply to an untasked session ("Session messages",
-      "The owner's reply").
+      subscription ("Adapters", "The subscription"), the owner's reply to an untasked session ("Session messages",
+      "The owner's reply") and a session's message by its own id (there, "By the session's own id").
+    - **A remote session id at an act** (`addressed`). The same subsection's: decided by `bridgeSessionId` in the live
+      process's own file, read then, never by the `agent.remote` it reported.
   - **The daemon's own read.** At start and at each `sweep`, a live pane with no report since this process began is
     matched to a `sessions/<pid>.json` whose pid is the innermost `claude` on its chain, exactly one under that pane,
     and linked verified with the file's `bridgeSessionId` as `agent.remote`, so an idle session is known after a

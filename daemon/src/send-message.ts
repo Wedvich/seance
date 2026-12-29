@@ -7,6 +7,8 @@ import {
   MESSAGE_PUSH_MAX,
   MESSAGE_RATE,
   MESSAGE_ROUTE_MAX,
+  SESSION_ID_AMBIGUOUS,
+  SESSION_ID_UNVERIFIED,
   type MessageKind,
 } from "@seance/shared";
 import { exchange, LocalConnectionLost, LocalTimedOut, LocalUnavailable } from "./local-client.ts";
@@ -94,6 +96,8 @@ const REFUSED = {
     `task ${to} is not on this machine, and this caller cannot route through the scheduler; nothing was sent`,
   no_leader: () => "this machine's daemon could not reach a scheduler leader, so nothing was sent",
   refused: () => "the adapter does not serve this session's repository; nothing was sent",
+  unverified: () => `${SESSION_ID_UNVERIFIED}; nothing was sent`,
+  ambiguous: () => `${SESSION_ID_AMBIGUOUS}; nothing was sent`,
 } as const satisfies Record<MessageReplyCode, (to: string) => string>;
 
 /** The answers that read differently for an adapter (`to: "adapter:<name>"`). */

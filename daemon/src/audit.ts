@@ -976,6 +976,8 @@ export type MessageOutcome =
   | "nolistener"
   | "dropped"
   | "unknown"
+  | "unverified"
+  | "ambiguous"
   | "too_long"
   | "rate_limited"
   | "unbound";

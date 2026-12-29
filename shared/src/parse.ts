@@ -5,6 +5,7 @@ import { isPromptBasis } from "./amend.ts";
 import { isNotBefore } from "./not-before.ts";
 import { chainTags, parseTaskTags, writeTags } from "./tags.ts";
 import { parseRepeat } from "./repeat.ts";
+import { isSessionAddressId } from "./session-address.ts";
 import {
   isMessageId,
   MESSAGE_KINDS,
@@ -75,6 +76,7 @@ import {
   type MessageReceiptRequest,
   type MessageReceiptResponse,
   type ReplyHandle,
+  type SessionAddress,
   type SessionMessage,
   PUSH_BRANCH_ERROR_CODES,
   PUSH_ENDPOINT_MAX_LENGTH,
@@ -3102,28 +3104,41 @@ function parseReplyHandle(value: unknown): ReplyHandle | null {
   return { id, deviceId };
 }
 
+/** A session's own id and the machine it was found on, held to the shapes the lookup and the leader read. */
+function parseSessionAddress(value: unknown): SessionAddress | null {
+  if (!isRecord(value)) return null;
+  const { id, deviceId } = value;
+  if (!isSessionAddressId(id)) return null;
+  if (typeof deviceId !== "string" || deviceId === "" || deviceId.length > ROUTING_ID_MAX_LENGTH) return null;
+  return { id, deviceId };
+}
+
 /**
  * `session-message`, at the leader: a daemon's, so skew and bug hygiene plus the bounds the forward must fit. Exactly one
- * of `to` (a task) and `replyTo` (a handle): both would name two addresses, neither none.
+ * of `to` (a task), `replyTo` (a handle) and `toSession` (a session's own id): two would name two addresses, none none.
  */
 export function parseSessionMessage(value: unknown): SessionMessage | null {
   if (!isRecord(value)) return null;
-  const { to, replyTo } = value;
-  if ((to === undefined) === (replyTo === undefined)) return null;
+  const { to, replyTo, toSession } = value;
+  if ([to, replyTo, toSession].filter((address) => address !== undefined).length !== 1) return null;
   const body = parseRoutedBody(value);
   if (body === null) return null;
   if (to !== undefined) return isTaskId(to) ? { ...body, to } : null;
+  if (toSession !== undefined) {
+    const address = parseSessionAddress(toSession);
+    return address === null ? null : { ...body, toSession: address };
+  }
   const handle = parseReplyHandle(replyTo);
   return handle === null ? null : { ...body, replyTo: handle };
 }
 
 /**
- * `deliver-message`, at the daemon holding the resolved task: `taskId` with `addressed`, or `replyTo`, never both.
+ * `deliver-message`, at the daemon holding the resolved task: `taskId` with `addressed`, `replyTo` or `toSession`, one only.
  * `settled` is kept only as `true` and only beside a task, `origin` only as a routing id.
  */
 export function parseDeliverMessageRequest(value: unknown): DeliverMessageRequest | null {
   if (!isRecord(value)) return null;
-  const { taskId, addressed, replyTo, fromMachine, settled, origin } = value;
+  const { taskId, addressed, replyTo, toSession, fromMachine, settled, origin } = value;
   if (typeof fromMachine !== "string" || fromMachine === "" || fromMachine.length > ROUTING_ID_MAX_LENGTH) return null;
   if (origin !== undefined && (typeof origin !== "string" || origin === "" || origin.length > ROUTING_ID_MAX_LENGTH)) {
     return null;
@@ -3131,6 +3146,10 @@ export function parseDeliverMessageRequest(value: unknown): DeliverMessageReques
   const body = parseRoutedBody(value);
   if (body === null) return null;
   const common = { ...body, fromMachine, ...(origin === undefined ? {} : { origin }) };
+  if (toSession !== undefined) {
+    if (taskId !== undefined || addressed !== undefined || replyTo !== undefined) return null;
+    return isSessionAddressId(toSession) ? { ...common, toSession } : null;
+  }
   if (replyTo !== undefined) {
     if (taskId !== undefined || addressed !== undefined || !isMessageId(replyTo)) return null;
     return { ...common, replyTo };
@@ -3157,7 +3176,7 @@ export function parseDeliverMessageResponse(value: unknown): DeliverMessageRespo
 /** `message-receipt`, at the sealing daemon: ids, kind and outcome, never text. */
 export function parseMessageReceiptRequest(value: unknown): MessageReceiptRequest | null {
   if (!isRecord(value)) return null;
-  const { id, to, taskId, kind: rawKind, outcome: rawOutcome, reason, fromTask } = value;
+  const { id, to, taskId, kind: rawKind, outcome: rawOutcome, reason, fromTask, session } = value;
   const kind = MESSAGE_KINDS.find((k) => k === rawKind);
   const outcome = RECEIPT_OUTCOMES.find((o) => o === rawOutcome);
   if (!isMessageId(id) || kind === undefined || outcome === undefined) return null;
@@ -3165,6 +3184,7 @@ export function parseMessageReceiptRequest(value: unknown): MessageReceiptReques
   if (taskId !== undefined && !isTaskId(taskId)) return null;
   if (fromTask !== undefined && !isTaskId(fromTask)) return null;
   if (reason !== undefined && reason !== "nolistener") return null;
+  if (session !== undefined && (session !== true || to !== undefined)) return null;
   return {
     id,
     kind,
@@ -3173,6 +3193,7 @@ export function parseMessageReceiptRequest(value: unknown): MessageReceiptReques
     ...(taskId === undefined ? {} : { taskId }),
     ...(reason === undefined ? {} : { reason }),
     ...(fromTask === undefined ? {} : { fromTask }),
+    ...(session === undefined ? {} : { session }),
   };
 }
 

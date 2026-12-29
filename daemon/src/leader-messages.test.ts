@@ -321,6 +321,93 @@ describe("createMessageRouter", () => {
     expect(thrown.warnings[0]).toContain("failed");
   });
 
+  describe("a session by its own id", () => {
+    const REMOTE = "session_01MU7dw9PQHZ96pN87JEQ3Yf";
+    const { to: _to, ...base } = message;
+    const addressed: SessionMessage = { ...base, toSession: { id: REMOTE, deviceId: TARGET } };
+    const BY_ID = [...ROUTING, CAPABILITIES.messageSession];
+    const machines = (target: readonly string[]): Machine[] => [
+      machine({ deviceId: SENDER, name: "MsgBox", capabilities: BY_ID }),
+      machine({ deviceId: TARGET, name: "Target", capabilities: target }),
+    ];
+
+    test("is forwarded to the machine named, resolving nothing, and the receipt does not repeat the id", async () => {
+      const h = harness({
+        machines: machines(BY_ID),
+        resolve: () => {
+          throw new Error("a session's own id is never resolved here");
+        },
+        deliver: (deviceId, request) => {
+          h.delivered.push({ deviceId, request });
+          return Promise.resolve({ ok: true, outcome: "unverified" });
+        },
+      });
+      expect(h.router.onSessionMessage(addressed, SENDER)).toBe(true);
+      await settled(h, 1);
+      expect(h.delivered).toEqual([
+        {
+          deviceId: TARGET,
+          request: {
+            id: ID,
+            kind: "note",
+            text: SECRET,
+            fromMachine: "MsgBox",
+            origin: SENDER,
+            fromTask: FROM_TASK,
+            fromTitle: SECRET_TITLE,
+            toSession: REMOTE,
+          },
+        },
+      ]);
+      expect(h.receipts).toEqual([
+        {
+          deviceId: SENDER,
+          request: { id: ID, kind: "note", outcome: "unverified", fromTask: FROM_TASK, session: true },
+        },
+      ]);
+    });
+
+    test("a target that predates it is unsupported, never forwarded; an absent one is offline", async () => {
+      const old = harness({ machines: machines(ROUTING) });
+      old.router.onSessionMessage(addressed, SENDER);
+      await settled(old, 1);
+      expect(old.delivered).toEqual([]);
+      expect(old.receipts[0]?.request.outcome).toBe("unsupported");
+
+      const gone = harness({ machines: machines(BY_ID).slice(0, 1) });
+      gone.router.onSessionMessage(addressed, SENDER);
+      await settled(gone, 1);
+      expect(gone.receipts[0]?.request.outcome).toBe("offline");
+    });
+
+    test("an untasked sender keeps its window name; one whose task the leader lost is named by neither", async () => {
+      const { fromTask: _task, ...untasked } = addressed;
+      const named = harness({ machines: machines(BY_ID) });
+      named.router.onSessionMessage(untasked, SENDER);
+      await settled(named, 1);
+      expect(named.delivered[0]?.request).toMatchObject({ fromTitle: SECRET_TITLE });
+      expect(named.delivered[0]?.request).not.toHaveProperty("fromTask");
+
+      const absent = harness({ machines: machines(BY_ID), sentFrom: () => "absent" });
+      absent.router.onSessionMessage(addressed, SENDER);
+      await settled(absent, 1);
+      expect(absent.delivered[0]?.request).not.toHaveProperty("fromTitle");
+    });
+
+    test("a warn line for a refused one carries neither the text nor the session's id", async () => {
+      const h = harness({
+        machines: machines(BY_ID),
+        deliver: () => Promise.resolve({ ok: false, code: "unsupported", message: SECRET }),
+      });
+      h.router.onSessionMessage(addressed, SENDER);
+      await warned(h, 1);
+      for (const line of h.warnings) {
+        expect(line).not.toContain(SECRET);
+        expect(line).not.toContain(REMOTE);
+      }
+    });
+  });
+
   describe("a reply by handle", () => {
     const HANDLE_ID = "0b9d7a54-3c1e-4f6a-8a21-7d5e9c4b1f02";
     const { to: _to, ...base } = message;

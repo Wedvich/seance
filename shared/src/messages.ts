@@ -54,22 +54,33 @@ export function isMessageId(value: unknown): value is string {
   return typeof value === "string" && MESSAGE_ID_PATTERN.test(value);
 }
 
+/** Why an id Claude knows a session by reached none: `send_message`'s answer and a receipt's note word it alike. */
+export const SESSION_ID_MOVED =
+  "no live session holds that id now (a conversation id is left by /clear and /resume, a link by a restart)";
+export const SESSION_ID_UNVERIFIED =
+  "a session claims that id, but Claude Code's own record of it does not confirm it now (it may just have been cleared, resumed or disconnected from Remote Control)";
+export const SESSION_ID_AMBIGUOUS = "more than one live session holds that id, so it names none of them";
+
 /**
  * The note a leader's receipt becomes in the sender's inbox. One fixed line per outcome, never message text: the
  * receipt is the leader's account of a message it did not keep.
  */
 export function receiptNote(r: {
   readonly id: string;
-  /** Absent for a reply by handle, which names no task. */
+  /** Absent for a reply by handle, which names no task, and beside `session`. */
   readonly to?: string;
+  /** The message was addressed to a session by its own id, which the receipt does not repeat. */
+  readonly session?: true;
   readonly taskId?: string;
   readonly outcome: ReceiptOutcome;
   readonly reason?: "nolistener";
 }): string {
   const head =
-    r.to === undefined
-      ? `Séance receipt: your reply \`${r.id}\``
-      : `Séance receipt: your message \`${r.id}\` to task \`${r.to}\``;
+    r.session === true
+      ? `Séance receipt: your message \`${r.id}\` to a session by its own id`
+      : r.to === undefined
+        ? `Séance receipt: your reply \`${r.id}\``
+        : `Séance receipt: your message \`${r.id}\` to task \`${r.to}\``;
   switch (r.outcome) {
     case "delivered":
       return `${head} was delivered to its session${
@@ -81,14 +92,24 @@ export function receiptNote(r: {
       return `${head} was not delivered: the task has not started yet, and nothing was kept; send again later.`;
     case "ended":
       return r.reason === "nolistener"
-        ? `${head} was not delivered: its session has no inbox listener (its account lacks the inbox mod).`
+        ? `${head} was not delivered: its session has no inbox listener (its account lacks the inbox mod${
+            r.session === true ? ", or the listener is reconnecting: try again in a minute" : ""
+          }).`
         : `${head} was not delivered: ${
-            r.to === undefined ? "the session it answers has ended, or no longer waits" : "the task has no live session"
+            r.session === true
+              ? SESSION_ID_MOVED
+              : r.to === undefined
+                ? "the session it answers has ended, or no longer waits"
+                : "the task has no live session"
           }.`;
     case "unknown":
       // Either end answers `unknown`: the leader holding no such task, or the target machine's launch ledger holding
       // no launch of it (a session older than the ledger keeps). The receipt cannot tell which, so it names both.
       return `${head} was not delivered: the scheduler holds no such task, or the machine running it no longer has a record of launching it.`;
+    case "unverified":
+      return `${head} was not delivered: ${SESSION_ID_UNVERIFIED}.`;
+    case "ambiguous":
+      return `${head} was not delivered: ${SESSION_ID_AMBIGUOUS}.`;
     case "unsupported":
       return `${head} was not delivered: the target machine's daemon cannot receive messages (it needs \`seance update\`).`;
     case "offline":
@@ -160,13 +181,16 @@ export function fenced(text: string): string {
 export interface MessageSender {
   /** The sending pane's task, null for an untasked session. */
   readonly task: string | null;
-  /** Display-only, already through `displayTitle`. */
+  /** The sender's window name (a task's is its title). Display-only, already through `displayTitle`. */
   readonly title: string | null;
   readonly machine: string;
 }
 
 function senderPhrase(from: MessageSender, id: string): string {
-  if (from.task === null) return `an untasked session on \`${from.machine}\`, message \`${id}\``;
+  if (from.task === null) {
+    const name = from.title === null ? "" : ` "${from.title}"`;
+    return `an untasked session${name} on \`${from.machine}\`, message \`${id}\``;
+  }
   const title = from.title === null ? "" : ` "${from.title}",`;
   return `task \`${from.task}\`,${title} on \`${from.machine}\`, message \`${id}\``;
 }
