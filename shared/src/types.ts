@@ -1354,8 +1354,6 @@ export const CAPABILITIES = {
    * the family through the selected login’s app-server before starting or resuming the thread.
    */
   codexFamilies: "codexFamilies",
-  /** The daemon verifies that report-settled Codex tasks can call the Séance MCP done tool before their first turn. */
-  codexReportTool: "codexReportTool",
   /**
    * `codexMax`: a Codex task runs at effort `max` on a model whose `model/list` takes it (`CODEX_MODEL_EFFORTS`;
    * DESIGN.md, Scheduler, "Codex tasks"). As a daemon, launches a Codex spawn at `max`; as a leader, places a Codex
@@ -1376,6 +1374,8 @@ export const CAPABILITIES = {
    * task. A client offers a Codex task's pass only to a verified leader and a task machine advertising it.
    */
   codexPass: "codexPass",
+  /** The daemon verifies that report-settled Codex tasks can call the Séance MCP done tool before their first turn. */
+  codexReportTool: "codexReportTool",
   /**
    * `codexSteer`: a Codex task runs at autonomy `steer` (docs/codex.md, "Plan mode"). As a daemon, opens a `steer`
    * launch's first turn in Codex's plan mode, over a connection that opts into the app-server's experimental API; as a
