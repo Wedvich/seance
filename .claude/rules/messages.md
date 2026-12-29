@@ -184,7 +184,8 @@ DESIGN.md, "Session messages", "Cross-machine".
   that names a task or machine id.
 - A daemon acts on `deliver-message` and `message-receipt` only sealed `from` the scheduler (or in
   process), through their own parsers; delivers only to a live pane carrying a task its own launch ledger
-  holds (a `deliver-message` for another is `unknown`), or, for a `replyTo`, to the pane and session its
+  holds, or that a `deliver-message` names and a live pane of ours carries, whose lost launch it first adopts
+  (scheduler.md, "The launch ledger"; any other is `unknown`), or, for a `replyTo`, to the pane and session its
   own `sent` table names; de-duplicates a forward by message id, and a receipt by id and outcome, for
   `REPLAY_RETAIN_MS`; and hands a receipt only to the pane its own `sent` table says sent that message
   (an untasked sender's only way, to its session alone) or else the pane carrying the sending task, as

@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { startEach, type Started } from "./run-capabilities.ts";
+import { LaunchLedger, LEDGER_MAX_AGE_MS } from "./launch-ledger.ts";
+import { ageLaunchLedger, startEach, type Started } from "./run-capabilities.ts";
+import { EndedTasks } from "./session-events.ts";
 
 const ctx = {};
 const handle = (): Promise<never> => Promise.reject(new Error("unused"));
@@ -47,5 +49,21 @@ describe("startEach", () => {
       startEach(ctx, [recording(log, "a", { broker: handle }), recording(log, "b", { broker: handle })]),
     ).toThrow(/"broker" surface/u);
     expect(log).toEqual(["start a", "start b", "stop b", "stop a"]);
+  });
+});
+
+describe("ageLaunchLedger", () => {
+  test("drops what is past its age with nobody else listing, keeps what runs, and ages nothing on a failed read", async () => {
+    const clock = { now: 1_000 };
+    const ledger = LaunchLedger.memory(() => clock.now);
+    const tasks = new EndedTasks(ledger, () => clock.now);
+    await ledger.record("live");
+    await ledger.record("old");
+    clock.now += LEDGER_MAX_AGE_MS + 1;
+
+    await ageLaunchLedger(() => Promise.reject(new Error("no tmux")), tasks);
+    expect(ledger.ids()).toEqual(["live", "old"]);
+    await ageLaunchLedger(() => Promise.resolve([{ taskId: "live" }, {}]), tasks);
+    expect(ledger.ids()).toEqual(["live"]);
   });
 });

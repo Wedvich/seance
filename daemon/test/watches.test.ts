@@ -248,6 +248,7 @@ function rig(options: RigOptions = {}): Rig {
     },
     windowName: () => Promise.resolve("Win"),
     launchedAt: () => undefined,
+    adopt: () => Promise.resolve(),
     machine: "testbox",
     audit: () => Promise.resolve(),
     now: () => clock.now,

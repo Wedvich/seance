@@ -879,6 +879,15 @@ export class EndedTasks {
   }
 
   /**
+   * The ledger lost the launch of a task the leader places here and a live pane of ours carries: hold it again
+   * (`LaunchLedger.adopt`), so messages, `done` and the rest bind to it. Only for a frame sealed by the scheduler,
+   * never on the pane's tag alone, which any process here can set.
+   */
+  async adopt(taskId: string): Promise<void> {
+    await this.#ledger.adopt(taskId);
+  }
+
+  /**
    * Where a task's worktree is, from this ledger alone — the one authority on a worktree path
    * (a frame never names one). The newest note on a path owns it: a later launch there continued
    * the same conversation and its work sits in the worktree, so only it may be continued or

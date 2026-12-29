@@ -98,6 +98,7 @@ async function boot(): Promise<Daemon> {
     panes: listPanePids,
     windowName: paneWindowName,
     launchedAt: (id) => ended.launchedAt(id),
+    adopt: (id) => ended.adopt(id),
     machine: "box",
     audit: messageAudit((line) => void auditLines.push(line)),
     conversations: table,

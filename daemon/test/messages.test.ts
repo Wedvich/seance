@@ -88,6 +88,7 @@ function setup(overrides: Partial<MessagesDeps> = {}): Messages {
     panes: listPanePids,
     windowName: () => Promise.resolve("Sender"),
     launchedAt: (taskId) => ended.launchedAt(taskId),
+    adopt: (taskId) => ended.adopt(taskId),
     machine: "testbox",
     audit,
     now: () => clock.now,
@@ -196,6 +197,7 @@ beforeAll(async () => {
     panes: listPanePids,
     windowName: paneWindowName,
     launchedAt: (taskId) => ended.launchedAt(taskId),
+    adopt: (taskId) => ended.adopt(taskId),
     machine: "testbox",
     audit,
     now: () => clock.now,
@@ -1278,6 +1280,52 @@ describe("a message the leader routed here", () => {
       outcome: "ended",
       reason: "nolistener",
     });
+  });
+
+  test("a task whose launch this ledger lost is adopted at its live pane, and local sends then reach it directly", async () => {
+    // The double's start command carries no mark of ours, as a spawned pane's does.
+    const messages = setup({
+      panes: async () => (await listPanePids()).map((p) => Object.assign({}, p, { ours: true })),
+    });
+    const lost = `task-lost-${crypto.randomUUID()}`;
+    const target = await pane("routedlost-target", lost);
+    const from = await pane("routedlost-from", await launched("routedlostsend"));
+    expect(await messages.send(message(lost, "note", "before"), from.pid)).toEqual({ ok: false, code: "unknown" });
+    const listener = sinkDouble();
+    await messages.listen(INBOX, target.pid, listener.sink);
+
+    expect(await messages.deliverRouted(request(lost, { settled: true }))).toEqual({ ok: true, outcome: "delivered" });
+    expect(listener.lines).toHaveLength(2);
+    expect(await messages.send(message(lost, "note", "after"), from.pid)).toMatchObject({
+      ok: true,
+      outcome: "delivered",
+    });
+  });
+
+  test("a message that adopts a lost launch does not wait for the ledger's write", async () => {
+    const messages = setup({
+      panes: async () => (await listPanePids()).map((p) => Object.assign({}, p, { ours: true })),
+      adopt: (taskId) => {
+        void ended.adopt(taskId);
+        return new Promise<void>(() => {});
+      },
+    });
+    const lost = `task-lost-${crypto.randomUUID()}`;
+    const target = await pane("routedslow-target", lost);
+    const listener = sinkDouble();
+    await messages.listen(INBOX, target.pid, listener.sink);
+    expect(await messages.deliverRouted(request(lost))).toEqual({ ok: true, outcome: "delivered" });
+  });
+
+  test("a lost launch is not adopted at a pane séance did not start", async () => {
+    const lost = `task-lost-${crypto.randomUUID()}`;
+    await pane("routedforeign-target", lost);
+    const messages = setup({
+      panes: async () =>
+        (await listPanePids()).map((p) => (p.taskId === lost ? Object.assign({}, p, { ours: false }) : p)),
+    });
+    expect(await messages.deliverRouted(request(lost))).toEqual({ ok: true, outcome: "unknown" });
+    expect(ended.launchedAt(lost)).toBeUndefined();
   });
 
   test("a message held for a listener is sent, and flushed when one connects", async () => {

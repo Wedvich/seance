@@ -501,7 +501,8 @@ an EDR needs Séance allowlisted deliberately — and once allowlisted, Séance'
    log, `queue` or `status`) and drops it after the forward. It binds `fromTask` to the sealing daemon (a `from: "app"`
    message is dropped, since any PSK holder seals as `app`), resolves the target only through its own list and forwards
    only to the machine that list names; the target acts only on a `deliver-message` sealed from the scheduler, delivers
-   only to a pane its own ledger holds, and de-duplicates by message id. The receipt is a fixed line per outcome of ids,
+   only to a pane its own ledger holds, or one séance started that carries the task the leader places there (it then
+   adopts the launch its ledger lost: step 6), and de-duplicates by message id. The receipt is a fixed line per outcome of ids,
    kind and outcome, so text never travels back. A compromised relay can withhold or delay a message (availability) or
    replay it inside the window to a second leader (de-duplicated at the target for `REPLAY_RETAIN_MS`); it cannot read
    one or forge a sender (AAD-bound `from`), and logs none per message.
@@ -8545,9 +8546,9 @@ whole ancestor chain every 2 s was rejected for a failure that needs both a `kil
 task and whose task this machine's launch ledger holds a launch of; anything else answers `unknown` (or, from a client
 that asked to route, `remote`: "Cross-machine"). A launched task with no pane yet is `held` (nothing kept: the sender
 may retry) within the listener grace, `ended` after it. The ledger keeps a launch while a listing still shows its
-session ("Session events": `keepLive`), so a long-lived task stays reachable; one whose launch aged out before that
-(a ledger from an older daemon) answers `unknown`, which the receipt words as either end's refusal, since the leader
-answers the same code for a task it does not hold. The window name is the title in the wrapper
+session ("Session events": `keepLive`), so a long-lived task stays reachable. One whose launch the ledger lost anyway
+(aged out under an older daemon, a corrupt file) is not local, so a routing client goes through the leader, whose
+forward puts the launch back ("Cross-machine", step 6); the sends after it are direct. The window name is the title in the wrapper
 (`displayTitle`), display-only: nothing routes on it.
 
 **The inbox in the daemon** is memory only, per pane, with its caps (`.claude/rules/messages.md`): past either the
@@ -8690,7 +8691,14 @@ Mechanics: `.claude/rules/messages.md`, "Cross-machine".
    frame is `unsupported`; any other error is `offline`, since "needs `seance update`" would be wrong for a daemon that
    is up to date.
 6. **The target daemon** acts only on a `deliver-message` sealed `from` the scheduler and delivers only to a live pane
-   carrying the resolved task that its own ledger holds a launch of, answering the outcome as an `ok: true` reply. It
+   carrying the resolved task that its own ledger holds a launch of, answering the outcome as an `ok: true` reply.
+   **A launch the ledger lost is adopted here** (`LaunchLedger.adopt`), when a live pane séance started carries the
+   task: the leader's record places the task on this machine, which the pane's tag alone would not prove. Without it a
+   session that outlived its entry stayed unreachable for good: one coordinator lost 21 messages between 2026-12-16
+   and 12-29, its entry aged out five days before `keepLive` shipped. What it widens: a pane of ours that set
+   `@seance-task` to an id the ledger lost can take that task's messages and act for it, as it already could for any
+   id the ledger holds, and only while the leader places that task here. **Rejected:** delivering, or adopting at a
+   listing, on the tag alone, which lets any process here claim any task's name. No match answers `unknown`. It
    **de-duplicates by message id for `REPLAY_RETAIN_MS`** (120 s), holding the reply as a promise so a replay racing the
    first is answered by it: a second leader handed the same envelope inside the relay's replay window would otherwise
    deliver twice.
@@ -8699,7 +8707,8 @@ Mechanics: `.claude/rules/messages.md`, "Cross-machine".
    the scheduler, hands it only to the pane and session its own `sent` table says sent that message (an untasked
    sender's only way) or else a live pane carrying the sending task, and **de-duplicates receipts by message id and
    outcome** for `REPLAY_RETAIN_MS`. The note is one fixed line per outcome (`receiptNote`), placed as a note that does
-   not wake an idle session. A receipt is a courtesy and the answer says so: without one, whether the message landed
+   not wake an idle session. An `unknown` one names the end that refused: the leader sets `taskId` only on a task it
+   resolved, so with it the target machine's ledger refused, without it the leader. A receipt is a courtesy and the answer says so: without one, whether the message landed
    is unknown.
 
 **The size budget.** The relay's `ENVELOPE_MAX_CT_LENGTH` (64 KiB of base64) carries about 48 KiB of JSON, so
@@ -10160,11 +10169,15 @@ reply codes are `SESSION_EVENT_REPLY_CODES` (`daemon/src/session-event-frame.ts`
   to the scheduler waits for any launch in flight, counted per id, so a failed duplicate never retracts the one that
   ran. And the ledger is bounded with `since` moving past each entry it drops: at most 128 entries (eviction comes
   only from this machine's own launches, while the task awaiting proof is one whose machine was away) and a week of
-  age. Age counts from the later of the launch and the last `sessions` listing, by any caller, that showed a live pane
+  age. Age counts from the later of the launch and the last `sessions` listing, by any caller or the daemon's own hourly
+  one (`ledgerAging`: nobody else lists an idle machine, whose old tasks would never age out), that showed a live pane
   carrying the task (`LaunchLedger.keepLive`, kept as `seen` in the file and rewritten at most hourly), and past the
   count the stalest by that time goes: a session still running after a week keeps its launch, so its messages, owner
   replies, `done`, hand-off and pass still bind to it, where before they all answered `unknown` or `unrecorded` once
-  its launch aged out (an orchestrator's results, sent as notes, were lost that way on 2026-12-20). An entry may then
+  its launch aged out (an orchestrator's results, sent as notes, were lost that way on 2026-12-20). Age evicts only
+  at a listing, once the live ids are stamped, never on a read: a machine asleep past the week would otherwise drop
+  every live session's launch to whatever read the ledger first on waking. A launch lost all the same is adopted on
+  the leader's word ("Session messages", "Cross-machine", step 6), dated just before `since`. An entry may then
   predate `since`, which only ever adds to the proof. What it widens: a pane that set `@seance-task` to an id the
   ledger still holds could already act for that task; it can now keep doing so while it stays listed instead of for at
   most a week. The borrowing itself is unchanged (only an id the ledger holds), and a pane is the owner's uid anyway.

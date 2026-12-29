@@ -30,7 +30,10 @@ the branch push are github.md; the drain's own ask is drain.md.
 - A task launch the restart drain turns away is answered `internal_error` unrecorded, never held and run
   later.
 - Eviction ages an entry from the later of its launch and the last listing showing a live pane carrying it
-  (`keepLive`), never drops a launch without moving `since` past it, and stamps only ids the ledger already holds.
+  (`keepLive`), never drops a launch without moving `since` past it, and stamps only ids the ledger already holds. Age
+  evicts only in `keepLive`, after the stamping, never on a read.
+- A launch the ledger lost is put back (`adopt`) only for a `deliver-message` the leader forwarded for a task it places
+  here, at a live pane of ours carrying it: never on the pane's tag alone, never at a listing.
 - A scheduler spawn for a task id the ledger holds as launched is refused `task_launched`, audited, never
   run again.
 

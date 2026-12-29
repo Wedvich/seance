@@ -58,9 +58,13 @@ import { stateDir } from "./paths.ts";
  * a live pane carrying the task (`keepLive`, the optional top-level `seen`), and
  * count evicts the stalest by that same time: a session still running past a
  * week keeps its launch here, so its messages, `done`, hand-off and pass still
- * bind to it. Eviction is then no longer oldest-launch-first, but `since` still
- * moves past every launch it drops, so an entry may predate `since`: never a
- * false proof, since the claim is only that nothing launched after it is missing.
+ * bind to it. So age evicts only in `keepLive`, once the live ids are stamped: a
+ * machine asleep past the week would otherwise lose every live session's launch
+ * to whatever read the ledger before the first listing. Eviction is then no
+ * longer oldest-launch-first, but `since` still moves past every launch it
+ * drops, so an entry may predate `since` (an adopted one always does, `adopt`):
+ * never a false proof, since the claim is only that nothing launched after it is
+ * missing.
  */
 export const LEDGER_MAX = 128;
 export const LEDGER_MAX_AGE_MS = LAUNCH_LEDGER_MAX_AGE_MS;
@@ -557,18 +561,15 @@ export class LaunchLedger {
 
   /** From here on the ledger lists every launch. */
   since(): number {
-    this.#evict();
     return this.#since;
   }
 
   ids(): readonly string[] {
-    this.#evict();
     return [...this.#tasks.keys()];
   }
 
   /** When the task's newest launch was recorded here, or undefined when the ledger holds none. */
   recordedAt(taskId: string): number | undefined {
-    this.#evict();
     return this.#tasks.get(taskId);
   }
 
@@ -582,7 +583,7 @@ export class LaunchLedger {
     this.#tasks.delete(taskId);
     this.#seen.delete(taskId);
     this.#tasks.set(taskId, this.#now());
-    this.#evict();
+    this.#evictPastCount();
     this.#recording.set(taskId, (this.#recording.get(taskId) ?? 0) + 1);
     this.#pending.add(taskId);
     try {
@@ -653,15 +654,31 @@ export class LaunchLedger {
    * `SessionsResponse.interrupted` carries.
    */
   interrupted(): readonly string[] {
-    this.#evict();
     return [...this.#interrupted].filter((id) => this.#tasks.has(id));
   }
 
   /**
-   * A pane listing showed live panes carrying these ids: each one the ledger holds ages from now
-   * (header). Called before the listing's reply reads the ledger, so an entry it carries is never
+   * Holds again a launch this ledger lost (aged out by an older daemon, a corrupt file) whose session still runs.
+   * The caller vouches for both: the leader's record places the task here and a live pane of ours carries it
+   * (`EndedTasks.adopt`). Dated just before `since`, which is what its absence proved, so `since` stands and no grace
+   * for a session still starting begins; it ages from now. No note: where it ran is not known. Best-effort like
+   * `note`; an id already held is left alone.
+   */
+  async adopt(taskId: string): Promise<void> {
+    if (this.#tasks.has(taskId)) return;
+    this.#tasks.set(taskId, this.#since - 1);
+    this.#seen.set(taskId, this.#now());
+    this.#evictPastCount();
+    await this.#persist().catch((err: unknown) => {
+      log.warn(`launch ledger: could not record an adopted launch (${String(err)})`);
+    });
+  }
+
+  /**
+   * A pane listing showed live panes carrying these ids: each one the ledger holds ages from now, and
+   * whatever is then past its age goes (header). Called before the listing's reply reads the ledger, so an entry it carries is never
    * evicted under it. Memory changes before the first await; the write is best-effort, never rejects,
-   * and happens only when an id is new to `seen` or `LEDGER_SEEN_WRITE_MS` passed since the last.
+   * and happens only when an id is new to `seen`, one aged out or `LEDGER_SEEN_WRITE_MS` passed since the last.
    */
   async keepLive(ids: Iterable<string>): Promise<void> {
     const t = this.#now();
@@ -671,8 +688,9 @@ export class LaunchLedger {
       if (!this.#seen.has(id)) fresh = true;
       this.#seen.set(id, t);
     }
-    if (!fresh && t - this.#seenWritten < LEDGER_SEEN_WRITE_MS) return;
-    if (this.#seen.size === 0) return;
+    const evicted = this.#evictAged();
+    if (!evicted && !fresh && t - this.#seenWritten < LEDGER_SEEN_WRITE_MS) return;
+    if (!evicted && this.#seen.size === 0) return;
     this.#seenWritten = t;
     await this.#persist().catch((err: unknown) => {
       log.warn(`launch ledger: could not record live sessions (${String(err)})`);
@@ -813,7 +831,6 @@ export class LaunchLedger {
 
   /** Notes in launch order, for the emitter. */
   notes(): readonly NotedTask[] {
-    this.#evict();
     const noted: NotedTask[] = [];
     for (const id of this.#tasks.keys()) {
       const note = this.#notes.get(id);
@@ -868,7 +885,6 @@ export class LaunchLedger {
    * `record` time, which `noteVanished` re-checks so a relaunch is never judged on its predecessor.
    */
   unaccounted(): readonly { readonly taskId: string; readonly recordedAt: number; readonly server: number }[] {
-    this.#evict();
     const out: { taskId: string; recordedAt: number; server: number }[] = [];
     for (const [taskId, recordedAt] of this.#tasks) {
       const note = this.#notes.get(taskId);
@@ -897,10 +913,16 @@ export class LaunchLedger {
     return true;
   }
 
-  /** Past the age by its last sign of life, then the stalest past the count; launch order breaks a tie. */
-  #evict(): void {
+  /** By the last sign of life. Only `keepLive` calls it, after stamping what still runs (header). */
+  #evictAged(): boolean {
     const cutoff = this.#now() - LEDGER_MAX_AGE_MS;
-    for (const id of [...this.#tasks.keys()]) if (this.#lastSign(id) < cutoff) this.#drop(id);
+    const aged = [...this.#tasks.keys()].filter((id) => this.#lastSign(id) < cutoff);
+    for (const id of aged) this.#drop(id);
+    return aged.length > 0;
+  }
+
+  /** The stalest past the count; launch order breaks a tie. */
+  #evictPastCount(): void {
     while (this.#tasks.size > LEDGER_MAX) {
       let stalest: string | undefined;
       for (const id of this.#tasks.keys()) {

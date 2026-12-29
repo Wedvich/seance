@@ -85,9 +85,11 @@ describe("LaunchLedger", () => {
     clock.now = 20;
     await ledger.record("newer");
     clock.now = 10 + LEDGER_MAX_AGE_MS + 1;
+    await ledger.keepLive([]);
     expect(ledger.ids()).toEqual(["newer"]);
     expect(ledger.since()).toBe(11);
     clock.now += LEDGER_MAX_AGE_MS;
+    await ledger.keepLive([]);
     expect(ledger.ids()).toEqual([]);
     expect(ledger.since()).toBe(21);
   });
@@ -103,6 +105,7 @@ describe("LaunchLedger", () => {
     // An id the ledger never held is ignored, not added.
     await ledger.keepLive(["live", "stranger"]);
     clock.now = 20 + LEDGER_MAX_AGE_MS + 1;
+    await ledger.keepLive(["live"]);
     expect(ledger.ids()).toEqual(["live"]);
     // `since` moves past the dropped launch, beyond the kept one's: the kept entry only adds to the proof.
     expect(ledger.since()).toBe(21);
@@ -111,9 +114,52 @@ describe("LaunchLedger", () => {
     const reopened = await LaunchLedger.open(path, () => clock.now);
     expect(reopened.ids()).toEqual(["live"]);
     expect(reopened.since()).toBe(21);
-    clock.now = 2 * LEDGER_MAX_AGE_MS + 1;
+    clock.now = 3 * LEDGER_MAX_AGE_MS;
+    await reopened.keepLive([]);
     expect(reopened.ids()).toEqual([]);
     expect(reopened.since()).toBe(21);
+  });
+
+  test("a machine asleep past the week drops no live launch, though the ledger is read before the first listing", async () => {
+    const clock = { now: 10 };
+    const ledger = await LaunchLedger.open(path, () => clock.now);
+    await ledger.record("live");
+    await ledger.record("gone");
+    await ledger.keepLive(["live", "gone"]);
+    clock.now += 2 * LEDGER_MAX_AGE_MS;
+    expect(ledger.recordedAt("live")).toBe(10);
+    expect(ledger.since()).toBe(10);
+    await ledger.record("new");
+    await ledger.keepLive(["live"]);
+    expect(ledger.ids()).toEqual(["live", "new"]);
+  });
+
+  test("an adopted id is held as launched before since, which stays put, across a reopen", async () => {
+    const clock = { now: 1_000 };
+    const ledger = await LaunchLedger.open(path, () => clock.now);
+    const since = ledger.since();
+    clock.now = since + 5_000;
+    await ledger.adopt("lost");
+    expect(ledger.recordedAt("lost")).toBe(since - 1);
+
+    const reopened = await LaunchLedger.open(path, () => clock.now);
+    expect(reopened.recordedAt("lost")).toBe(since - 1);
+    expect(reopened.since()).toBe(since);
+    // Ages from its adoption, not from the made-up launch time.
+    clock.now += LEDGER_MAX_AGE_MS;
+    await reopened.keepLive([]);
+    expect(reopened.ids()).toEqual(["lost"]);
+    clock.now += 1;
+    await reopened.keepLive([]);
+    expect(reopened.ids()).toEqual([]);
+    expect(reopened.since()).toBe(since);
+  });
+
+  test("adopting an id already held changes nothing", async () => {
+    const ledger = await LaunchLedger.open(path, () => 50);
+    await ledger.record("held");
+    await ledger.adopt("held");
+    expect(ledger.recordedAt("held")).toBe(50);
   });
 
   test("past the count, the stalest by its last listing goes, not the oldest launch", async () => {
@@ -170,6 +216,7 @@ describe("LaunchLedger", () => {
       }),
     );
     const ledger = await LaunchLedger.open(path, () => 10 + LEDGER_MAX_AGE_MS + 1);
+    await ledger.keepLive([]);
     expect(ledger.ids()).toEqual([]);
     expect(ledger.since()).toBe(11);
   });
@@ -240,6 +287,7 @@ describe("LaunchLedger.recordedAt", () => {
     expect(ledger.recordedAt("t1")).toBe(2_000);
     expect(ledger.recordedAt("t2")).toBeUndefined();
     clock.now = 2_000 + LEDGER_MAX_AGE_MS + 1;
+    await ledger.keepLive([]);
     expect(ledger.recordedAt("t1")).toBeUndefined();
   });
 });
@@ -383,6 +431,7 @@ describe("LaunchLedger progress notes", () => {
     expect(ledger.notes().map((n) => n.taskId)).toEqual(["old"]);
     expect(JSON.stringify(JSON.parse(await readFile(path, "utf8")))).not.toContain('"gone"');
     clock.now = 10 + LEDGER_MAX_AGE_MS + 1;
+    await ledger.keepLive([]);
     expect(ledger.notes()).toEqual([]);
   });
 
@@ -968,6 +1017,7 @@ describe("LaunchLedger interrupted launches", () => {
     const second = await LaunchLedger.open(path, () => clock.now);
     expect(second.interrupted()).toEqual(["old"]);
     clock.now += LEDGER_MAX_AGE_MS + 1;
+    await second.keepLive([]);
     expect(second.ids()).toEqual([]);
     expect(second.interrupted()).toEqual([]);
     await second.record("new");

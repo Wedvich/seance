@@ -112,6 +112,11 @@ export interface MessagesDeps {
   readonly windowName: (pane: string) => Promise<string | null>;
   /** The launch's `recordedAt` when this machine's ledger holds the task, else undefined. */
   readonly launchedAt: (taskId: string) => number | undefined;
+  /**
+   * Puts back a launch the ledger lost; only `placeRouted` calls it, on the leader's word and a live pane of ours.
+   * `launchedAt` holds it once this returns; the promise is only the best-effort write, and never rejects.
+   */
+  readonly adopt: (taskId: string) => Promise<void>;
   /** This machine's name, as the receiver's wrapper shows it. */
   readonly machine: string;
   /**
@@ -1650,13 +1655,18 @@ export function createMessages(deps: MessagesDeps): Messages {
     const inLine = (outcome: Parameters<MessageAudit>[0]["outcome"]): void =>
       audit({ dir: "in", from, to, kind, bytes, outcome });
 
+    const panes = await deps.panes();
+    sweep(panes);
+    // The leader's own record places the task here, which the pane's tag alone never proves. The write is not awaited:
+    // a later message would find the launch held and overtake this one, which would then be placed on a stale listing.
+    if (deps.launchedAt(to) === undefined && panes.some((p) => !p.dead && p.ours && p.taskId === to)) {
+      void deps.adopt(to);
+    }
     const launched = deps.launchedAt(to);
     if (launched === undefined) {
       inLine("unknown");
       return { ok: true, outcome: "unknown" };
     }
-    const panes = await deps.panes();
-    sweep(panes);
     const candidates = panes.filter((pane) => !pane.dead && pane.taskId === to);
     const target = candidates.find((pane) => listeners.has(pane.id)) ?? candidates[0];
     if (target === undefined) {

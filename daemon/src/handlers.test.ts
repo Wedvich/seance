@@ -407,6 +407,7 @@ describe("a task's launch is recorded before it runs", () => {
     live.length = 0;
     expect((await sessionsOf(handle)).ended).toEqual(["long"]);
     clock.now += LEDGER_MAX_AGE_MS + 1;
+    await sessionsOf(handle);
     expect(tasks.launched("long")).toBe(false);
   });
 
