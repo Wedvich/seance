@@ -625,6 +625,33 @@ describe("the subscription", () => {
     await halt(d);
   });
 
+  test("a `leave` whose frame cannot go to the adapter still ends the subscription and the handles with it", async () => {
+    const d = await boot();
+    await host(d, { tg: { argv: [adapter, "--no-echo"] } });
+    const s = await claudePane();
+    await writeSessionFile(s.pid, conv(29));
+    await claim(d, s, conv(29));
+    await listen(d, s);
+    const joined = await send(d, s, { to: "adapter:tg", messageKind: "question", text: "join" });
+    expect(joined).toMatchObject({ ok: true, subscribed: true });
+    // Within `MESSAGE_MAX` as text and past `ADAPTER_LINE_MAX` once escaped: the host refuses the line, not the leave.
+    const text = "\u0001".repeat(MESSAGE_MAX);
+    expect(await send(d, s, { to: "adapter:tg", messageKind: "note", text, leave: true })).toMatchObject({
+      ok: false,
+      code: "too_long",
+    });
+    expect(d.subscriptions.has("tg", conv(29))).toBe(false);
+    expect(
+      await fromAdapter("tg", {
+        kind: "deliver",
+        inReplyTo: joined.ok ? joined.id : "",
+        messageKind: "note",
+        text: "an answer",
+      }),
+    ).toMatchObject({ outcome: "unknown" });
+    await halt(d);
+  });
+
   test("`ended` with no live claimant, nothing held; `refused` for a session outside `repos`", async () => {
     let d = await boot();
     await host(d, { tg: { argv: [adapter, "--no-echo"] } });

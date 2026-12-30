@@ -1202,17 +1202,17 @@ export function createMessages(deps: MessagesDeps): Messages {
       leave: opts.leave,
       subscribe: opts.subscribe,
     });
-    if (!answer.ok) return { ok: false, code: answer.code };
     if (opts.leave) {
       // A handle has no age limit, so leaving ends this session's earlier ones to the adapter, and makes none: else the
-      // tool it left could go on answering an old message for as long as this process runs.
+      // tool it left could go on answering an old message for as long as this process runs. Before the refusal: the host
+      // ends the subscription even when the frame itself then cannot go (an adapter that is down), so the handles go too.
       for (const [held, entry] of sent) {
         if (entry.adapter === name && entry.session === key) sent.delete(held);
       }
-    } else {
-      // The adapter answers by this id (`deliver.inReplyTo`), and only that adapter.
-      rememberSent(id, o, name);
     }
+    if (!answer.ok) return { ok: false, code: answer.code };
+    // The adapter answers by this id (`deliver.inReplyTo`), and only that adapter.
+    if (!opts.leave) rememberSent(id, o, name);
     return {
       ok: true,
       id,
