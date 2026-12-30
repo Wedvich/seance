@@ -18,6 +18,7 @@ import { paneInfo } from "../src/sessions.ts";
 import { tmuxOk } from "../src/tmux.ts";
 import {
   bunNamed,
+  jsonLines,
   linkReferenceAdapter,
   pollUntil,
   underClaude,
@@ -331,10 +332,7 @@ describe("the host and the reference adapter", () => {
   });
 
   const frames = async (dir: string): Promise<readonly Record<string, unknown>[]> =>
-    (await readFile(join(dir, "frames.jsonl"), "utf8").catch(() => ""))
-      .split("\n")
-      .filter((line) => line !== "")
-      .map((line): Record<string, unknown> => JSON.parse(line));
+    jsonLines(join(dir, "frames.jsonl"));
 
   function host(name: string, config: { readonly repos?: readonly string[] } = {}): AdapterHost {
     const started = startAdapterHost({

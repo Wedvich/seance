@@ -5,7 +5,7 @@ import { join } from "node:path";
 import type { AdapterDaemonFrame, DaemonHello } from "@seance/shared";
 import { createAdapterSupervisor, type AdapterSupervisor, type SupervisorDeps } from "../src/adapter-supervisor.ts";
 import { adapterAudit } from "../src/audit.ts";
-import { linkReferenceAdapter, pollUntil } from "./fixtures.ts";
+import { jsonLines, linkReferenceAdapter, pollUntil } from "./fixtures.ts";
 
 /**
  * The supervisor with the reference adapter (`test/bin/reference-adapter.ts`) as its child: the handshake, the
@@ -65,11 +65,7 @@ function supervise(
   });
   supervisors.push(supervisor);
   const frames = async (): Promise<readonly Record<string, unknown>[]> => {
-    const text = await readFile(join(dir, "frames.jsonl"), "utf8").catch(() => "");
-    return text
-      .split("\n")
-      .filter((line) => line !== "")
-      .map((line): Record<string, unknown> => JSON.parse(line));
+    return jsonLines(join(dir, "frames.jsonl"));
   };
   const pid = async (): Promise<number> => {
     const file = join(dir, "adapter.pid");

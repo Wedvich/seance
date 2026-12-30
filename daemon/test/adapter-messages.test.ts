@@ -19,6 +19,7 @@ import { createSessionEvents, EndedTasks, listPanePids, type SessionEvents } fro
 import { paneWindowName, tmuxOk } from "../src/tmux.ts";
 import {
   bunNamed,
+  jsonLines,
   linkReferenceAdapter,
   pollUntil,
   procStartOf,
@@ -179,10 +180,7 @@ let root = "";
 const dirOf = (name: string): string => join(root, name);
 
 async function frames(name: string): Promise<readonly Record<string, unknown>[]> {
-  return (await readFile(join(dirOf(name), "frames.jsonl"), "utf8").catch(() => ""))
-    .split("\n")
-    .filter((line) => line !== "")
-    .map((line): Record<string, unknown> => JSON.parse(line));
+  return jsonLines(join(dirOf(name), "frames.jsonl"));
 }
 
 let refs = 0;

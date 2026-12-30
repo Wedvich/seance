@@ -1,5 +1,5 @@
 import { watch } from "node:fs";
-import { chmod, link, mkdir, mkdtemp, realpath, rename, rm, writeFile } from "node:fs/promises";
+import { chmod, link, mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { ctimeUtcSeconds } from "../src/agent-session-file.ts";
@@ -651,6 +651,19 @@ export function usePrivateTmux(base: string, label: string): PrivateTmux {
 }
 
 const EXPLAIN_BUDGET_MS = 5_000;
+
+/**
+ * The whole lines of a JSON-lines file another process is still appending to; none when it is not there yet. A read can
+ * land inside an append, so what follows the last newline is a line still being written, for the next poll to see.
+ */
+export async function jsonLines(file: string): Promise<readonly Record<string, unknown>[]> {
+  const text = await readFile(file, "utf8").catch(() => "");
+  return text
+    .split("\n")
+    .slice(0, -1)
+    .filter((line) => line !== "")
+    .map((line): Record<string, unknown> => JSON.parse(line));
+}
 
 /**
  * Replaces a fixed sleep before a *positive* assertion, which is a latent flake:
