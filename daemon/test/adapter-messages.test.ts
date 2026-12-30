@@ -597,8 +597,8 @@ describe("the subscription", () => {
     const s = await claudePane();
     await writeSessionFile(s.pid, conv(23));
     await claim(d, s, conv(23));
-    await send(d, s, { to: "adapter:tg", messageKind: "note", text: "join tg" });
-    await send(d, s, { to: "adapter:mail", messageKind: "note", text: "join mail" });
+    const toTg = await send(d, s, { to: "adapter:tg", messageKind: "question", text: "join tg" });
+    const toMail = await send(d, s, { to: "adapter:mail", messageKind: "note", text: "join mail" });
     const left = await send(d, s, { to: "adapter:tg", messageKind: "note", text: "", leave: true });
     expect(left).toMatchObject({ ok: true, subscribed: false });
     expect(await messageWhere("tg", (f) => f["leave"] === true)).toMatchObject({ subscribed: false, text: "" });
@@ -609,6 +609,12 @@ describe("the subscription", () => {
     expect(
       await fromAdapter("mail", { kind: "deliver", toSession: conv(23), messageKind: "note", text: "still here" }),
     ).toMatchObject({ outcome: "delivered" });
+    // The handles go with the subscription, the leaving message's too, and only that adapter's.
+    const answer = (name: string, to: typeof left): Promise<Record<string, unknown>> =>
+      fromAdapter(name, { kind: "deliver", inReplyTo: to.ok ? to.id : "", messageKind: "note", text: "an answer" });
+    expect(await answer("tg", toTg)).toMatchObject({ outcome: "unknown" });
+    expect(await answer("tg", left)).toMatchObject({ outcome: "unknown" });
+    expect(await answer("mail", toMail)).toMatchObject({ outcome: "delivered" });
 
     // `mail` configured as another program under the same name inherits nothing.
     await halt(d);

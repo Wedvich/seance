@@ -99,7 +99,7 @@ export function receiptNote(r: {
             r.session === true
               ? SESSION_ID_MOVED
               : r.to === undefined
-                ? "the session it answers has ended, or no longer waits"
+                ? "the session it answers has ended, or its daemon has restarted since and forgot the message (if that session still runs, send to its task id or `session:<conversation id>`)"
                 : "the task has no live session"
           }.`;
     case "unknown":

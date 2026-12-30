@@ -102,9 +102,10 @@ docs/messaging.md D3, amended; "Tags and session identity").
   id, usable only over that adapter's stdin.
 - A reply's `message` frame carries `inReplyTo` and no `to` (or the same id as `to`, which is the same
   reply).
-- Two memory-only tables, 1 h and 256 entries each (past the cap the oldest entry of the busiest pane
-  goes, a note's before a question's), hold a handle: `sent` (ids this daemon minted, for the asker) and
-  `received` (ids placed in a pane, for the replier).
+- Two memory-only tables, with no age limit (docs/messaging.md D3, 2026-12-30) and `REPLY_HANDLE_MAX`
+  entries each (past the cap the oldest entry of the busiest pane goes, a note's before a question's),
+  hold a handle: `sent` (ids this daemon minted, for the asker) and `received` (ids placed in a pane,
+  for the replier).
 - A message id is `crypto.randomUUID`, so the id is a bearer handle and no audit line, log line or warn
   carries one (the audit names the recipient as the constant `reply`).
 - **Every entry binds the `claude` process, not the pane and its pid alone** (`Bound.session`:
@@ -120,8 +121,10 @@ docs/messaging.md D3, amended; "Tags and session identity").
   pane, pid, task and session the `sent` entry names, while that `claude` still runs, the same process
   by start time as well as pid (`ended` otherwise): held for no other session, never given to the next
   `claude` in the same pane, and a held reply meets a listener of its own session only (`only`).
-- A listener's bind drops every handle of its pane made for another pane process or task, or for a
-  session that no longer runs.
+- A handle ends with its session, never by a clock: every send, listen and delivery drops (`sweep`) those whose
+  pane, pid or task no longer stands or whose `claude` no longer runs, and a listener's bind drops every handle of
+  its pane made for another pane process or task, or for a session that no longer runs. A session's `leave` to an
+  adapter drops its `sent` entries for that adapter and mints none.
 - A reply to an asker on another machine goes through the leader as a `session-message` carrying
   `replyTo` (`{id, deviceId}`) and no `to`. The leader resolves nothing for it, forwards it to
   `replyTo.deviceId` only while that machine advertises `CAPABILITIES.messageReply` (`unsupported`

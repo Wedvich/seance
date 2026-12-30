@@ -71,12 +71,13 @@ import type { BoundPane } from "./session-events.ts";
  * one live `claude` the conversation table confirms under that id now, only through a listener connected now.
  *
  * A session with no task is otherwise addressed only as a reply, by the id of a message it sent (its handle). Two tables,
- * both memory only, 1 h and 256 entries each, bind a handle to who it reached: `sent` (the ids this daemon minted
+ * both memory only, bind a handle to who it reached, for as long as that session lives, however old the message: `sent` (the ids this daemon minted
  * for a session, so an answer finds its asker) and `received` (the ids placed in a session's pane, so only that
  * session can answer them). Every entry is bound to the `claude` process (`session`: its pid and start time), not the
  * pane and its pid alone: a hand-started session's pane process is the shell, which outlives a `claude` restart, and no
  * `ended` ever fires for an untasked pane. A peer with no `claude` above it has no session: it may still send to a task
- * and, in a pane whose task this machine launched, listen, but it holds no handle.
+ * and, in a pane whose task this machine launched, listen, but it holds no handle. An entry goes with its session
+ * (`sweep`), and each table holds at most `REPLY_HANDLE_MAX`.
  */
 
 /** Unread output a listener's connection may hold before the daemon drops it: a mod that stopped reading. */
@@ -87,9 +88,12 @@ export { LISTENER_GRACE_MS };
 const MINUTE_MS = 60_000;
 const HOUR_MS = 3_600_000;
 
-/** How long a reply handle stays good, and how many a daemon keeps (past it the busiest pane's oldest note goes first). */
-export const REPLY_HANDLE_TTL_MS = HOUR_MS;
-export const REPLY_HANDLE_MAX = 256;
+/**
+ * How many reply handles each table keeps; past it the busiest pane's oldest note goes first. A handle has no age limit
+ * (docs/messaging.md, D3): it ends with its session, and this only bounds memory, at 20 hours of one session sending
+ * at its full hourly rate.
+ */
+export const REPLY_HANDLE_MAX = 4_096;
 
 /** The owner's replies remembered for de-duplication: far above what `MESSAGE_RATE` lets through in `REPLAY_RETAIN_MS`. */
 export const OWNER_REPLAY_MAX = 256;
@@ -129,6 +133,8 @@ export interface MessagesDeps {
   /** Whether this host can name a peer at all; `peerPidSupported` unless a test stands in for another host. */
   readonly hostNamesPeers?: () => boolean;
   readonly graceMs?: number;
+  /** `REPLY_HANDLE_MAX` unless a test fills a table. */
+  readonly handleMax?: number;
   readonly mintId?: () => string;
   /**
    * Hands a message for a task not deliverable here to the scheduler leader (in process when this daemon leads); false
@@ -393,7 +399,6 @@ interface SentHandle {
   readonly session: SessionKey;
   readonly task: string | null;
   readonly kind: MessageKind;
-  readonly at: number;
   /** Sent to this adapter: only its `deliver` may answer it. */
   readonly adapter?: string;
 }
@@ -405,7 +410,6 @@ interface ReceivedHandle {
   readonly session: SessionKey;
   readonly task: string | null;
   readonly origin: string | null;
-  readonly at: number;
   /** Delivered by this adapter: a reply to it goes back to the adapter. */
   readonly adapter?: string;
 }
@@ -455,6 +459,7 @@ interface Inbox {
 export function createMessages(deps: MessagesDeps): Messages {
   const now = deps.now ?? Date.now;
   const graceMs = deps.graceMs ?? LISTENER_GRACE_MS;
+  const handleMax = deps.handleMax ?? REPLY_HANDLE_MAX;
   const hostNamesPeers = deps.hostNamesPeers ?? peerPidSupported;
   const mintId = deps.mintId ?? ((): string => crypto.randomUUID());
   const startedAt = now();
@@ -470,7 +475,7 @@ export function createMessages(deps: MessagesDeps): Messages {
   const inboxes = new Map<string, Inbox>();
   /** Send timestamps per rate key, pruned to the hour. */
   const sends = new Map<string, number[]>();
-  /** Oldest first: ids are minted in time order, and the clock only moves forward. */
+  /** Oldest first, by insertion. */
   const sent = new Map<string, SentHandle>();
   const received = new Map<string, ReceivedHandle>();
 
@@ -480,19 +485,14 @@ export function createMessages(deps: MessagesDeps): Messages {
    * says which entries to keep as long as another can go instead: a note's entry serves an optional receipt, an open
    * question's carries the reply and its wake.
    */
-  const remember = <T extends { readonly at: number; readonly pane: string }>(
+  const remember = <T extends { readonly pane: string }>(
     table: Map<string, T>,
     id: string,
     entry: T,
     spare: (held: T) => boolean = () => false,
   ): void => {
-    const t = now();
-    for (const [key, held] of table) {
-      if (t - held.at < REPLY_HANDLE_TTL_MS) break;
-      table.delete(key);
-    }
     table.set(id, entry);
-    while (table.size > REPLY_HANDLE_MAX) {
+    while (table.size > handleMax) {
       // Insertion order is age order, so the first pane to reach the top count is the one holding the oldest entry.
       const counts = new Map<string, number>();
       for (const held of table.values()) counts.set(held.pane, (counts.get(held.pane) ?? 0) + 1);
@@ -508,14 +508,6 @@ export function createMessages(deps: MessagesDeps): Messages {
       if (victim === undefined) break;
       table.delete(victim[0]);
     }
-  };
-
-  const recall = <T extends { readonly at: number }>(table: Map<string, T>, id: string): T | undefined => {
-    const entry = table.get(id);
-    if (entry === undefined) return undefined;
-    if (now() - entry.at < REPLY_HANDLE_TTL_MS) return entry;
-    table.delete(id);
-    return undefined;
   };
 
   /** The live pane an entry was made for: same id, same process, same task (null still null). */
@@ -590,7 +582,6 @@ export function createMessages(deps: MessagesDeps): Messages {
       session: listener.session,
       task: listener.taskId,
       origin: item.origin,
-      at: now(),
       ...(item.adapter === undefined ? {} : { adapter: item.adapter }),
     });
   };
@@ -601,7 +592,7 @@ export function createMessages(deps: MessagesDeps): Messages {
    */
   const wakeFor = (inReplyTo: string | undefined, target: BoundPane): SessionKey | undefined => {
     if (inReplyTo === undefined) return undefined;
-    const entry = recall(sent, inReplyTo);
+    const entry = sent.get(inReplyTo);
     if (entry === undefined || entry.kind === "note") return undefined;
     return entry.pane === target.id && entry.pid === target.pid && entry.task === target.taskId
       ? entry.session
@@ -625,12 +616,18 @@ export function createMessages(deps: MessagesDeps): Messages {
     for (const [paneId, dropped] of disconnects) {
       if (now() - dropped.at > graceMs) disconnects.delete(paneId);
     }
-    // A handle whose pane is gone, re-tagged or respawned names nobody now. An empty list is a failed tmux read, which
-    // must not cost an hour of handles.
+    // A handle whose pane is gone, re-tagged or respawned, or whose `claude` has exited under a shell that lives on,
+    // names nobody now. An empty list is a failed tmux read, which must not cost every handle.
     if (panes.length === 0) return;
+    const alive = new Map<SessionKey, boolean>();
+    const runs = (session: SessionKey): boolean => {
+      const known = alive.get(session) ?? sessionAlive(session);
+      alive.set(session, known);
+      return known;
+    };
     for (const table of [sent, received]) {
       for (const [id, entry] of table) {
-        if (paneOf(panes, entry) === undefined) table.delete(id);
+        if (paneOf(panes, entry) === undefined || !runs(entry.session)) table.delete(id);
       }
     }
   };
@@ -979,7 +976,6 @@ export function createMessages(deps: MessagesDeps): Messages {
         session,
         task: o.sender.pane.taskId,
         kind: o.kind,
-        at: now(),
         ...(adapter === undefined ? {} : { adapter }),
       },
       (held) => held.kind !== "note",
@@ -1042,7 +1038,7 @@ export function createMessages(deps: MessagesDeps): Messages {
       return { ok: false, code: "rate_limited" };
     };
     const pane = o.sender.pane;
-    const got = recall(received, replyTo);
+    const got = received.get(replyTo);
     // Only the session the message reached may answer it: another pane, process, task or `claude` holds no handle.
     if (
       got === undefined ||
@@ -1080,7 +1076,7 @@ export function createMessages(deps: MessagesDeps): Messages {
     }
 
     if (!admit(bucket)) return limited();
-    const asker = recall(sent, replyTo);
+    const asker = sent.get(replyTo);
     const target = asker === undefined ? undefined : askerPane(panes, asker);
     if (asker === undefined || target === undefined) {
       o.out("ended");
@@ -1207,8 +1203,16 @@ export function createMessages(deps: MessagesDeps): Messages {
       subscribe: opts.subscribe,
     });
     if (!answer.ok) return { ok: false, code: answer.code };
-    // The adapter answers by this id (`deliver.inReplyTo`), and only that adapter.
-    rememberSent(id, o, name);
+    if (opts.leave) {
+      // A handle has no age limit, so leaving ends this session's earlier ones to the adapter, and makes none: else the
+      // tool it left could go on answering an old message for as long as this process runs.
+      for (const [held, entry] of sent) {
+        if (entry.adapter === name && entry.session === key) sent.delete(held);
+      }
+    } else {
+      // The adapter answers by this id (`deliver.inReplyTo`), and only that adapter.
+      rememberSent(id, o, name);
+    }
     return {
       ok: true,
       id,
@@ -1258,7 +1262,7 @@ export function createMessages(deps: MessagesDeps): Messages {
       return { ok: false, code: "rate_limited" };
     }
     // An `inReplyTo` the adapter never sent this session is dropped, not passed on: the adapter takes the id as its own.
-    const got = frame.inReplyTo === undefined ? undefined : recall(received, frame.inReplyTo);
+    const got = frame.inReplyTo === undefined ? undefined : received.get(frame.inReplyTo);
     const answers =
       got !== undefined &&
       got.adapter === name &&
@@ -1591,7 +1595,7 @@ export function createMessages(deps: MessagesDeps): Messages {
 
     const panes = await deps.panes();
     sweep(panes);
-    const asker = recall(sent, replyTo);
+    const asker = sent.get(replyTo);
     const target = asker === undefined ? undefined : askerPane(panes, asker);
     if (asker === undefined || target === undefined) {
       inLine("ended");
@@ -1723,7 +1727,7 @@ export function createMessages(deps: MessagesDeps): Messages {
   const placeReceipt = async (request: MessageReceiptRequest): Promise<MessageReceiptResponse> => {
     const panes = await deps.panes();
     sweep(panes);
-    const asker = recall(sent, request.id);
+    const asker = sent.get(request.id);
     const byHandle = asker === undefined ? undefined : askerPane(panes, asker);
     let target: BoundPane | undefined;
     let launched: number | undefined;
@@ -1819,7 +1823,7 @@ export function createMessages(deps: MessagesDeps): Messages {
       only = act.key;
       targetKey = `session:${act.key}`;
     } else {
-      const asker = recall(sent, frame.inReplyTo);
+      const asker = sent.get(frame.inReplyTo);
       // Only the adapter the session messaged may answer it.
       if (asker === undefined || asker.adapter !== name) return answer("unknown");
       target = askerPane(panes, asker);
