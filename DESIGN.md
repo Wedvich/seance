@@ -512,8 +512,8 @@ an EDR needs Séance allowlisted deliberately — and once allowlisted, Séance'
    which a hand-started session's shell outlives across a `claude` restart), and at the asker's daemon to the pane, pid,
    task and process that sent it, while that process runs. Anyone else holding the id gets `unknown`, in the sender's
    own rate bucket; a cross-machine reply names only a device id the leader forwards to, and the leader keeps no table
-   of handles. A session answered without being addressable gets only the answer to what it sent, 1 h at most, and a
-   `wake` only for a question it asked.
+   of handles. A session answered without being addressable gets only the answer to what it sent, while its `claude`
+   runs, and a `wake` only for a question it asked.
    A message to a session by its own id ("By the session's own id"; the owner's decision, 2026-12-29) widens who can be
    addressed, not who can address: a hand-started session, until then reached only by an answer, now takes a note,
    question or request from any session the fleet runs, as a task does, with the same labels, sizes and rates. The
@@ -6070,14 +6070,15 @@ map; the custodian round's link is unchanged. Codex supplies its own `agent.remo
   sessions, a threat-model change for a convenience. Revisit if a session could ever be resumed on another machine.
 
 **The adapter subscription** (amends docs/messaging.md D3; "Adapters", "The subscription"). A tool's asks live for
-days, and a session that joined it by messaging `adapter:<name>` was answerable only by reply, for the `sent` table's
-hour, and only while the same `claude` ran. So a session's message to `adapter:<name>` subscribes its verified
-conversation for the conversation's life.
+days, and a session that joined it by messaging `adapter:<name>` was answerable only by reply, and only while the same
+`claude` ran (then for an hour at most, a limit since removed). So a session's message to `adapter:<name>` subscribes
+its verified conversation for the conversation's life.
 
-- **Why D3's one-hour bearer reason does not apply.** A reply handle is a bearer: a message id that crossed the wire,
-  valid from any machine through the leader. A subscription's authority is the session's own act, recorded by the
-  daemon against a conversation it verified; it is usable only over that one adapter's stdin, on that machine, and the
-  id it is keyed by grants nothing to anyone else who learns it. The channel bounds what an hour bounded.
+- **Why it could outlive a reply handle** (which had an hour then, and has its `claude` process now). A reply handle
+  is a bearer: a message id that crossed the wire, valid from any machine through the leader. A subscription's
+  authority is the session's own act, recorded by the daemon against a conversation it verified; it is usable only
+  over that one adapter's stdin, on that machine, and the id it is keyed by grants nothing to anyone else who learns
+  it. The channel bounds it.
 - **Chains.** A continue chain keeps it (same id, same machine). A successor is a new conversation: the adapter learns
   of it from the `task` event and reaches it by task id, or the successor subscribes itself.
 
@@ -6091,8 +6092,8 @@ conversation for the conversation's life.
   would drift. **Trusting the mod's `agent.session` without verification**: a Bash child of one session could claim
   another's conversation from its own pane.
 - **The pane id or `<pid>:<start time>` as the adapter's key** (neither survives a restart, and the session cannot
-  learn either); **extending the reply handle's TTL for adapters** (a longer-lived bearer, still bound to one process,
-  still useless across `--resume`).
+  learn either); **a longer-lived reply handle instead of a subscription** (still bound to one process, so
+  useless across `--resume`).
 - **A separate `set-task-tags` op, a changeable `creator.*`, and adapter task tags**: each another path into the
   sealer.
 
@@ -8774,6 +8775,32 @@ entry names, **while that `claude` still runs** (`ended` at once otherwise, rath
 cannot come). A held reply meets only its own session's listener (`only`), so a reply to an asker with no listener is
 `ended` (`nolistener`), never a false `sent`.
 
+**No time limit** (decided by the owner, 2026-12-30; docs/messaging.md D3, amended a fifth time). A handle lasts as long
+as the two sessions it joins. It had an hour, "because the handle is a bearer", and a task that answered later was
+refused while the session that asked still ran. The checks above are what protects a reply, and they are enough alone:
+
+- **A reused pane or pid**: an entry names the pane, its pid and the `claude` process by pid and start time, so neither
+  a new process in the pane nor a recycled pid matches.
+- **`/clear` and `/resume`** keep the process, so its handles stand, and an answer reaches the conversation it is in now.
+  Accepted, as for the messages a mod holds across a `/clear`: it is the same live session for the same person, and the
+  wrapper names the message it answers, so a stale answer is recognisable.
+- **A daemon restart** empties both tables, so nothing old can be answered after one, and an answer that should have
+  worked is refused with the two addresses that still do. Accepted: keeping them would put bearer ids at rest.
+- **A leaked id** is worth nothing on another session of either machine. A PSK holder could use one through the leader,
+  but could already address the session by its own id.
+- **An adapter** a session told `leave` could have gone on answering its old messages, so `leave` drops those handles.
+
+Memory is bounded by the sessions, not the clock: every send, listen and delivery first drops the entries whose pane is
+gone or whose `claude` has exited, and each table holds at most `REPLY_HANDLE_MAX` (4096, about 20 hours of one session
+sending at its full hourly rate). An entry is dropped with **its own** session, not the other party's: a `sent` entry
+also serves the receipt and the `wake` of an answer from the task's successor, and a `received` one is what lets the
+refusal say the asker is gone. **Rejected**: a longer limit (the same refusal, later); evicting the oldest overall at
+the cap (the quiet session's open question is the oldest).
+
+The refusals follow: `unknown` when this machine's daemon holds no such message for this session, `ended` when the asker
+is gone or its daemon forgot the message (the two look alike to a daemon that keeps nothing of either), each naming the
+task id or `session:<conversation id>` to use if that session still runs.
+
 **One id mints and the other binds.** A message id is `crypto.randomUUID`: unguessable, so it works as a **bearer
 handle**, and it stays out of every audit line, log line and warning. A message UUID also passes `isTaskId`, so `to`
 equal to `inReplyTo` reads as the reply it is.
@@ -9298,11 +9325,13 @@ and the open questions.
   `adapter:<name>` subscribes its conversation when the daemon holds a verified `agent.session` for the sender's bound
   `claude` process, which that process alone claims (`Conversations.verifiedFor`), never one from the frame; the reply
   says `subscribed` and names the conversation, so the session can give the tool the id it holds it under. A sender with
-  no verified conversation still reaches the adapter, `subscribed: false`, answerable by reply for the hour. A reply by
-  handle subscribes nothing. Kept at rest in `conversations.json` (ids, adapter names, fingerprints and times, never
-  text). Ended by the session's `leave`, by the conversation not live for 30 days, past the cap (least recently live
-  first), and each time the daemon reads its config, for a name no longer configured or configured as another program
-  (`reconcileWith`; the fingerprint hashes `argv`, `commit` and `added`), so a replaced program inherits none. **The
+  no verified conversation still reaches the adapter, `subscribed: false`, answerable by reply while its `claude`
+  runs. A reply by handle subscribes nothing. Kept at rest in `conversations.json` (ids, adapter names, fingerprints
+  and times, never text). Ended by the session's `leave` (which also drops the handles of what that session sent the
+  adapter, the leaving message's included, so the tool cannot go on answering an old message), by the conversation not
+  live for 30 days, past the cap (least recently live first), and each time the daemon reads its config, for a name no
+  longer configured or configured as another program (`reconcileWith`; the fingerprint hashes `argv`, `commit` and
+  `added`), so a replaced program inherits none. **The
   file has one writer, the daemon** (one store per path per process, shared across a reload, its writes awaited at
   stop); `seance adapter add` and `remove` write `config.json` alone, and the daemon ends the subscriptions when it
   reads that write. A reload rolled back after its capabilities started keeps the subscriptions the failed start's
@@ -9333,9 +9362,9 @@ and the open questions.
     messages sessions address to it. The owner chooses that by installing it; prompts are never part of it.
   - **The tool's credentials are the adapter's**, in its own config or keychain entry, never in Séance's `config.json`
     and never passed by the daemon.
-  - **A subscription outlives the hour a reply handle has.** It is bounded by the channel, not by time: anyone who can
-    write into the tool reaches a subscribed session while the subscription stands, within `kinds` and the rate
-    buckets, and a session that no longer wants it sends `leave`.
+  - **A subscription outlives the process a reply handle is bound to.** It is bounded by the channel, not by time:
+    anyone who can write into the tool reaches a subscribed session while the subscription stands, within `kinds` and
+    the rate buckets, and a session that no longer wants it sends `leave`.
   - **Integrity**: `add` records the checkout's commit, and `doctor` warns when it moved since, a reminder that new
     code runs, not a refusal. Self-update never pulls or rebuilds an adapter: a daemon update restarts the adapters on
     the code they have.

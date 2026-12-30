@@ -174,7 +174,7 @@ export interface ErrorFrame {
  * A session's message to this adapter (`send_message` to `adapter:<name>`, DESIGN.md, "Adapters"), or a session's reply
  * to one of its deliveries. `id` is the handle the adapter replies by (`deliver.inReplyTo`). `from.key` is the sending
  * `claude` process, `from.session` its verified conversation, present exactly when `subscribed`. `leave`: the session
- * ended its subscription with this message.
+ * ended its subscription with this message, and no `deliver.inReplyTo` answers it or an earlier one.
  */
 export interface MessageOutFrame {
   readonly kind: "message";

@@ -269,6 +269,10 @@ describe("sendMessage", () => {
           expect(result.ok).toBe(false);
           expect(result.text).toContain(`message ${MESSAGE_ID}`);
           expect(result.text).not.toContain("launch record");
+          expect(result.text).not.toContain("hour");
+          // A handle can be lost while its session runs: both answers name an address that still reaches it.
+          if (code !== "held") expect(result.text).toContain("session:<conversation id>");
+          if (code === "ended") expect(result.text).toContain("is gone");
         } finally {
           fake.stop();
         }

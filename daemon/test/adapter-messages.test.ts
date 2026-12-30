@@ -19,6 +19,7 @@ import { createSessionEvents, EndedTasks, listPanePids, type SessionEvents } fro
 import { paneWindowName, tmuxOk } from "../src/tmux.ts";
 import {
   bunNamed,
+  jsonLines,
   linkReferenceAdapter,
   pollUntil,
   procStartOf,
@@ -179,10 +180,7 @@ let root = "";
 const dirOf = (name: string): string => join(root, name);
 
 async function frames(name: string): Promise<readonly Record<string, unknown>[]> {
-  return (await readFile(join(dirOf(name), "frames.jsonl"), "utf8").catch(() => ""))
-    .split("\n")
-    .filter((line) => line !== "")
-    .map((line): Record<string, unknown> => JSON.parse(line));
+  return jsonLines(join(dirOf(name), "frames.jsonl"));
 }
 
 let refs = 0;
@@ -597,8 +595,8 @@ describe("the subscription", () => {
     const s = await claudePane();
     await writeSessionFile(s.pid, conv(23));
     await claim(d, s, conv(23));
-    await send(d, s, { to: "adapter:tg", messageKind: "note", text: "join tg" });
-    await send(d, s, { to: "adapter:mail", messageKind: "note", text: "join mail" });
+    const toTg = await send(d, s, { to: "adapter:tg", messageKind: "question", text: "join tg" });
+    const toMail = await send(d, s, { to: "adapter:mail", messageKind: "note", text: "join mail" });
     const left = await send(d, s, { to: "adapter:tg", messageKind: "note", text: "", leave: true });
     expect(left).toMatchObject({ ok: true, subscribed: false });
     expect(await messageWhere("tg", (f) => f["leave"] === true)).toMatchObject({ subscribed: false, text: "" });
@@ -609,6 +607,12 @@ describe("the subscription", () => {
     expect(
       await fromAdapter("mail", { kind: "deliver", toSession: conv(23), messageKind: "note", text: "still here" }),
     ).toMatchObject({ outcome: "delivered" });
+    // The handles go with the subscription, the leaving message's too, and only that adapter's.
+    const answer = (name: string, to: typeof left): Promise<Record<string, unknown>> =>
+      fromAdapter(name, { kind: "deliver", inReplyTo: to.ok ? to.id : "", messageKind: "note", text: "an answer" });
+    expect(await answer("tg", toTg)).toMatchObject({ outcome: "unknown" });
+    expect(await answer("tg", left)).toMatchObject({ outcome: "unknown" });
+    expect(await answer("mail", toMail)).toMatchObject({ outcome: "delivered" });
 
     // `mail` configured as another program under the same name inherits nothing.
     await halt(d);
@@ -617,6 +621,33 @@ describe("the subscription", () => {
     await claim(d, s, conv(23));
     expect(
       await fromAdapter("mail", { kind: "deliver", toSession: conv(23), messageKind: "note", text: "who?" }),
+    ).toMatchObject({ outcome: "unknown" });
+    await halt(d);
+  });
+
+  test("a `leave` whose frame cannot go to the adapter still ends the subscription and the handles with it", async () => {
+    const d = await boot();
+    await host(d, { tg: { argv: [adapter, "--no-echo"] } });
+    const s = await claudePane();
+    await writeSessionFile(s.pid, conv(29));
+    await claim(d, s, conv(29));
+    await listen(d, s);
+    const joined = await send(d, s, { to: "adapter:tg", messageKind: "question", text: "join" });
+    expect(joined).toMatchObject({ ok: true, subscribed: true });
+    // Within `MESSAGE_MAX` as text and past `ADAPTER_LINE_MAX` once escaped: the host refuses the line, not the leave.
+    const text = "\u0001".repeat(MESSAGE_MAX);
+    expect(await send(d, s, { to: "adapter:tg", messageKind: "note", text, leave: true })).toMatchObject({
+      ok: false,
+      code: "too_long",
+    });
+    expect(d.subscriptions.has("tg", conv(29))).toBe(false);
+    expect(
+      await fromAdapter("tg", {
+        kind: "deliver",
+        inReplyTo: joined.ok ? joined.id : "",
+        messageKind: "note",
+        text: "an answer",
+      }),
     ).toMatchObject({ outcome: "unknown" });
     await halt(d);
   });

@@ -77,11 +77,17 @@ export interface SendMessageOpts {
 
 const GRACE_SECONDS = LISTENER_GRACE_MS / 1_000;
 
+/** The way round a handle that is gone while its session may not be. */
+const REPLY_OTHERWISE =
+  "if that session still runs, send to its task id or to `session:<conversation id>` (get_sessions gives it)";
+
 /** The answers that read differently for a reply, which names a message, not a task. */
 const REFUSED_REPLY = {
   unknown: (id) =>
-    `no message ${id} reached this session in the last hour, or the session that sent it is gone; reply by task id if it had one`,
-  ended: (id) => `the session that sent message ${id} is gone, so nothing was sent`,
+    `this machine's daemon holds no message ${id} for this session, so nothing was sent: it never reached this Claude process, or the daemon has restarted since or dropped it for newer ones; ${REPLY_OTHERWISE}`,
+  // A session that ended and a handle its daemon no longer holds answer alike: the daemon keeps nothing of either.
+  ended: (id) =>
+    `the session that sent message ${id} is gone, or (rarely) its daemon dropped the message for newer ones, so nothing was sent; ${REPLY_OTHERWISE}`,
   invalid: () =>
     "this machine's daemon could not read the reply; it may predate replies by message id (`seance update`), and nothing was sent",
   held: (id) =>
@@ -136,9 +142,9 @@ const REFUSED_ADAPTER = {
 const ADAPTER_SENT = (name: string, id: string, session: string | undefined, leave: boolean): string => {
   const head = `delivered to the ${name} adapter as message ${id}`;
   if (leave)
-    return `${head}; this conversation's subscription to it has ended, so it can now reach you only by replying to a message you send it`;
+    return `${head}; this conversation's subscription to it has ended, so it can no longer reach you, by an earlier message either, until you message it again`;
   return session === undefined
-    ? `${head}. This session has no verified conversation id, so the adapter can reach you only by replying to message ${id}, within the hour and while this Claude Code process runs`
+    ? `${head}. This session has no verified conversation id, so the adapter can reach you only by replying to message ${id}, while this Claude Code process runs`
     : `${head}. This conversation, ${session}, is subscribed to it: the adapter may deliver to it by that id (across a restart with --resume) until you send it leave, and the tool's own CLI knows this session by that id`;
 };
 

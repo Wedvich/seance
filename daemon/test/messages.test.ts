@@ -17,17 +17,10 @@ import { claudeProcessOf, sessionProcessOf, type SessionKey } from "../src/claud
 import { exec } from "../src/exec.ts";
 import { startLocalSocket, type LocalSocketHandle } from "../src/local-socket.ts";
 import type { InboxLine, MessageReply } from "../src/message-frame.ts";
-import {
-  createMessages,
-  REPLY_HANDLE_MAX,
-  REPLY_HANDLE_TTL_MS,
-  type ListenerSink,
-  type Messages,
-  type MessagesDeps,
-} from "../src/messages.ts";
+import { createMessages, type ListenerSink, type Messages, type MessagesDeps } from "../src/messages.ts";
 import { EndedTasks, listPanePids } from "../src/session-events.ts";
 import { LaunchLedger } from "../src/launch-ledger.ts";
-import { processNames } from "../src/peer.ts";
+import { processNames, processStart } from "../src/peer.ts";
 import { paneWindowName, tmuxOk } from "../src/tmux.ts";
 import {
   bunNamed,
@@ -59,6 +52,8 @@ let claudeBin: string;
 let versionedBin: string;
 let socket: LocalSocketHandle;
 let socketMessages: Messages;
+
+const MONTH_MS = 30 * 24 * 3_600_000;
 
 const clock = { now: 1_000_000 };
 const ended = new EndedTasks(
@@ -1643,38 +1638,76 @@ describe("a reply by handle, on one machine", () => {
     expect(inAudits("nolistener").filter((a) => a.to === "reply")).toHaveLength(1);
   });
 
-  test("a handle lapses after an hour", async () => {
+  test("a handle has no age limit: a reply a month on is delivered and wakes the asker, and one to an asker that has gone since is ended", async () => {
     const messages = setup();
-    const taskId = await launched("ttl-t");
-    const t = await pane("ttl-t", taskId);
-    const u = await pane("ttl-u");
+    const taskId = await launched("age-t");
+    const t = await pane("age-t", taskId);
+    const u = await pane("age-u");
+    const uListener = sinkDouble();
     await messages.listen(INBOX, t.pid, sinkDouble().sink);
-    await messages.listen(INBOX, u.pid, sinkDouble().sink);
-    const first = idOf(await messages.send(message(taskId, "question", "first"), u.pid));
-    clock.now += REPLY_HANDLE_TTL_MS - 1;
-    const second = idOf(await messages.send(message(taskId, "question", "second"), u.pid));
-    expect(await messages.send(replyFrame(first, "note", "still good"), t.pid)).toMatchObject({ ok: true });
-    clock.now += 1;
-    expect(await messages.send(replyFrame(first, "note", "too late"), t.pid)).toEqual({ ok: false, code: "unknown" });
-    expect(await messages.send(replyFrame(second, "note", "in time"), t.pid)).toMatchObject({ ok: true });
+    await messages.listen(INBOX, u.pid, uListener.sink);
+    const q = idOf(await messages.send(message(taskId, "question", "which?"), u.pid));
+    clock.now += MONTH_MS;
+    expect(await messages.send(replyFrame(q, "note", "a month on"), t.pid)).toMatchObject({
+      ok: true,
+      outcome: "delivered",
+    });
+    expect(lineOf(uListener.lines[1]).wake).toBe(true);
+    expect(lineOf(uListener.lines[1]).push).toContain("a month on");
+
+    await tmuxOk(["kill-pane", "-t", u.id]);
+    await pollUntil(async () => (await listPanePids()).every((p) => p.id !== u.id), "the asker to go");
+    expect(await messages.send(replyFrame(q, "note", "too late"), t.pid)).toEqual({ ok: false, code: "ended" });
   });
 
-  test("a daemon keeps 256 handles: past that the oldest is forgotten and the newest still answers", async () => {
+  test("a claude that exits under a shell that stays gives up its handles, so they push out nobody's at the cap", async () => {
+    const messages = setup({ handleMax: 3 });
+    const taskId = await launched("free-t");
+    const t = await pane("free-t", taskId);
+    const u = await pane("free-u");
+    await messages.listen(INBOX, t.pid, sinkDouble().sink);
+    await messages.listen(INBOX, u.pid, sinkDouble().sink);
+    const file = (name: string): string => join(base, `free-${name}`);
+    const shell = await runner(
+      "free-shell",
+      underClaude(claudeBin, {
+        body: `sleep 600 & echo $! > ${shq(file("peer"))}; wait`,
+        pidFile: file("claude"),
+      }),
+    );
+    await shell.go();
+    const [claude, peer] = [await pidFrom(file("claude")), await pidFrom(file("peer"))];
+    for (const text of ["one", "two"]) {
+      // oxlint-disable-next-line no-await-in-loop -- ordered sends
+      expect(idOf(await messages.send(message(taskId, "question", text), peer))).not.toBe("");
+    }
+    process.kill(claude, "SIGKILL");
+    process.kill(peer, "SIGKILL");
+    await pollUntil(() => processStart(claude) === null, "the claude to go");
+    expect((await listPanePids()).some((p) => p.id === shell.pane && !p.dead)).toBe(true);
+
+    // Three fill the table alone. Were the dead session's two still in it, the third would push out the first.
+    const ids: string[] = [];
+    for (const text of ["a", "b", "c"]) {
+      // oxlint-disable-next-line no-await-in-loop -- ordered sends
+      ids.push(idOf(await messages.send(message(taskId, "question", text), u.pid)));
+    }
+    expect(await messages.send(replyFrame(ids[0] ?? "", "note", "kept"), t.pid)).toMatchObject({ ok: true });
+  });
+
+  test("a daemon keeps a bounded number of handles: past the cap the oldest is forgotten and the newest still answers", async () => {
     const taskId = await launched("hcap-t");
     const t = await pane("hcap-t", taskId);
     const senders = [await pane("hcap-u1"), await pane("hcap-u2")];
-    // One pane listing for all of them: 257 sends would otherwise cost 257 tmux round trips.
-    const snapshot = await listPanePids();
-    const messages = setup({ panes: () => Promise.resolve(snapshot) });
+    const handleMax = 8;
+    const messages = setup({ handleMax });
     await messages.listen(INBOX, t.pid, sinkDouble().sink);
     for (const sender of senders) {
       // oxlint-disable-next-line no-await-in-loop -- one listener at a time
       await messages.listen(INBOX, sender.pid, sinkDouble().sink);
     }
     const ids: string[] = [];
-    for (let i = 0; i < REPLY_HANDLE_MAX + 1; i++) {
-      // Two panes and 4 s apart keep each under the rate limits, and the 257 inside the hour.
-      clock.now += 4_000;
+    for (let i = 0; i < handleMax + 1; i++) {
       const from = senders[i % 2];
       if (from === undefined) throw new Error("no sender");
       // oxlint-disable-next-line no-await-in-loop -- ordered sends
@@ -1687,7 +1720,7 @@ describe("a reply by handle, on one machine", () => {
     });
     expect(await messages.send(replyFrame(ids[1] ?? "", "note", "kept"), t.pid)).toMatchObject({ ok: true });
     expect(await messages.send(replyFrame(ids.at(-1) ?? "", "note", "newest"), t.pid)).toMatchObject({ ok: true });
-  }, 60_000);
+  });
 
   test("in a pane whose process is claude every child is one session, so the listener and the sender need not be the same child", async () => {
     const messages = setup();
@@ -1912,7 +1945,8 @@ describe("a reply by handle, on one machine", () => {
   });
 
   test("one busy sender cannot push another session's open question out of the table", async () => {
-    const messages = setup();
+    const handleMax = 8;
+    const messages = setup({ handleMax });
     const taskId = await launched("busy-t");
     const t = await pane("busy-t", taskId);
     const other = await launched("busy-o");
@@ -1928,19 +1962,18 @@ describe("a reply by handle, on one machine", () => {
     }
     const q = idOf(await messages.send(message(taskId, "question", "which?"), quiet.pid));
     expect(q).not.toBe("");
-    // Notes enough from three panes to pass the cap, well inside each pane's rate limit and the hour.
-    for (let i = 0; i < REPLY_HANDLE_MAX; i++) {
-      clock.now += 4_000;
+    // Notes enough from three panes to pass the cap.
+    for (let i = 0; i < handleMax; i++) {
       const from = busy[i % busy.length];
       if (from === undefined) throw new Error("no sender");
       // oxlint-disable-next-line no-await-in-loop -- ordered sends
       expect(await messages.send(message(other, "note", `n${i}`), from.pid)).toMatchObject({ ok: true });
     }
     expect(await messages.send(replyFrame(q, "note", "still here"), t.pid)).toMatchObject({ ok: true });
-  }, 60_000);
+  });
 
   test("past the cap a busy pane's oldest note goes before its own open question", async () => {
-    const messages = setup();
+    const messages = setup({ handleMax: 12 });
     const taskId = await launched("keepq-t");
     const t = await pane("keepq-t", taskId);
     const other = await launched("keepq-o");
@@ -1953,19 +1986,18 @@ describe("a reply by handle, on one machine", () => {
     }
     const q = idOf(await messages.send(message(taskId, "question", "which?"), busy.pid));
     expect(q).not.toBe("");
-    // The busy pane holds the most (101), so each entry past the cap is its own: the question is the oldest of all.
+    // The busy pane holds the most (6), so each entry past the cap is its own: the question is the oldest of all.
     const send = async (from: Pane, i: number): Promise<void> => {
-      clock.now += 4_000;
       expect(await messages.send(message(other, "note", `n${i}`), from.pid)).toMatchObject({ ok: true });
     };
-    for (let i = 0; i < 100; i++) await send(busy, i);
-    for (let i = 0; i < 160; i++) {
+    for (let i = 0; i < 5; i++) await send(busy, i);
+    for (let i = 0; i < 8; i++) {
       const from = quiet[i % quiet.length];
       if (from === undefined) throw new Error("no sender");
       await send(from, i);
     }
     expect(await messages.send(replyFrame(q, "note", "still here"), t.pid)).toMatchObject({ ok: true });
-  }, 60_000);
+  });
 
   test("a claude a tool started under the pane's session cannot listen: the session keeps the pane's listener and what it received", async () => {
     const messages = setup();
@@ -2218,6 +2250,47 @@ describe("a reply or a message routed here from another machine, by handle", () 
     expect(audits.at(-1)).toMatchObject({ dir: "in", to: "reply", outcome: "ended" });
     expect(uListener.lines).toHaveLength(3);
     expectNoIdsOrText(q, note);
+  });
+
+  test("across machines a handle has no age limit either, at the asker's daemon or the replier's, and an asker gone since is ended", async () => {
+    const seen: SessionMessage[] = [];
+    const messages = setup({
+      route: (m) => {
+        seen.push(m);
+        return Promise.resolve(true);
+      },
+    });
+    const taskId = await launched("ra-t");
+    const t = await pane("ra-t", taskId);
+    const u = await pane("ra-u");
+    const uListener = sinkDouble();
+    await messages.listen(INBOX, t.pid, sinkDouble().sink);
+    await messages.listen(INBOX, u.pid, uListener.sink);
+    // One message each way: one this machine's session sent out, one that reached a session here.
+    const asked = idOf(await messages.send({ ...message("task-elsewhere", "question", "you?"), route: "send" }, u.pid));
+    const incoming = routedTo(taskId);
+    await messages.deliverRouted(incoming);
+    clock.now += MONTH_MS;
+
+    const answer = (text: string): DeliverMessageRequest => ({
+      id: crypto.randomUUID(),
+      replyTo: asked,
+      kind: "note",
+      text,
+      fromMachine: "MsgBox",
+      origin: ORIGIN,
+    });
+    expect(await messages.deliverRouted(answer("a month on"))).toEqual({ ok: true, outcome: "delivered" });
+    expect(lineOf(uListener.lines[1]).wake).toBe(true);
+    expect(await messages.send(replyFrame(incoming.id, "note", "late", "send"), t.pid)).toMatchObject({
+      ok: true,
+      outcome: "routed",
+    });
+    expect(seen.at(-1)).toMatchObject({ replyTo: { id: incoming.id, deviceId: ORIGIN } });
+
+    await tmuxOk(["kill-pane", "-t", u.id]);
+    await pollUntil(async () => (await listPanePids()).every((p) => p.id !== u.id), "the asker to go");
+    expect(await messages.deliverRouted(answer("too late"))).toEqual({ ok: true, outcome: "ended" });
   });
 
   test("a message from another machine is answerable: the answer asks for a route, then is handed to the leader against its origin's handle", async () => {

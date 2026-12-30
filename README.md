@@ -373,8 +373,9 @@ on any machine in the fleet, through the scheduler leader, across Claude account
 so it is addressed by an id Claude knows it by: its conversation id (`session:<id>`, which `get_sessions` and
 `find_session` show) or its claude.ai/code link. A conversation id stops working after `/clear` or `/resume`, a link after a
 restart, and a stale one is refused. Any session also answers a message by that message's id
-(`inReplyTo`, no `to`), on this machine or another, for an hour, and an answer to a question wakes the session. Allow the tool in
-the exclave the same way, or a send stops at a permission prompt.
+(`inReplyTo`, no `to`), on this machine or another, however old the message is, while both sessions still run
+(a restart of either machine's daemon forgets it; use an id above then), and an answer to a question wakes the session.
+Allow the tool in the exclave the same way, or a send stops at a permission prompt.
 
 `watch_github` (`mcp__seance__watch_github`) lets a session wait on a GitHub pull request or Actions run without
 polling: the scheduler leader reads it in its batched poll, and a note in the session's inbox wakes it when checks pass

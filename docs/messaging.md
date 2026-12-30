@@ -98,7 +98,8 @@ and Séance gives them none (DESIGN.md, "Cross-machine").
   sent.** It was "Sessions without a task are out of v1; the task id is the only address". The owner's
   2026-11-14 smoke test had a hand-started session ask a task a question, and the task had no way to answer. A
   reply names the message it answers (`inReplyTo`, no `to`); the daemon that minted the id knows which session
-  asked, and answers only to the pane, pid, task and **`claude` process** that did, for an hour. A task id stays the
+  asked, and answers only to the pane, pid, task and **`claude` process** that did, for an hour (no longer: the fifth
+  amendment). A task id stays the
   only address for anything that is not a reply. Built: DESIGN.md, "Session messages", "Replies by handle".
   **Amended again 2026-11-17 (decided by the owner; DESIGN.md, "Tags and session identity", "The adapter subscription"):** "… or, by an adapter on its own machine, through the
   subscription the session made by messaging that adapter", keyed by its verified conversation id (`agent.session`)
@@ -113,6 +114,14 @@ and Séance gives them none (DESIGN.md, "Cross-machine").
   tasked or not, by its conversation id or its claude.ai link's id, checked by the daemon that holds it at the act and
   refused when stale or ambiguous. A window name finds a session and never addresses one. Built: DESIGN.md, "Session
   messages", "By the session's own id".
+  **Amended a fifth time 2026-12-30 (decided by the owner): a reply has no time limit.** "That limit sounds arbitrary,
+  it shouldn't have any time limit for replies." A task had an update for a hand-started session more than an hour
+  after its message, and was refused while that session still ran. A handle now lasts as long as both sessions do, on
+  one machine and across machines. The hour's written reason, that a handle is a bearer, no longer holds: the
+  identity checks already bound every use of one, and since the fourth amendment any session can address a live one
+  anyway. What the hour did bound is bounded by identity instead (a handle is dropped with its session, a session's
+  `leave` drops its handles to that adapter) and by a cap on their number. A daemon restart still forgets every
+  handle. Built: DESIGN.md, "Session messages", "Replies by handle", "No time limit".
   **Rejected**, each in DESIGN.md, "Replies by handle": machine + pane id as a general address; a synthetic task id or queue entry for a
   hand-started session; a leader-held reply table; the Claude session id **for replies** (narrowed 2026-11-17: the reason, a claim taken from a frame, stands for a claim and falls for an id the daemon verified itself, which may name three acts, the owner's `session-tag`, adapter delivery through a subscription and, from 2026-12-08, the owner's reply; a reply is still by message id); replies on one machine only.
 - **D4. Wake by kind.** A question or request wakes an idle session; a note does not. Built: a note is a

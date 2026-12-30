@@ -2468,7 +2468,7 @@ export function buildMcpServer(
     {
       title: "Message another séance session",
       description: [
-        `Send a message to another séance session, addressed by its task id (\`get_queue\` lists them), or, to answer a message you received, by \`inReplyTo\` alone (the message id its wrapper names; leave \`to\` out): that reaches the session that sent it even when it has no task, from this machine or another, for an hour, and only from the session the message reached.`,
+        `Send a message to another séance session, addressed by its task id (\`get_queue\` lists them), or, to answer a message you received, by \`inReplyTo\` alone (the message id its wrapper names; leave \`to\` out): that reaches the session that sent it even when it has no task, from this machine or another, however old the message is, while both sessions still run (a daemon restart forgets it: use an address below then), and only from the session the message reached.`,
         `Any live session on a connected machine, with or without a task, is also addressed by an id Claude knows it by: \`session:<conversation id>\` (\`get_sessions\` and \`find_session\` give it) or its claude.ai/code link.`,
         `Such an id names that one live session: a conversation id stops working once the session runs /clear or /resume, a link once it restarts, and a stale or ambiguous one is refused, never guessed. Prefer the task id for a task, since only that follows it to a successor.`,
         `It goes to this machine's own daemon, bound to this session's pane.`,
