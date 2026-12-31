@@ -33,6 +33,9 @@ throughout.
   (`autonomySystemPrompt`) and, on tasked spawns, `STANDING_INSTRUCTION`.
 - The mod delivers only by `$.prompt.submit` or `$.session.append`, never `asUser`, `$.prompt.fill` or
   tmux keys.
+- The mod holds a question or `wake` note only while the main loop's turn runs, and submits what waited as one prompt of
+  verbatim pushes. A request is never held, folded or cancelled by a read: the owner's reply is one. What waits is in
+  `$.state` until its prompt entered, and only the main loop's `read_messages` may take a message out of it.
 - A sending task may send 20 messages a minute and 200 an hour.
 - The daemon's second way into a pane's inbox is `Messages.deliverAsCustodian` (a custodian `nudge`): it
   binds no peer (the `custodian` frame was bound to the round's pane) and has no rate bucket (the verb's

@@ -1,4 +1,5 @@
-import type { EngineInterface, Register } from "claude-code";
+import type { EngineInterface, PromptSubmitResult, Register } from "claude-code";
+import type { Waiting } from "../types/index.d.ts";
 
 /**
  * Delivers messages other séance sessions sent to this one (DESIGN.md, "Session
@@ -17,6 +18,12 @@ import type { EngineInterface, Register } from "claude-code";
  * end and wakes an idle session; so is a note the daemon marked `wake`, which is a
  * reply to a question or request this session itself sent (the daemon's own table
  * says so, never the sender: a line without it appends, as an older daemon's all do).
+ * A question or a `wake` note that comes while the main loop's turn runs waits here
+ * for that turn to end, and all that waited go as one prompt: nothing could have read
+ * them sooner, and what `read_messages` returned meanwhile is not sent again. A
+ * request never waits here nor joins others: pulled text is read but not obeyed, so
+ * reading one must not cancel its prompt, and the user's own reply from the app comes
+ * as a request too. The engine queues it behind the turn.
  * Any other note is `$.session.append`, a row added at once
  * (the model reads it within a running turn too) that never wakes an idle session,
  * held back only while a dialog is open and flushed when the last one closes. Any text over the daemon's push cap
@@ -24,7 +31,9 @@ import type { EngineInterface, Register } from "claude-code";
  *
  * Every message is also kept (newest within the cap the daemon's ack names) for
  * `read_messages`, in this worker's memory only: a hooks-worker respawn loses
- * them, and the tool says so.
+ * them, and the tool says so. The tool returns what the model has not been shown,
+ * or with `all` everything kept (a compaction keeps no delivery verbatim). What waits
+ * for a turn's end is also in `$.state`, which outlives a respawn and a reload.
  *
  * Engine events only, never `classic.*` (see session-events). No `prompt.compose`
  * hook: the managed `cc-plugin-sec-default` skips it and prints a notice in every
@@ -59,6 +68,14 @@ const UNBOUND_EXIT = 5;
 const CONTINUES: ReadonlySet<string> = new Set(["clear", "resume"]);
 
 const KINDS: ReadonlySet<string> = new Set(["note", "question", "request"]);
+
+/** Between messages in one prompt or one `read_messages` answer; each body is in the daemon's fence, which it cannot end. */
+const SEPARATOR = "\n\n---\n\n";
+
+/** Push text in one prompt; the rest goes in the next, submitted right behind it. */
+const FOLD_MAX_BYTES = 32_768;
+
+const WAITING = { plugin: "inbox", key: "waiting" } as const;
 
 const NOTHING_HELD =
   "No messages yet. If a message said to call this tool and nothing is here, it was lost when the inbox plugin reloaded; ask its sender (named in that message) to send it again.";
@@ -98,6 +115,8 @@ export function restartDelay(
 interface Held {
   readonly id: string;
   readonly text: string;
+  /** The model has the whole text: a row or a prompt that entered, or an earlier `read_messages`. */
+  shown: boolean;
 }
 
 /** A line the daemon sent for this session: its push text, and the full body when the push is a stub. */
@@ -120,14 +139,22 @@ interface Tracker {
   keep: { messages: number; bytes: number };
   /** Oldest first, capped by `keep`. */
   held: Held[];
-  /** `push` texts of notes waiting for the dialogs to close. */
-  pendingNotes: string[];
+  /** Notes waiting for the dialogs to close. */
+  pendingNotes: Delivery[];
+  /** Questions and `wake` notes that came during the main loop's turn, oldest first; `$.state` holds a copy. */
+  waiting: Waiting[];
+  /** The main loop's turn is running. False after a respawn until the next turn: a push then goes at once, as if idle. */
+  running: boolean;
+  /** Writes of `waiting` to `$.state`, in order. */
+  saved: Promise<void>;
   buffer: string;
   /** The running listen loop: null before the first `session.start`, after a terminal `session.end` and after a loop gave up. */
   loop: Loop | null;
   /** A session in a tmux pane has started and not ended for good: a loop that gave up is begun again at its next turn. */
   live: boolean;
   registered: boolean;
+  /** `$.state` has been read for what an earlier copy of this module left. */
+  restored: boolean;
   /** The current child has been acked: it spoke to a daemon that runs delivery. */
   acked: boolean;
   /** Ids for an AskUserQuestion call that carries none. */
@@ -186,10 +213,14 @@ function newTracker(): Tracker {
     keep: { ...DEFAULT_KEEP },
     held: [],
     pendingNotes: [],
+    waiting: [],
+    running: false,
+    saved: Promise.resolve(),
     buffer: "",
     loop: null,
     live: false,
     registered: false,
+    restored: false,
     acked: false,
     anonymous: 0,
   };
@@ -203,31 +234,106 @@ function byteLength(text: string): number {
   return new TextEncoder().encode(text).length;
 }
 
-/** Drops the oldest until both caps hold; the newest is always kept, however large. */
+/** Drops until both caps hold: the oldest the model has been shown, else the oldest; the newest is always kept. */
 function trim(t: Tracker): void {
   let bytes = t.held.reduce((sum, h) => sum + byteLength(h.text), 0);
   while (t.held.length > 1 && (t.held.length > t.keep.messages || bytes > t.keep.bytes)) {
-    const dropped = t.held.shift();
+    const shown = t.held.slice(0, -1).findIndex((h) => h.shown);
+    const [dropped] = t.held.splice(Math.max(shown, 0), 1);
     if (dropped !== undefined) bytes -= byteLength(dropped.text);
   }
 }
 
-/** Never awaited by the reader: a submit stays pending until a running turn ends. */
-function submit($: EngineInterface, text: string): void {
-  $.prompt.submit({ text }).catch(() => {
-    // The session is going away, or a plugin above refused: nothing to do about it.
-  });
+function hold(t: Tracker, d: Waiting): void {
+  t.held.push({ id: d.id, text: d.body ?? d.push, shown: false });
+  trim(t);
 }
 
-function append($: EngineInterface, text: string): void {
-  $.session.append({ message: { type: "user", content: [{ type: "text", text }] } }).catch(() => {
-    // As above.
-  });
+/** A stub's push is not its body: that one stays unread until `read_messages` returns it. */
+function markShown(t: Tracker, pushed: readonly Waiting[]): void {
+  const whole = new Set(pushed.filter((d) => d.body === undefined).map((d) => d.id));
+  for (const h of t.held) if (whole.has(h.id)) h.shown = true;
+}
+
+async function write($: EngineInterface, after: Promise<void>, waiting: Waiting[]): Promise<void> {
+  await after;
+  try {
+    await $.state.set(WAITING, waiting);
+  } catch {
+    // Costs only what a respawn before the turn's end would lose.
+  }
+}
+
+/** Never awaited by a hook; the writes land in order. */
+function save($: EngineInterface, t: Tracker): void {
+  t.saved = write($, t.saved, [...t.waiting]);
+}
+
+/** Never awaited by the reader: a submit stays pending until a running turn ends. False when the prompt did not enter. */
+async function submit($: EngineInterface, t: Tracker, pushed: readonly Waiting[]): Promise<boolean> {
+  try {
+    const entered: PromptSubmitResult = await $.prompt.submit({ text: pushed.map((d) => d.push).join(SEPARATOR) });
+    if (entered.drop !== undefined) return false;
+    markShown(t, pushed);
+    return true;
+  } catch {
+    // The session is going away, or a plugin above refused.
+    return false;
+  }
+}
+
+/** Splits at `FOLD_MAX_BYTES` of push text; a push over it alone is a fold of its own. */
+function folds(waiting: readonly Waiting[]): Waiting[][] {
+  const out: Waiting[][] = [];
+  let bytes = 0;
+  for (const d of waiting) {
+    const size = byteLength(d.push);
+    const last = out.at(-1);
+    if (last === undefined || bytes + size > FOLD_MAX_BYTES) {
+      out.push([d]);
+      bytes = size;
+    } else {
+      last.push(d);
+      bytes += size;
+    }
+  }
+  return out;
+}
+
+/**
+ * Submits all that waits. The copy in `$.state` is cleared only once the prompts entered: a respawn between repeats a
+ * message, never loses one. What did not enter (the engine drops a prompt while the person's Stop stands) waits for the
+ * end of the next turn, so a standing refusal is not retried in a loop.
+ */
+async function drain($: EngineInterface, t: Tracker): Promise<void> {
+  if (t.waiting.length === 0) return;
+  const batches = folds(t.waiting.splice(0));
+  const entered = await Promise.all(batches.map((batch) => submit($, t, batch)));
+  t.waiting.unshift(...batches.filter((_, i) => entered[i] === false).flat());
+  save($, t);
+}
+
+/** Once per registration: what an earlier copy of this module left waiting when it was reloaded or its worker was lost. */
+async function restore($: EngineInterface, t: Tracker): Promise<void> {
+  const { value } = await $.state.get(WAITING);
+  if (value === undefined || value.length === 0) return;
+  for (const d of value) hold(t, d);
+  t.waiting.unshift(...value);
+  if (!t.running) await drain($, t);
+}
+
+function append($: EngineInterface, t: Tracker, d: Delivery): void {
+  $.session.append({ message: { type: "user", content: [{ type: "text", text: d.push }] } }).then(
+    () => markShown(t, [d]),
+    () => {
+      // As in `submit`; `read_messages` still has it.
+    },
+  );
 }
 
 function flushNotes($: EngineInterface, t: Tracker): void {
   if (t.outstanding.size > 0) return;
-  for (const text of t.pendingNotes.splice(0)) append($, text);
+  for (const note of t.pendingNotes.splice(0)) append($, t, note);
 }
 
 function parseDelivery(value: unknown): Delivery | null {
@@ -261,17 +367,23 @@ function onLine($: EngineInterface, t: Tracker, line: string): void {
   // `{ok:false}`: the child exits next and the loop backs off.
   const delivery = parseDelivery(parsed);
   if (delivery === null) return;
-  t.held.push({ id: delivery.id, text: delivery.body ?? delivery.push });
-  trim(t);
-  if (delivery.messageKind !== "note" || delivery.wake === true) {
-    submit($, delivery.push);
+  hold(t, delivery);
+  if (delivery.messageKind === "request") {
+    void submit($, t, [delivery]);
+    return;
+  }
+  if (delivery.messageKind === "question" || delivery.wake === true) {
+    const { id, push, body } = delivery;
+    t.waiting.push({ id, push, ...(body === undefined ? {} : { body }) });
+    if (t.running) save($, t);
+    else void drain($, t);
     return;
   }
   if (t.outstanding.size > 0) {
-    t.pendingNotes.push(delivery.push);
+    t.pendingNotes.push(delivery);
     return;
   }
-  append($, delivery.push);
+  append($, t, delivery);
 }
 
 function onText($: EngineInterface, t: Tracker, text: string): void {
@@ -379,21 +491,54 @@ async function start($: EngineInterface, t: Tracker): Promise<void> {
     await $.tool.register({
       name: "read_messages",
       description:
-        "Read the messages other séance sessions sent to this session, oldest first. Call it when a message says to.",
+        "Read the messages other séance sessions sent to this session that you have not been shown yet, oldest first. Call it when a message says to. What it returns is not delivered again, except a request, which still comes as a turn of its own.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          all: {
+            type: "boolean",
+            description: "also return the kept messages you were already shown, as after a compaction",
+          },
+        },
+      },
     });
   }
   t.live = true;
+  if (!t.restored) {
+    t.restored = true;
+    restore($, t).catch(() => {
+      // No `$.state` here, or a plugin above refused the read: nothing was kept to restore.
+    });
+  }
   // session.start comes again on a hooks-worker respawn or a reload: one child per registration is enough.
   if (t.loop !== null) return;
   beginLoop($, t);
 }
 
-function readMessages(t: Tracker): string {
-  // The session now has them, so a note still waiting would only repeat.
-  t.pendingNotes.length = 0;
+/**
+ * What the tool answers. Only the main loop's call counts as shown and cancels a later delivery: a subagent's reaches
+ * the main loop as whatever that subagent makes of it.
+ */
+function readMessages($: EngineInterface, t: Tracker, all: boolean, isMain: boolean): string {
   if (t.held.length === 0) return NOTHING_HELD;
-  const texts = t.held.map((h) => h.text).join("\n\n---\n\n");
-  return `${t.held.length} message(s) this session has received, oldest first:\n\n${texts}`;
+  const read = t.held.filter((h) => all || !h.shown);
+  if (read.length === 0) {
+    return `No new messages. ${t.held.length} already shown to this session are kept; call this tool with all: true to read them again.`;
+  }
+  const head = all
+    ? `${read.length} message(s) this session has received, oldest first:`
+    : `${read.length} new message(s), oldest first:`;
+  if (isMain) {
+    for (const h of read) h.shown = true;
+    const ids = new Set(read.map((h) => h.id));
+    t.pendingNotes = t.pendingNotes.filter((d) => !ids.has(d.id));
+    const left = t.waiting.filter((d) => !ids.has(d.id));
+    if (left.length < t.waiting.length) {
+      t.waiting = left;
+      save($, t);
+    }
+  }
+  return `${head}\n\n${read.map((h) => h.text).join(SEPARATOR)}`;
 }
 
 // Every hook fails open: a delivery that throws must never cost the event itself.
@@ -408,6 +553,7 @@ export const register: Register = (on) => {
   }).catch(($, e, next) => next(e));
   on("turn.start", ($, e, next) => {
     if (e.agentId === undefined) {
+      t.running = true;
       dropMain(t);
       flushNotes($, t);
       // A loop that gave up (its backoff was refused) is the only way `loop` is null for a live session.
@@ -417,8 +563,10 @@ export const register: Register = (on) => {
   }).catch(($, e, next) => next(e));
   on("turn.complete", ($, e, next) => {
     if (e.agentId === undefined) {
+      t.running = false;
       dropMain(t);
       flushNotes($, t);
+      void drain($, t);
     }
     return next(e);
   }).catch(($, e, next) => next(e));
@@ -449,7 +597,9 @@ export const register: Register = (on) => {
       throw err;
     }
   }).catch(($, e, next) => next(e));
-  on("tool.call", { tool: READ_MESSAGES }, () => ({ result: readMessages(t) })).catch(($, e, next) => next(e));
+  on("tool.call", { tool: READ_MESSAGES }, ($, e) => ({
+    result: readMessages($, t, e.all === true, e.agentId === undefined),
+  })).catch(($, e, next) => next(e));
   // A session that carries on in the same process keeps its child. Any other end stops the loop and its child here
   // (the module unloading would too, but a process may outlive an end such as a logout).
   on("session.end", ($, e, next) => {

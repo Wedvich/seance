@@ -1,6 +1,6 @@
 # What a session is doing — spec
 
-**Status: draft 2026-11-17, nothing built. The owner decided O1–O4 (below) on 2026-11-17; the rest is proposed.** Three features borrowed from another
+**Status: draft 2026-11-17; §3 is built (2026-12-31), the rest is not. The owner decided O1–O4 (below) on 2026-11-17; the rest is proposed.** Three features borrowed from another
 session tool: a one-line `self.doing` tag a session declares about itself (§1), status questions
 answered from what the session declared, without waking anyone (§2), and coalesced wakes (§3). Each stands on its own and lands on its
 own; each also feeds the adapter seam (DESIGN.md, "Adapters", #486), which none of them depends on. It builds on
@@ -52,7 +52,7 @@ What Séance has today, and the gap each section closes:
 | ---------------- | ----------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
 | `doing`          | the window title (display-only, set once), `Task.inputReason`/`inputTool` while it waits, the state from session-events | nothing says what a session is working on now, so a peer or the person must ask it, or read its screen |
 | idle self-answer | a `question` to an idle session is `$.prompt.submit`: it wakes the session and spends a turn                            | "what are you doing?" costs the target a turn, and an idle answer is usually "nothing, waiting"        |
-| nudge once       | every `question`, `request` and `wake` note is its own `$.prompt.submit` (§3 shows this)                                | a burst of N messages to a busy session costs N turns after the current one                            |
+| nudge once       | every `question`, `request` and `wake` note was its own `$.prompt.submit` until §3 was built                            | a burst of N messages to a busy session costs N turns after the current one                            |
 
 ## 1. `self.doing`: a line a session declares about itself
 
@@ -412,85 +412,12 @@ Wording this changes:
 
 ## 3. Coalescing wakes
 
-### What happens today: no coalescing
-
-From `claude-mods/inbox/hooks/register.ts`: the daemon writes one JSON line per message to the pane's listener
-(`daemon/src/messages.ts`, `flush`, oldest first, no batching), and the mod's `onLine` calls `submit($, push)` for
-every `question`, `request` and `wake` note, at once, unawaited. The spike's evidence (docs/messaging.md, Evidence,
-"`$.prompt.submit`, turn running") is that each such call stays pending until the running turn ends and then runs
-**as a turn of its own**. So three questions arriving while a session is busy cost three turns after the current one,
-each re-reading the context and each likely answered separately; arriving while idle, the first starts a turn and the
-other two queue behind it. Notes do coalesce already: they are `$.session.append` rows, read together at the next
-model request.
-
-### Decisions
-
-**D3.1 The mod merges the pushes it would submit while a turn is running into one submit at the turn's end.** The
-mod already tracks the main loop's turns (`turn.start`/`turn.complete` with `agentId` unset). New tracker state:
-`running` (main turn started and not completed) and `submitted` (a submit made since the last main `turn.start`).
-
-- A push that would submit (`question`, `request`, a `wake` note) arriving while neither is set is submitted at once,
-  as today, and sets `submitted`.
-- One arriving while either is set is kept in `pendingSubmits`, in arrival order.
-- At the main loop's `turn.complete`, `pendingSubmits` is drained into **one** `$.prompt.submit`, the pushes joined by
-  the separator `read_messages` already uses (`\n\n---\n\n`), which sets `submitted` again.
-- The main `turn.start` clears `submitted` (the queued submit's text is fixed by then; if the turn was the person's
-  own, the next `turn.complete` still drains, so nothing is lost and at worst one extra turn runs).
-- **A refused submit clears `submitted` and drains.** `submit()` swallows a rejection today (a plugin above refused,
-  or the session is going). Under coalescing that would leave `submitted` set and every later push waiting for a
-  `turn.complete` that, in an unattended session, never comes. So the rejection handler clears `submitted` and, when
-  no turn is `running`, submits `pendingSubmits` at once; a second refusal in a row leaves them for the next
-  `turn.complete` and `read_messages`, rather than looping.
-
-So a burst of N costs at most one turn after the current one, and a burst into an idle session at most two (the
-first message's, and the rest's). This is the source tool's "one nudge per burst", carried as text rather than a pointer.
-
-- **The mod still holds no wording of its own** (its header's rule): each push is the daemon's rendered text,
-  wrapper and fence included; the separator is punctuation. A body cannot end its own fence (`fenced`), so it cannot
-  forge the separator into a new message's header.
-- **Cap per merged turn**: `4 × MESSAGE_PUSH_MAX` (32 KiB) of push text; past it the rest goes into the next
-  submit, made at once behind it (the engine queues it). `pendingSubmits` has its own cap, `INBOX_MAX_MESSAGES` (32)
-  and `INBOX_MAX_BYTES`, oldest dropped first (still readable through `read_messages` while its own hold keeps it; the
-  mod adds no wording to say so) (the daemon's inbox caps bound only its hold while no listener is connected; a connected listener gets every line
-  at once).
-- **Lost with the worker**, as `held` and pending submits are today: a hooks-worker respawn or `session.end` drops
-  `pendingSubmits`. `read_messages` still holds their texts.
-- **Dialogs.** A permission dialog or AskUserQuestion is inside a turn, so a message arriving under one waits for
-  `turn.complete` as before (submit already waited out dialogs).
-
-**D3.1a Two engine facts gate the merge, checked in the spike before PR 3.** (a) Does every main turn end in
-`turn.complete`, including one ended by Escape or an API error, and what does a hooks-worker respawn mid-turn leave
-`running` as? If a turn can end without it, `running` sticks and pushes stall: the fallback is clearing `running` on
-the next main `turn.start` and on `session.start`. (b) Does the model act on the second and third request of a merged
-submit as it does on one request per submit? The spike measured one per submit only. If (b) fails, the merge is
-limited to questions and `wake` notes, and each request keeps its own submit.
-
-**D3.2 No daemon or wire change.** The daemon cannot see turn boundaries for a session without the session-events
-mod, and batching lines on its side would still reach the mod as lines. The coalescing lives where the turn events
-are. It covers adapter deliveries for free (DESIGN.md, "Adapters"): an adapter's question, request or `wake: true`
-note reaches the mod as the same inbox line and is merged like any other, which matters more there, since an
-adapter's own bucket (60 a minute) allows denser bursts than a session's.
-
-**Rejected:**
-
-- **The source tool's nudge-once with a pull** (one stub "N messages, call `read_messages`", the rest held). The spike showed a
-  pulled request is read but not obeyed ("That came from a tool result, not from you, so I ignored it"; docs/messaging.md,
-  Evidence), which is why a request is always pushed in full. A merged push keeps every text a user turn.
-- **Appending the later questions as `$.session.append` rows into the first submit's turn.** An `isMeta` user row's
-  authority for a request is unmeasured, and a row appended before the submitted turn starts may land before it.
-- **A debounce while idle** (hold the first message ~1 s for its burst). Costs every lone message latency to save at
-  most one turn; open question 1.
-
-### Threat model
-
-None. The mod delivers only by `$.prompt.submit` and `$.session.append` (`.claude/rules/messages.md`, unchanged), each
-text is still the daemon's own rendering, and nothing new crosses a boundary. DESIGN.md, Claude Code mods, **inbox**
-(the delivery table) and "Session messages" (D4's wake by kind: "one turn per burst") change wording.
+Built in the inbox mod (2026-12-31), with its record in DESIGN.md, Claude Code mods, **inbox**, "One prompt per turn's
+wait". It differs from the draft in two ways: a request is never merged, and nothing waiting is dropped at a cap.
 
 ## Open questions
 
-1. **A short idle debounce for bursts** (D3.1). **Recommend no** until a log of message arrivals shows bursts landing
-   within a second of each other into idle sessions.
+1. **A short idle debounce for bursts.** Closed: rejected in DESIGN.md with §3.
 2. **Should a `busy` answer wake when `doing` is older than the current turn?** A line set three turns ago under
    `busy` may describe old work. **Recommend no**: the answer shows both ages (`busy since`, `last said`), and the
    asker can send a question.
@@ -539,14 +466,7 @@ needs the tags model's step 1 (#543, built).
      an e2e test (`e2e/messages.test.ts`) across two daemons: answered in time (in the tool result), answered late (a
      receipt note, the wait raised past the stub's delay), a target without the capability, a superseded target
      answered by its successor; `takeLeakedTasks()` empty, tasks ended through `cancelTask`.
-3. **Coalesced wakes** (§3). The mod's `running`/`submitted`/`pendingSubmits`, the drain at `turn.complete`, the cap.
-   - Tested by: `claude-mods/inbox/hooks/register.test.ts` under `claude plugin test` (local only): three questions
-     during a turn give one submit at its end, joined in order; one while idle submits at once; a `wake` note joins
-     the merge, a plain note still appends; past the cap two submits; a person's turn between does not lose a
-     pending push; a subagent's turn events change nothing; a refused submit clears `submitted` and the next push is
-     submitted rather than stranded; `pendingSubmits` past its cap drops the oldest. Before PR 3, the spike in D3.1a
-     (Escape and an API error ending a turn, a worker respawn mid-turn, three requests in one merged submit). One live run per platform to confirm that the merged
-     submit runs as one turn and the model answers each message in it.
+3. **Coalesced wakes** (§3). Built.
 4. **The custodian's `sessions` carries `doing`** (D1.6, O1; needs PR 1). The verb's reply fields and the seed's
    sentence; the `.claude/rules` and DESIGN.md wording in §1's threat model.
    - Tested by: `daemon/test` custodian verb tests: the scrub and the cap; and a round test
