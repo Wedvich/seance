@@ -121,7 +121,7 @@ describe("the reap schedule", () => {
 
   test("a due run audits as origin=schedule, reports to the log, and records when it ran", async () => {
     await git("branch", "merged-already");
-    const daemon = await daemonWith({ intervalHours: 24, minAgeDays: 7 });
+    const daemon = await daemonWith({ intervalHours: 24, minAgeDays: 7, scratchpadMinAgeHours: 6 });
     try {
       // The summary is logged after runReap returns, so it is the last line of
       // the run to land — waiting for the audit's `done` raced it under shard load.
@@ -137,7 +137,7 @@ describe("the reap schedule", () => {
 
   test("a restart inside the interval doesn't run again — lastReapAt outlives the process", async () => {
     await git("branch", "merged-later");
-    const daemon = await daemonWith({ intervalHours: 24, minAgeDays: 7 });
+    const daemon = await daemonWith({ intervalHours: 24, minAgeDays: 7, scratchpadMinAgeHours: 6 });
     try {
       await Bun.sleep(400); // a non-event, as above
       expect(await branchExists("merged-later")).toBe(true);

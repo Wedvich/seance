@@ -98,7 +98,7 @@ describe("loadConfig", () => {
 
     const partial = join(dir, "partial.json");
     await writeFile(partial, JSON.stringify({ ...VALID, reap: { intervalHours: 24 } }));
-    expect((await loadConfig(partial)).reap).toEqual({ intervalHours: 24, minAgeDays: 4 });
+    expect((await loadConfig(partial)).reap).toEqual({ intervalHours: 24, minAgeDays: 4, scratchpadMinAgeHours: 6 });
   });
 
   test("custodian fields override their defaults; a bad one throws naming it", async () => {
@@ -152,15 +152,15 @@ describe("loadConfig", () => {
     await writeFile(bare, JSON.stringify({ ...VALID, custodian: {} }));
     const loaded = await loadConfig(bare);
     expect(loaded.custodian).toEqual(CUSTODIAN_DEFAULTS);
-    expect(loaded.reap).toEqual({ intervalHours: 6, minAgeDays: 1 });
+    expect(loaded.reap).toEqual({ intervalHours: 6, minAgeDays: 1, scratchpadMinAgeHours: 6 });
 
     const partial = join(dir, "custodian-reap.json");
     await writeFile(partial, JSON.stringify({ ...VALID, custodian: { model: "haiku" }, reap: { minAgeDays: 4 } }));
-    expect((await loadConfig(partial)).reap).toEqual({ intervalHours: 6, minAgeDays: 4 });
+    expect((await loadConfig(partial)).reap).toEqual({ intervalHours: 6, minAgeDays: 4, scratchpadMinAgeHours: 6 });
 
     const off = join(dir, "custodian-off.json");
     await writeFile(off, JSON.stringify({ ...VALID, custodian: {}, reap: { intervalHours: 0 } }));
-    expect((await loadConfig(off)).reap).toEqual({ intervalHours: 0, minAgeDays: 1 });
+    expect((await loadConfig(off)).reap).toEqual({ intervalHours: 0, minAgeDays: 1, scratchpadMinAgeHours: 6 });
 
     for (const custodian of [true, null, [], "on"]) {
       const path = join(dir, `bad-custodian-${JSON.stringify(custodian)}.json`);
@@ -173,7 +173,13 @@ describe("loadConfig", () => {
 
   test("a reap value that isn't a non-negative number is a config error, not a silent default", async () => {
     const dir = await tempDir();
-    for (const reap of [{ minAgeDays: -1 }, { intervalHours: "daily" }, { minAgeDays: null }, "weekly"]) {
+    for (const reap of [
+      { minAgeDays: -1 },
+      { intervalHours: "daily" },
+      { minAgeDays: null },
+      { scratchpadMinAgeHours: -12 },
+      "weekly",
+    ]) {
       const path = join(dir, `bad-${JSON.stringify(reap).length}.json`);
       // oxlint-disable-next-line no-await-in-loop
       await writeFile(path, JSON.stringify({ ...VALID, reap }));

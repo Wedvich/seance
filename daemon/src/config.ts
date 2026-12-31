@@ -402,11 +402,16 @@ export interface ReapConfig {
   readonly intervalHours: number;
   /** A worktree touched more recently than this is kept. Shared by the CLI and the schedule. */
   readonly minAgeDays: number;
+  /**
+   * The shorter gate for a merged worktree in a session's scratchpad (`scratchpad.ts`), where the whole tree is read
+   * for writes. One session made 28 of 1-5 GB inside 13 hours, so a day is too long (DESIGN.md, "Scratchpad worktrees").
+   */
+  readonly scratchpadMinAgeHours: number;
 }
 
-export const REAP_DEFAULTS: ReapConfig = { intervalHours: 0, minAgeDays: 4 };
+export const REAP_DEFAULTS: ReapConfig = { intervalHours: 0, minAgeDays: 4, scratchpadMinAgeHours: 6 };
 /** With a custodian configured (custodian C35): old worktrees are reap's, so the timer is on and the age gate short. */
-export const CUSTODIAN_REAP_DEFAULTS: ReapConfig = { intervalHours: 6, minAgeDays: 1 };
+export const CUSTODIAN_REAP_DEFAULTS: ReapConfig = { ...REAP_DEFAULTS, intervalHours: 6, minAgeDays: 1 };
 
 /** The custodian seat's settings (docs/custodian.md C2; DESIGN.md, "The custodian's seat"). Every field is optional. */
 export interface CustodianConfig {
@@ -518,7 +523,11 @@ function parseReap(raw: unknown, path: string, defaults: ReapConfig): ReapConfig
     }
     return value;
   };
-  return { intervalHours: number("intervalHours"), minAgeDays: number("minAgeDays") };
+  return {
+    intervalHours: number("intervalHours"),
+    minAgeDays: number("minAgeDays"),
+    scratchpadMinAgeHours: number("scratchpadMinAgeHours"),
+  };
 }
 
 export function configSkeleton(machineName: string): string {

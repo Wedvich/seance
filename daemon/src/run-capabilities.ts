@@ -1152,6 +1152,7 @@ const reapSchedule: DaemonCapability = (ctx) => {
           repos: ctx.repos(),
           dryRun: false,
           minAgeMs: settings.minAgeDays * DAY_MS,
+          scratchpadMinAgeMs: settings.scratchpadMinAgeHours * 3_600_000,
           audit: reapAudit("schedule", daemonSink),
           harvest: () => ctx.endedTasks.harvestExits(),
           closing: (id) => ctx.endedTasks.closing(id),

@@ -846,13 +846,18 @@ export async function cmdReap(argv: readonly string[]): Promise<void> {
   const config = await loadConfig();
   const state = await loadOrInitState();
   const repos = state.repos.length > 0 ? state.repos : await scanRepos(config.repoRoots);
-  const minAgeDays = args.minAgeDays ?? (config.reap ?? REAP_DEFAULTS).minAgeDays;
+  const settings = config.reap ?? REAP_DEFAULTS;
+  const minAgeDays = args.minAgeDays ?? settings.minAgeDays;
+  // An age asked for by hand means every worktree, a scratchpad's included.
+  const scratchpadMinAgeMs =
+    args.minAgeDays === undefined ? settings.scratchpadMinAgeHours * 3_600_000 : args.minAgeDays * DAY_MS;
   try {
     const report = await withReapLock(() =>
       runReap({
         repos,
         dryRun: args.dryRun,
         minAgeMs: minAgeDays * DAY_MS,
+        scratchpadMinAgeMs,
         audit: reapAudit("cli", cliSink),
         pruneLogPath: pruneLogPath(),
         refusalsPath: reapRefusalsPath(),
