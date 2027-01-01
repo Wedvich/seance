@@ -60,13 +60,16 @@ export type MessageReply =
   /**
    * `delivered`: written to a live listener. `sent`: held in the daemon's inbox until the listener connects.
    * `routed`: handed to the scheduler leader, which reports back with a receipt note, unless `receipt` is false (the
-   * sending pane has no task, so there is nowhere to deliver one).
+   * sending pane has no task, so there is nowhere to deliver one). A routed message whose `delivered` receipt came while
+   * the daemon held this answer is `delivered`, and no note follows.
    */
   | {
       readonly ok: true;
       readonly id: string;
       readonly outcome: "delivered" | "sent" | "routed";
       readonly receipt?: false;
+      /** A routed message's: the task whose session took it, when that is not the task it was addressed to. */
+      readonly taskId?: string;
       /**
        * To an adapter only: whether the sender's conversation is subscribed to it now, and `session`, the verified
        * conversation id it is held under, present exactly when `subscribed`.

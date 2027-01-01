@@ -349,7 +349,8 @@ then `"send"`) and `session-message` carry `kind: "status"`. The leader resolves
 `answer` in the `message-receipt` it sends the sealing machine, and keeps nothing: no table, no log line per answer,
 `answer` never in a log, audit, `progress` or push (D2, docs/messaging.md, holds: nothing is held at rest).
 
-- **The asker's daemon waits for the receipt.** For a `status` sent with `route: "send"`, the daemon holds the
+- **The asker's daemon waits for the receipt**, as it does for any routed send since 2027-01-01 (`RECEIPT_WAIT_MS`;
+  DESIGN.md, "Cross-machine", step 7), which this extends. For a `status` sent with `route: "send"`, the daemon holds the
   `message` frame's reply for up to `STATUS_WAIT_MS` (3 s) for the receipt naming that message id. 3 s, because
   `send_message`'s own socket exchange gives up at 5 s (`SEND_TIMEOUT_MS`, `daemon/src/send-message.ts`) and the
   reply must reach it first; a leader round trip is well under a second when both legs are up. The waiter is

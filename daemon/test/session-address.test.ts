@@ -76,6 +76,8 @@ function boot(name = "box", route?: Parameters<typeof createMessages>[0]["route"
     audit: messageAudit((line) => void audits.push(line)),
     conversations: table,
     now: () => clock.now,
+    // No receipt comes unless a test sends one, so a routed send is answered at once.
+    receiptWaitMs: 0,
     ...(route === undefined ? {} : { route }),
   });
   stops.push(events.stop, table.stop, messages.stop);

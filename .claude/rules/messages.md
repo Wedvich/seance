@@ -195,5 +195,6 @@ DESIGN.md, "Session messages", "Cross-machine".
   own `sent` table names; de-duplicates a forward by message id, and a receipt by id and outcome, for
   `REPLAY_RETAIN_MS`; and hands a receipt only to the pane its own `sent` table says sent that message
   (an untasked sender's only way, to its session alone) or else the pane carrying the sending task, as
-  the one fixed line `receiptNote` makes per outcome, never message text.
+  the one fixed line `receiptNote` makes per outcome, never message text. A `delivered` receipt whose send still waits
+  (`RECEIPT_WAIT_MS`) is that send's answer and no note; every other outcome is a note at once, never only an answer.
 - A third audit line, `dir=receipt`, carries ids, kind and outcome with `bytes=-`.

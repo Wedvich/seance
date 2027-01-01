@@ -8132,8 +8132,9 @@ and receives registry pushes. Zero relay/DO changes; every channel property
   frame, bound by the peer pid of `seance mcp` (a child of `claude` in the pane) exactly as `report_task_done` is,
   never by a field, and never through the broker; the text is never in argv and `seance mcp` logs nothing. A task the
   daemon can deliver is delivered with no capability check; any other goes through the **two-frame gate**
-  ("Cross-machine"), and a refusal there says nothing was sent. A routed send answers `routed`, with a note that a
-  receipt will arrive in this session's inbox. A task that ran and ended on the sender's own machine is routed too:
+  ("Cross-machine"), and a refusal there says nothing was sent. A routed send answers `delivered` when the
+  leader's receipt says so within `RECEIPT_WAIT_MS`, else `routed`, with a note that a receipt will arrive in this
+  session's inbox. A task that ran and ended on the sender's own machine is routed too:
   the leader may hold a continuation or successor the machine does not. An older daemon that refuses the `route` key
   gets the frame once more without it. The description states all of this, so a model reads "through the scheduler",
   not "never leaves the machine". No list tool: `get_queue` names every task by id, title, machine and state.
@@ -8709,8 +8710,17 @@ Mechanics: `.claude/rules/messages.md`, "Cross-machine".
    sender's only way) or else a live pane carrying the sending task, and **de-duplicates receipts by message id and
    outcome** for `REPLAY_RETAIN_MS`. The note is one fixed line per outcome (`receiptNote`), placed as a note that does
    not wake an idle session. An `unknown` one names the end that refused: the leader sets `taskId` only on a task it
-   resolved, so with it the target machine's ledger refused, without it the leader. A receipt is a courtesy and the answer says so: without one, whether the message landed
-   is unknown.
+   resolved, so with it the target machine's ledger refused, without it the leader. A receipt is a courtesy and the
+   answer says so: without one, whether the message landed is unknown.
+   **A delivery is the send's own answer** (the owner's decision, 2027-01-01): the sender's daemon holds a routed
+   `message` frame's reply up to `RECEIPT_WAIT_MS` (3 s, under `send_message`'s 5 s exchange), from before the hand-off,
+   since a leader in this process can have the receipt back first. A `delivered` receipt in that time answers the send
+   `delivered` (`taskId` when a successor took it) and is audited as any receipt, with no note. Any other outcome ends
+   the wait and is a note at once; a later receipt is a note as before. One coordinating session had 434 of its 439
+   receipt notes say only "was delivered", 112k characters of its context. `delivered` is an answer every `seance mcp`
+   reads, so no flag gates it. A caller that hung up during the wait is not told of the delivery (accepted: a receipt is
+   a courtesy). Rejected: dropping `delivered` receipts unsaid, since a receipt can itself be lost, so silence would not
+   mean delivered.
 
 **The size budget.** The relay's `ENVELOPE_MAX_CT_LENGTH` (64 KiB of base64) carries about 48 KiB of JSON, so
 `MESSAGE_MAX` (64 KiB) cannot cross it. A message that crosses machines is held to `MESSAGE_ROUTE_MAX` (40 000 bytes)
@@ -10936,6 +10946,9 @@ messages"):
   - **A submit that did not enter waits for the end of the next turn.** After the person's Stop the engine refuses a
     plugin's prompt until they send something ("the session was stopped and nobody has sent input since"), and drops
     those queued. `turn.complete` fires for an aborted turn too (live, Esc), so a missed end cannot strand the wait.
+  - **Left until measured again** (the owner's decision, 2027-01-01): one net-result note per watch for what waited
+    ("opened, then merged"). 26 of 89 watcher notes had an earlier one of their watch in the same burst, far less text
+    than the repeats and receipts; it needs the events as data from the daemon and a rule for what cancels what.
   - Rejected: filtering in the mod's own `prompt.submit` hook, with the engine's queue as the hold (live: a mod's hook
     does not hear its own submits); a debounce while idle (latency on every message to save at most one turn).
 - **`read_messages`** (`mcp__inbox__read_messages`, registered with `$.tool.register`, no permission prompt in manual

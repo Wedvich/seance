@@ -173,7 +173,7 @@ function parseReply(raw: unknown): MessageReply | null {
     const { id, outcome, receipt } = raw;
     if (typeof id !== "string") return null;
     if (outcome !== "delivered" && outcome !== "sent" && outcome !== "routed") return null;
-    const { subscribed, session, adapter } = raw;
+    const { subscribed, session, adapter, taskId } = raw;
     return {
       ok: true,
       id,
@@ -182,6 +182,7 @@ function parseReply(raw: unknown): MessageReply | null {
       ...(typeof subscribed === "boolean" ? { subscribed } : {}),
       ...(typeof session === "string" ? { session } : {}),
       ...(typeof adapter === "string" ? { adapter } : {}),
+      ...(isTaskId(taskId) ? { taskId } : {}),
     };
   }
   const code = MESSAGE_REPLY_CODES.find((c) => c === raw["code"]);
@@ -332,7 +333,8 @@ export async function sendMessage(
   if (reply.adapter !== undefined) {
     return { ok: true, id: reply.id, text: `delivered to the ${reply.adapter} adapter as message ${reply.id}` };
   }
-  const delivered = `delivered to ${who} as message ${reply.id}`;
+  const carrier = reply.taskId === undefined ? "" : ` (now carried by task ${reply.taskId})`;
+  const delivered = `delivered to ${who}${carrier} as message ${reply.id}`;
   return { ok: true, id: reply.id, text: reply.outcome === "delivered" ? delivered : SENT(who, reply.id) };
 }
 

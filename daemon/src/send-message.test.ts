@@ -306,6 +306,26 @@ describe("sendMessage", () => {
       }
     });
 
+    test("a routed message whose delivery was confirmed in time reads as delivered, naming the task that took it", async () => {
+      const fake = scripted("routed-confirmed.sock", [
+        JSON.stringify({ ok: false, code: "remote" }),
+        JSON.stringify({ ok: true, id: MESSAGE_ID, outcome: "delivered", taskId: "t-successor" }),
+      ]);
+      try {
+        const result = await sendMessage(
+          { to: "t-predecessor", kind: "note", text: "x" },
+          { path: fake.path, routeGate: () => Promise.resolve({ ok: true }) },
+        );
+        expect(result).toEqual({
+          ok: true,
+          id: MESSAGE_ID,
+          text: `delivered to task t-predecessor (now carried by task t-successor) as message ${MESSAGE_ID}`,
+        });
+      } finally {
+        fake.stop();
+      }
+    });
+
     test("a handle held elsewhere asks the gate for `reply`, then resends with route send", async () => {
       const fake = scripted("reply-remote.sock", [
         JSON.stringify({ ok: false, code: "remote" }),

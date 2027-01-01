@@ -88,6 +88,8 @@ function setup(overrides: Partial<MessagesDeps> = {}): Messages {
     audit,
     now: () => clock.now,
     configDirs: () => [join(base, "claude-config")],
+    // No receipt comes unless a test sends one, so a routed send is answered at once.
+    receiptWaitMs: 0,
     ...overrides,
   });
   made.push(messages);
@@ -1424,6 +1426,77 @@ describe("a receipt the leader sent here", () => {
     // Another message's receipt is its own.
     expect(await messages.receipt(receiptFor(sender))).toEqual({ ok: true, outcome: "delivered" });
     expect(listener.lines).toHaveLength(3);
+  });
+
+  /** Outlasts any test: only a receipt or `stop` ends this wait. */
+  const UNENDING = 600_000;
+
+  /** A sender in a pane with a listener, and a routed send from it whose leader answers by `leader`. */
+  async function routedSend(
+    label: string,
+    leader: (messages: Messages, id: string) => Promise<unknown>,
+  ): Promise<{ readonly reply: unknown; readonly sender: string; readonly notes: () => string[] }> {
+    const sender = await launched(label);
+    const from = await pane(`${label}-from`, sender);
+    const messages: Messages = setup({
+      receiptWaitMs: UNENDING,
+      route: async (m) => {
+        // As a leader in this process may: its receipt is back before the hand-off returns.
+        await leader(messages, m.id);
+        return true;
+      },
+    });
+    const listener = sinkDouble();
+    await messages.listen(INBOX, from.pid, listener.sink);
+    const reply = await messages.send(routedFrame("t-0123456789abcdef", "send", "hi"), from.pid);
+    return { reply, sender, notes: () => listener.lines.slice(1).map((raw) => lineOf(raw).push) };
+  }
+
+  test("of a delivery while the send still waits is the send's own answer, naming the task that took it, with no note", async () => {
+    const outcomes: unknown[] = [];
+    const { reply, sender, notes } = await routedSend("receiptwaited", async (messages, id) => {
+      const request = receiptFor(undefined, { id, taskId: "t-successor" });
+      outcomes.push(await messages.receipt(request), await messages.receipt(request));
+    });
+    expect(reply).toMatchObject({ ok: true, outcome: "delivered", taskId: "t-successor" });
+    expect(outcomes).toEqual([
+      { ok: true, outcome: "delivered" },
+      { ok: true, outcome: "delivered" },
+    ]);
+    expect(notes()).toEqual([]);
+    expect(audits.filter((line) => line.dir === "receipt")).toEqual([
+      { dir: "receipt", from: sender, to: "t-0123456789abcdef", kind: "note", outcome: "delivered" },
+    ]);
+  });
+
+  test("of a failure is a note at once, and the send stops waiting for it", async () => {
+    const { reply, notes } = await routedSend("receiptfailed", (messages, id) =>
+      messages.receipt(receiptFor(undefined, { id, outcome: "offline" })),
+    );
+    expect(reply).toMatchObject({ ok: true, outcome: "routed" });
+    expect(notes()).toHaveLength(1);
+    expect(notes()[0]).toContain("the target machine is offline");
+  });
+
+  test("of a delivery after the send gave up waiting is a note", async () => {
+    const messages = setup({ route: () => Promise.resolve(true) });
+    const sender = await launched("receiptlate");
+    const from = await pane("receiptlate-from", sender);
+    const listener = sinkDouble();
+    await messages.listen(INBOX, from.pid, listener.sink);
+    const reply = await messages.send(routedFrame("t-0123456789abcdef", "send", "hi"), from.pid);
+    expect(reply).toMatchObject({ ok: true, outcome: "routed" });
+    const request = receiptFor(sender, { id: idOf(reply) });
+    expect(await messages.receipt(request)).toEqual({ ok: true, outcome: "delivered" });
+    expect(lineOf(listener.lines[1]).push).toBe(receiptNote(request));
+  });
+
+  test("is not waited for by a stopping daemon", async () => {
+    const { reply } = await routedSend("receiptstop", (messages) => {
+      messages.stop();
+      return Promise.resolve();
+    });
+    expect(reply).toMatchObject({ ok: true, outcome: "routed" });
   });
 
   test("is held for a listener within the grace and never audited as a message the receiver got", async () => {
