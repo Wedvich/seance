@@ -629,9 +629,12 @@ export async function lastTouched(worktree: string, gitDir: string, aliases: rea
   return Math.max(0, ...fileTimes, ...transcriptTimes);
 }
 
+/** Deleting gigabytes of build output takes minutes; cut short, git leaves a half-deleted tree that reads `dirty` for good. */
+const REMOVE_TIMEOUT_MS = 10 * 60_000;
+
 /** Never `--force`: git refuses a worktree with changes, untracked files or submodules, and that refusal is reported. */
 export async function removeWorktree(repoPath: string, worktree: string): Promise<ExecResult> {
-  return hardenedGit(repoPath, ["worktree", "remove", worktree]);
+  return hardenedGit(repoPath, ["worktree", "remove", worktree], REMOVE_TIMEOUT_MS);
 }
 
 export async function pruneWorktrees(repoPath: string): Promise<ExecResult> {

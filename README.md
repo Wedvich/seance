@@ -198,7 +198,8 @@ Edit `~/.config/seance/config.json`:
   from the daemon every day, with its report in the log. Without `intervalHours` the
   schedule is off (the default); `minAgeDays` also sets the CLI's age gate. A machine whose
   config carries a `custodian` key (docs/custodian.md) defaults instead to every 6 hours and
-  one day; any field set here still wins.
+  one day; any field set here still wins. `scratchpadMinAgeHours` (default 6) is the shorter gate for a merged worktree
+  a session made in its own scratchpad.
 - `custodian` — optional: `{ "model": "haiku", "effort": "low", "everyMinutes": 15,
   "closeAfterMinutes": 15, "roundTimeoutMinutes": 10, "maxNudges": 3, "interruptAfterMinutes": 30,
   "remoteControl": false }` (the defaults; every field optional, whole minutes 1 to 1440; `remoteControl: true` starts
@@ -969,7 +970,8 @@ the way out, so the work stays where it was; cleaning up worktrees and branches 
 
 `reap` cleans up after sessions across every repo the daemon scans. It removes a
 linked worktree only when no tmux pane is inside it, nothing has touched it for
-four days (`--min-age-days` to change), and nothing in it would be lost: it is clean, and
+four days (`--min-age-days` to change; six hours for a merged one a session made in its scratchpad,
+where any write in the tree or any process using it counts as a touch), and nothing in it would be lost: it is clean, and
 its tip is merged (including squash-merged, checked locally), or already on its branch on
 `origin`, or in the head of a merged GitHub PR from that branch (read with your own `gh`).
 Its branch stays until merged, but a task whose worktree reap removed can no longer be

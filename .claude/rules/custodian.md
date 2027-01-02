@@ -1,7 +1,7 @@
 ---
 paths:
   - "daemon/src/custodian-*.ts"
-  - "daemon/src/{seat-record,pane-activity,pane-activity-store,pane-holds,despawn,sessions,reap,reap-git,reap-refusal-counts,commands,status}.ts"
+  - "daemon/src/{seat-record,pane-activity,pane-activity-store,pane-holds,despawn,sessions,reap,reap-git,reap-refusal-counts,scratchpad,commands,status}.ts"
   - "daemon/test/custodian-*.ts"
   - "pwa/src/fleet-view.ts"
 ---
@@ -84,6 +84,10 @@ act, no text in logs, a new act is a threat-model change) hold throughout.
   touched since the turn ended (`TOUCH_SLACK_MS`; only where a live session's turn end was observed, not
   for a dead or exit-prompt pane), locked in git (bar Claude's own lock whose process is gone) or with a
   pane in it (`custodian-worktree.ts`).
+- No verb removes any other worktree. Those a session made in its scratchpad are reap's, by the daemon's own rule while
+  the session runs (`scratchpad.ts`; DESIGN.md, Reap, "Scratchpad worktrees"): merged by local git, clean, unlocked, not
+  written to anywhere in the tree for `reap.scratchpadMinAgeHours`, no process but git's fsmonitor daemon with anything
+  open there; never `--force`, and kept whenever any of it can't be read.
 - `notes` is stored only through `pruneNotes` (sections by `standing`, a live task id or a live pane,
   once each) within `NOTES_MAX`; `seance custodian notes --clear` is the owner's shell's act, never a
   frame.

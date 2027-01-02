@@ -6620,7 +6620,8 @@ previewing — a dry run writes nothing, a fetch's refs included, so it judges b
   the worktree it kept is judged on a later run once old enough. The background-work prompt, a live claude and a stuck
   one are reported with the pane id `seance despawn` takes, never acted on.
 - **A worktree is removed only if all hold**: not locked; no tmux pane's cwd inside it (any pane); untouched for
-  `reap.minAgeDays` (default 4; 1 under a custodian, below); and nothing would be lost by the rule below. Reap's
+  `reap.minAgeDays` (default 4; 1 under a custodian, below; hours for a merged one in a session's scratchpad, "Scratchpad
+  worktrees"); and nothing would be lost by the rule below. Reap's
   `status` pins `--untracked-files=normal`, because git's own clean check honours `status.showUntrackedFiles=no` and
   would delete untracked files unseen. Removal is `git worktree remove` without `--force`, so git's own refusal is a
   second gate, reported as a failure. Ignored files don't count as dirty and are lost — a copied `.env` among them,
@@ -6677,8 +6678,38 @@ previewing — a dry run writes nothing, a fetch's refs included, so it judges b
   script or agent surveying worktrees ahead of a reap must also pass `GIT_OPTIONAL_LOCKS=0` (or `--no-optional-locks`),
   or every worktree it read looks touched that day. Kept as a signal anyway: an editor's background `status` is the only
   trace of use outside tmux and Claude. The transcript is the cheap answer to a session outside tmux, which the pane
-  check can't see. Rejected: a process-cwd sweep (`lsof -d cwd`), which on macOS costs a second or more per run and
+  check can't see. Rejected, outside scratchpads: a process-cwd sweep (`lsof -d cwd`), which on macOS costs a second or more per run and
   still misses an editor whose cwd is elsewhere; the age gate is the backstop for what neither sees.
+- **Scratchpad worktrees** (`scratchpad.ts`). A long session makes linked worktrees in its own scratchpad with `git
+  worktree add`, for reviews and measurements, and leaves them while it runs on. Reap always covered them (it lists what
+  git has registered, wherever it is), but one session on the Mac made some 57 of 1–5 GB each in under two days
+  (2026-12-31): the 28 clean, merged ones were 5–13 hours old, all inside the one-day gate. So, for these only:
+  - _Where._ The real path is strictly below `/tmp/claude-<uid>/s/<id>/scratchpad/` or the older
+    `/tmp/claude-<uid>/<project-slug>/<session-uuid>/scratchpad/`; Linux, WSL and macOS alike (there `/private/tmp`). A
+    session under its own `CLAUDE_CODE_TMPDIR` is not found, and its worktrees wait out the ordinary gate.
+  - _A shorter gate, for local merges only._ `reap.scratchpadMinAgeHours` (default 6) where `classifyTip` finds the tip in
+    the default branch, detached or not; a tip only on `origin` or in a merged PR waits for `minAgeDays`. Six is one
+    interval of a custodian machine's timer, so one goes 6 to 12 hours after its last use, which is about the age of the
+    ones removed by hand; 12 would have left most of those. An explicit `--min-age-days` is the gate for these too.
+  - _Use is read from the whole tree, at either gate._ The session's cwd is elsewhere and it names the worktree only in
+    scripts, so no pane or process need be inside one it is about to use, and "Untouched" below sees no build output. So
+    any file or directory in it, ignored ones included, written inside the gate keeps it (mtime, not ctime, which a pnpm
+    store's hardlinks move); so does any process of this user's with its cwd, executable or an open file there (`/proc`;
+    `lsof` on macOS), git's fsmonitor daemons aside, which hold every checkout open. A nested clone's daemon file and its
+    `.git` directory's own time do not count, since reap's own stop of that daemon moves them. HEAD, index and reflog are
+    read once more just before the removal, and a worktree with another worktree of the clone inside it is kept.
+  - _Unreadable is kept_, reported `unchecked`. The exception is a process that hides its files from its own user (an
+    ssh-agent): there always is one, so it reads as holding none.
+  - _Ignored files go with it_, as in any worktree reap removes: build output is the point. Results left in an ignored
+    file are lost once nothing has written to the tree for the gate; no rule tells them from build output, and the place
+    is a scratchpad. Untracked files that are not ignored keep it, as `dirty`.
+  - _Gap._ A session that only reads from a worktree (runs a finished binary now and then) leaves no trace between runs:
+    after the gate it is removed, and the audit line's path and sha are what `git worktree add` needs.
+  - Rejected: a custodian verb (a model's judgement adds nothing to a rule the daemon can evaluate, and it would widen
+    what an injected round can do); a step of the seat (a second remover beside reap's lock and report); a shorter gate
+    for every worktree (a session's own worktree is work in progress, and its removal makes the task uncontinuable).
+  - _Removal gets ten minutes_, for every worktree: the 15 s every other git call gets, cut short inside gigabytes of build output,
+    would leave a half-deleted tree that reads `dirty` on every later run.
 - **Branches**: every local branch except the default and anything still checked out (a worktree removed in this pass
   frees its branch for the same pass). Merged, against `origin/<default>`, means one of: an ancestor; squash-equivalent
   (`git merge-tree --write-tree` of the tip into the default branch yields the default branch's own tree; local, no

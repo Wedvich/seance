@@ -46,6 +46,7 @@ import {
   type NothingLostUnknown,
   type WorktreeRecord,
 } from "./reap-git.ts";
+import { claudeTempRoots, inScratchpad, platformOpenPaths, writtenSince, type OpenPaths } from "./scratchpad.ts";
 import { normalizeOrigin, readDefaultBranch, readOriginUrl } from "./scan.ts";
 import { classifyPane, listPanes, paneInfo, type PaneState } from "./sessions.ts";
 import { writeAtomic } from "./state.ts";
@@ -78,6 +79,12 @@ export interface ReapOptions {
   readonly dryRun: boolean;
   /** A worktree younger than this is kept, whatever else holds. */
   readonly minAgeMs: number;
+  /** The gate for a merged worktree in a session's scratchpad, where shorter than `minAgeMs`. */
+  readonly scratchpadMinAgeMs: number;
+  /** Real paths; `claudeTempRoots()` unless a test points it at its own. */
+  readonly scratchpadRoots?: readonly string[];
+  /** What this user's processes hold open; `platformOpenPaths` when absent. */
+  readonly openPaths?: OpenPaths;
   readonly audit: ReapAudit;
   /** The daemon's `harvestExits`: only the process owning the launch ledger can note a status, so the CLI passes none. */
   readonly harvest?: () => Promise<void>;
@@ -155,8 +162,10 @@ export interface RepoReport {
   readonly unevaluated: readonly {
     readonly path: string;
     readonly branch: string | null;
-    readonly why: NothingLostUnknown;
+    readonly why: UnevaluatedWhy;
   }[];
+  /** Scratchpad worktrees a process has open, or another worktree sits in. */
+  readonly busy: readonly string[];
   /** Worktrees whose pane is open in tmux — someone is in them. */
   readonly inUse: readonly string[];
   readonly locked: readonly { readonly path: string; readonly branch: string | null }[];
@@ -167,6 +176,9 @@ export interface RepoReport {
   readonly failed: readonly { readonly what: string; readonly detail: string }[];
 }
 
+/** `use`: whether a scratchpad worktree is in use could not be read. */
+export type UnevaluatedWhy = NothingLostUnknown | "use";
+
 export type KeptWorktreeWhy = "upstream-gone" | "never-pushed" | "detached" | "unpushed";
 
 const KEPT_WORKTREE_TEXT: Readonly<Record<KeptWorktreeWhy, string>> = {
@@ -176,7 +188,8 @@ const KEPT_WORKTREE_TEXT: Readonly<Record<KeptWorktreeWhy, string>> = {
   unpushed: "not on origin or in a merged PR",
 };
 
-const UNEVALUATED_TEXT: Readonly<Record<NothingLostUnknown, string>> = {
+const UNEVALUATED_TEXT: Readonly<Record<UnevaluatedWhy, string>> = {
+  use: "its files or the processes using it could not be read",
   status: "git status failed",
   remote: "origin or GitHub could not be asked",
   "fetch-skipped": "needs a fetch, which a dry run does not make",
@@ -185,7 +198,7 @@ const UNEVALUATED_TEXT: Readonly<Record<NothingLostUnknown, string>> = {
 
 /**
  * A worktree the last acting run kept, and why (custodian C23): what holds disk, for a reader that is not reap.
- * `detail` is the change count for `dirty`, the `KeptWorktreeWhy` for `unpushed`, the `NothingLostUnknown` for
+ * `detail` is the change count for `dirty`, the `KeptWorktreeWhy` for `unpushed`, the `UnevaluatedWhy` for
  * `unevaluated`.
  */
 export interface ReapRefusal {
@@ -368,10 +381,11 @@ export async function runReap(opts: ReapOptions): Promise<ReapReport> {
   const { targets, refused } = await mainClones(opts.repos);
   const pruneLog = opts.dryRun ? {} : await readPruneLog(opts.pruneLogPath);
   const monitors = opts.fsmonitor === null ? null : await readMonitors(opts.fsmonitor);
+  const scratchpads = opts.scratchpadRoots ?? (await claudeTempRoots());
   const reaped = await mapLimit(targets, REPO_CONCURRENCY, async ({ repo, commonDir }) =>
     opts.signal?.aborted === true
       ? skipped(repo.name, "stopped before reaching it")
-      : reapRepo(repo, commonDir, opts, now, paneDirs, pruneLog[commonDir] ?? 0, monitors),
+      : reapRepo(repo, commonDir, opts, now, paneDirs, pruneLog[commonDir] ?? 0, monitors, scratchpads),
   );
   const repos = [...reaped, ...refused];
   // After the repos, so a worktree this run removed whose daemon `stop` missed is swept too.
@@ -672,6 +686,7 @@ type ListKey =
   | "keptBranches"
   | "keptWorktrees"
   | "unevaluated"
+  | "busy"
   | "inUse"
   | "locked"
   | "failed";
@@ -692,6 +707,7 @@ function emptyLists(): RepoLists {
     keptBranches: [],
     keptWorktrees: [],
     unevaluated: [],
+    busy: [],
     inUse: [],
     locked: [],
     failed: [],
@@ -747,6 +763,29 @@ async function mainClones(
   return { targets, refused };
 }
 
+/**
+ * Whether a scratchpad worktree is in use, by what a session running elsewhere leaves in it: a write since `cutoff`
+ * anywhere in the tree, or a process with anything open there. git's fsmonitor daemon holds every checkout open and
+ * says nothing. A worktree inside this one would go with it, unjudged, where this one ignores its directory.
+ */
+async function scratchpadUse(
+  real: string,
+  cutoff: number,
+  linked: readonly WorktreeRecord[],
+  opts: ReapOptions,
+  monitors: Monitors | null,
+): Promise<"unused" | "recent" | "busy" | "unreadable"> {
+  const others = await Promise.all(linked.map((worktree) => canonical(worktree.path)));
+  if (others.some((other) => other !== real && inside(real, other))) return "busy";
+  const written = await writtenSince(real, cutoff);
+  if (written !== "quiet") return written === "written" ? "recent" : "unreadable";
+  const open = await (opts.openPaths ?? platformOpenPaths)();
+  if (open === null) return "unreadable";
+  const ignored = new Set(monitors?.daemons.map((daemon) => daemon.pid));
+  const held = [...open].some(([pid, paths]) => !ignored.has(pid) && paths.some((path) => inside(real, path)));
+  return held ? "busy" : "unused";
+}
+
 async function reapRepo(
   repo: RepoEntry,
   commonDir: string,
@@ -755,6 +794,7 @@ async function reapRepo(
   paneDirs: readonly string[],
   lastPrunedAt: number,
   monitors: Monitors | null,
+  scratchpads: readonly string[],
 ): Promise<RepoReport> {
   // A dry run writes nothing, a fetch's refs included, so it judges by the refs on disk.
   const fetch = opts.dryRun ? undefined : await fetchIfStale(repo.path, lastPrunedAt, now);
@@ -855,7 +895,10 @@ async function reapRepo(
     // Before status, which would otherwise be what last touched it.
     // oxlint-disable-next-line no-await-in-loop
     const touched = await lastTouched(worktree.path, gitDir, [real]);
-    if (now - touched < opts.minAgeMs) {
+    const scratch = inScratchpad(real, scratchpads);
+    // Merged by local git alone: a tip only pushed, or one GitHub must be asked about, waits out the ordinary gate.
+    const minAgeMs = scratch && isMerged(verdict) ? Math.min(opts.scratchpadMinAgeMs, opts.minAgeMs) : opts.minAgeMs;
+    if (now - touched < minAgeMs) {
       if (isMerged(verdict)) young += 1;
       // oxlint-disable-next-line no-await-in-loop
       else if (!(await keepUnmerged(worktree, verdict, null))) active += 1;
@@ -886,6 +929,24 @@ async function reapRepo(
       // oxlint-disable-next-line no-await-in-loop
       else await keepUnmerged(worktree, verdict, "unpushed");
       continue;
+    }
+    if (scratch) {
+      // oxlint-disable-next-line no-await-in-loop
+      const use = await scratchpadUse(real, now - minAgeMs, linked, opts, monitors);
+      // Read again: a session may have moved HEAD (a commit no branch holds) since it was judged.
+      // oxlint-disable-next-line no-await-in-loop
+      if (use === "recent" || (await lastTouched(worktree.path, gitDir, [real])) !== touched) {
+        young += 1;
+        continue;
+      }
+      if (use === "busy") {
+        report.busy.push(worktree.path);
+        continue;
+      }
+      if (use === "unreadable") {
+        report.unevaluated.push({ path: worktree.path, branch: worktree.branch, why: "use" });
+        continue;
+      }
     }
     const idleDays = Math.floor((now - touched) / DAY_MS);
     if (!opts.dryRun) {
@@ -1016,6 +1077,9 @@ export function formatReport(report: ReapReport): readonly string[] {
       const branch = unchecked.branch ?? "detached";
       const why = UNEVALUATED_TEXT[unchecked.why];
       rows.push(row("unchecked worktree", `${tildify(unchecked.path)}   ${branch}   ${why} — kept, checked next run`));
+    }
+    for (const path of repo.busy) {
+      rows.push(row("in use", `${tildify(path)}   a process has it open, or another worktree is inside it`));
     }
     for (const path of repo.inUse) rows.push(row("in use", `${tildify(path)}   a tmux pane is inside it`));
     for (const locked of repo.locked) rows.push(row("locked worktree", tildify(locked.path)));

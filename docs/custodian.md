@@ -27,6 +27,9 @@ Code cites the decisions by number; each is now in DESIGN.md.
 | C48, C49                         | "The custodian's seat" (audit lines) and "The custodian frame kind"                                                  |
 | 4b (the round's containment)     | "The custodian's seat" ("Contained", the fence, the round's socket) and "The custodian frame kind" (`capture`, `pr`) |
 
+The custodian removes only a closed task's own worktree. Old worktrees are reap's (C35), and so are those a session made
+in its scratchpad, which go while it still runs: DESIGN.md, Reap, "Scratchpad worktrees".
+
 ## Item 4b's drill: what is left
 
 The round's containment is built (2026-11-14) and was drilled the same day by an injected round on macOS (Seatbelt) and

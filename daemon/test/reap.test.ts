@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
-import { appendFile, mkdir, mkdtemp, rm, utimes, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, mkdtemp, realpath, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { RepoEntry } from "@seance/shared";
@@ -24,6 +24,7 @@ import {
 } from "../src/reap.ts";
 import { transcriptDir } from "../src/reap-git.ts";
 import { scanRepos } from "../src/scan.ts";
+import { platformOpenPaths } from "../src/scratchpad.ts";
 import { classifyPane, listPanes } from "../src/sessions.ts";
 import { EndedTasks } from "../src/session-events.ts";
 import { resolveTargetSession, TASK_OPTION, tmuxOk } from "../src/tmux.ts";
@@ -168,6 +169,8 @@ async function reap(repo: Repo, overrides: Partial<ReapOptions> = {}): Promise<R
     repos: repo.repos,
     dryRun: false,
     minAgeMs: WEEK,
+    scratchpadMinAgeMs: WEEK,
+    scratchpadRoots: [],
     audit: reapAudit("cli", collect),
     deadPaneMinAgeMs: 0,
     pruneLogPath: repo.pruneLog,
@@ -789,6 +792,181 @@ describe("reap: séance windows (real tmux, stub claude)", () => {
     },
     DEATH_STAMP_TEST_TIMEOUT_MS,
   );
+});
+
+describe("reap: a session's scratchpad worktrees", () => {
+  const HOUR = 3_600_000;
+  /** Files are written now, so a run this much later finds them this old: no mtime needs faking. */
+  const later = (hours: number): number => Date.now() + hours * HOUR;
+
+  interface Scratch {
+    readonly repo: Repo;
+    readonly root: string;
+    readonly worktree: string;
+    readonly run: (overrides?: Partial<ReapOptions>) => Promise<ReapReport>;
+  }
+
+  /** A detached worktree at origin's main in a scratchpad, holding ignored build output, as a session's PR review leaves it. */
+  async function scratchpadWorktree(owner = "s/674392568573"): Promise<Scratch> {
+    const repo = await freshRepo();
+    await writeFile(join(repo.path, ".gitignore"), "build/\n");
+    await git(repo.path, "add", ".gitignore");
+    await git(repo.path, "commit", "-q", "-m", "ignore build");
+    await git(repo.path, "push", "-q", "origin", "main");
+    const root = join(await realpath(base), `claude-${fixtures}`);
+    const worktree = join(root, owner, "scratchpad", "n401");
+    await git(repo.path, "worktree", "add", "-q", "--detach", worktree, "origin/main");
+    await mkdir(join(worktree, "build", "obj"), { recursive: true });
+    await writeFile(join(worktree, "build", "obj", "a.o"), "object");
+    const run = (overrides: Partial<ReapOptions> = {}): Promise<ReapReport> =>
+      reap(repo, {
+        scratchpadMinAgeMs: 6 * HOUR,
+        scratchpadRoots: [root],
+        openPaths: () => Promise.resolve(new Map()),
+        now: later(7),
+        ...overrides,
+      });
+    return { repo, root, worktree, run };
+  }
+
+  test("a clean, merged, detached one goes after hours, ignored build output and all, while its session's pane runs beside it", async () => {
+    const { root, worktree, run } = await scratchpadWorktree();
+    // The session's pane sits in the scratchpad's root, not in the worktree.
+    const paneId = await openWindow("sleep 600", join(root, "s/674392568573/scratchpad"));
+    const report = await run();
+    await tmuxOk(["kill-pane", "-t", paneId]);
+    expect(report.repos[0]?.removedWorktrees).toEqual([{ path: worktree, branch: null, why: "ancestor", idleDays: 0 }]);
+    expect(await Bun.file(join(worktree, "build", "obj", "a.o")).exists()).toBe(false);
+    expect(lines.join("\n")).toContain(`removed-worktree repo="myrepo" path="${worktree}" branch="(detached)"`);
+  });
+
+  test("the older per-project layout counts; the same worktree outside a scratchpad waits out the ordinary gate", async () => {
+    const old = await scratchpadWorktree("-home-me-repo/3e9444d2-dace-43c7-8a29-2225f2a17d37");
+    expect((await old.run()).repos[0]?.removedWorktrees.map((w) => w.path)).toEqual([old.worktree]);
+
+    const elsewhere = await scratchpadWorktree();
+    const report = await elsewhere.run({ scratchpadRoots: [] });
+    expect(report.repos[0]?.removedWorktrees).toEqual([]);
+    expect(report.repos[0]?.young).toBe(1);
+    expect(await exists(elsewhere.worktree)).toBe(true);
+  });
+
+  test("a dry run names it and removes nothing", async () => {
+    const { worktree, run } = await scratchpadWorktree();
+    expect((await run({ dryRun: true })).repos[0]?.removedWorktrees.map((w) => w.path)).toEqual([worktree]);
+    expect(await exists(worktree)).toBe(true);
+  });
+
+  test("kept: written to inside the gate, only in ignored output git's own files say nothing of", async () => {
+    const { worktree, run } = await scratchpadWorktree();
+    const written = new Date(later(5));
+    await utimes(join(worktree, "build", "obj", "a.o"), written, written);
+    const [result] = (await run()).repos;
+    expect(result?.removedWorktrees).toEqual([]);
+    expect(result?.young).toBe(1);
+    expect(await exists(worktree)).toBe(true);
+    // The ordinary gate reads the tree here too: a long measurement is not idle after a week of git silence.
+    const week = new Date(later(24 * 8));
+    await utimes(join(worktree, "build", "obj", "a.o"), week, week);
+    expect((await run({ scratchpadMinAgeMs: WEEK, now: later(24 * 9) })).repos[0]?.removedWorktrees).toEqual([]);
+  });
+
+  test("kept: a process has a file open in it; git's fsmonitor daemon doing so is no use", async () => {
+    const { worktree, run } = await scratchpadWorktree();
+    const openPaths = (): Promise<ReadonlyMap<number, readonly string[]>> =>
+      Promise.resolve(new Map([[41, [join(worktree, "build")]]]));
+    const report = await run({ openPaths });
+    expect(report.repos[0]?.busy).toEqual([worktree]);
+    expect(formatReport(report).join("\n")).toContain("a process has it open");
+    expect(await exists(worktree)).toBe(true);
+
+    const fsmonitor: FsmonitorSeams = {
+      list: () => Promise.resolve([{ pid: 41, rssKb: 1, worktree }]),
+      stop: () => Promise.resolve(true),
+      signal: () => true,
+    };
+    expect((await run({ openPaths, fsmonitor })).repos[0]?.removedWorktrees.map((w) => w.path)).toEqual([worktree]);
+  });
+
+  test("kept: a real process working in it, found through the host's own table", async () => {
+    const { worktree, run } = await scratchpadWorktree();
+    const child = Bun.spawn(["sleep", "600"], { cwd: join(worktree, "build") });
+    try {
+      expect((await run({ openPaths: platformOpenPaths })).repos[0]?.busy).toEqual([worktree]);
+    } finally {
+      child.kill();
+      await child.exited;
+    }
+    expect(await exists(worktree)).toBe(true);
+  });
+
+  test("kept and reported unchecked: what is open could not be read", async () => {
+    const { repo, worktree, run } = await scratchpadWorktree();
+    const report = await run({ openPaths: () => Promise.resolve(null) });
+    expect(report.repos[0]?.unevaluated).toEqual([{ path: worktree, branch: null, why: "use" }]);
+    expect((await readReapRefusals(repo.refusals))?.worktrees[0]).toMatchObject({ why: "unevaluated", detail: "use" });
+    expect(await exists(worktree)).toBe(true);
+  });
+
+  test("kept: dirty, locked, or a tmux pane inside", async () => {
+    const dirty = await scratchpadWorktree();
+    await writeFile(join(dirty.worktree, "notes.md"), "untracked");
+    expect((await dirty.run()).repos[0]?.dirty.map((w) => w.path)).toEqual([dirty.worktree]);
+
+    const locked = await scratchpadWorktree();
+    await git(locked.repo.path, "worktree", "lock", locked.worktree);
+    expect((await locked.run()).repos[0]?.locked.map((w) => w.path)).toEqual([locked.worktree]);
+
+    const paned = await scratchpadWorktree();
+    const paneId = await openWindow("sleep 600", paned.worktree);
+    await pollUntil(
+      async () => (await listPanes()).some((pane) => pane.paneId === paneId && pane.path.endsWith("/scratchpad/n401")),
+      "pane in the worktree",
+    );
+    expect((await paned.run()).repos[0]?.inUse).toEqual([paned.worktree]);
+    await tmuxOk(["kill-pane", "-t", paneId]);
+    for (const { worktree } of [dirty, locked, paned]) {
+      // oxlint-disable-next-line no-await-in-loop
+      expect(await exists(worktree)).toBe(true);
+    }
+  });
+
+  test("kept: a detached commit nowhere else, and a pushed but unmerged branch until the ordinary gate", async () => {
+    const detached = await scratchpadWorktree();
+    await commit(detached.worktree, "wip.txt");
+    expect((await detached.run({ now: later(24 * 9) })).repos[0]?.keptWorktrees[0]).toMatchObject({ why: "detached" });
+    expect(await exists(detached.worktree)).toBe(true);
+
+    const pushed = await scratchpadWorktree();
+    await git(pushed.worktree, "switch", "-q", "-c", "open-pr");
+    await commit(pushed.worktree, "wip.txt");
+    await git(pushed.worktree, "push", "-q", "-u", "origin", "open-pr");
+    const [early] = (await pushed.run()).repos;
+    expect(early?.removedWorktrees).toEqual([]);
+    expect(early?.active).toBe(1);
+    const [late] = (await pushed.run({ now: later(24 * 9) })).repos;
+    expect(late?.removedWorktrees.map((w) => w.why)).toEqual(["origin"]);
+    expect(await branchExists(pushed.repo, "open-pr")).toBe(true);
+  });
+
+  test("kept: HEAD moved between the judging and the removal", async () => {
+    const { worktree, run } = await scratchpadWorktree();
+    const openPaths = async (): Promise<ReadonlyMap<number, readonly string[]>> => {
+      await commit(worktree, "late.txt");
+      return new Map();
+    };
+    expect((await run({ openPaths })).repos[0]?.removedWorktrees).toEqual([]);
+    expect(await Bun.file(join(worktree, "late.txt")).exists()).toBe(true);
+  });
+
+  test("kept: another worktree sits in a directory it ignores", async () => {
+    const { repo, worktree, run } = await scratchpadWorktree();
+    const nested = join(worktree, "build", "nested");
+    await git(repo.path, "worktree", "add", "-q", "--detach", nested, "origin/main");
+    await writeFile(join(nested, "wip.txt"), "uncommitted");
+    expect((await run()).repos[0]?.busy).toEqual([worktree]);
+    expect(await exists(nested)).toBe(true);
+  });
 });
 
 describe("withReapLock", () => {
