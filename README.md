@@ -482,7 +482,8 @@ settings turn them on. Set it once per config directory, in `settings.json`:
 It also installs **inbox**, which delivers messages other Séance sessions send to
 this one (`send_message`: a note, a question or a request, addressed by task id or by this session's own id, or an answer to something this
 session sent) and adds a
-`read_messages` tool for the long ones. Each message reaches the session through the mod's own
+`read_messages` tool for the long ones and for reading early. Questions and answers that come while the session
+works are handed over together when its turn ends, without those it has already read. Each message reaches the session through the mod's own
 calls, never as keystrokes, so it never touches what you are typing or answers a prompt. It runs
 this checkout's `daemon/src/main.ts inbox` with `bun` from PATH, like session-events. A session
 started outside tmux gets none, and sessions already running pick the mod up when they restart. Run

@@ -387,8 +387,29 @@ async function receivedEntry(s: Session, needle: string): Promise<InboxEntry | u
   return (await s.inbox()).find((line) => line.push.includes(needle));
 }
 
+/**
+ * A routed send's delivery is told once: in its own answer when the receipt was back within the daemon's wait, else by a
+ * receipt note. Which one depends on the host's speed, so a test takes either.
+ */
+async function confirmedDelivery(
+  s: Session,
+  result: Awaited<ReturnType<Session["send"]>>,
+  what: string,
+): Promise<string> {
+  if (result.text.startsWith("delivered to")) {
+    expect(await received(s, result.id ?? "no id")).toBeUndefined();
+    return result.text;
+  }
+  expect(result.text).toContain("sent through the scheduler");
+  expect(result.text).toContain("receipt note");
+  const note = async (): Promise<string | undefined> =>
+    (await s.inbox()).map((line) => line.push).find((push) => push.includes(result.id ?? "no id"));
+  await pollUntil(async () => (await note()) !== undefined, what, 20_000);
+  return (await note()) ?? "";
+}
+
 describe("session messages across machines: sender ↔ leader ↔ target daemon ↔ receipt", () => {
-  test("a message from a task on one machine reaches a task on another through the real gate, and the sender's pane gets the receipt", async () => {
+  test("a message from a task on one machine reaches a task on another through the real gate, and the sender is told it was delivered", async () => {
     const tasks: string[] = [];
     try {
       const target = await runTask("suite");
@@ -400,8 +421,6 @@ describe("session messages across machines: sender ↔ leader ↔ target daemon 
 
       const result = await s.send(target, SECRET);
       expect(result.ok).toBe(true);
-      expect(result.text).toContain("sent through the scheduler");
-      expect(result.text).toContain("receipt note");
       await pollUntil(
         async () => (await received(t, SECRET)) !== undefined,
         "the text to reach the target's pane",
@@ -410,16 +429,12 @@ describe("session messages across machines: sender ↔ leader ↔ target daemon 
       const push = (await received(t, SECRET)) ?? "";
       expect(push).toContain(sender);
       expect(push).toContain("MsgBox");
-      await pollUntil(
-        async () => (await received(s, "was delivered")) !== undefined,
-        "the receipt in the sender's pane",
-        20_000,
-      );
-      const receipt = (await received(s, "was delivered")) ?? "";
+      const receipt = await confirmedDelivery(s, result, "the receipt in the sender's pane");
+      expect(receipt).toContain("delivered to");
       expect(receipt).toContain(result.id ?? "no id");
       expect(receipt).toContain(target);
       expect(receipt).not.toContain(SECRET);
-      // The receipt is the only line the sender got: the leader kept nothing else to send.
+      // No line the sender got carries the text: the leader kept nothing to send.
       expect((await s.inbox()).filter((line) => line.push.includes(SECRET))).toEqual([]);
     } finally {
       for (const id of tasks) await cancelTask(client(), id);
@@ -443,11 +458,7 @@ describe("session messages across machines: sender ↔ leader ↔ target daemon 
         "the text to reach the second machine's pane",
         20_000,
       );
-      await pollUntil(
-        async () => (await received(s, "was delivered")) !== undefined,
-        "the receipt in the leader's own machine's pane",
-        20_000,
-      );
+      await confirmedDelivery(s, result, "the receipt in the leader's own machine's pane");
     } finally {
       for (const id of tasks) await cancelTask(client(), id);
     }
@@ -520,11 +531,8 @@ describe("session messages across machines: sender ↔ leader ↔ target daemon 
         "the text to reach the successor's pane",
         20_000,
       );
-      await pollUntil(
-        async () => (await received(s, `now carried by task \`${SUCCESSOR}\``)) !== undefined,
-        "the receipt naming the successor",
-        20_000,
-      );
+      const receipt = await confirmedDelivery(s, again, "the receipt naming the successor");
+      expect(receipt.replaceAll("`", "")).toContain(`now carried by task ${SUCCESSOR}`);
     } finally {
       await cancelTask(client(), sender);
       if (successorCreated) await cancelTask(client(), SUCCESSOR);
@@ -541,7 +549,6 @@ describe("session messages across machines: sender ↔ leader ↔ target daemon 
 
       const asked = await u.send(target, `${SECRET}-question`, { kind: "question" });
       expect(asked.ok).toBe(true);
-      expect(asked.text).toContain("sent through the scheduler");
       const question = asked.id ?? "no id";
       await pollUntil(
         async () => (await received(t, `${SECRET}-question`)) !== undefined,
@@ -553,16 +560,12 @@ describe("session messages across machines: sender ↔ leader ↔ target daemon 
       expect(push).toContain('an untasked session "e2e-untasked" on `MsgBox`');
       expect(push).toContain(`inReplyTo ${question}, and no \`to\``);
       // Its receipt reaches it too: its own daemon's table finds the pane, there being no task to name.
-      await pollUntil(
-        async () => (await received(u, "was delivered")) !== undefined,
-        "the receipt in the untasked session's pane",
-        20_000,
-      );
+      await confirmedDelivery(u, asked, "the receipt in the untasked session's pane");
 
       // The task answers with no `to`: the handle is the address, and the answer wakes the asker.
       const answered = await t.send(undefined, `${SECRET}-answer`, { inReplyTo: question });
       expect(answered.ok).toBe(true);
-      expect(answered.text).toContain("sent through the scheduler to the session that sent message");
+      expect(answered.text).toContain("to the session that sent message");
       await pollUntil(
         async () => (await receivedEntry(u, `${SECRET}-answer`)) !== undefined,
         "the answer to reach the untasked session",
@@ -571,11 +574,7 @@ describe("session messages across machines: sender ↔ leader ↔ target daemon 
       const woken = await receivedEntry(u, `${SECRET}-answer`);
       expect(woken?.wake).toBe(true);
       expect(woken?.push).toContain(target);
-      await pollUntil(
-        async () => (await received(t, "your reply")) !== undefined,
-        "the receipt for the reply in the task's pane",
-        20_000,
-      );
+      await confirmedDelivery(t, answered, "the receipt for the reply in the task's pane");
 
       // And back: the untasked session answers the answer, which was a note it had not asked, so it wakes nobody.
       const thanks = await u.send(undefined, `${SECRET}-thanks`, { inReplyTo: answered.id ?? "no id" });
@@ -611,10 +610,10 @@ describe("session messages across machines: sender ↔ leader ↔ target daemon 
       await writeAgentSessionFile(configDir, pid, CONVERSATION, bridge);
 
       const byId = await s.send(`session:${CONVERSATION}`, `${SECRET}-by-id`, { kind: "question" });
-      expect(byId.text).toContain("sent through the scheduler to the session in conversation");
+      expect(byId.text).toContain("to the session in conversation");
       const share = `https://claude.ai/code/cshk_${REMOTE_BODY}PjUi7LMdgjSDT7NDc98JsR`;
       const byLink = await s.send(share, `${SECRET}-by-link`);
-      expect(byLink.text).toContain("sent through the scheduler to the session that link names");
+      expect(byLink.text).toContain("to the session that link names");
       for (const tail of ["by-id", "by-link"]) {
         // oxlint-disable-next-line no-await-in-loop -- one arrival at a time
         await pollUntil(

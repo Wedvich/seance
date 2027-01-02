@@ -110,6 +110,12 @@ export interface ListenerSink {
   readonly gone: AbortSignal;
 }
 
+/**
+ * How long a routed send waits for the leader's receipt, so a delivery is the send's own answer and not one more note.
+ * Under `send_message`'s 5 s exchange (`SEND_TIMEOUT_MS`), which must get its answer first.
+ */
+const RECEIPT_WAIT_MS = 3_000;
+
 export interface MessagesDeps {
   readonly panes: () => Promise<readonly BoundPane[]>;
   /** A pane's window name: the sender's display title, sanitised before it is rendered. */
@@ -133,6 +139,8 @@ export interface MessagesDeps {
   /** Whether this host can name a peer at all; `peerPidSupported` unless a test stands in for another host. */
   readonly hostNamesPeers?: () => boolean;
   readonly graceMs?: number;
+  /** `RECEIPT_WAIT_MS` unless a test drives the wait. */
+  readonly receiptWaitMs?: number;
   /** `REPLY_HANDLE_MAX` unless a test fills a table. */
   readonly handleMax?: number;
   readonly mintId?: () => string;
@@ -275,7 +283,8 @@ export interface Messages {
   readonly deliverRouted: (request: DeliverMessageRequest) => Promise<DeliverMessageResponse>;
   /**
    * The leader's receipt for a message this machine's task sent (`message-receipt`): one fixed-text note into the sending
-   * task's pane, never message text. `dropped`: no live pane carries the task, or it can no longer take one.
+   * task's pane, never message text. A `delivered` one whose send still waits for it is that send's answer instead, with
+   * no note. `dropped`: no live pane carries the task, or it can no longer take one.
    */
   readonly receipt: (request: MessageReceiptRequest) => Promise<MessageReceiptResponse>;
   /**
@@ -459,6 +468,7 @@ interface Inbox {
 export function createMessages(deps: MessagesDeps): Messages {
   const now = deps.now ?? Date.now;
   const graceMs = deps.graceMs ?? LISTENER_GRACE_MS;
+  const receiptWaitMs = deps.receiptWaitMs ?? RECEIPT_WAIT_MS;
   const handleMax = deps.handleMax ?? REPLY_HANDLE_MAX;
   const hostNamesPeers = deps.hostNamesPeers ?? peerPidSupported;
   const mintId = deps.mintId ?? ((): string => crypto.randomUUID());
@@ -478,6 +488,19 @@ export function createMessages(deps: MessagesDeps): Messages {
   /** Oldest first, by insertion. */
   const sent = new Map<string, SentHandle>();
   const received = new Map<string, ReceivedHandle>();
+  /** Routed sends still waiting for their receipt, by message id; called with null when the send need not wait on. */
+  const receiptWaits = new Map<string, (request: MessageReceiptRequest | null) => void>();
+
+  const awaitReceipt = (id: string): Promise<MessageReceiptRequest | null> =>
+    new Promise((resolve) => {
+      const settle = (request: MessageReceiptRequest | null): void => {
+        clearTimeout(timer);
+        receiptWaits.delete(id);
+        resolve(request);
+      };
+      const timer = setTimeout(settle, receiptWaitMs, null);
+      receiptWaits.set(id, settle);
+    });
 
   /**
    * Past the cap the oldest entry of the pane holding the most goes, not the oldest overall: one busy sender (an
@@ -1011,14 +1034,28 @@ export function createMessages(deps: MessagesDeps): Messages {
     };
     // Before the hand-off: a leader in this process can have the receipt back before `route` returns.
     rememberSent(id, o);
-    const routed = await deps.route({ ...common, ...target });
+    const waited = awaitReceipt(id);
+    let routed = false;
+    try {
+      routed = await deps.route({ ...common, ...target });
+    } finally {
+      if (!routed) receiptWaits.get(id)?.(null);
+    }
     if (!routed) {
       sent.delete(id);
       o.out("no_leader");
       return { ok: false, code: "no_leader" };
     }
     o.out("routed");
-    return { ok: true, id, outcome: "routed" };
+    const delivery = await waited;
+    if (delivery === null) return { ok: true, id, outcome: "routed" };
+    const { to, taskId } = delivery;
+    return {
+      ok: true,
+      id,
+      outcome: "delivered",
+      ...(to !== undefined && taskId !== undefined && taskId !== to ? { taskId } : {}),
+    };
   };
 
   /**
@@ -1725,6 +1762,21 @@ export function createMessages(deps: MessagesDeps): Messages {
    * untasked sender's only way), else the pane carrying `fromTask`, as a daemon that predates replies finds it.
    */
   const placeReceipt = async (request: MessageReceiptRequest): Promise<MessageReceiptResponse> => {
+    const waiting = receiptWaits.get(request.id);
+    if (waiting !== undefined && request.outcome === "delivered") {
+      const asker = sent.get(request.id);
+      waiting(request);
+      audit({
+        dir: "receipt",
+        from: typeof asker?.task === "string" && deps.launchedAt(asker.task) !== undefined ? asker.task : null,
+        to: request.to ?? (request.session === true ? SESSION_LABEL : REPLY_LABEL),
+        kind: request.kind,
+        outcome: request.outcome,
+      });
+      return { ok: true, outcome: "delivered" };
+    }
+    // Any other outcome is a note, as without a wait; the send only stops waiting for it.
+    waiting?.(null);
     const panes = await deps.panes();
     sweep(panes);
     const asker = sent.get(request.id);
@@ -1896,6 +1948,7 @@ export function createMessages(deps: MessagesDeps): Messages {
       // A restart clears the inboxes by design (nothing is at rest), so no audit: the lines would claim an outcome.
       for (const inbox of inboxes.values()) inbox.items.forEach(release);
       inboxes.clear();
+      for (const settle of receiptWaits.values()) settle(null);
       for (const listener of listeners.values()) listener.sink.close();
       listeners.clear();
       sent.clear();

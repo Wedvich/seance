@@ -8132,8 +8132,9 @@ and receives registry pushes. Zero relay/DO changes; every channel property
   frame, bound by the peer pid of `seance mcp` (a child of `claude` in the pane) exactly as `report_task_done` is,
   never by a field, and never through the broker; the text is never in argv and `seance mcp` logs nothing. A task the
   daemon can deliver is delivered with no capability check; any other goes through the **two-frame gate**
-  ("Cross-machine"), and a refusal there says nothing was sent. A routed send answers `routed`, with a note that a
-  receipt will arrive in this session's inbox. A task that ran and ended on the sender's own machine is routed too:
+  ("Cross-machine"), and a refusal there says nothing was sent. A routed send answers `delivered` when the
+  leader's receipt says so within `RECEIPT_WAIT_MS`, else `routed`, with a note that a receipt will arrive in this
+  session's inbox. A task that ran and ended on the sender's own machine is routed too:
   the leader may hold a continuation or successor the machine does not. An older daemon that refuses the `route` key
   gets the frame once more without it. The description states all of this, so a model reads "through the scheduler",
   not "never leaves the machine". No list tool: `get_queue` names every task by id, title, machine and state.
@@ -8635,8 +8636,8 @@ frame kinds beside `Plain` are for). `LOCAL_OPS` and the broker are unchanged.
 reasons (`CONTINUES`) and must never count on `session.start` to rebind. Messages the mod already holds stay readable
 across a `/clear` (the message names its sender and id, so a stale one is recognisable). Accepted.
 
-**Accepted gaps.** Stub bodies live only in the mod's memory, so a hooks-worker respawn loses them and `read_messages`
-says so. A message held for a mod that never connects is dropped silently at the grace's end (audited `nolistener`,
+**Accepted gaps.** Stub bodies live only in the mod's memory, so a hooks-worker respawn loses them (bar those still
+waiting for a turn's end) and `read_messages` says so. A request queued when the person stops the turn is dropped by the engine; `read_messages` still has it. A message held for a mod that never connects is dropped silently at the grace's end (audited `nolistener`,
 never told to the sender, who was answered `sent`). The mod is installed by `seance mod install` on each machine
 (self-update does not run it); until then `doctor` warns per exclave. A new mod against an old daemon backs off to 15
 s. `CAPABILITIES.messages` is advertised only where the host names peers and the peer-binding probe
@@ -8709,8 +8710,17 @@ Mechanics: `.claude/rules/messages.md`, "Cross-machine".
    sender's only way) or else a live pane carrying the sending task, and **de-duplicates receipts by message id and
    outcome** for `REPLAY_RETAIN_MS`. The note is one fixed line per outcome (`receiptNote`), placed as a note that does
    not wake an idle session. An `unknown` one names the end that refused: the leader sets `taskId` only on a task it
-   resolved, so with it the target machine's ledger refused, without it the leader. A receipt is a courtesy and the answer says so: without one, whether the message landed
-   is unknown.
+   resolved, so with it the target machine's ledger refused, without it the leader. A receipt is a courtesy and the
+   answer says so: without one, whether the message landed is unknown.
+   **A delivery is the send's own answer** (the owner's decision, 2027-01-01): the sender's daemon holds a routed
+   `message` frame's reply up to `RECEIPT_WAIT_MS` (3 s, under `send_message`'s 5 s exchange), from before the hand-off,
+   since a leader in this process can have the receipt back first. A `delivered` receipt in that time answers the send
+   `delivered` (`taskId` when a successor took it) and is audited as any receipt, with no note. Any other outcome ends
+   the wait and is a note at once; a later receipt is a note as before. One coordinating session had 434 of its 439
+   receipt notes say only "was delivered", 112k characters of its context. `delivered` is an answer every `seance mcp`
+   reads, so no flag gates it. A caller that hung up during the wait is not told of the delivery (accepted: a receipt is
+   a courtesy). Rejected: dropping `delivered` receipts unsaid, since a receipt can itself be lost, so silence would not
+   mean delivered.
 
 **The size budget.** The relay's `ENVELOPE_MAX_CT_LENGTH` (64 KiB of base64) carries about 48 KiB of JSON, so
 `MESSAGE_MAX` (64 KiB) cannot cross it. A message that crosses machines is held to `MESSAGE_ROUTE_MAX` (40 000 bytes)
@@ -10914,17 +10924,41 @@ messages"):
   the ack's `keep`, and pushes each message's `push` text verbatim; it holds no wording of its own.
 - **Which call delivers.** A question or a request is `$.prompt.submit` (never awaited: it stays pending until a
   running turn ends), which wakes an idle session, waits a dialog out and never answers it, and so is a note whose line
-  carries `wake` (it answers a question or request this session sent, "Replies by handle"). Any other note is
+  carries `wake` (it answers a question or request this session sent, "Replies by handle"). A question or `wake` note
+  that comes while the main loop's turn runs waits in the mod for `turn.complete` and goes in one submit with the
+  others that waited ("One prompt per turn's wait", below). Any other note is
   `$.session.append`, a row the model reads at its next turn without waking the session, held in the mod only while a
   dialog is open and flushed when the last one closes or the main loop's turn starts or completes. **Never `asUser`,
   never `$.prompt.fill`, never tmux keys:** the person's draft is never touched and no delivery can answer a dialog. A
   request is always pushed, never pulled: pulled text is read but not obeyed (macOS spike), so a request that went by
   pull would silently become a note, hence its cap.
+- **One prompt per turn's wait.** Measured on a coordinating session (2026-12-31, 2.1.358): the engine already ran a
+  queued burst as one turn (75 prompts once), so the cost was text and noise, not turns: 526 of the 645 messages
+  `read_messages` returned had been returned before, and 44 of 320 prompts came after the tool had shown them. So the
+  mod holds what would only queue. The pushes go verbatim, in arrival order, joined by the separator `read_messages`
+  uses, at most 32 KiB a prompt with the rest right behind it; nothing is dropped. No delay is added: the engine would
+  have held them for the same turn. While no turn runs a push is submitted at once.
+  - **A request is never held or folded**: pulled text is read but not obeyed, so a read must not cancel its prompt, and
+    the owner's reply reaches the mod as a request, so it is never part of a fold either.
+  - **What waits is copied to `$.state`**, which outlives a reload and a respawned worker, and cleared only once the
+    prompt entered: a crash of the mod in between repeats a message, never loses one. After a respawn the mod does not
+    know a turn is running, so it submits at once, as if idle.
+  - **A submit that did not enter waits for the end of the next turn.** After the person's Stop the engine refuses a
+    plugin's prompt until they send something ("the session was stopped and nobody has sent input since"), and drops
+    those queued. `turn.complete` fires for an aborted turn too (live, Esc), so a missed end cannot strand the wait.
+  - **Left until measured again** (the owner's decision, 2027-01-01): one net-result note per watch for what waited
+    ("opened, then merged"). 26 of 89 watcher notes had an earlier one of their watch in the same burst, far less text
+    than the repeats and receipts; it needs the events as data from the daemon and a rule for what cancels what.
+  - Rejected: filtering in the mod's own `prompt.submit` hook, with the engine's queue as the hold (live: a mod's hook
+    does not hear its own submits); a debounce while idle (latency on every message to save at most one turn).
 - **`read_messages`** (`mcp__inbox__read_messages`, registered with `$.tool.register`, no permission prompt in manual
-  mode) returns every held message, oldest first, bodies of stubs in full, bounded by the ack's `keep`; with none it
-  says so, and that a lost one means the plugin reloaded. It also drops notes still waiting on a dialog, which it has
-  just shown. Held in the mod's memory only, so a hooks-worker respawn loses them (the daemon keeps nothing after the
-  write).
+  mode) returns the held messages the model has not been shown, oldest first, bodies of stubs in full; `all: true`
+  returns every held one, since a compaction keeps no delivery verbatim. Shown means appended or submitted whole, or
+  returned by an earlier call. The hold is bounded by the ack's `keep`, the shown going first; with none held it says
+  so, and that a lost one means the plugin reloaded. What it returned is dropped from the notes waiting on a dialog and
+  from what waits for the turn's end. A subagent's call returns the same and changes nothing, since the main loop has
+  not seen it. Held in the mod's memory only, so a hooks-worker respawn loses all but what waits (the daemon keeps
+  nothing after the write).
 - **The standing instruction** is the spawn's `--append-system-prompt` alone: the mod registers no `prompt.compose`
   hook ("Standing instruction", above: the managed plugin skips it, with a notice per session). A pushed stub was
   heeded that way, idle and mid-turn. The constant sits in `shared/` with the wrapper texts; the mod holds none.

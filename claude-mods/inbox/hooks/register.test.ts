@@ -71,10 +71,11 @@ interface Delivered {
 }
 
 /** Records what reaches the session: prompts submitted, and rows appended (the kit's own record). */
-function session(on: On): Delivered {
+function session(on: On, refusing: () => boolean = () => false): Delivered {
   const submitted: string[] = [];
   const rows = mock.session(on);
   on("prompt.submit", (_$, e) => {
+    if (refusing()) return { drop: "a Stop stands" };
     submitted.push(e.text);
     return { text: e.text };
   });
@@ -144,16 +145,24 @@ function latch(): { readonly release: () => void; readonly held: Promise<void> }
 const start = ($: Engine): Promise<unknown> =>
   $.session.start({ cwd: "/repo", surface: "terminal", isInteractive: true });
 
-async function readMessages($: Engine): Promise<string> {
-  const read = await $.tool.call({ tool: READ, tool_use_id: "read-1" });
+async function readMessages(
+  $: Engine,
+  args: { readonly all?: boolean; readonly agentId?: string } = {},
+): Promise<string> {
+  const read = await $.tool.call({ tool: READ, tool_use_id: "read-1", ...args });
   return typeof read.result === "string" ? read.result : JSON.stringify(read);
 }
 
 /** A session in a pane, its child up and acked; the clock is the test's, so a backoff waits for `clock.advance`. */
-async function acked($: Engine, on: On, ack = ACK): Promise<Child & Delivered & { readonly clock: MockClock }> {
+async function acked(
+  $: Engine,
+  on: On,
+  ack = ACK,
+  refusing?: () => boolean,
+): Promise<Child & Delivered & { readonly clock: MockClock }> {
   mock.env(on, { TMUX_PANE: "%7" });
   const clock = mock.clock(on);
-  const delivered = session(on);
+  const delivered = session(on, refusing);
   tools(on);
   const child = fakeChild(on);
   await start($);
@@ -457,7 +466,7 @@ describe("delivery", () => {
     await until(() => child.submitted.length === 1, "the reassembled question");
     expect(child.submitted).toEqual(["A question: split"]);
     expect(child.appended()).toEqual([]);
-    expect(await readMessages($)).toContain("A question: split");
+    expect(await readMessages($, { all: true })).toContain("A question: split");
   });
 
   test("a refusal line is not a message, and a message after it is still delivered", async ($, on) => {
@@ -473,6 +482,167 @@ describe("delivery", () => {
   });
 });
 
+const turn = ($: Engine, turnId: string): Promise<unknown> => $.turn.start({ turnId, text: "work" });
+const turnEnd = ($: Engine, turnId: string, reason: "answer" | "aborted" = "answer"): Promise<unknown> =>
+  $.turn.complete({ turnId, answer: "done", reason, isAborted: reason === "aborted", durationMs: 1 });
+
+/** A plain note is appended at once, so its row says every line before it has been handled. */
+async function handled(child: Child & Delivered): Promise<void> {
+  const before = child.appended().length;
+  child.say(line(`mark-${before}`, "note", "mark"));
+  await until(() => child.appended().length > before, "the lines before the mark");
+}
+
+describe("while a turn runs", () => {
+  test("questions and woken notes wait for its end and go as one prompt, in order, each as rendered", async ($, on) => {
+    const child = await acked($, on);
+    await turn($, "t1");
+    child.say(line("m1", "question", "Q one"));
+    child.say(line("m2", "note", "watch note", undefined, true));
+    child.say(line("m3", "question", "Q two"));
+    await handled(child);
+    expect(child.submitted).toEqual([]);
+    await turnEnd($, "t1");
+    await until(() => child.submitted.length > 0, "the one prompt");
+    expect(child.submitted).toEqual(["Q one\n\n---\n\nwatch note\n\n---\n\nQ two"]);
+    await turn($, "t2");
+    await turnEnd($, "t2");
+    await handled(child);
+    expect(child.submitted).toHaveLength(1);
+  });
+
+  test("a request goes to the engine at once and alone", async ($, on) => {
+    const child = await acked($, on);
+    await turn($, "t1");
+    child.say(line("m1", "question", "Q one"));
+    child.say(line("m2", "request", "do this"));
+    await until(() => child.submitted.length === 1, "the request");
+    expect(child.submitted).toEqual(["do this"]);
+    await turnEnd($, "t1");
+    await until(() => child.submitted.length === 2, "the question");
+    expect(child.submitted).toEqual(["do this", "Q one"]);
+  });
+
+  test("a subagent's turn neither holds nor releases anything", async ($, on) => {
+    const child = await acked($, on);
+    await $.turn.start({ turnId: "s1", text: "work", agentId: "a1" });
+    child.say(line("m1", "question", "while only a subagent runs"));
+    await until(() => child.submitted.length === 1, "the question");
+    await turn($, "t1");
+    child.say(line("m2", "question", "held"));
+    await handled(child);
+    await $.turn.complete({
+      turnId: "s1",
+      answer: "",
+      reason: "answer",
+      isAborted: false,
+      durationMs: 1,
+      agentId: "a1",
+    });
+    await handled(child);
+    expect(child.submitted).toHaveLength(1);
+  });
+
+  test("what read_messages returned is not delivered again; what came after it is", async ($, on) => {
+    const child = await acked($, on);
+    await turn($, "t1");
+    child.say(line("m1", "question", "read early"));
+    child.say(line("m2", "question", "a stub", "the stub's body"));
+    await handled(child);
+    expect(await readMessages($)).toBe("2 new message(s), oldest first:\n\nread early\n\n---\n\nthe stub's body");
+    expect(await readMessages($)).toContain("No new messages. 3 already shown");
+    child.say(line("m3", "question", "later"));
+    await handled(child);
+    await turnEnd($, "t1");
+    await until(() => child.submitted.length > 0, "the later one");
+    expect(child.submitted).toEqual(["later"]);
+  });
+
+  test("a subagent's read cancels nothing", async ($, on) => {
+    const child = await acked($, on);
+    await turn($, "t1");
+    child.say(line("m1", "question", "for the main loop"));
+    await handled(child);
+    expect(await readMessages($, { agentId: "a1" })).toContain("for the main loop");
+    await turnEnd($, "t1");
+    await until(() => child.submitted.length > 0, "the question");
+    expect(child.submitted).toEqual(["for the main loop"]);
+  });
+
+  test("more than 32 KiB of pushes is split over prompts, none dropped", async ($, on) => {
+    const child = await acked($, on);
+    await turn($, "t1");
+    const push = (n: number): string => `${n}`.repeat(8_000);
+    for (const n of [1, 2, 3, 4, 5]) child.say(line(`m${n}`, "question", push(n)));
+    await handled(child);
+    await turnEnd($, "t1");
+    await until(() => child.submitted.length === 2, "both prompts");
+    expect(child.submitted).toEqual([[1, 2, 3, 4].map(push).join("\n\n---\n\n"), push(5)]);
+  });
+});
+
+describe("nothing held is lost", () => {
+  test("a prompt the engine dropped stays readable and is tried again at the next turn's end", async ($, on) => {
+    let refusing = true;
+    const child = await acked($, on, ACK, () => refusing);
+    await turn($, "t1");
+    child.say(line("m1", "question", "Q one"));
+    await handled(child);
+    await turnEnd($, "t1", "aborted");
+    await handled(child);
+    expect(child.submitted).toEqual([]);
+    refusing = false;
+    await turn($, "t2");
+    await turnEnd($, "t2");
+    await until(() => child.submitted.length > 0, "the second try");
+    expect(child.submitted).toEqual(["Q one"]);
+  });
+
+  test("a fresh copy of the module delivers what the last one left waiting, and clears it", async ($, on) => {
+    let kept: unknown = [
+      { id: "m1", push: "Q one" },
+      { id: "m2", push: "a stub", body: "the stub's body" },
+    ];
+    on("state.get", () => ({ value: { value: kept, version: 1 } }));
+    on("state.set", (_$, e) => {
+      kept = e.value;
+      return { value: { isSet: true, version: 2 } };
+    });
+    const child = await acked($, on);
+    await until(() => child.submitted.length > 0, "what was left");
+    expect(child.submitted).toEqual(["Q one\n\n---\n\na stub"]);
+    await until(() => Array.isArray(kept) && kept.length === 0, "the copy to be cleared");
+    expect(await readMessages($)).toBe("1 new message(s), oldest first:\n\nthe stub's body");
+  });
+
+  test("what waits is copied to $.state while it waits", async ($, on) => {
+    const writes: unknown[] = [];
+    on("state.set", (_$, e) => {
+      writes.push(e.value);
+      return { value: { isSet: true, version: writes.length } };
+    });
+    const child = await acked($, on);
+    await turn($, "t1");
+    child.say(line("m1", "question", "Q one"));
+    await until(() => writes.length === 1, "the copy");
+    expect(writes).toEqual([[{ id: "m1", push: "Q one" }]]);
+    await readMessages($);
+    await until(() => writes.length === 2, "the copy after a read");
+    expect(writes[1]).toEqual([]);
+  });
+
+  test("the cap drops what was shown before what was not", async ($, on) => {
+    const child = await acked($, on, `${JSON.stringify({ ok: true, keep: { messages: 2, bytes: 1_000_000 } })}\n`);
+    await turn($, "t1");
+    child.say(line("m1", "question", "a stub", "unread body"));
+    child.say(line("m2", "note", "shown one"));
+    await until(() => child.appended().length === 1, "the first row");
+    child.say(line("m3", "note", "shown two"));
+    await until(() => child.appended().length === 2, "the second row");
+    expect(await readMessages($)).toContain("unread body");
+  });
+});
+
 describe("read_messages", () => {
   test("answers that nothing has come when nothing has", async ($, on) => {
     await acked($, on);
@@ -484,7 +654,9 @@ describe("read_messages", () => {
     child.say(line("m1", "note", "A note: short"));
     child.say(line("m2", "note", "A note, 9001 bytes; call read_messages to read it.", "FULL BODY ".repeat(10)));
     await until(() => child.appended().length === 2, "both rows");
-    const text = await readMessages($);
+    // The short note was shown whole when it arrived; only the stub's body is new.
+    expect(await readMessages($)).toBe(`1 new message(s), oldest first:\n\n${"FULL BODY ".repeat(10)}`);
+    const text = await readMessages($, { all: true });
     expect(text.startsWith("2 message(s) this session has received, oldest first:")).toBe(true);
     expect(text).toContain("A note: short\n\n---\n\nFULL BODY FULL BODY");
     expect(text).not.toContain("call read_messages to read it");
@@ -494,7 +666,7 @@ describe("read_messages", () => {
     const child = await acked($, on, `${JSON.stringify({ ok: true, keep: { messages: 2, bytes: 1_000_000 } })}\n`);
     for (const n of ["one", "two", "three"]) child.say(line(n, "note", n));
     await until(() => child.appended().length === 3, "three rows");
-    const text = await readMessages($);
+    const text = await readMessages($, { all: true });
     expect(text.startsWith("2 message(s)")).toBe(true);
     expect(text).not.toContain("one");
     expect(text).toContain("two\n\n---\n\nthree");
